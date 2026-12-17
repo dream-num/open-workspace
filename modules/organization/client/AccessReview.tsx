@@ -381,7 +381,7 @@ function Review({ group, person }: { group: string; person: string }) {
                         <small>{entry.name && <>{entry.resource.type} · </>}<ResourceId resource={entry.resource}/></small>
                       </td>
                       <td>
-                        <EffectiveRole type={entry.resource.type} decision={entry} role={entry.role}/>
+                        <EffectiveRole decision={entry} role={entry.role}/>
                         {!entry.actions && <small>{t("organization.accessReview.grantOnly")} · {entry.appRoles.join(", ")}</small>}
                       </td>
                       <td><ul className="og-review-reasons">
@@ -583,7 +583,7 @@ function ResourceGrants({ query }: { query: { type: string; id: string } }) {
         <tbody>{[...people.values()].sort((a, b) => a.person.name.localeCompare(b.person.name)).map(({ person, sources }) =>
           <tr key={person.userId}>
             <td><a className="og-link" href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(person.userId)}`}>{person.name}</a></td>
-            <td>{person.role ? <EffectiveRole type={query.type} role={person.role} decision={person}/> : t("organization.accessReview.grantOnly")}</td>
+            <td>{person.role ? <EffectiveRole role={person.role} decision={person}/> : t("organization.accessReview.grantOnly")}</td>
             <td><ul className="og-review-reasons">{sources.map((source, index) =>
               <li key={index}>
                 {sourceLabel(source)}{source.kind !== "owner" && <> · {t(`workspace.share.role.${source.role}`)}</>}

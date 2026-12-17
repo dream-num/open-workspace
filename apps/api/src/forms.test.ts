@@ -1782,12 +1782,20 @@ copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5),
     targetResources: [secDeptForm.id],
     reason: "Preserve security survey responses during audit",
   }, ada);
+  const reviewedDelete = async (resourceType: string, id: string) => {
+    const report = await ok<import("@open-workspace/core/access-review").AccessReviewByPersonResult>(
+      "authorization.review.byPerson", { userId: "ada", resourceType }, ada);
+    return report.entries.find(entry => entry.resource.id === id)?.actions?.delete?.allowed;
+  };
+  assert.equal(await reviewedDelete("forms.response", bobSecSub.response.id), false);
+  assert.equal(await reviewedDelete("forms.form", secDeptForm.id), false);
   const heldDelete = await capability("forms.response.delete", { id: bobSecSub.response.id }, ada);
   assert.equal(heldDelete.status, 403, "deleting a form response covered by an active BP21 legal hold must be refused");
   const heldFormDelete = await capability("forms.form.delete", { id: secDeptForm.id }, ada);
   assert.equal(heldFormDelete.status, 403, "deleting a form covered by an active BP21 legal hold must be refused");
 
   await ok("admin.retention.hold.release", { id: hold.id, reason: "Audit completed" }, ada);
+  assert.equal(await reviewedDelete("forms.response", bobSecSub.response.id), true);
   const unheldDelete = await ok<{ deleted: boolean }>("forms.response.delete", { id: bobSecSub.response.id }, ada);
   assert.equal(unheldDelete.deleted, true, "deleting form response succeeds after BP21 legal hold is released");
 
@@ -1809,6 +1817,8 @@ copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5),
     answers: { q1: "Expired PII payload" },
   }, bob);
   await ok("forms.quiz.grade", { responseId: expSub.response.id, grades: { q1: { points: 5 } }, releaseNow: true }, ada);
+  assert.equal(await reviewedDelete("forms.form", expiredQuizForm.id), false);
+  assert.equal(await reviewedDelete("forms.response", expSub.response.id), false);
   // Confirm locked form cannot be deleted while it has locked responses!
   assert.equal((await capability("forms.form.delete", { id: expiredQuizForm.id }, ada)).status, 403);
   const baseBeforeSweep = await ok<{ records: { id: string }[] }>("office.base.read", { id: expiredQuizForm.baseFileId, table: expiredQuizForm.tableId }, ada);

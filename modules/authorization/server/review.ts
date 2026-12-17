@@ -463,7 +463,7 @@ export function createAccessReview(options: AccessReviewOptions) {
           if (!decision.role) continue;
           byResource.set(`${type}\u0000${id}`, {
             type, id, name: data.names.get(id), role: decision.role, actions: reviewActions(data, id),
-            owner: decision.owner, limitNames: limitNames(data, id), protected: protectedIds.has(id),
+            readScope: data.placements.get(id)?.boundary?.readScope, owner: decision.owner, limitNames: limitNames(data, id), protected: protectedIds.has(id),
             sources: sourcesOf(data, id, member, on => byId.get(on) ?? []),
           });
         }
@@ -475,7 +475,7 @@ export function createAccessReview(options: AccessReviewOptions) {
       .filter(item => !input.resourceType || item.type === input.resourceType)
       .sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
     const entries: AccessReviewResourceEntry[] = sortedResources.slice(input.offset ?? 0, (input.offset ?? 0) + limit).map((item) => ({
-      name: item.name, owner: item.owner, actions: item.actions, limitNames: item.limitNames, protected: item.protected,
+      name: item.name, readScope: item.readScope, owner: item.owner, actions: item.actions, limitNames: item.limitNames, protected: item.protected,
       resource: { type: item.type, id: item.id },
       role: item.role,
       appRoles: appRolesForCoreRole(mappingsByKind, item.type, item.role),
@@ -853,7 +853,7 @@ export function createAccessReview(options: AccessReviewOptions) {
               row.resourceName = data.names.get(id);
               (row.people ??= []).push({
                 userId: member.userId, name: member.name, role: decision.role, owner: decision.owner,
-                actions: reviewActions(data, id), limitNames: limitNames(data, id), protected: protectedResource,
+                readScope: data.placements.get(id)?.boundary?.readScope, actions: reviewActions(data, id), limitNames: limitNames(data, id), protected: protectedResource,
               });
             }
           }

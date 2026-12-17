@@ -654,7 +654,9 @@ test("Access review follows list membership, protected ranges, space membership 
     expect(await access(writer.page)).toBe("freeBusy");
     expect(await access(outside.page)).toBeUndefined();
     expect(await entry(writer.id, "calendar.calendar", calendar)).toBeUndefined();
-    expect(Object.keys((await entry(writer.id, "calendar.freebusy", calendar))?.actions ?? {})).toEqual(["read"]);
+    const busyOnly = await entry(writer.id, "calendar.freebusy", calendar);
+    expect(busyOnly?.readScope).toBe("availability");
+    expect(Object.keys(busyOnly?.actions ?? {})).toEqual(["read"]);
     await show(writer.id, "calendar.freebusy", "Launch slots", "Free/busy only", "49-freebusy");
     await call(admin, "calendar.access.remove", { calendar, subject: guest });
     expect(await access(writer.page)).toBeUndefined();

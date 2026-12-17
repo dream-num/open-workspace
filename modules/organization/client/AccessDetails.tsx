@@ -2,10 +2,10 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { actions, type Role } from "@open-workspace/core/access";
 import type { AccessReviewDecision, AccessReviewSource, ReviewPublication } from "@open-workspace/core/access-review";
 
-export function EffectiveRole({ decision, role, type }: { decision: AccessReviewDecision; role: Role; type: string }) {
+export function EffectiveRole({ decision, role }: { decision: AccessReviewDecision; role: Role }) {
   const t = useT();
   const checks = decision.actions;
-  const busy = type === "calendar.freebusy";
+  const busy = decision.readScope === "availability";
   const label = busy ? t("organization.accessReview.freeBusy")
     : decision.owner ? t("organization.accessReview.owner") : t(`workspace.share.role.${role}`);
   return <div className="og-review-role">

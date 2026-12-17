@@ -62,13 +62,16 @@ export function guestActions(context: ExecutionContext, event: EventRecord) {
 }
 
 function eventPlacement(context: ExecutionContext, event: EventRecord, role?: Role): Placement {
-  if (!role && inviteesOf(event).includes(context.actor.id)) role = "viewer";
+  const invited = inviteesOf(event).includes(context.actor.id);
+  if (!role && invited) role = "viewer";
+  const hidden = hidesDetails(event, { level: levelOfRole(role), invited }, context.actor.id);
   const guest = guestActions(context, event);
   const reader = role === "viewer" || role === "commenter";
-  return { owner: "", parents: [], boundary: { id: event.calendar, ...(role ? { role } : {}), actions: {
+  return { owner: "", parents: [], boundary: { id: event.calendar, readScope: hidden ? "availability" : undefined, ...(role ? { role } : {}), actions: {
     delete: false, trash: false, move: false, share: false,
     ...(reader && guest && (guest.modify || guest.invite) && { edit: true }),
-    ...(reader && event.guestPermissions?.seeList === false && { list_access: false }),
+    ...(event.googleMeeting?.organizer === false && { edit: false }),
+    ...((hidden || (reader && event.guestPermissions?.seeList === false)) && { list_access: false }),
   } } };
 }
 
@@ -149,7 +152,7 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
           const role = parent.role ?? (org ? "viewer" : undefined);
           names.set(record.id, record.name);
           placements.set(record.id, { owner: record.owner, parents: [], boundary: {
-            id: record.id, role, reviewSource: parent.role ? "parent" : "organization",
+            id: record.id, role, readScope: "availability", reviewSource: parent.role ? "parent" : "organization",
           } });
         }
         return { names, placements };

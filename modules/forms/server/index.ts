@@ -330,7 +330,9 @@ export const forms: ServerModule = {
           const base = await source("drive.file", form.baseFileId);
           names.set(form.id, form.title);
           origins.set(form.id, base.name ?? form.baseFileId);
-          placements.set(form.id, formPlacement(form.id, base.owner ?? form.createdBy, base.capabilities));
+          const placement = formPlacement(form.id, base.owner ?? form.createdBy, base.capabilities);
+          if (base.capabilities?.canEdit) placement.restrictions = await service.reviewRestrictions(context, form);
+          placements.set(form.id, placement);
         }
         return { names, origins, placements };
       },
@@ -384,6 +386,7 @@ export const forms: ServerModule = {
           for (const response of responses) {
             const placement = responsePlacement(form, response, actor, base.owner, base.capabilities);
             if (!placement.boundary?.role) continue;
+            if (base.capabilities?.canEdit) placement.restrictions = await service.reviewRestrictions(context, form, response);
             placements.set(response.id, placement);
             names.set(response.id, form.title);
             origins.set(response.id, base.capabilities?.canRead ? base.name ?? form.baseFileId : form.title);

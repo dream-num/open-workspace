@@ -688,7 +688,95 @@ export function createFormsService(options: FormsServiceOptions) {
     return { tableId: synced.tableId, tableName: synced.tableName, questions: updatedQuestions };
   }
 
+  async function requireFormDeletion(context: ExecutionContext, existing: StoredForm) {
+    const allResponses: StoredFormResponse[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const batch = await repository.listResponses(context.workspace, existing.id, { limit: 500, offset });
+      allResponses.push(...batch);
+      if (batch.length < 500) break;
+    }
+
+    if (allResponses.some((r) => r.recordLocked)) {
+      throw new WorkspaceError(
+        "forbidden",
+        "This form contains locked responses (graded quizzes or closed form records) and cannot be deleted while locked.",
+      );
+    }
+
+    const retentionPort = options.retention?.();
+    if (retentionPort) {
+      const asOf = now();
+      const formHold = await retentionPort.canDeleteByPolicy(context, {
+        app: "forms",
+        resourceId: existing.id,
+        containerId: existing.id,
+        createdAt: existing.createdAt,
+        asOf,
+      });
+      if (!formHold.allowed && formHold.blockedBy === "hold") {
+        throw new WorkspaceError(
+          "forbidden",
+          formHold.reason ?? "This form is preserved by an active legal hold and cannot be deleted.",
+        );
+      }
+      for (const r of allResponses) {
+        const respHold = await retentionPort.canDeleteByPolicy(context, {
+          app: "forms",
+          resourceId: r.id,
+          containerId: existing.id,
+          ...(r.respondentUserId ? { userIds: [r.respondentUserId] } : {}),
+          createdAt: r.createdAt,
+          asOf,
+        });
+        if (!respHold.allowed && respHold.blockedBy === "hold") {
+          throw new WorkspaceError(
+            "forbidden",
+            respHold.reason ?? "This form contains responses preserved by an active legal hold and cannot be deleted.",
+          );
+        }
+      }
+    }
+  }
+
+  async function requireResponseDeletion(context: ExecutionContext, form: StoredForm, stored: StoredFormResponse) {
+    if (stored.recordLocked) {
+      throw new WorkspaceError("forbidden", "This response is locked read-only (graded quiz or closed form) and cannot be deleted.");
+    }
+    const retentionPort = options.retention?.();
+    if (retentionPort) {
+      const holdDecision = await retentionPort.canDeleteByPolicy(context, {
+        app: "forms",
+        resourceId: stored.id,
+        containerId: form.id,
+        ...(stored.respondentUserId ? { userIds: [stored.respondentUserId] } : {}),
+        createdAt: stored.createdAt,
+        asOf: now(),
+      });
+      if (!holdDecision.allowed && holdDecision.blockedBy === "hold") {
+        throw new WorkspaceError(
+          "forbidden",
+          holdDecision.reason ?? "This form response is preserved by an active legal hold and cannot be deleted.",
+        );
+      }
+    }
+  }
+
   return {
+    // Called only after the bound table grants editing. Keep the mutation gates read-only for access reviews.
+    async reviewRestrictions(context: ExecutionContext, form: StoredForm, response?: StoredFormResponse) {
+      try {
+        if (response) {
+          await requireResponseDeletion(context, form, response);
+        } else {
+          requireMemberOrAdminService(context, "update forms");
+          await requireFormDeletion(context, form);
+        }
+      } catch (error) {
+        if (!(error instanceof WorkspaceError && error.code === "forbidden")) throw error;
+        return { actions: { delete: false, ...(!response && context.role === "guest" && { edit: false }) } };
+      }
+    },
+
     async publicForms(workspace: string) {
       const result = [];
       for (const form of await repository.listForms(workspace)) {
@@ -1211,53 +1299,7 @@ export function createFormsService(options: FormsServiceOptions) {
       if (!existing) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, existing);
 
-      const allResponses: StoredFormResponse[] = [];
-      for (let offset = 0; ; offset += 500) {
-        const batch = await repository.listResponses(context.workspace, existing.id, { limit: 500, offset });
-        allResponses.push(...batch);
-        if (batch.length < 500) break;
-      }
-
-      if (allResponses.some((r) => r.recordLocked)) {
-        throw new WorkspaceError(
-          "forbidden",
-          "This form contains locked responses (graded quizzes or closed form records) and cannot be deleted while locked.",
-        );
-      }
-
-      const retentionPort = options.retention?.();
-      if (retentionPort) {
-        const asOf = now();
-        const formHold = await retentionPort.canDeleteByPolicy(context, {
-          app: "forms",
-          resourceId: existing.id,
-          containerId: existing.id,
-          createdAt: existing.createdAt,
-          asOf,
-        });
-        if (!formHold.allowed && formHold.blockedBy === "hold") {
-          throw new WorkspaceError(
-            "forbidden",
-            formHold.reason ?? "This form is preserved by an active legal hold and cannot be deleted.",
-          );
-        }
-        for (const r of allResponses) {
-          const respHold = await retentionPort.canDeleteByPolicy(context, {
-            app: "forms",
-            resourceId: r.id,
-            containerId: existing.id,
-            ...(r.respondentUserId ? { userIds: [r.respondentUserId] } : {}),
-            createdAt: r.createdAt,
-            asOf,
-          });
-          if (!respHold.allowed && respHold.blockedBy === "hold") {
-            throw new WorkspaceError(
-              "forbidden",
-              respHold.reason ?? "This form contains responses preserved by an active legal hold and cannot be deleted.",
-            );
-          }
-        }
-      }
+      await requireFormDeletion(context, existing);
 
       await repository.atomically(async (store) => {
         await store.deleteForm(context.workspace, formId);
@@ -1870,26 +1912,7 @@ export function createFormsService(options: FormsServiceOptions) {
       const form = await repository.getForm(context.workspace, stored.formId);
       if (!form) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, form);
-      if (stored.recordLocked) {
-        throw new WorkspaceError("forbidden", "This response is locked read-only (graded quiz or closed form) and cannot be deleted.");
-      }
-      const retentionPort = options.retention?.();
-      if (retentionPort) {
-        const holdDecision = await retentionPort.canDeleteByPolicy(context, {
-          app: "forms",
-          resourceId: stored.id,
-          containerId: form.id,
-          ...(stored.respondentUserId ? { userIds: [stored.respondentUserId] } : {}),
-          createdAt: stored.createdAt,
-          asOf: now(),
-        });
-        if (!holdDecision.allowed && holdDecision.blockedBy === "hold") {
-          throw new WorkspaceError(
-            "forbidden",
-            holdDecision.reason ?? "This form response is preserved by an active legal hold and cannot be deleted.",
-          );
-        }
-      }
+      await requireResponseDeletion(context, form, stored);
 
       const ownerId = await resolveBaseOwnerId(form.workspaceId, form.baseFileId, form.createdBy);
       await officeForms.deleteRecordScoped({

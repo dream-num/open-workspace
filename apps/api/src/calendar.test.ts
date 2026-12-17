@@ -432,7 +432,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`${engine}: AT-36: a calendar shared for free and busy only shows when, never what, and an invitation gives no access to the files an event links`, async (t) => {
-    const { app, hedy, grace, ada, http, mcp, list } = await start(t);
+    let store!: CalendarRepository;
+    const { app, hedy, grace, ada, http, mcp, list } = await start(t, repository => { store = repository; });
     const folder = await http<{ id: string }>("drive.folder.create", { name: "Review papers" });
     const review = await mcp<EventView>("calendar.event.create", {
       title: "Salary review", description: "Numbers for Q4", location: "Room 9", attendees: ["ada"], attachments: [{ type: "drive.file", id: folder.id }],
@@ -473,14 +474,30 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await http("calendar.access.share", { calendar: "primary:grace", subject: { kind: "user", id: "hedy" }, level: "read" });
     const reading = await list({ ...day, calendars: ["primary:grace"], timeZone: NEW_YORK }, hedy);
     assert.deepEqual(reading.map((entry) => [entry.title, entry.hidden ?? false]), [["", true], ["Dentist", false], ["Lunch maybe", false]]);
+    const reviewedEvent = async () => (await http<AccessReviewByPersonResult>("authorization.review.byPerson", {
+      userId: "hedy", resourceType: "calendar.event",
+    }, hedy)).entries.find(entry => entry.resource.id === review.id);
+    const busyOnly = await reviewedEvent();
+    assert.equal(busyOnly?.readScope, "availability");
+    assert.equal(busyOnly?.actions?.list_access?.allowed, false);
+    assert.equal(busyOnly?.actions?.edit?.allowed, false);
+    assert.ok(!JSON.stringify(busyOnly).includes("Salary review"));
     const privately = await http<EventView>("calendar.event.get", { event: review.id }, hedy);
     assert.deepEqual([privately.hidden, privately.title, privately.description, privately.attachments], [true, "", undefined, []]);
     await http("calendar.access.share", { calendar: "primary:grace", subject: { kind: "user", id: "hedy" }, level: "write" });
+    assert.equal((await reviewedEvent())?.actions?.edit?.allowed, true);
     assert.equal((await http<EventView>("calendar.event.get", { event: review.id }, hedy)).title, "Salary review");
     assert.deepEqual((await http<{ entries: { level: string }[] }>("calendar.access.list", { calendar: "primary:grace" })).entries.map((entry) => entry.level), ["write"]);
     assert.equal((await app.capability("calendar.access.list", { calendar: "primary:grace" }, hedy)).status, 403);
+    // A synchronized meeting stays read-only for a non-organizer even on a writable calendar.
+    const record = await store.event("default", review.id);
+    assert.ok(record);
+    await store.putEvent({ ...record, googleMeeting: { organizer: false, guests: [] } });
+    assert.equal((await reviewedEvent())?.actions?.edit?.allowed, false);
+    assert.equal((await app.capability("calendar.event.update", { event: review.id, expectedVersion: 1, title: "Blocked" }, hedy)).status, 403);
     // And taken back, she is where she started: nothing.
     await mcp("calendar.access.remove", { calendar: "primary:grace", subject: { kind: "user", id: "hedy" } });
+    assert.equal(await reviewedEvent(), undefined);
     assert.equal((await app.capability("calendar.event.get", { event: review.id }, hedy)).status, 404);
     assert.deepEqual((await http<{ calendars: { error?: string }[] }>("calendar.freebusy.query", { ...day, people: ["grace"] }, hedy)).calendars[0].error, "unavailable");
     void grace;

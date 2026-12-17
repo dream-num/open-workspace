@@ -88,6 +88,12 @@ before(async () => {
       res.end(JSON.stringify({ rows: [{ accepted: true, orderId: "ORD-99", echoed: body }] }));
       return;
     }
+    if (["/inventory", "/failure", "/partial"].includes(url.pathname)) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      const rows = Array.from({ length: 27 }, (_, index) => ({ units: index + 1 }));
+      res.end(JSON.stringify(url.pathname === "/failure" ? { error: "upstream failure", rows } : { rows, hasMore: url.pathname === "/partial" }));
+      return;
+    }
     if (url.pathname === "/items") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ data: { rows: [{ sku: "A-1", qty: 10 }, { sku: "B-2", qty: 20 }] } }));
@@ -349,6 +355,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(eastRead.columnNames, ["id", "region", "customer", "amount"]);
     assert.ok(eastRead.sampleRows.every((r) => r.region === "East" && !("cost_basis" in r)));
 
+    const firstPage = await ok<DataSyncStepSummary>("automation.datanode.read", { nodeId: ordersNode.id, limit: 1 }, eastUser);
+    assert.equal(firstPage.next, 1);
+    assert.ok(firstPage.snapshot);
+    const more = { nodeId: ordersNode.id, snapshot: firstPage.snapshot, offset: firstPage.next };
+    const lastPage = await tool<DataSyncStepSummary>("automation_datanode_read", more, eastUser);
+    assert.equal(lastPage.isError, false);
+    assert.deepEqual([...firstPage.sampleRows, ...lastPage.value.sampleRows], eastRead.sampleRows);
+    assert.equal(lastPage.value.next, undefined);
+    await fail("automation.datanode.read", more, 409, westUser);
+    const total = await ok<DataSyncStepSummary>("automation.datanode.read", {
+      nodeId: ordersNode.id, aggregate: { operation: "sum", column: "amount" },
+    }, eastUser);
+    assert.equal(total.aggregate?.value, eastRead.sampleRows.reduce((n, row) => n + Number(row.amount), 0));
+    assert.deepEqual(total.sampleRows, []);
+    await fail("automation.datanode.read", { nodeId: ordersNode.id, aggregate: { operation: "sum", column: "cost_basis" } }, 400, eastUser);
+
     const westRead = await ok<DataSyncStepSummary>("automation.datanode.read", { nodeId: ordersNode.id }, westUser);
     assert.equal(westRead.rowCount, 2);
     assert.ok(westRead.sampleRows.every((r) => r.region === "West"));
@@ -392,6 +414,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Hierarchical onward grant + cascading revocation (`departments.nodeGrants`):
     // Replace /Sales grant with includeDescendants: false, canRegrant: true so salesAdmin explicitly grants onward to /Sales/East
     await ok("automation.datanode.grant.revoke", { grantId: salesGrant.id }, ada);
+    await fail("automation.datanode.read", more, 403, eastUser);
     await fail("automation.datanode.read", { nodeId: ordersNode.id }, 403, eastUser);
     const parentSalesGrant = await ok<DataNodeGrantView>("automation.datanode.grant.create", {
       nodeId: ordersNode.id,
@@ -589,6 +612,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
       http: { method: "GET", path: "/items", rowsPath: "data.rows" },
     }, eastUser);
     assert.equal(personalHttpRead.rowCount, 2);
+    const inventory = { connectionId: eastPersonalHttp.id, http: { method: "GET", path: "/inventory" } };
+    const inventoryPage = await ok<DataSyncStepSummary>("automation.datanode.read", inventory, eastUser);
+    assert.equal(inventoryPage.next, 20);
+    const rest = await ok<DataSyncStepSummary>("automation.datanode.read", {
+      ...inventory, offset: inventoryPage.next, snapshot: inventoryPage.snapshot,
+    }, eastUser);
+    assert.equal(rest.sampleRows.length, 7);
+    assert.deepEqual(rest.sampleRows.at(-1), { units: 27 });
+    const aggregate = { operation: "sum", column: "units" };
+    const sum = await ok<DataSyncStepSummary>("automation.datanode.read", { ...inventory, aggregate }, eastUser);
+    assert.deepEqual(sum.aggregate, { ...aggregate, value: 378, count: 27 });
+    await fail("automation.datanode.read", { ...inventory, aggregate, rowLimit: 10 }, 412, eastUser);
+    await fail("automation.datanode.read", { ...inventory, aggregate, http: { method: "GET", path: "/partial" } }, 412, eastUser);
+    await fail("automation.datanode.read", { ...inventory, http: { method: "GET", path: "/failure" } }, 503, eastUser);
 
     // Decision 0042 safety floor (Finding 3): outbound write via personal HTTP connection REQUIRES payload-bound explicit approval!
     const blockedWrite = await fail("automation.datanode.write", {

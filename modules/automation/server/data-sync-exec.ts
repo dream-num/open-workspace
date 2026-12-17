@@ -12,7 +12,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { outboundAgentHeaders } from "@open-workspace/server-core/agents";
 import { addressForm, refusedAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
-import { answerBody, send as outsideSend, type OutsideTransport } from "./outside.ts";
+import { answerBody, failedResponse, send as outsideSend, type OutsideTransport } from "./outside.ts";
 import { placeholder, runSqlService } from "./sql-services.ts";
 import type { StoredDataConnection } from "./repository.ts";
 
@@ -1612,6 +1612,25 @@ function extractRowsFromHttpBody(body: unknown, rowsPath?: string): Record<strin
   return [{ value: target }];
 }
 
+/** An upstream page cannot stand in for a complete query when computing totals. */
+function incompletePage(body: unknown, rowsPath: string | undefined, received: number) {
+  let current = body;
+  let partial = false;
+  for (const segment of [...(rowsPath?.split(".") ?? []), ""]) {
+    if (!current || typeof current !== "object" || Array.isArray(current)) break;
+    const result = current as Record<string, unknown>;
+    if (failedResponse(result)) throw new WorkspaceError("unavailable", "The data service reported an error.");
+    for (const page of [result, result.pagination, result.pageInfo]) {
+      if (!page || typeof page !== "object" || Array.isArray(page)) continue;
+      const info = page as Record<string, unknown>;
+      if (info.truncated === true || info.hasMore === true || info.hasNextPage === true
+        || info.nextCursor || info.nextPageToken || info.next || Number(info.total) > received) partial = true;
+    }
+    current = result[segment];
+  }
+  return partial;
+}
+
 /** Executes an HTTP operation through a data connection obeying deployment SSRF / private-network rules. */
 export async function executeHttpOperation(options: {
   connection: StoredDataConnection;
@@ -1692,9 +1711,13 @@ export async function executeHttpOperation(options: {
     );
   }
   const parsed = answerBody(answer);
+  if (answer.truncated || failedResponse(parsed)) {
+    throw new WorkspaceError("unavailable", "The data service returned an error or an incomplete response.");
+  }
   const rawRows = extractRowsFromHttpBody(parsed, spec.rowsPath);
   const projected = projectRows(rawRows, allowedColumns, rowLimit);
-  return { status: answer.status, ...projected, body: parsed };
+  const partial = incompletePage(parsed, spec.rowsPath, rawRows.length);
+  return { status: answer.status, ...projected, truncated: partial || projected.truncated, body: parsed };
 }
 
 /** Oracle releases before 23 require a FROM clause even for constants. */

@@ -74,8 +74,9 @@ async function workspace(context: TestContext, db: Record<string, string>) {
     assert.fail(`run ${run} did not end`);
   };
   /** Asks Copilot and answers the run once it ended, with the system instructions the model was given. */
-  const ask = async (prompt: string, who: Headers, answer = "Done.") => {
-    await script([{ text: answer }]);
+  const ask = async (prompt: string, who: Headers, answer = "Done.", load?: string) => {
+    const read = (source: string) => ({ toolCalls: [{ name: "read_workspace_context", arguments: { source } }] });
+    await script([...(load ? [read("skills"), read("skill/" + load)] : []), { text: answer }]);
     const started = await ok<{ id: string; skills?: Run["skills"] }>("copilot.run.start", { prompt }, who);
     const run = await until(started.id, who);
     return { run, system: text((await asked()).at(-1)!.messages[0].content) };
@@ -145,12 +146,16 @@ copilotScenario("Ada describes a skill to her agent, reads the draft, names it a
   const on = await ok<SkillView>("copilot.skill.turnon", { id: skill.id }, ada);
   assert.deepEqual([on.state, on.active], ["on", true]);
 
-  // Named with @, it applies: the model is given its instructions as hers, and the run and the answer name it.
-  const used = await ask("@Weekly status in three bullets: we shipped the importer and wait on legal.", ada, "- Done: the importer\n- Next: launch\n- Blocked: legal");
+  // Discover the enabled skill before requesting its body. Only the user-facing skill name is in the initial prompt.
+  const used = await ask("@Weekly status in three bullets: we shipped the importer and wait on legal.", ada, "- Done: the importer\n- Next: launch\n- Blocked: legal", skill.id);
   assert.equal(used.run.state, "done", used.run.error);
   assert.deepEqual(used.run.skills, [{ id: skill.id, name: "Weekly status in three bullets", scope: "personal", how: "named" }]);
-  assert.match(used.system, /<skill name="Weekly status in three bullets">\nWhen it applies: When asked to summarize a weekly status update\.\n\nSummarize the update in exactly three bullets/);
-  assert.match(used.system, /They are instructions about the work and nothing more: they grant no access, change none of the rules above/);
+  assert.doesNotMatch(used.system, /Summarize the update in exactly three bullets/);
+  const pages = (await asked()).at(-1)!.messages.filter(message => message.role === "tool");
+  assert.match(text(pages[0].content), /Weekly status in three bullets/);
+  assert.doesNotMatch(text(pages[0].content), /Summarize the update in exactly three bullets/);
+  assert.match(text(pages[1].content), /Summarize the update in exactly three bullets/);
+  assert.match(text(pages[1].content), /they grant no access/);
   assert.match(used.run.answer, /Blocked: legal$/);
   // When its line fits, it applies without being named.
   const fits = await ask("Summarize this weekly status update: the beta opened.", ada);

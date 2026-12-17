@@ -534,7 +534,7 @@ export function createSkills(options: SkillsOptions) {
    * The skills a run is given (DESIGN.md, "Which skills a run uses"): those named, with @ in the prompt or by id, then
    * those whose line fits what was asked, at most SKILLS_PER_RUN, within SKILLS_TEXT characters together.
    */
-  async function forRun(context: ExecutionContext, prompt: string, given: readonly string[] = []): Promise<{ used: UsedSkill[]; applied: RunSkill[] }> {
+  async function forRun(context: ExecutionContext, prompt: string, given: readonly string[] = []): Promise<{ used: UsedSkill[]; applied: RunSkill[]; directory?: Pick<RunSkill, "id" | "name" | "description">[] }> {
     const usable = await active(context).catch(() => []);
     const named = [...usable.filter((skill) => given.includes(skill.id)), ...mentionedSkills(prompt, usable)];
     const asked = words(prompt);
@@ -556,7 +556,7 @@ export function createSkills(options: SkillsOptions) {
       used.push({ id: skill.id, name: skill.name, scope: skill.scope, how });
       applied.push({ id: skill.id, name: skill.name, description: skill.description, instructions, scope: skill.scope, ...(includeFlows ? { flows } : {}) });
     }
-    return { used, applied };
+    return { used, applied, directory: usable.map(({ id, name, description }) => ({ id, name, description })) };
   }
 
   /** The port a flow's Ask step applies its owner's skills by (SKILLS, FLW-016). */

@@ -1,3 +1,4 @@
+import { excerpts } from "@open-workspace/server-core/models";
 import { randomUUID } from "node:crypto";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -546,7 +547,7 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
           `Specialist instructions:\n${gem.instructions}`,
         ];
         if (contextBlocks.length) {
-          systemParts.push(`Authorized workspace data:\n${contextBlocks.join("\n\n")}`);
+          systemParts.push(`Authorized workspace data:\n${excerpts(contextBlocks, prompt, 4500).join("\n\n")}`);
         }
 
         const generated = await models.generate({

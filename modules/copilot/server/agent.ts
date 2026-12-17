@@ -1,3 +1,4 @@
+import type { ContextSources } from "./context-pages.ts";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentSupports, StepOutcome } from "@open-workspace/copilot-contracts";
@@ -59,6 +60,7 @@ export interface AgentTask {
   officeFiles?: ReadonlyMap<string, string | null>;
   /** Initial schemas for a large interactive catalog. The rest stay available to the run by lookup. */
   initialTools?: string[];
+  contextSources?: ContextSources;
   /** Optional inline raster images attached to this turn for vision-capable chat models. */
   images?: { type: "image"; data: string; mimeType: string }[];
   /** The use of a model the run asks for. */

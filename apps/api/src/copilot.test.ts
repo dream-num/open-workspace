@@ -323,7 +323,7 @@ copilotScenario("a spoken turn loads a missing tool on demand and records only t
   const [initial, found, answered] = await asked();
   assert.ok(initial.tools.length <= 12 && initial.tools.includes("find_workspace_tools"));
   assert.ok(initial.tools.includes("office_sheet_read") && !initial.tools.includes("drive_file_search"));
-  assert.deepEqual(found.tools, ["drive_file_search", "find_workspace_tools"], JSON.stringify(found.messages.at(-1)));
+  assert.deepEqual(found.tools, ["drive_file_search", "find_workspace_tools", "read_workspace_context"], JSON.stringify(found.messages.at(-1)));
   assert.ok(answered.messages.some(message => message.role === "tool" && String(message.content).includes(id)));
   assert.deepEqual(run.steps.map((step: { capability: string }) => step.capability), ["drive.file.search"]);
 });
@@ -971,8 +971,9 @@ copilotScenario("SUT-07: setup proposes each group and invitation separately und
   assert.ok(changes.every(entry => entry.actor.id === changes[0].actor.id && entry.actor.agent));
   const requests = await asked();
   const system = String(requests[0].messages[0].content);
-  assert.match(system, /copilot.agentWakeMinutes/);
-  assert.match(system, /"source": "default"/);
+  assert.doesNotMatch(system, /copilot.agentWakeMinutes/);
+  assert.ok(system.length < 16000);
+  assert.ok(requests[0].tools.includes("read_workspace_context"));
   assert.doesNotMatch(JSON.stringify(requests), new RegExp(marker + "|stub-key-for-tests"));
   assert.ok(!requests[0].tools.includes("ask_for_plan"));
   assert.ok(!requests[0].tools.includes("workspace_request_decide"));
@@ -997,7 +998,8 @@ copilotScenario("SUT-07: setup reads the organization's safe settings and a decl
     { name: "admin_setting_change", arguments: { key: fields[1], value: "replacement", expectedVersion: 1 } },
     { name: "admin_setting_change", arguments: { key, value: 14, expectedVersion: 1 } },
   ];
-  await script([{ toolCalls: tools }, { text: "Kept the current setting." }]);
+  await script([{ toolCalls: [key, ...fields].map(query => ({ name: "read_workspace_context", arguments: { source: "settings", query } })) },
+    { toolCalls: tools }, { text: "Kept the current setting." }]);
   const run = (await server.capability("copilot.run.start", { prompt: "Review our notification policy.", context: surface })).body;
   const question = await until(server, run.id, view => ended(view) || view.state === "waiting");
   assert.equal(question.state, "waiting", JSON.stringify(question));
@@ -1012,7 +1014,9 @@ copilotScenario("SUT-07: setup reads the organization's safe settings and a decl
   const system = String(requests[0].messages[0].content);
   const contextMatch = /<context-([0-9a-f]+)>([\s\S]*?)<\/context-\1>/.exec(system);
   assert.ok(contextMatch, "expected randomized context boundary block");
-  const snapshot = JSON.parse(contextMatch[2]).view.settings as { key: string; value?: unknown; set?: boolean; source: string; label: string; description: string }[];
+  assert.doesNotMatch(system, /notifications.retentionDays/);
+  const data = requests[1].messages.filter(message => message.role === "tool");
+  const snapshot = data.flatMap(message => JSON.parse(String(message.content)).items.map((item: string) => JSON.parse(item))) as { key: string; value?: unknown; set?: boolean; source: string; label: string; description: string }[];
   const policy = snapshot.find(setting => setting.key === key)!;
   assert.deepEqual([policy.label, Boolean(policy.description), policy.value, policy.source], ["Days notifications are kept", true, 19, "organization"]);
   for (const field of fields) {
@@ -1822,7 +1826,7 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   assert.equal((await cap("automation.flow.list", { format: "document" })).body.length, 1);
   assert.ok((await cap("automation.flow.turnon", revision)).body.enabled);
   const traffic = await asked(stub.port);
-  assert.ok(requests[0].tools.length >= 128, "the ordinary tool catalog reached the model limit");
+  assert.ok(requests[0].tools.length <= 12 && requests[0].tools.includes("find_workspace_tools"));
   assert.deepEqual(traffic[1].tools.filter(tool => tool.startsWith("automation_")).sort(), ["automation_flow_create", "automation_flow_draft"]);
   assert.ok(JSON.stringify(traffic.find(request => !request.tools.length)?.messages).includes(prompt));
 
@@ -1842,7 +1846,7 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   const result = await until({ capability: cap }, lookup.id, ended);
   assert.equal(result.state, "done");
   const [offered, answered] = (await asked()).slice(traffic.length);
-  assert.equal(offered.tools.length, 128);
+  assert.ok(offered.tools.length <= 12 && offered.tools.includes("find_workspace_tools"));
   assert.deepEqual(search.filter(({ name }) => !offered.tools.includes(name)).map(({ name }) => name), []);
   assert.deepEqual(result.steps.map((step: { capability: string; outcome: string }) => [step.capability, step.outcome]),
     search.map(({ name }) => [name.replaceAll("_", "."), "done"]), JSON.stringify(result.steps));

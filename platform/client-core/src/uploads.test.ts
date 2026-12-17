@@ -50,6 +50,7 @@ const {
   extension,
   isOfficePreviewable,
   officeFormatLabel,
+  officeImportName,
   uploadIcon,
   uploadFormatLabel,
   uploadTone,
@@ -90,6 +91,15 @@ test("isOfficePreviewable matches only Office binaries rendered by the read-only
   for (const name of ["stock.csv", "table.tsv", "contract.pdf", "notes.md", "photo.png", "plain.txt", "bundle.zip"]) {
     assert.equal(isOfficePreviewable({ name }), false, name);
   }
+});
+
+test("Office previews resolve the same MIME-only originals as the index without renaming uploads", () => {
+  const file = { name: "Board agenda", mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation; charset=binary" };
+  assert.ok(isOfficePreviewable(file));
+  assert.deepEqual(editorsFor(file), ["slide"]);
+  assert.equal(officeImportName(file), "Board agenda.pptx");
+  assert.equal(officeImportName({ ...file, importName: "Initial.PPTX" }), "Initial.PPTX");
+  assert.equal(isOfficePreviewable({ ...file, name: "Archive.pdf" }), false);
 });
 
 test("viewerFor chooses by extension first and media type second", () => {

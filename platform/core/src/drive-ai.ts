@@ -388,6 +388,12 @@ export function readableTextUpload(name: string, type?: string): boolean {
   return dot > 0 && TEXT_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
 }
 
+export function markdownUpload(name: string, type?: string) {
+  const mediaType = type?.split(";")[0].trim().toLowerCase();
+  if (mediaType && ["text/markdown", "text/x-markdown", "application/markdown", "application/x-markdown"].includes(mediaType)) return true;
+  return (!mediaType || mediaType === "application/octet-stream" || mediaType === "text/plain") && /\.(md|markdown)$/i.test(name);
+}
+
 export function ocrImageType(mediaType?: string) {
   const type = mediaType?.split(";")[0].trim().toLowerCase();
   if (type && ["image/png", "image/jpeg", "image/tiff", "image/bmp", "image/heif"].includes(type)) return type;

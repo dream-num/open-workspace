@@ -49,9 +49,10 @@ export interface OfficeComments {
   readonly supportsCommentReactions: boolean;
   react(context: ExecutionContext, file: string, thread: string, comment: string, emoji: string, active: boolean): Promise<readonly CommentReaction[]>;
   /** The threads the caller may read, each where its place is still there to see; only the one named, when one is. */
-  threads(context: ExecutionContext, file: string, thread?: string, range?: { cursor?: string; take: number }): Promise<KeptThread[]>;
+  threads(context: ExecutionContext, file: string, thread?: string, range?: { cursor?: string; take: number; commentId?: string }): Promise<KeptThread[]>;
   start(context: ExecutionContext, file: string, place: CommentPlace, body: IDocumentBody, attachments?: string[]): Promise<{ threadId: string; commentId: string }>;
   reply(context: ExecutionContext, file: string, thread: string, body: IDocumentBody, replyToCommentId?: string, attachments?: string[]): Promise<{ threadId: string; commentId: string }>;
+  resolve(context: ExecutionContext, file: string, thread: string): Promise<void>;
   /** Only one's own comment. */
   edit(context: ExecutionContext, file: string, thread: string, comment: string, body: IDocumentBody, attachments?: string[]): Promise<void>;
   /** One comment, or the whole thread: one's own, or anyone's for who manages the document. */
@@ -156,12 +157,12 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
       const found: KeptThread[] = [];
       // An anchor can outlive its thread. Count only threads the service actually returned.
       for (let at = start; at < places.length && found.length < take;) {
-        const page = places.slice(at, at + Math.min(PAGE, take - found.length));
+        const page = places.slice(at, at + (range?.commentId ? PAGE : Math.min(PAGE, take - found.length)));
         at += page.length;
         const { comments: kept, users } = await asked(() => comments.listComments({ unitID: file, threadIDs: page.map((entry) => entry.thread.threadId) }, as(context)));
         for (const { subUnitId, thread: placed } of page) {
           const replies = kept[placed.threadId]?.replies ?? [];
-          if (!replies.length) continue;
+          if (!replies.length || (range?.commentId && !replies.some(reply => reply.replyId === range.commentId))) continue;
           found.push({
             threadId: placed.threadId, resolved: kept[placed.threadId].solved === CommentSolvedStatus.Solved, place: placeOf(kind, snapshot, subUnitId, placed),
             comments: replies.map((reply) => ({
@@ -201,6 +202,7 @@ export function officeComments({ comments, collaboration }: { comments: UniverCo
       return { threadId: reply.threadId, commentId: reply.replyId };
     },
     edit: (context, file, thread, comment, body, attachments) => asked(() => comments.editComment({ unitID: file, threadID: thread, replyID: comment, content: JSON.stringify(body), mentions: [], attachments }, as(context))),
+    resolve: (context, file, thread) => asked(() => comments.setThreadSolved({ unitID: file, threadID: thread, solved: CommentSolvedStatus.Solved }, as(context))),
     async remove(context, file, thread, comment) {
       await asked(() => comments.deleteComment({ unitID: file, threadID: thread, ...(comment !== undefined ? { replyID: comment } : {}) }, as(context)));
       if (comment !== undefined && comment !== thread) return;

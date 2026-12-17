@@ -619,6 +619,7 @@ const explanationSchema: JsonSchema = {
 
 /** Sharing as capabilities (design, section 9): the page's Share dialog calls them, and programs may read. */
 export function accessCapabilities(authorization: Authorization, hooks?: {
+  shared?: (context: ExecutionContext, id: string, recipient: string) => Promise<void>;
   addressBook?: () => AddressBookPort | undefined;
   directory?: () => AddressBookDirectoryPort | undefined;
 }): Capability[] {
@@ -658,14 +659,15 @@ export function accessCapabilities(authorization: Authorization, hooks?: {
       description: "Why the caller may or may not do each thing to a file: their role, where it comes from (owner, direct, group, everyone in the organization, a folder), and for each action what draws the line.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } }, output: explanationSchema,
     }, ({ id: file }, context) => authorization.explain(context, at(context, file))),
-    capability<{ id: string; subject: { kind: string; id?: string }; role: Role }>({
+    capability<{ id: string; subject: { kind: string; id?: string }; role: Role; notify?: boolean }>({
       ...write, id: "drive.access.grant",
       acts: [{ act: "share", resource: "drive.file", target: "id", reaches: ["people"] }],
       description: "Gives a person, a group or everyone in the organization a role on a file or folder, or changes the one they have. Adding people needs the file's setting for adding people; changing someone needs managing; nobody gives more than their own role.",
-      input: { type: "object", required: ["id", "subject", "role"], additionalProperties: false, properties: { id, subject: subjectSchema, role: roleSchema } }, output: accessSchema,
-    }, async ({ id: file, subject: who, role }, context) => {
+      input: { type: "object", required: ["id", "subject", "role"], additionalProperties: false, properties: { id, subject: subjectSchema, role: roleSchema, notify: { type: "boolean", description: "Notify a directly shared person in the workspace." } } }, output: accessSchema,
+    }, async ({ id: file, subject: who, role, notify }, context) => {
       const granted = await authorization.grant(context, at(context, file), subject(who), role);
       if (who.kind === "user" && who.id) {
+        if (notify) await hooks?.shared?.(context, file, who.id);
         const ab = hooks?.addressBook?.();
         const dir = hooks?.directory?.();
         if (ab && dir) {

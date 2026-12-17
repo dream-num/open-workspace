@@ -195,6 +195,10 @@ test(database + ": a reply identifies the selected comment by id across accounts
   const program = await app("Carol's assistant", carol);
   const answer = await tool<Made>("office.comment.reply", targeted, program.headers);
   assert.equal(answer.comment.replyToCommentId, second.commentId);
+  const replies = await ok<NotificationPage>("notifications.notification.list", { sources: [{ app: "office", category: "reply" }] }, bob);
+  assert.deepEqual(replies.notifications.map(row => row.link), [`/#/file/${id}?commentId=${answer.commentId}`]);
+  const found = await ok<Threads>("office.comment.list", { id, commentId: answer.commentId }, bob);
+  assert.equal(found.threads[0].threadId, threadId);
   assert.deepEqual((await listed()).map((comment) => [comment.text, comment.replyToCommentId]), [
     ["Review", undefined], ["First estimate", undefined], ["Second estimate", undefined], [targeted.text, second.commentId],
   ]);
@@ -205,6 +209,9 @@ test(database + ": a reply identifies the selected comment by id across accounts
   assert.equal((await refused("office.comment.reply", targeted, carol)).code, "not_found");
   const remaining = await listed();
   assert.equal(remaining.length, 3);
+  assert.equal((await refused("office.comment.resolve", { id, threadId }, dan)).code, "forbidden");
+  assert.deepEqual(await tool("office.comment.resolve", { id, threadId }, program.headers), { resolved: true });
+  assert.deepEqual(await ok("office.comment.resolve", { id, threadId }, ada), { resolved: true });
   assert.deepEqual(remaining.find((comment) => comment.commentId === answer.commentId), answer.comment);
 });
 

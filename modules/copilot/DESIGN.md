@@ -81,6 +81,10 @@ A run keeps, since migration 206, `run_time` on `copilot_runs` (G8): the frame i
 
 ## How it works
 
+**Evidence for direct lookups (COP-09, VAT-01).** For a recognized direct worksheet lookup in an ordinary conversation, the model chooses the call. The runtime verifies the file and worksheet against the resolved selection, translates the range origin into absolute coordinates, and publishes the actual returned value. No model draft is streamed for these lookups. Unverified cells, partial reads and over-budget replies fail closed. Repeated long values in a row listing refer to the first occurrence by row and column. A bounded analysis that needs multiple result pages stops if the required evidence falls out of the request budget. Selected-content shortcuts keep their own authorization checks.
+
+Long follow-ups retain role-separated excerpts from earlier turns and offer their full text through the run-local history reader. The initial menu can be narrowed to an explicitly named API. Discovery and direct calls share the run's existing capability gates.
+
 The panel, full page and private Chat share the source picker. When a person chooses sources, the client omits the app context and its shortcuts for that question. It defers answers from those sources when opening history and rechecks visible answers after focus and access changes. The panel and full page share a regular conversation store. Private Chat and calls use a separate store.
 
 For a source-selected turn, `selected-sources.ts` narrows the catalog and checks the current account authorization. It stores receipts for the actual reads, with their arguments and fingerprints, in the private run context. The serving path checks all receipts before exposing provider-derived content, including speech and session history. Source-limited turns are excluded from ordinary cross-turn context.

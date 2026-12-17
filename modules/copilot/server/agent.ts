@@ -30,7 +30,7 @@ export interface AgentTool {
   /** How a proposal or a question names the call, where the capability's own description would not say which. */
   title?: string;
   /** Runs the capability as the run's person; the text is what the model reads of the answer. */
-  execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; incompleteSource?: true }>;
+  execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; readback?: string; pending?: { source: string; offset: number }; incompleteSource?: true }>;
 }
 
 export type GateAnswer = { allow: true } | { allow: false; outcome: Exclude<StepOutcome, "running" | "waiting" | "done" | "failed">; reason: string };
@@ -67,6 +67,8 @@ export interface AgentTask {
   use: string;
   /** Reopen the sources of earlier tool results before the model receives them again. */
   authorizeSources?(): Promise<void>;
+  /** A direct spreadsheet lookup can only publish values from the authorized tool. */
+  requireReadback?: boolean;
   /** An explicit app shortcut needs this authorized read before publishing an answer. */
   sourceRead?: {
     name: string;

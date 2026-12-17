@@ -3,6 +3,19 @@ import type { AgentTool } from "./agent.ts";
 
 export { CONVERSATION_TOOLS, FIND_TOOLS } from "@open-workspace/server-core/agent-access";
 
+/** Lock an explicit filename literal without narrowing a filtered or ambiguous search. */
+export function filenameQuery(prompt: string) {
+  const match = /(?:\bfile\s*name\s+contains?\s+["\u201c]([^"\u201d]+)["\u201d]|\u6587\u4ef6\u540d\u5305\u542b["\u201c]?([^\s\u3002\uff0c"\u201d]{1,100}?)["\u201d]?\u7684\u6587\u4ef6)(?:[.!?\u3002]|[\uff0c,]\s*(?:\u544a\u8bc9\u6211|\u5217\u51fa)(?:\u5b8c\u6574\u7684?)?\u6587\u4ef6\u540d[\u3002\uff01]?)?$/iu.exec(prompt.trim());
+  if (!match || /\b(?:before|after|type|folder|shared|owner|modified)\b|\u6587\u4ef6\u5939|\u4fee\u6539|\u521b\u5efa|\u6240\u6709\u8005|\u7c7b\u578b|\u5171\u4eab/iu.test(prompt)) return;
+  return match[1] ?? match[2];
+}
+
+/** An explicit audit source in an unattended run must not fall back to unrelated files. */
+export function requiresAdminAudit(prompt: string) {
+  if (/\b(?:files?|documents?|drive|attachments?|csv|pdf|spreadsheets?)\b|\u6587\u4ef6|\u9644\u4ef6|\u8868\u683c/iu.test(prompt)) return false;
+  return /\b(?:admin_audit_list|audit (?:logs?|trails?))\b|\u5ba1\u8ba1\u65e5\u5fd7|\u5be9\u8a08\u65e5\u8a8c/iu.test(prompt);
+}
+
 /** Use the same bilingual search intents for catalog priority and model lookups. */
 export function requestedSearches(query: string) {
   const searches = new Set<string>();

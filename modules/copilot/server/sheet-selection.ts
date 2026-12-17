@@ -2,6 +2,73 @@ import type { CatalogEntry } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResolvedContext, SheetAction } from "@open-workspace/copilot-contracts";
 
+const column = (letters: string) => [...letters.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+
+/** Restrict source-only answers to direct lookups on the active worksheet. */
+export function sheetLookup(prompt: string) {
+  if (/\b(?:summari[sz]e|explain|format|multiply|divide|sum|average|count|analy[sz]e|calculate|compare|write|update|create|export|send|edit|change|formula|translate)\b|\u6c42\u548c|\u8ba1\u7b97|\u5206\u6790|\u4fee\u6539|\u5199\u5165|\u516c\u5f0f/iu.test(prompt)) return;
+
+  const bare = prompt.replace(/\$?[A-Z]+\$?\d+\s*:\s*\$?[A-Z]+\$?\d+/gi, "");
+  const cells = [...bare.matchAll(/(?<![\w])\$?([a-z]{1,3})\$?([1-9]\d*)(?![\w])/gi)];
+  if (cells.length && /\b(?:value|cell|label|contents?|read|show)\b|\u5355\u5143\u683c|\u8bfb|\u503c/iu.test(prompt)) {
+    const keys = new Set(cells.map(([, col, row]) => col.toUpperCase() + row));
+    if (keys.size !== 1) return;
+    const [, col, row] = cells[0];
+    return { row: Number(row), column: column(col) };
+  }
+
+  const coordinates = /\u7b2c([1-9]\d*|[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341])\u884c\u7b2c([1-9]\d*|[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341])\u5217/u.exec(prompt);
+  if (coordinates && /\u6570\u503c|\u7684\u503c/u.test(prompt) && prompt.split("\u7b2c").length === 3) {
+    const ordinal = (part: string) => Number(part) || "\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341".indexOf(part) + 1;
+    return { row: ordinal(coordinates[1]), column: ordinal(coordinates[2]) };
+  }
+  if (!/^(?:please\s+)?(?:read|show|display|list)\s+(?:the\s+)?(?:selected\s+)?(?:rows|values|cells|data)(?:\s+(?:in|of|from)\s+(?:(?:this|the|my)\s+)?(?:sheet|selection|table|spreadsheet))?[.!? ]*$|^(?:\u8bf7)?(?:\u8bfb\u53d6|\u663e\u793a|\u5217\u51fa)(?:\u5f53\u524d|\u8fd9\u5f20)?(?:\u8868\u683c?|\u9009\u533a)(?:\u4e2d|\u7684)?(?:\u6570\u636e|\u6240\u6709\u884c)?[\u3002\uff01]?$/iu.test(prompt.trim())) return;
+  return "rows" as const;
+}
+
+/** Render a direct read from the authorized snapshot. Never ask a model to
+ * reconstruct values from a handle, a truncated preview or another sheet. */
+export function sheetReadback(prompt: string, output: unknown, limit: number): string | undefined {
+  if (!output || typeof output !== "object") return;
+  const { range, values, note } = output as { range?: string; values?: unknown[][]; note?: string };
+  const start = /^([a-z]+)([1-9]\d*)(?::[a-z]+[1-9]\d*)?$/i.exec(range ?? "");
+  if (note || !start || !Array.isArray(values) || !values.length || !values.every(Array.isArray)) return;
+  const lookup = sheetLookup(prompt);
+  if (!lookup) return;
+  const first = Number(start[2]);
+  if (lookup !== "rows") {
+    const value = values[lookup.row - first]?.[lookup.column - column(start[1])];
+    if (value === undefined || value === null) return;
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    const answer = /[\\[\]<>`~\n]/.test(text) ? "~~~\n" + JSON.stringify(text).replaceAll("~", "\\u007e") + "\n~~~" : text;
+    if (answer.length <= limit && text.trim()) return answer;
+    return;
+  }
+  const { sheet, sheets } = output as { sheet?: string; sheets?: { name: string; rows: number; columns: number }[] };
+  const dimensions = Array.isArray(sheets) && sheets.find(item => item.name === sheet);
+  if (dimensions && /\b(?:sheet|spreadsheet)\b|\u8868\u683c?/iu.test(prompt) &&
+      (first !== 1 || column(start[1]) !== 1 || values.length < dimensions.rows || values.some(row => row.length < dimensions.columns))) return;
+  // JSON quoting prevents cell values from injecting Markdown or line breaks.
+  // Refer to an identical earlier value by coordinate rather than clipping it.
+  const seen = new Map<string, { row: number; column: number }>();
+  const rows: string[] = [];
+  let length = "~~~json\n[\n\n]\n~~~".length;
+  for (const [index, row] of values.entries()) {
+    const cells = row.map((value, offset) => {
+      if (typeof value !== "string" || value.length < 100) return value;
+      const prior = seen.get(value);
+      if (prior) return { sameAs: prior };
+      seen.set(value, { row: first + index, column: column(start[1]) + offset });
+      return value;
+    });
+    const line = JSON.stringify({ row: first + index, values: cells }).replaceAll("~", "\\u007e");
+    length += line.length + (rows.length ? 2 : 0);
+    if (length > limit) return;
+    rows.push(line);
+  }
+  return "~~~json\n[\n" + rows.join(",\n") + "\n]\n~~~";
+}
+
 /** Office marks a partial row read with a note. A complete view must also fit the assistant's own text limit. */
 export function selectedSheetResult(output: unknown, limit: number) {
   const partial = output && typeof output === "object" && "note" in output && typeof output.note === "string" && output.note.length > 0;

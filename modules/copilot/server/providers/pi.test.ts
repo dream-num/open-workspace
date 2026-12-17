@@ -49,6 +49,15 @@ function recorder(gate: (tool: AgentTool, input: unknown) => GateAnswer = () => 
   return { hooks, events, after };
 }
 
+test("a direct lookup without a successful read cannot publish a guessed answer, even while streaming", async () => {
+  const { models } = scriptedModels([{ text: "Invented cell contents." }]);
+  const { hooks, events } = recorder();
+  const result = await piProvider(models).start({ system: "S", history: [], prompt: "Read cell A2", use: "copilot.chat", maxTurns: 3, context, requireReadback: true }, [sheetRead], hooks).done;
+  assert.equal(result.state, "failed");
+  assert.equal(result.answer, "");
+  assert.equal(events.some(event => event.type.startsWith("text.")), false);
+});
+
 test("a linked manual run accepts a complete input without the outer brace, checks the gate and never guesses a field", async () => {
   const given = { id: "report", mode: "live", manualRevision: 17, input: { update: "Five done" } };
   const invoked: unknown[] = [];
@@ -68,6 +77,34 @@ test("a linked manual run accepts a complete input without the outer brace, chec
     await piProvider(models).start({ system: "S", history: [], prompt: "Run", use: "copilot.chat", maxTurns: 3, context }, [tool], hooks).done;
   }
   assert.deepEqual(invoked, [given]);
+});
+
+test("a verified cell ends the read without asking a model to reconstruct an unseen value", async () => {
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "read", name: sheetRead.name, input: { id: "book" } }] },
+    { text: "Invented value." },
+  ]);
+  const tool: AgentTool = { ...sheetRead, execute: async () => ({ text: "page", readback: "actual value", isError: false }) };
+  const result = await piProvider(models).start({ system: "S", history: [], prompt: "Read A2", use: "copilot.chat", maxTurns: 3, context, contextSources: {} }, [tool], recorder().hooks).done;
+  assert.equal(result.answer, "actual value");
+  assert.equal(asked.length, 1);
+});
+
+test("a sheet page is read before model completion and a short run fails closed", async () => {
+  for (const maxTurns of [1, 4]) {
+    const { models, asked } = scriptedModels([
+      { toolCalls: [{ id: "read", name: sheetRead.name, input: { id: "book" } }] },
+      { text: "Verified." },
+    ]);
+    const source = "result/authorized";
+    const contextSources = { [source]: async () => [{ text: "start" }, { text: "end-of-page" }] };
+    const tool: AgentTool = { ...sheetRead, execute: async () => ({ text: "start", pending: { source, offset: 1 }, isError: false }) };
+    const result = await piProvider(models).start({ system: "S", history: [], prompt: "Analyze", use: "copilot.chat", maxTurns, context, contextSources }, [tool], recorder().hooks).done;
+    assert.equal(result.state, maxTurns === 1 ? "failed" : "done");
+    assert.equal(result.answer, maxTurns === 1 ? "" : "Verified.");
+    assert.equal(asked.length, maxTurns === 1 ? 1 : 2);
+    if (asked[1]) assert.match(JSON.stringify(asked[1].messages), /end-of-page/);
+  }
 });
 
 test("a guessed Office link is withheld and the model gets one chance to use a tool before any write", async () => {

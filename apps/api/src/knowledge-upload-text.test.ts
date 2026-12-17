@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { routes } from "@open-workspace/core/api";
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import { createZipArchive } from "@open-workspace/server-core/data-export";
+import { readArchiveSafely } from "@open-workspace/server-core/export-import/zip";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer } from "./testing.ts";
 import { knowledgePdf } from "./knowledge-pdf.testing.ts";
@@ -76,7 +80,18 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": local OCR
   assert.match(JSON.stringify(read.pages), /February/);
   assert.deepEqual(read.pages.at(-1), { page: 3, text: "Scannedtiny" });
   await t.waitFor(async () => assert.deepEqual((await search("Scannedtiny"))[0]?.anchor, { kind: "page", page: 3 }), { timeout: 20000 });
+  const fixture = await readFile(new URL("./fixtures/office-picture.docx", import.meta.url));
+  const scanned = createZipArchive(readArchiveSafely(fixture).map(({ path, data }) => ({
+    path, data: path === "word/document.xml" ? Buffer.from(data.toString().replace("Before the picture", "")) : data,
+  })));
+  const word = await upload("Scanned.doc", "application/msword", scanned);
+  await t.waitFor(async () => assert.ok((await search("Receipttiny")).some((p: KnowledgePassage) =>
+    p.resource.id === word && p.anchor.kind === "paragraph" && p.anchor.start === 1)), { timeout: 20000 });
+  assert.deepEqual(await search("Receipttiny", bob), []);
+  const beforeSwitch = { ...historical, asOf: Date.now() };
+  assert.equal((await ok("knowledge.search", beforeSwitch)).passages.length, 2);
   await configure("ocrLocalTier", "medium", 1);
+  assert.deepEqual((await ok("knowledge.search", beforeSwitch)).passages, []);
   assert.deepEqual((await ok("knowledge.search", historical)).passages, []);
   await t.waitFor(() => assert.ok(calls.includes("/ocr/medium")), { timeout: 20000 });
   assert.deepEqual(await search("Receipttiny"), []);

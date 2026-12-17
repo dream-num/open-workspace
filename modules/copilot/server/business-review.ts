@@ -15,6 +15,11 @@ export async function reviewSubject(
   if (text.length < 4 || text.length > 240) return;
   const matches = changes.filter(item => item.source.kind === "event" && item.text.includes(text));
   if (matches.length !== 1) return;
+  // An event sentence can end in punctuation omitted from a task title. Keep the
+  // verbatim event check above and allow this difference only at the end of a field.
+  const stem = text.replace(/\p{Sentence_Terminal}+$/u, "").trimEnd();
+  if (stem.length < 4) return;
+  const mentions = (field: string) => field.includes(text) || (stem !== text && field.trimEnd().endsWith(stem));
   const source = matches[0].source.resource;
   const graph = await registry.execute(knowledgeGraphCapabilities.context.id, {}, context) as GraphContext;
   if (graph.sample.truncated) return;
@@ -30,7 +35,7 @@ export async function reviewSubject(
       title: string; notes?: string; state: string; owner: { id: string }; assignedTo?: { id: string };
     };
     if (task.state !== "open" || (task.assignedTo ?? task.owner).id !== context.actor.id) continue;
-    if (!task.title.includes(text) && !task.notes?.includes(text)) continue;
+    if (!mentions(task.title) && !mentions(task.notes ?? "")) continue;
     if (found) return;
     found = entity;
   }

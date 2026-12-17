@@ -338,11 +338,11 @@ test("a quoted blocker can only propose a manual inspection of one current task 
   const quote = "The handoff is blocked";
   const current = { id: "a", title: quote + " until the owner responds", state: "open", owner: ada.actor };
   const change = { workspace: "acme", person: "ada", id: "signal", at: TUESDAY_10, source: { kind: "event" as const }, text: quote };
-  async function inspect(items: Parameters<typeof world>[1], excerpt = quote) {
+  async function inspect(items: Parameters<typeof world>[1], excerpt = quote, text = quote) {
     const { flows, asked } = await world({}, items);
     const signal = AbortSignal.timeout(5000);
     await flows.graphReview.run(ada, TUESDAY_10, signal);
-    await flows.graphReview.review!(ada, [change], excerpt, signal);
+    await flows.graphReview.review!(ada, [{ ...change, text }], excerpt, signal);
     return asked;
   }
   const proposals = await inspect([current]);
@@ -352,6 +352,12 @@ test("a quoted blocker can only propose a manual inspection of one current task 
   assert.deepEqual(definition.do, [{ review: { call: "knowledge.graph.context:1@default", with: { entity: "entity-a" } } }]);
   assert.equal(definition.schedule, undefined);
   assert.ok(!JSON.stringify(proposals).includes(quote));
+  const title = { ...current, title: quote };
+  for (const end of [".", "\u3002"]) {
+    assert.equal((await inspect([title], quote + end, quote + end)).length, 1);
+    assert.deepEqual(await inspect([title], quote + end), [], "the quote must occur verbatim in the original event");
+    assert.deepEqual(await inspect([current], quote + end, quote + end), [], "a title with additional words differs");
+  }
   assert.deepEqual(await inspect([current], "until the owner responds"), []);
   assert.deepEqual(await inspect([{ ...current, state: "done" }]), []);
   assert.deepEqual(await inspect([{ ...current, owner: { id: "other" } }]), []);

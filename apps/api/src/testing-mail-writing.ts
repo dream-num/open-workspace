@@ -109,7 +109,12 @@ export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" |
   }
   if (proofread) {
     const scalar = "\u{1f4e7}";
+    const before = heard.length;
     assert.equal((await suggest(shared, scalar.repeat(4000), grace)).status, 200);
+    const parts = heard.slice(before);
+    assert.ok(parts.length > 1);
+    assert.equal(parts.join(""), scalar.repeat(4000));
+    assert.ok(parts.every(part => !part.includes("\ufffd")));
     for (const body of [" ", "x".repeat(4001), scalar.repeat(4001)]) assert.equal((await suggest(shared, body, grace)).status, 400);
     assert.equal((await site.capability(feature, { mailbox: shared, body: "Hello", bcc: [alice] }, grace)).status, 400);
     const result = await site.mcp("tools/call", { name: "mail_draft_proofread", arguments: input(shared, "Check this body.") }, grace);

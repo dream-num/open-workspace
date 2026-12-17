@@ -313,3 +313,7 @@ Attachment previews follow Google Workspace's compact thumbnail and file-card pa
 | `.cp-drop-overlay` | Full-conversation overlay with `8px` inset, `2px` dashed primary border, `16px` radius, `blur(2px)` translucent surface | Centers `.cp-drop-card` (`16px 24px` padding, `28px` upload icon, `15px/22px` title, `12px/16px` hint that the files are saved to Copilot in the person's Drive) during file drag |
 
 Covered by [copilot.spec.ts](../../tests/copilot.spec.ts), [workspace-agent.spec.ts](../../tests/workspace-agent.spec.ts), and [place-memory.spec.ts](../../tests/place-memory.spec.ts).
+
+### Saving a proposed flow
+
+On the Agent page, **Waiting for you** contains inline proposals. In Chrome at 1440 × 900 a flow proposal now measures 440 px across, down from the full 792 px content row. At 390 × 844 it measures 366 px with a 12 px margin on either side. The evidence disclosure reads its source only when opened. A 36 px summary target and 40 px actions keep the request link and **Decline** available alongside **Save as draft**. The link moves above the buttons at narrow widths. Other requests keep their existing layout and wording. See [the browser test](../../tests/agent-flows.spec.ts).

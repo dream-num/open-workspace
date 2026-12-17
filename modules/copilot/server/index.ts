@@ -639,6 +639,7 @@ export const copilot: ServerModule = {
     services.provide(FLOW_AGENTS, flows.provider);
     services.provide(PERSONAL_TODO_AGENT, flows.todoAgent);
     flows.define();
+    work.routine(flows.graphReview);
     work.routine({ id: "personalTaskRules", due: async context => await services.find(PERSONAL_TASK_RULES)?.enabled(context) ?? false,
       async run(context) {
         const rules = services.find(PERSONAL_TASK_RULES);

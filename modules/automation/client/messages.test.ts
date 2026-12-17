@@ -29,3 +29,14 @@ test("BP52 connection providers, service hints, authentication modes and Studio 
     for (const key of keys) assert.ok(locale[key]?.trim() && locale[key] !== key, key);
   }
 });
+
+test("Studio names each discovery filter, template topic and search alias in both locales", () => {
+  for (const locale of [english, chinese] as Record<string, string>[]) {
+    for (const topic of ["files", "ai", "meetings", "tasks", "reports", "sync", "mail", "team", "approvals", "other"]) {
+      assert.ok(locale[`flows.templates.${topic}`]?.trim(), topic);
+    }
+    for (const name of ["event", "query", "action", "data", "human", "wait", "sendMail", "receiveMail", "sendChat", "receiveChat"]) {
+      assert.ok(locale[`flows.catalog.${name}`]?.trim(), name);
+    }
+  }
+});

@@ -136,6 +136,7 @@ export { LogOut } from "./LogOut";
 export { Mail } from "./Mail";
 export { MailOpen } from "./MailOpen";
 export { Maximize } from "./Maximize";
+export { Minimize } from "./Minimize";
 export { Menu } from "./Menu";
 export { Monitor } from "./Monitor";
 export { Smartphone } from "./Smartphone";

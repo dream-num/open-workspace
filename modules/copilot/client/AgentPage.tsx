@@ -6,6 +6,7 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { callCapability, capabilityLabel, capabilityText } from "@open-workspace/client-core/capabilities";
+import { FlowReview } from "./FlowReview";
 import { DailyReport } from "./DailyReport";
 import { PendingChangesPanel } from "./PendingChangesPanel";
 import { ScheduledActions } from "./ScheduledActions";
@@ -13,7 +14,7 @@ import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { repeatIntervalLabel } from "@open-workspace/intl/recurrence";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
-import { Check, CircleAlert, ExternalLink, Play, ProgressActivity, Settings, StopCircle, X } from "@open-workspace/client-core/ui/icons";
+import { Check, CircleAlert, CirclePause, Workflow, ExternalLink, Play, ProgressActivity, Settings, StopCircle, X } from "@open-workspace/client-core/ui/icons";
 import { CALENDAR_EVENT_RESOURCE, type FailureView, type WakePreview } from "@open-workspace/copilot-contracts";
 import { requestOperations, requestPage, type WorkspaceRequest } from "@open-workspace/core/request";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -372,17 +373,22 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
     // Stored agent proposals carry the flow name in their title. The input only has the flow id.
     title = t("copilot.work.runFlow", { name: request.description.slice(4) });
   }
+  const savesFlow = request.capability === "automation.flow.create";
   return <li className="ag-row ag-proposal" data-capability={request.capability ?? request.kind}>
     <div className="ag-text">
-      <strong><UserText>{title}</UserText></strong>
-      {subject && subject !== title && <span className="ag-detail"><UserText>{subject}</UserText></span>}
+      {savesFlow && <span className="ag-flow-label"><Workflow size={18}/>{t("copilot.work.flowSuggestion")}</span>}
+      <strong><UserText>{savesFlow && subject ? subject : title}</UserText></strong>
+      {!savesFlow && subject && subject !== title && <span className="ag-detail"><UserText>{subject}</UserText></span>}
       {to.length > 0 && <span className="ag-detail">{t("copilot.work.to", { to: to.join(", ") })}</span>}
       {request.kind === "plan" && <span className="ag-detail">{t("copilot.work.planActs", { count: request.plan?.acts.length ?? 0 })}</span>}
       {request.message && <span className="ag-detail"><UserText>{request.message}</UserText></span>}
-      <a className="ag-link" href={requestPage(request.id)}><ExternalLink size={16}/>{t("copilot.work.openRequest")}</a>
+      {savesFlow && <FlowReview input={request.input}/>}
+      {savesFlow && <span className="ag-draft-note"><CirclePause size={16}/>{t("copilot.work.approveDraft")}</span>}
+      {!savesFlow && <a className="ag-link" href={requestPage(request.id)}><ExternalLink size={16}/>{t("copilot.work.openRequest")}</a>}
     </div>
     <div className="ag-buttons">
-      <Button variant="filled" icon={Check} disabled={busy} onClick={onAccept}>{t("copilot.work.accept")}</Button>
+      {savesFlow && <a className="ag-link" href={requestPage(request.id)}><ExternalLink size={16}/>{t("copilot.work.openRequest")}</a>}
+      <Button variant="filled" icon={Check} disabled={busy} onClick={onAccept}>{t(savesFlow ? "copilot.work.saveDraft" : "copilot.work.accept")}</Button>
       <Button variant="outlined" icon={X} disabled={busy} onClick={onDecline}>{t("copilot.work.decline")}</Button>
     </div>
   </li>;

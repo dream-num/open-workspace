@@ -1,3 +1,4 @@
+import { businessScopeValid } from "./business-constraints.ts";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
@@ -100,6 +101,7 @@ export function sample(schema: Record<string, unknown> | undefined): unknown {
   if (type === "array") return Array.from({ length: Number(schema.minItems ?? 0) }, () => sample(schema.items as Record<string, unknown>));
   if (type === "number" || type === "integer") return typeof schema.minimum === "number" ? schema.minimum : 1;
   if (type === "boolean") return false;
+  if (schema.format === "date-time") return "2000-01-01T00:00:00.000Z";
   const length = Number(schema.minLength ?? 1);
   return "x".repeat(Math.max(1, length));
 }
@@ -243,6 +245,12 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
       else if (blocked.has(type.split(".")[0])) error("starter_blocked", `Your organization keeps ${type.split(".")[0]} from flows.`, "Choose another starter, or ask an administrator.", "/schedule");
       eventData = declared?.data as Record<string, unknown> | undefined;
     }
+  }
+
+  if (definition.document.metadata?.businessScope !== undefined && (
+    blocked.has("knowledge") || !await businessScopeValid(options.registry, context, definition).catch(() => false)
+  )) {
+    error("business_scope", "The business scope no longer matches its source or conditions.", "Check the published mapping, access and filters before enabling this flow.", "/document/metadata/businessScope");
   }
 
   // A flow offered to other agents over A2A (F4) is one a person starts: an agent's message is what starts it.

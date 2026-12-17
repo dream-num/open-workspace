@@ -1,27 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunView, FlowStarter, FlowView } from "@open-workspace/automation-contracts";
 import {
-  checkIfTask, exportAs, insertTask, listFilterTask, listenTask, loopTask, tryTask, waitTask, moveTask, readFlow, removeTask, replaceTask, requiresOrganizationReview, slotOf, taskAt, uniqueName, walk, type FlowNode, type Slot,
+  insertTask, moveTask, readFlow, removeTask, replaceTask, requiresOrganizationReview, slotOf, taskAt, walk, type FlowNode, type Slot,
 } from "@open-workspace/automation-contracts/tree";
 import type { DataSyncSchemaView, NodeUpgradeNotice } from "@open-workspace/automation-contracts/data-sync";
-import { isAiStep } from "@open-workspace/automation-contracts/ai";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
-import { decisionSteps, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { INCOMING_WEBHOOK_STARTER_KEY } from "@open-workspace/automation-contracts/incoming-webhooks";
-import { AGENT_STEP, startsOnAgent } from "@open-workspace/automation-contracts/judgment";
+import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { useSession } from "@open-workspace/client-core/account";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDateTime, formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Maximize, Repeat, Search, ShieldCheck, Trash2, X, Undo2, Redo2, ZoomIn, ZoomOut } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, CircleAlert, CircleCheck, Clock3, ShieldCheck, Download, FlaskConical, History, Maximize, Trash2, X, Undo2, Redo2, ZoomIn, ZoomOut } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
-import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
-import { moduleLabel } from "./FlowMarks";
-import { actionDescription, actionHint, availabilityHint, diagnostic, inputChoices, inputOption, inputText, type InputSchema } from "./labels";
+import { diagnostic, inputChoices, inputOption, inputText, type InputSchema } from "./labels";
 import { driveLabel, driveTarget } from "./drive-fields";
-import { Chart, STARTER, stepName, stepTitle } from "./Chart";
+import { CapabilityPicker } from "./CapabilityPicker";
+import { suggestedSteps } from "./suggestions";
+import { AiStepPicker } from "./AiStepPicker";
+import { taskFor, type Choice } from "./discovery";
+import { Chart, STARTER, stepName } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
 import { OrganizationApprovals } from "./OrganizationApprovals";
 import { Activity } from "./Home";
@@ -154,6 +154,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const node = all.find((each) => each.pointer === selected);
   const organizationReview = requiresOrganizationReview(definition);
   const findings = reported?.map((finding) => {
+    if (finding.code === "business_scope") return { ...finding, message: t("flows.checks.businessScope"), fix: t("flows.checks.restoreScope") };
     if (finding.code === "no_steps") return { ...finding, message: t("flows.checks.noSteps"), fix: t("flows.checks.addStep") };
     if (finding.code === "expression_invalid" || finding.code === "variable_unavailable") {
       const message = diagnostic(finding.code === "expression_invalid" ? "flows.checks.expression" : "flows.checks.unavailableVariable", finding.message, t);
@@ -226,30 +227,15 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
     insertionButton.current?.focus();
   };
 
-  const insert = (slot: Slot, made: { name: string; task: Parameters<typeof insertTask>[4] }[]) => {
-    let next = definition;
-    let pointer = "";
-    for (const [offset, entry] of made.entries()) ({ document: next, pointer } = insertTask(next, slot.sequence, slot.index + offset, entry.name, entry.task));
-    setAdding(undefined);
-    change(next);
-    setSelected(made.length > 1 ? (taskAt(next, `${slot.sequence}/${slot.index}/${made[0].name}`) ? `${slot.sequence}/${slot.index}/${made[0].name}` : pointer) : pointer);
-    setSide("step");
-    requestAnimationFrame(() => canvas.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true }));
-  };
-  const callTask = (fn: FlowFunction, base: string) => {
-    const taskName = uniqueName(definition, base);
-    return { name: taskName, task: { call: fn.name, with: {}, export: exportAs(taskName) } };
-  };
   const choose = (choice: Choice) => {
     if (!adding) return;
-    if (choice.kind === "wait") return insert(adding, [waitTask(definition)]);
-    if (choice.kind === "filter") return insert(adding, [listFilterTask(definition)]);
-    if (choice.kind === "listen") return insert(adding, [listenTask(definition, "")]);
-    if (choice.kind === "try") return insert(adding, [tryTask(definition)]);
-    if (choice.kind === "call") return insert(adding, [callTask(choice.fn, choice.fn.id.split(".").slice(1).join(" "))]);
-    if (choice.kind === "loop") { const loop = loopTask(definition); return insert(adding, [loop]); }
-    if (choice.kind === "checkIf") { const block = checkIfTask(definition, { yes: t("flows.panel.yesPath"), no: t("flows.panel.otherwisePath") }); return insert(adding, [block]); }
-
+    const { name, task } = taskFor(definition, choice, t);
+    const inserted = insertTask(definition, adding.sequence, adding.index, name, task);
+    setAdding(undefined);
+    change(inserted.document);
+    setSelected(inserted.pointer);
+    setSide("step");
+    requestAnimationFrame(() => canvas.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true }));
   };
   const move = (pointer: string, slot: Slot) => {
     const moved = moveTask(definition, pointer, slot.sequence, slot.index);
@@ -385,7 +371,8 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
         </div>
       </div>
       <aside className="fl-side" aria-label={t(adding ? "flows.add.title" : side === "activity" ? "flows.nav.activity" : `flows.editor.side.${side}`)}>
-        {adding ? <AddStep key={adding.sequence + adding.index} functions={loaded.value?.[1] ?? []} onClose={closePicker} onChoose={choose}/> : <>
+        {adding ? <AddStep key={adding.sequence + adding.index} definition={definition} slot={adding} functions={functions} starters={starters}
+          onClose={closePicker} onChoose={choose}/> : <>
           {side === "step" && <StepPanel file={id} definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable} activeSchedule={flow.enabled ? flow.schedule : undefined}
             onChange={change} onRemove={remove} onMove={shift} onPlace={move}/>}
           {side === "step" && selected === STARTER && startsOnAgent(definition) && <Judgments id={id} locale={locale}/>}
@@ -503,95 +490,29 @@ function Versions({ id, flow, revision, locale }: { id: string; flow: FlowView; 
   </div>;
 }
 
-/** What a + point adds: a step of a module, or one of the engine's own. */
-type Choice = { kind: "call"; fn: FlowFunction } | { kind: "checkIf" | "loop" | "filter" | "wait" | "listen" | "try" };
-
 /** Chooses what is added at a + point: a Check if, a loop, a wait, a failure path, an approval, or any step a module offers to flows. */
-function AddStep({ functions, onClose, onChoose }: {
-  functions: FlowFunction[]; onClose(): void;
+function AddStep({ definition, slot, functions, starters, onClose, onChoose }: {
+  definition: FlowDocument; slot: Slot; functions: Map<string, FlowFunction>; starters: FlowStarter[]; onClose(): void;
   onChoose(choice: Choice): void;
 }) {
   const t = useT();
-  const [query, setQuery] = useState("");
-  const search = useRef<HTMLInputElement>(null);
-  useEffect(() => { search.current?.focus(); }, []);
-  const words = query.trim().toLowerCase();
-  const matches = (text: string) => !words || text.toLowerCase().includes(words);
-  // The steps that ask a model have a section and names of their own. One whose feature the organization turned off is
-  // not offered at all (FLW-016); one that only lacks a model is shown with the reason.
-  const ai = functions.filter((fn) => isAiStep(fn.id) && fn.availability.state !== "not_enabled" && matches(`${stepName(fn.name, t)} ${actionHint(fn, t)} ${fn.id}`));
-  // Asking for approval is the engine's own step, offered beside Check if and the loop (F3).
-  const approval = functions.find((fn) => fn.id === decisionSteps.ask.id);
-  const until = functions.find((fn) => fn.id === waitUntilStep.id);
-  const logic = ([
-    { kind: "checkIf", label: "flows.step.checkIf", line: "flows.add.checkIfLine", Icon: GitBranch },
-    { kind: "loop", label: "flows.step.forEach", line: "flows.add.loopLine", Icon: Repeat },
-    { kind: "filter", label: "flows.step.filter", line: "flows.add.filterLine", Icon: GitBranch },
-    { kind: "wait", label: "flows.step.wait", line: "flows.add.waitLine", Icon: Clock3 },
-    { kind: "listen", label: "flows.step.listen", line: "flows.add.listenLine", Icon: Bell },
-    { kind: "try", label: "flows.step.try", line: "flows.add.tryLine", Icon: ShieldCheck },
-  ] as const).filter(({ label, line }) => matches(`${t(label)} ${t(line)}`));
-  const special = [
-    ...(approval ? [{ fn: approval, label: "flows.step.ask", line: "flows.add.askLine", Icon: Hand }] : []),
-    ...(until ? [{ fn: until, label: "flows.step.waitUntil", line: "flows.add.waitUntilLine", Icon: Clock3 }] : []),
-  ].filter(({ fn, label, line }) => matches(`${fn.id} ${t(label)} ${t(line)}`));
-  // Keep the former English names searchable, and resolve the catalog once per language change.
-  const choices = useMemo(() => functions
-    .filter((fn) => !isAiStep(fn.id) && fn.id !== decisionSteps.ask.id && fn.id !== waitUntilStep.id)
-    .map((fn) => {
-      const label = stepName(fn.name, t);
-      const description = actionDescription(fn);
-      const hint = actionHint(fn, t, description);
-      const terms = [fn.id, stepTitle(fn.name), fn.description, description, label, hint].join(" ").toLowerCase();
-      return { fn, label, hint, terms };
-    }), [functions, t]);
-  const modules = new Map<string, typeof choices>();
-  for (const choice of choices) {
-    if (!choice.terms.includes(words)) continue;
-    const module = choice.fn.id.split(".")[0];
-    const group = modules.get(module);
-    if (group) group.push(choice);
-    else modules.set(module, [choice]);
-  }
-  const option = (fn: FlowFunction, label: string, hint: string, icon?: ReactNode) => {
-    const line = availabilityHint(fn, t, hint);
-    return <button key={fn.name} type="button" className="fl-option" disabled={fn.availability.state !== "ready"}
-      title={line} onClick={() => onChoose({ kind: "call", fn })}>
-      <span className="fl-option-title">{icon}{label}</span>
-      <span className="fl-option-line">{line.split(". ")[0]}</span>
-    </button>;
-  };
+  const available = useLoaded(api.suggestionAvailability, []);
+  const [ask, setAsk] = useState(false);
+  const choices = useMemo(() => [...functions.values()], [functions]);
+  const suggestions = useMemo(() => suggestedSteps(definition, slot, functions, starters, t), [definition, slot, functions, starters, t]);
   return <div className="fl-add" role="dialog" aria-labelledby="fl-add-title" onKeyDown={(event) => {
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
     <div className="fl-add-head">
       <h2 id="fl-add-title">{t("flows.add.title")}</h2>
+      {available.value?.state === "ready" && <button type="button" className="fl-text-button" aria-pressed={ask} onClick={() => setAsk(!ask)}>
+        {t(ask ? "flows.suggest.browse" : "flows.suggest.ask")}
+      </button>}
       <button type="button" className="fl-icon-button" aria-label={t("flows.add.close")} onClick={onClose}><X size={20}/></button>
     </div>
-    <label className="fl-add-search"><Search size={18}/><input ref={search} type="search" aria-label={t("flows.add.search")} placeholder={t("flows.add.search")} value={query} onChange={(event) => setQuery(event.target.value)}/></label>
-    <div className="fl-add-list">
-      {ai.length > 0 && <section aria-label={t("flows.ai.group")}>
-        <h3>{t("flows.ai.group")}</h3>
-        {ai.map((fn) => option(fn, stepName(fn.name, t), actionHint(fn, t), <AgentEntryMark size={18}/>))}
-      </section>}
-      {(logic.length > 0 || special.length > 0) && <section aria-label={t("flows.add.logic")}>
-        <h3>{t("flows.add.logic")}</h3>
-        {logic.map(({ kind, label, line, Icon }) => <button key={kind} type="button" className="fl-option" onClick={() => onChoose({ kind })}>
-          <span className="fl-option-title"><Icon size={18}/>{t(label)}</span><span className="fl-option-line">{t(line)}</span>
-        </button>)}
-
-        {special.map(({ fn, label, line, Icon }) => option(fn, t(label), t(line), <Icon size={18}/>))}
-      </section>}
-      {!ai.length && !logic.length && !special.length && !modules.size && <p role="status">{t("flows.add.noMatches")}</p>}
-      {[...modules].map(([module, group]) => {
-        const label = moduleLabel(module);
-        return <section key={module} aria-label={label}>
-          <h3>{label}</h3>
-          {group.map(({ fn, label, hint }) =>
-            option(fn, label, hint, fn.id === AGENT_STEP ? <AgentEntryMark size={18}/> : undefined))}
-        </section>;
-      })}
-    </div>
+    {ask ? <AiStepPicker definition={definition} slot={slot} functions={functions} starters={starters} choices={choices} onChoose={onChoose}
+      fallback={suggestions}/> : <CapabilityPicker functions={choices} suggestions={suggestions}
+      onChoose={({ choice }) => { if (choice.kind !== "event") onChoose(choice); }}/>}
   </div>;
 }
 

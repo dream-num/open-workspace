@@ -8,11 +8,13 @@ import {
   type MappedKnowledgeSample, type MappingPreview, type OntologyDescription, type OntologyGraphEdge,
   type OntologyGraphNode, type OntologyGraphSource, type OntologyGraphView, type OntologyMapping, type OntologyMappingInput,
 } from "@open-workspace/core/knowledge";
+import { TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
 import { administers } from "@open-workspace/core/organization";
 import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { outsideEntities, outsideReference } from "./outside-entities.ts";
 import type { knowledgeGraph } from "./graph.ts";
 import type { KnowledgeRepository } from "./repository.ts";
 
@@ -21,12 +23,34 @@ const own = (id?: string) => Boolean(id?.startsWith("org."));
 const invalid = (message: string) => new WorkspaceError("invalid_input", message);
 const missing = () => new WorkspaceError("not_found", "No such published ontology mapping is available.");
 const noSuggestion = () => new WorkspaceError("not_found", "This topic has no current suggestion from your readable messages.");
+const labelKey = (label: string) => label.normalize("NFKC").trim().toLowerCase();
+function classified(terms: OntologyMapping[]) {
+  const labels = new Set<string>();
+  for (const term of terms) {
+    if (term.kind !== "type") continue;
+    if (term.topic) labels.add(labelKey(term.topic));
+    for (const alias of term.aliases ?? []) labels.add(labelKey(alias));
+  }
+  return (label: string) => labels.has(labelKey(label));
+}
 function definition(catalog: OntologyDescription, mapping: OntologyMapping) {
   return (mapping.kind === "type" ? catalog.types : catalog.relations).find(item => item.id === mapping.source);
 }
 function validate(mappings: OntologyMapping[], catalog: OntologyDescription) {
   const names = new Set([...catalog.types, ...catalog.relations].map(item => item.id));
+  const bindings = new Set<string>();
   for (const term of mappings) {
+    const { outside, states, watchStates, aliases } = term;
+    if (term.kind !== "type" && (outside || states || watchStates || aliases)) throw invalid("Only types have aliases, lifecycle states or connections.");
+    for (const words of [aliases, states, watchStates]) {
+      if (words && (words.some(word => !word.trim() || word.trim() !== word) || new Set(words).size !== words.length)) throw invalid("Use distinct, non-empty business terms.");
+    }
+    if (watchStates?.some(state => !states?.includes(state))) throw invalid("Every watched state must be a declared state.");
+    if (outside) {
+      const key = JSON.stringify([outside.connectionId, outside.recordType]);
+      if (term.topic || !outside.connectionId.trim() || !outside.recordType.trim() || bindings.has(key)) throw invalid("Map each connection and record type once, separately from topic mappings.");
+      bindings.add(key);
+    }
     const pattern = term.kind === "type" ? /^org\.[A-Z][a-zA-Z0-9]*$/ : /^org\.[a-z][a-zA-Z0-9]*$/;
     if (!pattern.test(term.id) || names.has(term.id) || !term.description.trim()) throw invalid("Give every organization type or relation a unique name in the org namespace and a description.");
     names.add(term.id);
@@ -57,6 +81,7 @@ function suggestedTermId(label: string, taken: ReadonlySet<string>): string {
 }
 
 export function organizationOntology(store: KnowledgeRepository, graph: Graph, memberships: Memberships | undefined, events: Events, registry?: CapabilityRegistry, suggestionsEnabled: (workspace: string) => Promise<boolean> = async () => false, adminPrivileges?: AdminPrivilegeService) {
+  const outside = outsideEntities(store, graph, registry);
   async function reviewEditor(context: ExecutionContext) {
     if (context.scopes.includes("admin")) return;
     if (memberships) {
@@ -99,10 +124,15 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
     const catalog = await graph.describe(context);
     const terms = await active(context);
     const types = [...catalog.types], relations = [...catalog.relations];
+    const visible = new Set([...await outside.records(context, terms)].map(([, record]) => record.entity.type));
     for (const term of terms) {
       if (term.kind === "type") {
         const source = catalog.types.find(item => item.id === term.source);
-        if (source) types.push({ id: term.id, module: "organization", kindOf: source.id, description: term.description, resources: source.resources,
+        if (term.outside && !visible.has(term.id)) continue;
+        if (source) types.push({ id: term.id, module: "organization", kindOf: source.id, description: term.description,
+          ...(term.aliases && { aliases: term.aliases }), ...(term.states && { states: term.states }), ...(term.watchStates && { watchStates: term.watchStates }),
+          ...(term.outside ? { outside: term.outside, lifecycle: [TRACE_REFS_DRIVERS_EVENTS.externalRefObserved] } : { lifecycle: source.lifecycle }),
+          resources: term.outside ? ["automation.externalRef"] : source.resources,
           properties: (term.fields ?? []).map(field => ({ id: field.name, description: field.source })) });
       } else {
         const source = catalog.relations.find(item => item.id === term.source);
@@ -112,6 +142,7 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
     return { types, relations };
   }
   async function getMapped(term: OntologyMapping, example: EntityReference, context: ExecutionContext) {
+    if (term.outside) return (await outside.lookup(context, [term], example.id ? example : { ...example, type: term.id })).entity;
     const temporal = { ...(example.asOf !== undefined ? { asOf: example.asOf } : {}), ...(example.knownAt !== undefined ? { knownAt: example.knownAt } : {}) };
     const entity = await graph.get(example.id ? { id: example.id, ...temporal } : { ...example, type: term.source }, context);
     if (entity.type !== term.source || term.topic && entity.name !== term.topic) throw missing();
@@ -126,20 +157,31 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
     return { entity: result.entity, fields: {}, relations: result.relations.map(edge => ({ ...edge, type: term.id })), entities: result.entities };
   }
   async function get(input: EntityReference, context: ExecutionContext) {
+    if (outsideReference(input)) return (await outside.lookup(context, await active(context), input)).entity;
     if (!own(input.type)) return graph.get(input, context);
     const term = termOf(await active(context), await graph.describe(context), input.type!, "type");
     return { ...await getMapped(term, input, context), type: term.id };
   }
   async function search(input: EntitySearchInput, context: ExecutionContext) {
-    if (!own(input.type)) return graph.search(input, context);
-    const term = termOf(await active(context), await graph.describe(context), input.type!, "type");
-    const result = await graph.search({ ...input, type: term.source }, context, term.topic);
-    return { entities: result.entities.map(entity => ({ ...entity, type: term.id })) };
+    const terms = await active(context);
+    const term = own(input.type) ? termOf(terms, await graph.describe(context), input.type!, "type") : undefined;
+    const selected = terms.filter(item => item.outside && (!input.type || item.id === input.type || item.source === input.type));
+    const local = term?.outside ? [] : (await graph.search({ ...input, type: term?.source ?? input.type }, context, term?.topic)).entities;
+    const entities = term ? local.map(entity => ({ ...entity, type: term.id })) : local;
+    const query = input.query.trim().toLowerCase();
+    if (selected.length && query && input.asOf === undefined && input.knownAt === undefined) {
+      for (const { entity } of (await outside.records(context, selected)).values()) {
+        if (entity.name?.toLowerCase().includes(query) || entity.resource?.source?.id === input.query) entities.push(entity);
+      }
+    }
+    return { entities: entities.slice(0, input.limit ?? 20) };
   }
   async function related(input: EntityRelatedInput, context: ExecutionContext) {
+    if (outsideReference(input)) return outside.related(context, await active(context), input);
     if (!own(input.type) && !input.relations?.some(id => own(id))) return graph.related(input, context);
     const [terms, catalog] = await Promise.all([active(context), graph.describe(context)]);
     const root = own(input.type) ? termOf(terms, catalog, input.type!, "type") : undefined;
+    if (root?.outside) return outside.related(context, [root], input);
     const picks = input.relations?.map(id => ({ id, source: own(id) ? termOf(terms, catalog, id, "relation").source : id }));
     const found = await graph.related({ ...input, type: root?.source ?? input.type, relations: picks?.map(item => item.source) }, context);
     if (root && (found.entity.type !== root.source || root.topic && found.entity.name !== root.topic)) throw missing();
@@ -148,7 +190,11 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
   }
   const entry = <T,>(definition: CapabilityDefinition, run: (input: T, context: ExecutionContext) => Promise<unknown>): Capability =>
     ({ definition, run: run as Capability["run"] });
-  return { describe, get, search, related, capabilities: [
+  async function connected(context: ExecutionContext, decisions: KnowledgeEntity[], includeWatched: boolean) {
+    const terms = (await active(context)).filter(term => term.outside && (decisions.length || term.watchStates?.length));
+    return outside.connected(context, terms, decisions, includeWatched);
+  }
+  return { describe, get, search, related, connected, capabilities: [
     entry(knowledgeMappingCapabilities.settings, async (_, context) => { administrator(context); return store.mappingState(context.workspace); }),
     entry<{ after?: string }>(knowledgeMappingCapabilities.suggestions, async ({ after }, context) => {
       administrator(context);
@@ -156,7 +202,7 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
       if (!await suggestionsEnabled(context.workspace)) return empty;
       const state = await store.mappingState(context.workspace);
       const published = state.revision !== state.published ? await active(context) : [];
-      const excluded = new Set([...state.mappings, ...published].flatMap(mapping => mapping.topic ? [mapping.topic] : []));
+      const excluded = classified([...state.mappings, ...published]);
       const page = await graph.recurring(context, { after, excluded });
       await reviewEditor(context);
       return await suggestionsEnabled(context.workspace) ? { enabled: true, ...page } : empty;
@@ -174,7 +220,8 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
       if (state.mappings.some(mapping => mapping.topic === input.label)) {
         await eligible(); await reviewEditor(context); return state;
       }
-      if (state.revision !== state.published && (await active(context)).some(mapping => mapping.topic === input.label)) throw noSuggestion();
+      const published = state.revision !== state.published ? await active(context) : [];
+      if (classified([...state.mappings, ...published])(input.label)) throw noSuggestion();
       if (state.revision !== input.expectedRevision || state.mappings.length >= 100) throw new WorkspaceError("conflict", "Review the current mapping draft before adding another type.");
       const id = suggestedTermId(input.label, new Set(state.mappings.map((mapping) => mapping.id)));
       const mapping: OntologyMapping = { id, source: "Topic", kind: "type", topic: input.label, description: input.label, fields: [{ name: "name", source: "name" }] };
@@ -384,7 +431,7 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
 
       // Add recurring topic suggestions as draft nodes when enabled
       if (includeSuggestions && await suggestionsEnabled(context.workspace)) {
-        const excluded = new Set([...state.mappings, ...publishedMappings].flatMap((m) => m.topic ? [m.topic] : []));
+        const excluded = classified([...state.mappings, ...publishedMappings]);
         const page = await graph.recurring(context, { excluded });
         for (const suggestion of page.suggestions) {
           registerSource("organization");

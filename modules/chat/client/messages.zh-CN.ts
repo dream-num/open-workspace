@@ -9,7 +9,7 @@ export default {
   "chat.popup.restore": "恢复会话",
   "chat.popup.title": "聊天小窗",
   "chat.panel.expand": "展开面板",
-  "chat.panel.restore": "还原面板",
+  "chat.panel.restore": "收起面板",
   "chat.panel.manage": "管理成员",
   "chat.board": "置顶板",
   "chat.board.hint": "将重要消息固定在这里，方便会话成员查看。",

@@ -9,7 +9,7 @@ export default {
   "automation.flowDrafts": {
     off: "组织尚未启用文字生成流程。管理员可在“AI 模型与策略”的“功能”中启用。",
     name: "用文字描述流程",
-    description: "根据用户的描述起草流程，会发送描述以及用户可以使用的触发器和步骤。",
+    description: "按需起草流程或推荐下一步，会发送用户目标、相关触发器和步骤标识以及能力说明。",
   },
   "automation.flowResearch": {
     name: "流程中的调研",

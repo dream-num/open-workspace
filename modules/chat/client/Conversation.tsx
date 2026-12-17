@@ -28,7 +28,7 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, ChevronDown, ChevronRight, Clock3, Headphones, Video, Minus, PictureInPicture, FolderOpen, CircleCheck, LayoutGrid, LogOut, Maximize, MessageCircleReply, Phone, Pin, Search, Settings, Star, Trash2, Users, X,
+  ArrowLeft, ChevronDown, ChevronRight, Clock3, Headphones, Video, Minus, PictureInPicture, FolderOpen, CircleCheck, LayoutGrid, LogOut, Maximize, MessageCircleReply, Minimize, Phone, Pin, Search, Settings, Star, Trash2, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Children, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -325,7 +325,7 @@ export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onE
   const compact = preview || !!popup;
   const side = compact ? undefined : panel;
   function setSide(next?: Panel, addTask = false) {
-    setWide(false);
+    if (!next) setWide(false);
     setAddingTask(addTask);
     setPanel(next);
   }
@@ -1441,7 +1441,7 @@ export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onE
           {panelButton("threads", t("chat.thread.viewAll"), <MessageCircleReply size={20} filled={side === "threads"}/>, t("chat.threads"))}
           {view.kind !== "self" && panelButton("pins", t("chat.board"), <Pin size={20} filled={side === "pins"}/>)}
         </>}
-        {!narrow && side && !openThread && <IconButton icon={Maximize} label={t(wide ? "chat.panel.restore" : "chat.panel.expand")} onClick={() => setWide(!wide)}/>}
+        {!narrow && side && !openThread && <IconButton icon={wide ? Minimize : Maximize} aria-expanded={wide} label={t(wide ? "chat.panel.restore" : "chat.panel.expand")} onClick={() => setWide(!wide)}/>}
         </>}
         {popup && <>
           <IconButton icon={Minus} label={t("chat.popup.hide")} onClick={popup.minimize}/>
@@ -1676,11 +1676,15 @@ function SidePanel({ kind, conversation, me, onClose, onBrowse, inHome }: { inHo
     {kind === "threads" && <div className="ch-filters" role="tablist" aria-label={t("chat.threadFilter")}>
       {(["all", "following", "mentions", "awaitingReply"] as const).map((each) => <button key={each} type="button" role="tab" aria-selected={filter === each} onClick={() => setFilter(each)}>{t(`chat.threadFilter.${each}`)}</button>)}
     </div>}
-    <ul>
+    <ul className={kind === "threads" ? "ch-side-threads" : "ch-side-files"}>
       {kind === "threads" && threads?.map((root) => <li key={root.id}>
         <a href={conversationHref({ conversation: conversation.id, thread: root.id }, inHome)}>
-          <Avatar person={root.sender} size={24}/><span><strong>{root.replies?.following && <FollowedStar/>}<AuthorName author={root.sender}/></strong><small>{root.removed ? removedNoticeText(root, me, t) : root.text.slice(0, 120)}</small>
-            <small>{t("chat.replies", { count: root.replies?.replies ?? 0 })}{root.replies?.unread ? ` · ${t("chat.unreadCount", { count: root.replies.unread })}` : ""}{root.replies?.resolved && ` · ${t("chat.thread.resolved")}`}</small></span>
+          <Avatar person={root.sender} size={32}/>
+          <span className="ch-side-info">
+            <strong>{root.replies?.following && <FollowedStar/>}<AuthorName author={root.sender}/></strong>
+            <small>{root.removed ? removedNoticeText(root, me, t) : root.text.slice(0, 120)}</small>
+          </span>
+          <small>{t("chat.replies", { count: root.replies?.replies ?? 0 })}{root.replies?.unread ? ` · ${t("chat.unreadCount", { count: root.replies.unread })}` : ""}{root.replies?.resolved && ` · ${t("chat.thread.resolved")}`}</small>
         </a>
       </li>)}
       {kind === "files" && files?.map((entry) => <li key={`${entry.message}/${entry.file.id}`}>

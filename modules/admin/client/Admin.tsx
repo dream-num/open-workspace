@@ -17,7 +17,7 @@ import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frame
 import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
-import { ArrowLeft, Lock, Menu } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Layers, Lock, Menu, Pencil } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf, settingsPageOf } from "./console";
 import { Navigation, NavigationSection, SectionCard } from "./navigation";
@@ -697,6 +697,14 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       {module === "localization" && !words && deployment && <div className="ad-actions"><a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a></div>}
       {module === "knowledge" && !words && principal?.workspace && <div key={principal.workspace.id}>
         {listed.length > 0 && <>
+          <nav className="ad-knowledge-jump" aria-label={t("admin.mappings.jump")}>
+            <button type="button" className="ad-button" onClick={() => document.getElementById("knowledge-ontology")?.focus()}>
+              <Layers size={18}/>{t("admin.ontology.title")}
+            </button>
+            <button type="button" className="ad-button" onClick={() => document.getElementById("ontology-mappings")?.focus()}>
+              <Pencil size={18}/>{t("admin.mappings.edit")}
+            </button>
+          </nav>
           <Indexing workspace={principal.workspace.id}/><SearchBackend key={searchVersion} deployment={deployment} mode={ocrMode}>
             {ocrFields.flatMap(key => listed.filter(setting => setting.key === key))
               .map(setting => <SettingRow key={setting.key + ":" + setting.own?.version} setting={setting} onSaved={load}

@@ -133,8 +133,9 @@ export default function OntologyGraph({
     return { lanes, nodes, width, height };
   }, [graph, sourceFilter, locale, t]);
 
-  const selectedNode = graph?.nodes.find((n) => n.id === selectedId);
-  const selectedEdge = graph?.edges.find((e) => e.edgeKey === selectedEdgeKey);
+  const selectedEdge = graph?.edges.find((e) => e.id === selectedId && e.edgeKey === selectedEdgeKey);
+  const selectedNode = selectedEdge ? undefined : layout.nodes.get(selectedId)?.node;
+  const connections = selectedNode ? graph?.edges.filter(edge => edge.from === selectedId || edge.to === selectedId) ?? [] : [];
 
   function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>) {
     if ((event.target as HTMLElement).closest("[data-graph-interactive='true']")) return;
@@ -190,7 +191,7 @@ export default function OntologyGraph({
     }
   }
 
-  function edgePath(edge: OntologyGraphEdge, sameColSlot = 0): { d: string; midX: number; midY: number } | undefined {
+  function edgePath(edge: OntologyGraphEdge, sameColSlot = 0): string | undefined {
     const from = layout.nodes.get(edge.from);
     const to = layout.nodes.get(edge.to);
     if (!from || !to) return undefined;
@@ -199,11 +200,7 @@ export default function OntologyGraph({
       const sy = from.y + from.h / 2 - 10;
       const ex = from.x + from.w;
       const ey = from.y + from.h / 2 + 10;
-      return {
-        d: `M ${sx} ${sy} C ${sx + 44} ${sy - 24}, ${ex + 44} ${ey + 24}, ${ex} ${ey}`,
-        midX: sx + 36,
-        midY: from.y + from.h / 2,
-      };
+      return `M ${sx} ${sy} C ${sx + 44} ${sy - 24}, ${ex + 44} ${ey + 24}, ${ex} ${ey}`;
     }
     const leftToRight = from.colIndex <= to.colIndex;
     const sameCol = from.colIndex === to.colIndex;
@@ -213,12 +210,7 @@ export default function OntologyGraph({
       const ex = to.x + to.w;
       const ey = to.y + to.h / 2;
       const bulge = 38 + Math.min(44, Math.abs(ey - sy) * 0.16) + (sameColSlot % 4) * 28;
-      const tPos = [0.24, 0.5, 0.74, 0.37][sameColSlot % 4];
-      return {
-        d: `M ${sx} ${sy} C ${sx + bulge} ${sy}, ${ex + bulge} ${ey}, ${ex} ${ey}`,
-        midX: sx + bulge * 0.8,
-        midY: sy + (ey - sy) * tPos,
-      };
+      return `M ${sx} ${sy} C ${sx + bulge} ${sy}, ${ex + bulge} ${ey}, ${ex} ${ey}`;
     }
     const sx = leftToRight ? from.x + from.w : from.x;
     const sy = from.y + from.h / 2;
@@ -227,11 +219,7 @@ export default function OntologyGraph({
     const dx = Math.max(44, Math.abs(ex - sx) * 0.45);
     const c1x = leftToRight ? sx + dx : sx - dx;
     const c2x = leftToRight ? ex - dx : ex + dx;
-    return {
-      d: `M ${sx} ${sy} C ${c1x} ${sy}, ${c2x} ${ey}, ${ex} ${ey}`,
-      midX: (sx + ex) / 2 + ((sameColSlot % 3) - 1) * 18,
-      midY: (sy + ey) / 2 + ((sameColSlot % 5) - 2) * 16,
-    };
+    return `M ${sx} ${sy} C ${c1x} ${sy}, ${c2x} ${ey}, ${ex} ${ey}`;
   }
 
   return <div className="ad-onto-graph" role="region" aria-label={t("admin.ontology.graph.title")}>
@@ -254,6 +242,7 @@ export default function OntologyGraph({
         <span>{t("admin.ontology.graph.filterVersion")}</span>
         <SelectControl
           className="ad-input"
+          key={graph?.draftRevision}
           aria-label={t("admin.ontology.graph.filterVersion")}
           value={versionFilter ?? ""}
           onChange={(e) => setVersionFilter(e.target.value ? Number(e.target.value) : undefined)}
@@ -266,9 +255,9 @@ export default function OntologyGraph({
       </label>
 
       <div className="ad-onto-zoom" role="group" aria-label={t("admin.ontology.graph.zoomControls")}>
-        <button type="button" className="ad-button" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))}>−</button>
+        <button type="button" className="ad-button" aria-label={t("admin.mappings.zoomOut")} onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))}>−</button>
         <span className="ad-onto-zoom-label">{Math.round(zoom * 100)}%</span>
-        <button type="button" className="ad-button" onClick={() => setZoom((z) => Math.min(2, Math.round((z + 0.15) * 100) / 100))}>+</button>
+        <button type="button" className="ad-button" aria-label={t("admin.mappings.zoomIn")} onClick={() => setZoom((z) => Math.min(2, Math.round((z + 0.15) * 100) / 100))}>+</button>
         <button type="button" className="ad-button" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>{t("admin.ontology.graph.resetView")}</button>
       </div>
     </div>
@@ -309,10 +298,10 @@ export default function OntologyGraph({
             </g>
           ))}
 
-          {/* Relation edges: render paths first, then labels on top so curves never paint across text halos. */}
+          {/* Keep overlapping relation names in the inspector and expose each path on hover. */}
           {(() => {
             const laneSlots = new Map<string, number>();
-            const prepared = graph.edges.map((edge) => {
+            return graph.edges.map((edge) => {
               const isSelfLoop = edge.from === edge.to;
               const fromPos = layout.nodes.get(edge.from);
               const toPos = layout.nodes.get(edge.to);
@@ -326,12 +315,11 @@ export default function OntologyGraph({
               }
               const geom = edgePath(edge, slot);
               if (!geom) return null;
-              const isSelected = selectedEdgeKey === edge.edgeKey || selectedId === edge.id || selectedId === edge.from || selectedId === edge.to;
+              const isSelected = selectedEdge
+                ? selectedEdge.edgeKey === edge.edgeKey
+                : selectedId === edge.id || selectedId === edge.from || selectedId === edge.to;
               const isDraft = edge.status === "draft";
-              return { edge, geom, isSelected, isDraft };
-            }).filter((item): item is NonNullable<typeof item> => item !== null);
-            return <>
-              {prepared.map(({ edge, geom, isSelected, isDraft }) => (
+              return (
                 <g
                   key={edge.edgeKey}
                   className={`ad-onto-edge ad-onto-edge-${edge.sourceKind}${isDraft ? " is-draft" : ""}${isSelected ? " is-selected" : ""}`}
@@ -343,28 +331,16 @@ export default function OntologyGraph({
                   onClick={() => clickEdge(edge)}
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); clickEdge(edge); } }}
                 >
-                  <path d={geom.d} markerEnd="url(#onto-arrow)"/>
+                  <title>{edge.from} → {edge.label} → {edge.to}</title>
+                  <path d={geom} markerEnd="url(#onto-arrow)"/>
                 </g>
-              ))}
-              {prepared.map(({ edge, geom }) => (
-                <text
-                  key={`${edge.edgeKey}-label`}
-                  x={geom.midX}
-                  y={geom.midY}
-                  textAnchor="middle"
-                  className="ad-onto-edge-label"
-                  data-graph-interactive="true"
-                  onClick={() => clickEdge(edge)}
-                >
-                  {edge.label}
-                </text>
-              ))}
-            </>;
+              );
+            });
           })()}
 
           {/* Entity type nodes */}
           {[...layout.nodes.values()].map(({ node, x, y, w, h }) => {
-            const isSelected = selectedId === node.id && !selectedEdgeKey;
+            const isSelected = selectedId === node.id && !selectedEdge;
             const isDraft = node.status === "draft" || node.status === "suggested";
             const badgeText = node.status === "suggested"
               ? t("admin.ontology.graph.badgeSuggested")
@@ -436,6 +412,17 @@ export default function OntologyGraph({
             </button>
           )}
         </div>
+        {connections.length > 0 && <div className="ad-onto-connections" role="group" aria-label={t("admin.ontology.relations")}>
+          {connections.map(edge => <button type="button" key={edge.edgeKey} onClick={() => clickEdge(edge)}>
+            {edge.from === selectedId ? `${edge.label} → ${edge.to}` : `${edge.from} → ${edge.label}`}
+          </button>)}
+        </div>}
+        {selectedEdge && <div className="ad-onto-connections">
+          {[...new Set([selectedEdge.from, selectedEdge.to])].map(id => {
+            const node = layout.nodes.get(id)?.node;
+            return node && <button type="button" key={id} onClick={() => clickNode(node)}>{id}</button>;
+          })}
+        </div>}
       </div>
     )}
   </div>;

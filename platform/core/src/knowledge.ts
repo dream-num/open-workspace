@@ -287,7 +287,17 @@ export interface SourcePassage {
   text: string;
 }
 
+/** Source-owned, revision-bound relations. Only the source can attest them. */
+export interface PassageLink {
+  subject: string;
+  relation: string;
+  inverse?: boolean;
+  target: { type: string; principal: string } | { type: string; resource: ResourceRef };
+}
+
 export interface PassageSnapshot {
+  /** Empty means retract any links from the previous projection. */
+  links?: PassageLink[];
   resource: ResourceRef;
   /** A folder, shared drive, conversation or mailbox whose organization indexing switch applies to this resource. */
   places: ResourceRef[];
@@ -683,6 +693,7 @@ export interface KnowledgeSource {
 }
 
 export interface KnowledgeEntity {
+  observation?: { status: string; seenAt: string };
   id: string;
   /** One of the types `knowledge.ontology.describe` lists. */
   type: string;
@@ -718,7 +729,21 @@ export interface EntityNeighbourhood {
   nextCursor?: string;
 }
 
-export interface DescribedType {
+/** An administrator binds a record type within one connection. No record fields are copied. */
+export interface OutsideType {
+  connectionId: string;
+  recordType: string;
+}
+
+export interface BusinessVocabulary {
+  aliases?: string[];
+  states?: string[];
+  watchStates?: string[];
+  outside?: OutsideType;
+}
+
+export interface DescribedType extends BusinessVocabulary {
+  lifecycle?: string[];
   id: string;
   /** `core`, or the module that declares it. */
   module: string;
@@ -746,7 +771,7 @@ export interface OntologyDescription { types: DescribedType[]; relations: Descri
 
 export const mappedKnowledgeFields = ["id", "type", "name", "principal", "resourceId"] as const;
 /** Organization terms project facts already disclosed by an installed source. */
-export interface OntologyMapping {
+export interface OntologyMapping extends BusinessVocabulary {
   id: string; kind: "type" | "relation"; source: string; description: string;
   fields?: { name: string; source: typeof mappedKnowledgeFields[number] }[];
   /** An optional exact source topic for a narrow organization type. */
@@ -856,6 +881,7 @@ const sourceSchema = object({
   }, ["basis", "speech", "owner", "todo"]) },
 }, ["resource", "origin"]);
 export const knowledgeEntitySchema = object({
+  observation: object({ status: nonempty, seenAt: nonempty }),
   id: nonempty, type: nonempty, name: { type: "string" }, resource, principal: nonempty, sources: { type: "array", items: sourceSchema },
 }, ["id", "type", "sources"]);
 export const knowledgeRelationSchema = object({ id: nonempty, type: nonempty, from: nonempty, to: nonempty, sources: { type: "array", items: sourceSchema } });
@@ -872,7 +898,14 @@ const entityReference = {
 };
 const words = { type: "array", items: nonempty };
 const displaySchema = object({ name: nonempty, translations: { type: "object", additionalProperties: { type: "string" } } }, ["name"]);
+const vocabulary = {
+  aliases: { type: "array", maxItems: 16, items: { ...nonempty, maxLength: 120 } },
+  states: { type: "array", maxItems: 32, items: { ...nonempty, maxLength: 80 } },
+  watchStates: { type: "array", maxItems: 32, items: { ...nonempty, maxLength: 80 } },
+  outside: object({ connectionId: { ...nonempty, maxLength: 256 }, recordType: { ...nonempty, maxLength: 120 } }),
+};
 const typeSchema = object({
+  ...vocabulary, lifecycle: words,
   id: nonempty, module: nonempty, moduleDisplay: displaySchema, description: nonempty, sameAs: nonempty, kindOf: nonempty,
   properties: { type: "array", items: object({ id: nonempty, description: nonempty, sameAs: nonempty }, ["id", "description"]) }, resources: words,
 }, ["id", "module", "description", "properties", "resources"]);
@@ -882,6 +915,7 @@ const relationTypeSchema = object({
 
 const mappingField = object({ name: { ...nonempty, pattern: "^[a-z][a-zA-Z0-9]{0,47}$" }, source: { enum: mappedKnowledgeFields } });
 const mappingSchema = object({
+  ...vocabulary,
   id: { ...nonempty, pattern: "^org\\.[A-Za-z][A-Za-z0-9]{0,47}$" }, kind: { enum: ["type", "relation"] }, source: { ...nonempty, maxLength: 120 },
   description: { ...nonempty, maxLength: 400 }, topic: { ...nonempty, maxLength: 120 }, fields: { type: "array", maxItems: 16, items: mappingField },
   ownerId: { ...nonempty, maxLength: 128, description: "Optional user ID of the entity type's owner who reviews knowledge conflicts." },
@@ -988,7 +1022,36 @@ export const EVIDENCE_EXTRACTION_EVENTS = {
   batched: "decisions.extraction.batched",
 } as const;
 
+export interface GraphContextInput {
+  query?: string;
+  entity?: string;
+  type?: string;
+  starter?: string;
+}
+export interface GraphContext {
+  types: string[];
+  events: string[];
+  reads: string[];
+  actions: string[];
+  entities: KnowledgeEntity[];
+  relations: KnowledgeRelation[];
+  risks: { reason: "overdue" | "watchState" | "openFollowThrough"; entity: string; resource: ResourceRef }[];
+  /** Counts cover the returned sample only. */
+  sample: { entities: number; relations: number; risks: number; truncated: boolean };
+}
+
 export const knowledgeGraphCapabilities = {
+  context: {
+    ...query, id: "knowledge.graph.context", openWorld: false, acts: [...readOntology, { act: "read", resource: "knowledge.entity" }],
+    description: "Explore a business object by entity ID or short search phrase. Returns a bounded sample of readable relationships, cited risks, and candidate events, reads and actions. Confirm observed statuses at the source before acting. Never interpret sample counts as totals.",
+    input: object({ query: { ...nonempty, maxLength: 4096 }, entity: nonempty, type: nonempty, starter: nonempty }, []),
+    output: object({
+      types: words, events: words, reads: words, actions: words,
+      entities: { type: "array", items: knowledgeEntitySchema }, relations: { type: "array", items: knowledgeRelationSchema },
+      risks: { type: "array", items: object({ reason: { enum: ["overdue", "watchState", "openFollowThrough"] }, entity: nonempty, resource }) },
+      sample: object({ entities: offset, relations: offset, risks: offset, truncated: { type: "boolean" } }),
+    }),
+  },
   describe: {
     ...query, id: "knowledge.ontology.describe", openWorld: false,
     acts: [{ act: "read", resource: "knowledge.ontology" }],

@@ -588,6 +588,7 @@ export default {
   "flows.actionDescription.identity.platform.mentionsource.match": "核对已验证的提及是否来自选定会话并指向本人。",
   "flows.actionDescription.knowledge.answer": "使用本人可读的段落回答问题并给出依据。",
   "flows.actionDescription.knowledge.conflict.list": "查找多个来源对同一事实给出不同说法的情况。",
+  "flows.actionDescription.knowledge.graph.context": "查询可读的业务关系、需关注的事项、依据和可执行的后续步骤。",
   "flows.actionDescription.knowledge.entity.get": "按标识或来源读取一个知识实体。",
   "flows.actionDescription.knowledge.entity.related": "沿指定实体的关系查找相邻实体，可按关系类型筛选。",
   "flows.actionDescription.knowledge.entity.search": "按关键词查找知识图谱中的实体。",

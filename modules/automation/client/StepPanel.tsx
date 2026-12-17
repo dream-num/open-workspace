@@ -5,7 +5,7 @@ import { FLOW_SCHEDULE_METADATA, type FlowDocument, type FlowFinding, type FlowF
 import type { DstPolicy } from "@open-workspace/core/localization";
 import { expressionBody, isExpression, parse, pathOf, piecesOf, valueOf, writePath, type Piece, type Reference } from "@open-workspace/automation-contracts/expression";
 import {
-  addPath, listFilterOf, readFlow, removePath, replaceTask, schemaOfValue, setPathCondition, slotOf, taskAt, variablesAt, withListFilter, type FlowNode, type FunctionShape, type ListFilter, type Slot, type Variable,
+  addPath, listFilterOf, readFlow, removePath, replaceTask, schemaOfValue, setPathCondition, slotOf, taskAt, withListFilter, type FlowNode, type ListFilter, type Slot, type Variable,
 } from "@open-workspace/automation-contracts/tree";
 import { connectorCalls } from "@open-workspace/automation-contracts/connectors";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
@@ -25,7 +25,7 @@ import { chatMessageCreated, chatStarter, isReactionEvent, ownMentionSource, val
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
-import { errorText } from "@open-workspace/client-core/shell";
+import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, sharedSqlTargets, useAutomationAdminPrivileges, useLoaded } from "./api";
@@ -36,13 +36,14 @@ import { ChatSendAction } from "./ChatSendAction";
 import { IncomingWebhookPanel } from "./IncomingWebhookPanel";
 import { SkillChoice } from "./SkillChoice";
 import { actionDescription, actionHint, displayProperties, eventName, inputChoices, inputOption, inputText, type InputSchema as Schema } from "./labels";
+import { CapabilityPicker } from "./CapabilityPicker";
 import { moduleLabel } from "./FlowMarks";
 import { DriveField } from "./DriveField";
 import { driveAttachments, driveLabel, driveTarget } from "./drive-fields";
 import { SheetFields } from "./SheetFields";
 import { officeJobCapabilities } from "@open-workspace/core/office-jobs";
 import { isQueuedOfficeTool, sheetFields, withDriveValue, withFields, type StepInput } from "@open-workspace/automation-contracts/action-inputs";
-import { Chip, typesOf, VariablePicker } from "./Variables";
+import { Chip, typesOf, VariablePicker, variablesForSlot } from "./Variables";
 import { durationText, isTimed, scheduleLine, stepName, STARTER } from "./Chart";
 
 /*
@@ -777,11 +778,6 @@ export interface PanelProps {
   onPlace(pointer: string, destination: Slot): void;
 }
 
-const shapeOf = (functions: Map<string, FlowFunction>, t: ReturnType<typeof useT>) => (name: string): FunctionShape | undefined => {
-  const fn = functions.get(name);
-  return fn && { name, input: fn.input as Schema, output: fn.output as Schema, title: stepName(fn.name, t) };
-};
-
 /** Every insertion point reachable by dragging, also reachable from a keyboard. */
 function MoveTo({ definition, pointer, onPlace }: { definition: FlowDocument; pointer: string; onPlace(slot: Slot): void }) {
   const t = useT();
@@ -915,10 +911,9 @@ export function StepPanel(props: PanelProps) {
   const t = useT();
   const { definition, node, functions, starters, editable, onChange } = props;
   const eventType = (definition.schedule as { on?: { one?: { with?: { type?: string } } } } | undefined)?.on?.one?.with?.type;
-  const eventData = starters.find((starter) => starter.type === eventType)?.data as Schema | undefined;
   if (props.selected === STARTER) return <StarterPanel {...props}/>;
   if (!node) return <p className="fl-panel-empty">{t("flows.panel.choose")}</p>;
-  const variables = variablesAt(definition, slotOf(node.pointer), shapeOf(functions, t), eventData);
+  const variables = variablesForSlot(definition, slotOf(node.pointer), functions, starters, t);
   const replace = (task: FlowTask) => onChange(replaceTask(definition, node.pointer, task));
   // A warning about the whole action already appears in its effect note and in Checks.
   const problemAt = (path: string) => props.findings.find(finding =>
@@ -1527,41 +1522,51 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
   const setInput = (properties: [string, Schema][], needed: string[]) => onChange({
     ...definition, input: { schema: { format: "json", document: { type: "object", properties: Object.fromEntries(properties), required: needed.filter((name) => properties.some(([key]) => key === name)) } } },
   });
-  const modules = [...new Set(starters.map((entry) => entry.module))];
+  const [choosing, setChoosing] = useState(false);
+  const selectStarter = (value: string) => {
+    if (value === " event") { setChoosing(true); return; }
+    if (!editable || value === type) return;
+    const next = { ...definition };
+    // Only the agent starter keeps a condition beside the events it watches.
+    const { [AGENT_STARTER_KEY]: _agent, [INCOMING_WEBHOOK_STARTER_KEY]: _webhook, chatMessage: _chat, ownMention: _mention, sheetRange: _range, calendarOffset: _offset, [FLOW_SCHEDULE_METADATA]: _scheduleMeta, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
+    next.document = { ...definition.document, metadata };
+    if (value === JUDGED) {
+      next.schedule = { on: { any: [] } };
+      next.document = { ...next.document, metadata: { ...metadata, [AGENT_STARTER_KEY]: { condition: "" } } };
+      delete next.input;
+    } else if (value === INCOMING_WEBHOOK) {
+      delete next.schedule;
+      next.document = { ...next.document, metadata: { ...metadata, [INCOMING_WEBHOOK_STARTER_KEY]: { enabled: true } } };
+      if (!next.input) next.input = { schema: { format: "json", document: { type: "object", properties: {} } } };
+    } else if (value === TIMED) {
+      next.schedule = { cron: "0 9 * * 1-5" };
+      next.document = { ...next.document, metadata: { ...metadata, [FLOW_SCHEDULE_METADATA]: { timeZone: browserTimeZone(), dst: { skipped: "skip", repeated: "earlier" }, expired: "cancel" } } };
+      delete next.input;
+    } else if (value) { next.schedule = { on: { one: { with: { type: value } } } }; delete next.input; } else delete next.schedule;
+    onChange(next);
+  };
   return <div className="fl-panel-form">
     <div className="fl-panel-head"><h2>{t("flows.chart.starter")}</h2></div>
     <fieldset disabled={!editable}>
       <legend className="sr-only">{t("flows.chart.starter")}</legend>
       <div className="fl-field">
         <label htmlFor="fl-starter">{t("flows.panel.starterKind")}</label>
-        <SelectControl id="fl-starter" value={type ?? ""} onChange={(event) => {
-          const next = { ...definition };
-          // Only the agent starter keeps a condition beside the events it watches.
-          const { [AGENT_STARTER_KEY]: _agent, [INCOMING_WEBHOOK_STARTER_KEY]: _webhook, chatMessage: _chat, ownMention: _mention, sheetRange: _range, calendarOffset: _offset, [FLOW_SCHEDULE_METADATA]: _scheduleMeta, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
-          next.document = { ...definition.document, metadata };
-          if (event.target.value === JUDGED) {
-            next.schedule = { on: { any: [] } };
-            next.document = { ...next.document, metadata: { ...metadata, [AGENT_STARTER_KEY]: { condition: "" } } };
-            delete next.input;
-          } else if (event.target.value === INCOMING_WEBHOOK) {
-            delete next.schedule;
-            next.document = { ...next.document, metadata: { ...metadata, [INCOMING_WEBHOOK_STARTER_KEY]: { enabled: true } } };
-            if (!next.input) next.input = { schema: { format: "json", document: { type: "object", properties: {} } } };
-          } else if (event.target.value === TIMED) {
-            next.schedule = { cron: "0 9 * * 1-5" };
-            next.document = { ...next.document, metadata: { ...metadata, [FLOW_SCHEDULE_METADATA]: { timeZone: browserTimeZone(), dst: { skipped: "skip", repeated: "earlier" }, expired: "cancel" } } };
-            delete next.input;
-          } else if (event.target.value) { next.schedule = { on: { one: { with: { type: event.target.value } } } }; delete next.input; } else delete next.schedule;
-          onChange(next);
-        }}>
+        <SelectControl id="fl-starter" value={type ?? ""} onChange={event => selectStarter(event.target.value)}>
           <option value="">{t("flows.starter.manual")}</option>
           <option value={TIMED}>{t("flows.starter.schedule")}</option>
+          <option value=" event">{t("flows.catalog.event")}</option>
           <option value={INCOMING_WEBHOOK}>{t("flows.starter.incomingWebhook")}</option>
           <option value={JUDGED}>{t("flows.starter.agent")}</option>
-          {modules.map((module) => <optgroup key={module} label={moduleLabel(module)}>
-            {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{eventName(entry.type, t, entry.description)}</option>)}
-          </optgroup>)}
+          {type && filter && <option value={type}>{eventName(type, t, starter?.description)}</option>}
         </SelectControl>
+        {filter && <button type="button" className="fl-text-button" onClick={() => setChoosing(true)}>{t("flows.catalog.changeEvent")}</button>}
+        {choosing && <Modal className="fl-io-modal" labelledBy="fl-event-title" onClose={() => setChoosing(false)}>
+          <div className="fl-add-head">
+            <h2 id="fl-event-title">{t("flows.catalog.event")}</h2>
+            <button type="button" className="fl-icon-button" aria-label={t("flows.add.close")} onClick={() => setChoosing(false)}><X size={20}/></button>
+          </div>
+          <CapabilityPicker starters={starters} onChoose={entry => { selectStarter(entry.id); setChoosing(false); }}/>
+        </Modal>}
         {starter && <details className="fl-field-hint">
           <summary>{t("flows.panel.eventDetails")}</summary>
           <p>{starter.description}</p>

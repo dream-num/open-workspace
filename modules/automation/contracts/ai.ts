@@ -329,12 +329,36 @@ export interface FlowDiscover {
 const finding = shape({ severity: { enum: ["error", "warning"] }, code: text, message: text, fix: text, pointer: text }, ["severity", "code", "message", "fix"]);
 const availability = shape({ state: { enum: ["ready", "not_enabled", "not_configured", "unavailable", "unsupported"] }, reason: text }, ["state"]);
 
+export type StepSuggestionRequest = {
+  goal: string;
+  starter: string;
+  previous?: string[];
+};
+
+export interface StepSuggestion { id: string; reason: string }
+
+export const suggestionResult = shape({
+  suggestions: { type: "array", maxItems: 3, items: shape({
+    id: { ...text, minLength: 1, maxLength: 160 }, reason: { ...text, minLength: 1, maxLength: 180 },
+  }, ["id", "reason"]) },
+}, ["suggestions"]);
+
 export const draftOperations = {
   draft: {
     id: "automation.flow.draft",
     description: "Drafts a flow from a description in words: a model proposes a starter and steps from the events and capabilities the caller may use in flows, and the server builds the Open Workflow definition and checks it. Answers the proposal with its name and the checks' findings. Nothing is saved and nothing runs: save it with automation.flow.create, and a person turns it on.",
     input: shape({ description: { ...text, minLength: 1, maxLength: 4000, description: "What should happen, when, in the person's own words." } }, ["description"]),
     output: shape({ name: text, definition: flowDocumentSchema, findings: { type: "array", items: finding } }, ["name", "definition", "findings"]),
+  },
+  suggest: {
+    id: "automation.step.suggest",
+    description: "Suggests up to three next steps for a goal in a flow. Uses the configured flow drafting model and ready steps only. Sends the goal and catalog identifiers, never reads a saved flow or runs a step.",
+    input: shape({
+      goal: { ...text, minLength: 1, maxLength: 500, pattern: "\\S", description: "What the next step should accomplish." },
+      starter: { ...text, minLength: 1, maxLength: 160, description: "An event type or manual, schedule, webhook or agent." },
+      previous: { type: "array", maxItems: 3, items: { ...text, minLength: 1, maxLength: 160 }, description: "Last visible functions, oldest first. Use function IDs without versions." },
+    }, ["goal", "starter"]),
+    output: suggestionResult,
   },
   discover: {
     id: "automation.template.list",

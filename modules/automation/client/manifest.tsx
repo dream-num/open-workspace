@@ -21,6 +21,7 @@ export const flows: AppManifest = {
   panel: lazy(() => import("./Panel")),
   title: (route, _files, t) => {
     switch (route.split("?")[0].split("/")[2]) {
+      case "catalog": return t("flows.catalog.title");
       case "mine": return t("flows.nav.label");
       case "activity": return t("flows.nav.activity");
       case "traces": return t("flows.nav.traces");

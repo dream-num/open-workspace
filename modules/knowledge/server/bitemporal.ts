@@ -385,8 +385,25 @@ export function createBitemporalKnowledge({
   /** Filters stored facts strictly to those whose backing source the caller may CURRENTLY read (U.4). */
   async function filterReadableFacts(context: ExecutionContext, stored: readonly StoredBitemporalFact[]): Promise<BitemporalFact[]> {
     if (!stored.length) return [];
-    const allowed = await readableResourceKeys(context, stored.map((fact) => fact.sourceResource));
-    return stored.filter((fact) => allowed.has(resourceKeyOf(fact.sourceResource))).map(projectFact);
+    const linked = stored.filter(fact => fact.relationId && fact.objectId && fact.evidence?.passage &&
+      (fact.sourceModule === "todos" || fact.sourceModule === "calendar") && fact.objectType !== "Person" && fact.objectType !== "Meeting");
+    const targets = new Map<string, ResourceRef>();
+    if (linked.length) {
+      const ids = [...new Set(linked.map(fact => fact.objectId!))];
+      for (let start = 0; start < ids.length; start += 100) {
+        for (const entity of await store.entities(context.workspace, ids.slice(start, start + 100))) {
+          if (entity.resource) targets.set(entity.id, entity.resource);
+        }
+      }
+    }
+    const allowed = await readableResourceKeys(context, [...stored.map(fact => fact.sourceResource), ...targets.values()]);
+    const checked = new Set(linked);
+    return stored.filter(fact => {
+      if (!allowed.has(resourceKeyOf(fact.sourceResource))) return false;
+      if (!checked.has(fact)) return true;
+      const target = targets.get(fact.objectId!);
+      return target && allowed.has(resourceKeyOf(target));
+    }).map(projectFact);
   }
 
   async function isKnowledgeAdmin(context: ExecutionContext): Promise<boolean> {
@@ -610,6 +627,15 @@ export function createBitemporalKnowledge({
     const principalId = explicitPrincipal || subjectPrincipal || objectPrincipal;
     const createdBy = context.actor.kind === "person" ? context.actor.id : undefined;
     const origin: "module" | "model" = input.extracted ? "model" : "module";
+    // Search the name supplied with this version, never a current label from a
+    // different source. Principal and resource names stay with their own directories.
+    const subjectName = !principalId && !input.subject.resource && input.subject.type !== "Person"
+      ? input.subject.name?.trim() : undefined;
+    const evidence: StoredBitemporalFact["evidence"] = {
+      ...(subjectName && { subjectName }),
+      ...(input.quote && { quote: input.quote }),
+      ...(input.confidence !== undefined && { confidence: input.confidence }),
+    };
     const newFactId = randomUUID();
     const ownerInfo = await resolveConflictOwnerAndRecipients(context.workspace, input.subject.type);
 
@@ -683,7 +709,7 @@ export function createBitemporalKnowledge({
           sourceResource: input.source,
           sourceModule,
           origin,
-          ...(input.quote || input.confidence !== undefined ? { evidence: { ...(input.quote ? { quote: input.quote } : {}), ...(input.confidence !== undefined ? { confidence: input.confidence } : {}) } } : {}),
+          ...(Object.keys(evidence).length && { evidence }),
           sourceTime: sourceTime ?? effectiveValidFrom,
           validFrom: effectiveValidFrom,
           validTo,
@@ -727,7 +753,7 @@ export function createBitemporalKnowledge({
           sourceResource: input.source,
           sourceModule,
           origin,
-          ...(input.quote || input.confidence !== undefined ? { evidence: { ...(input.quote ? { quote: input.quote } : {}), ...(input.confidence !== undefined ? { confidence: input.confidence } : {}) } } : {}),
+          ...(Object.keys(evidence).length && { evidence }),
           sourceTime: sourceTime ?? validFrom,
           validFrom,
           validTo,
@@ -758,7 +784,7 @@ export function createBitemporalKnowledge({
         sourceResource: input.source,
         sourceModule,
         origin,
-        ...(input.quote || input.confidence !== undefined ? { evidence: { ...(input.quote ? { quote: input.quote } : {}), ...(input.confidence !== undefined ? { confidence: input.confidence } : {}) } } : {}),
+        ...(Object.keys(evidence).length && { evidence }),
         sourceTime: sourceTime ?? validFrom,
         validFrom,
         validTo,

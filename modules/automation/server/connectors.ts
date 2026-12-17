@@ -2436,7 +2436,7 @@ export function startConnectors(options: ConnectorsOptions) {
 
   return {
     capabilities,
-    outsideConnectionsPort,
+    outsideConnectionsPort, usable,
     checkSending: sending,
     steps: { [connectorCalls.read.id]: step("read"), [connectorCalls.write.id]: step("write") } as Readonly<Record<string, EngineStep>>,
     verifyStep,

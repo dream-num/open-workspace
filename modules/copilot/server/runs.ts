@@ -833,6 +833,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const formsPriority = mentionsForms(live.record.prompt) ? 1 : mentionsForms(previousPrompt) ? 2 : undefined;
     // Bilingual priority boost for Decision Goals, Sharing, OA Approvals, Ontology, and Goal Reports (ADR 0117).
     const decisionGoalPattern = /\b(?:decision\s+goals?|goal\s+reports?|briefing\s+site|evidence\s+chain|decision\s+chain|decision\s+advisor|post-decision|archive\s+goal|ontology|approval\s+workflow)\b|\u51b3\u7b56|\u76ee\u6807|\u6c47\u62a5|\u7b80\u62a5|\u8bc1\u636e\u94fe|\u590d\u76d8|\u5ba1\u6279|\u672c\u4f53/iu;
+    const businessReview = /\b(?:workflows?|ontolog\w*|knowledge graph|risks?|overdue|follow[- ]?ups?|deals?|customers?|opportunities|related work|business context)\b|\u98ce\u9669|\u903e\u671f|\u5546\u673a|\u5ba2\u6237|\u77e5\u8bc6\u56fe\u8c31|\u5de5\u4f5c\u6d41|\u672c\u4f53/iu.test(live.record.prompt);
     const decisionGoalPriority = decisionGoalPattern.test(live.record.prompt) ? 1 : decisionGoalPattern.test(previousPrompt) ? 2 : undefined;
     const searching = /\b(?:find|search|locate|look\s+(?:up|for))\b|[\u627e\u67e5\u641c]|[\u68c0\u6aa2]\u7d22/iu.test(live.record.prompt);
     const searchFiles = searching && /\b(?:drive|files?|documents?)\b|\u6587[\u4ef6\u6863\u6a94]|\u6a94\u6848/iu.test(live.record.prompt);
@@ -875,6 +876,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const crowded = offered.length > room;
     const first = (entry: CatalogEntry) => {
       if (isReader(entry)) return -1;
+      if (businessReview && /^(?:knowledge\.(?:graph\.context|entity\.related|ontology\.(?:describe|suggestions))|automation\.template\.list)$/.test(entry.id)) return 0;
       if (entry.administrative) return named(entry) ? 4 : 5;
       if (linkedTool(entry)) return -1;
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;

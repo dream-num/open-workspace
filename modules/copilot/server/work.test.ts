@@ -70,7 +70,7 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-interface Options { beforeModel?(input: GenerateInput): void | Promise<void>; partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; exceptions?: CalendarException[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; events?: EventDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
+interface Options { beforeModel?(input: GenerateInput): void | Promise<void>; partner?: NonNullable<Memberships["partnerForWork"]>; beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; exceptions?: CalendarException[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; events?: EventDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean; triageResult?: unknown }
 
 async function world(options: Options = {}) {
   let clock = options.start ?? TUESDAY_10;
@@ -125,7 +125,7 @@ async function world(options: Options = {}) {
       await options.beforeModel?.(input);
       calls.push(input.use);
       if (down) throw new WorkspaceError("unavailable", "The organization's model connection is out of reach.");
-      if (input.output) return { text: "", output: { act: true, task: "Plan the reply." }, toolCalls: [], finish: "stop" as const, usage: {} };
+      if (input.output) return { text: "", output: options.triageResult ?? { act: true, task: "Plan the reply." }, toolCalls: [], finish: "stop" as const, usage: {} };
       return { text: "Done.", toolCalls: [], finish: "stop" as const, usage: {} };
     },
     async available(use: string) { return configured.has(use) ? { state: "ready" as const } : { state: "not_configured" as const, reason: "No model is chosen for it." }; },
@@ -1388,4 +1388,37 @@ test("Round 1 Findings #3, #4, #5: guest wake refusal, locked-schedule enforceme
     }),
     /locked/i,
   );
+});
+
+test("sorting a business disruption selects an event, never a model-authored task or excerpt", async () => {
+  for (const separate of [false, true]) {
+    const prompts: string[] = [];
+    const w = await world({
+      definitions: [definitionOf("knowledge.graph.context", "none")],
+      triageResult: { decisions: ["review", separate ? "act" : "ignore"] },
+      beforeModel(input) {
+        if (input.use === "copilot.autonomous") prompts.push(JSON.stringify(input.messages));
+      },
+    });
+    const selected: string[] = [];
+    w.work.routine({ id: "businessReview", due: () => true, run: async () => {},
+      async review(_context, items, quote) {
+        assert.equal(items.length, 2);
+        selected.push(quote);
+      },
+    });
+    const evidence = "The loading dock has lost power. We need help now.";
+    const changes = ["Operations: " + evidence, "Please prepare the minutes."];
+    for (const [index, text] of changes.entries()) {
+      await w.repository.addInbox({ workspace: "acme", person: "ada", id: "signal" + index, at: w.now + index, source: { kind: "event", name: "notes.item.created" }, text });
+    }
+    await w.work.wake({ person: "ada", reason: "event" }, wakeOf(ada));
+    assert.deepEqual(selected, [evidence]);
+    assert.deepEqual(w.calls, separate ? ["copilot.triage", "copilot.autonomous"] : ["copilot.triage"]);
+    if (separate) {
+      assert.match(prompts[0], /prepare the minutes/);
+      assert.doesNotMatch(prompts[0], /loading dock/);
+    }
+    assert.deepEqual(await w.repository.inbox("acme", "ada", 10), []);
+  }
 });

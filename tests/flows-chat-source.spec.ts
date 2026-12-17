@@ -1,3 +1,4 @@
+import { chooseEvent } from "./support/flow-starter";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { applicationId, botToken, channelId, guildId, speakerId } from "../connectors/discord/fixtures.ts";
@@ -140,7 +141,7 @@ for (const platform of ["test-chat", "discord"] as const) {
         do: [{ check: { call: "identity.platform.mentionsource.list:1@default", with: {} } }] } });
       await page.goto(server.origin + "/#/flows/f/" + flow.id);
       await page.locator(".fl-starter .fl-card").click();
-      await page.locator("#fl-starter").selectOption({ label: "I mention the app in a connected conversation" });
+      await chooseEvent(page, "I mention the app in a connected conversation");
       const choice = page.getByLabel("Connected conversation", { exact: true });
       await expect(choice.getByRole("option", { name: discord ? /Discord.*#sales/ : /Fixture Chat.*Orders/ })).toHaveCount(1);
       await choice.selectOption(source.id);

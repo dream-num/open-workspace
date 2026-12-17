@@ -16,6 +16,7 @@ import type { GenerateInput, ModelService } from "@open-workspace/server-core/mo
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import type { AgentProvider, AgentRun, AgentTask, AgentTool } from "./agent.ts";
+import { eventEvidence, reviewDecisions } from "./business-review.ts";
 import type { Contexts } from "./context.ts";
 import { approvalSetting, createFlowAgents, noteRepeat, repeatedWeekly } from "./flows.ts";
 import { memoryCopilot } from "./memory.ts";
@@ -33,7 +34,7 @@ import { createAgents } from "./workspace-agent.ts";
  */
 
 const TUESDAY_10 = Date.parse("2026-11-24T10:00:00Z");
-const utc = { timeZone: "UTC", uiLocale: "en-US" } as unknown as LocalizationContext;
+const utc = { timeZone: "UTC", uiLocale: "en-US", formatLocale: "en-US" } as unknown as LocalizationContext;
 const ada: ExecutionContext = { workspace: "acme", role: "member", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "automation", requestId: "r1", localization: utc };
 const item = { source: "default" as const };
 const profile: ProfileInEffect = {
@@ -53,13 +54,14 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-async function world() {
+async function world(review?: object, items: { id: string; title: string; state: string; owner: { id: string } }[] = []) {
   let clock = TUESDAY_10;
   const now = () => clock;
   const repository = memoryCopilot();
   const configRepository = memoryConfig();
   const configuration = createConfiguration({ definitions: [...policySettings, ...workSettings, approvalSetting], repository: configRepository, secrets: sealedSecrets(configRepository, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
   const definitions = Object.entries(tools).map(([id, effect]) => definitionOf(id, effect));
+  if (review) definitions.push(definitionOf("knowledge.graph.context", "none"), definitionOf("automation.template.list", "none"));
   const executed: { id: string; input: Record<string, unknown>; agent?: string; actor: string }[] = [];
   /** What a stand-in message reads, by its id. */
   const messages = new Map<string, string>();
@@ -79,6 +81,12 @@ async function world() {
     catalog: async () => definitions.map((entry): CatalogEntry => ({ ...entry, availability: { state: "ready" } })),
     async execute(id: string, input: Record<string, unknown>, context: ExecutionContext) {
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
+      if (id === "knowledge.graph.context") return {
+        entities: items.map(item => ({ id: "entity-" + item.id, resource: { workspace: "acme", type: "todos.item", id: item.id } })),
+        sample: { truncated: false },
+      };
+      if (id === "todos.item.get") return items.find(item => item.id === input.item);
+      if (id === "automation.template.list") return { templates: [review] };
       if (id === "chat.message.get") return { id: input.message, text: messages.get(input.message as string) ?? "" };
       if (id === "office.range.read") return { state: "found", headers: ["Week", "Signups"], rows: [["47", 120]] };
       return { id: `${id}:${executed.length}` };
@@ -157,6 +165,17 @@ const request = (change: Partial<FlowJudgmentRequest> = {}): FlowJudgmentRequest
   input: [{ id: "e1", type: "chat.message.created" }], until: TUESDAY_10 + 24 * 3_600_000, ...change,
 });
 const answer = (value: Record<string, unknown>) => [{ capability: ANSWER_TOOL, input: value }];
+
+test("a graph review is proposed once as the person’s agent, never run or enabled", async () => {
+  assert.equal(await (await world()).flows.graphReview.due(ada, TUESDAY_10), false);
+  const definition = { do: [] };
+  const { flows, asked, agent, executed } = await world({ id: "business-review", name: "Review", description: "Watched state", definition });
+  assert.equal(await flows.graphReview.due(ada, TUESDAY_10), true);
+  await flows.graphReview.run(ada, TUESDAY_10, AbortSignal.timeout(5000));
+  assert.equal(await flows.graphReview.due(ada, TUESDAY_10 + 2 * 86_400_000), false);
+  assert.deepEqual(executed.map(call => [call.id, call.agent]), [["automation.template.list", agent.id]]);
+  assert.deepEqual(asked.map(call => [call.capability, call.input, call.state]), [["automation.flow.create", { definition }, "waiting"]]);
+});
 
 test("WAT-14: the agent decides with tools that only read, and under For me a run that speaks for its person waits as a proposal, with reasons and sources", async () => {
   const at = await world();
@@ -314,4 +333,43 @@ test("WSA-029: an approval addressed to Ada is approved by her agent where her r
   const [proposal] = at.asked;
   assert.deepEqual([proposal.capability, proposal.input.approved], ["automation.decision.answer", true]);
   assert.equal(at.executed.length, 1);
+});
+
+test("a quoted blocker can only propose a manual inspection of one current task belonging to the person", async () => {
+  const quote = "The handoff is blocked";
+  const current = { id: "a", title: quote + " until the owner responds", state: "open", owner: ada.actor };
+  const change = { workspace: "acme", person: "ada", id: "signal", at: TUESDAY_10, source: { kind: "event" as const }, text: quote };
+  async function inspect(items: Parameters<typeof world>[1], excerpt = quote, text = quote) {
+    const { flows, asked } = await world({}, items);
+    const signal = AbortSignal.timeout(5000);
+    await flows.graphReview.run(ada, TUESDAY_10, signal);
+    await flows.graphReview.review!(ada, [{ ...change, text }], excerpt, signal);
+    return asked;
+  }
+  const proposals = await inspect([current]);
+  assert.equal(proposals.length, 1);
+  assert.equal(proposals[0].capability, "automation.flow.create");
+  const definition = proposals[0].input.definition as Record<string, unknown>;
+  assert.deepEqual(definition.do, [{ review: { call: "knowledge.graph.context:1@default", with: { entity: "entity-a" } } }]);
+  assert.equal(definition.schedule, undefined);
+  assert.ok(!JSON.stringify(proposals).includes(quote));
+  const title = { ...current, title: quote };
+  for (const end of [".", "\u3002"]) {
+    assert.equal((await inspect([title], quote + end, quote + end)).length, 1);
+    assert.deepEqual(await inspect([title], quote + end), [], "the quote must occur verbatim in the original event");
+    assert.deepEqual(await inspect([current], quote + end, quote + end), [], "a title with additional words differs");
+  }
+  assert.deepEqual(await inspect([current], "until the owner responds"), []);
+  assert.deepEqual(await inspect([{ ...current, state: "done" }]), []);
+  assert.deepEqual(await inspect([{ ...current, owner: { id: "other" } }]), []);
+  assert.deepEqual(await inspect([current, { ...current, id: "b" }]), []);
+});
+
+test("review evidence retains qualifications and only a complete classification selects a change", () => {
+  assert.equal(eventEvidence("Warehouse: power restored, no support needed."), "power restored, no support needed.");
+  assert.equal(eventEvidence('{"title":"Status","description":"The queue has cleared."}'), "The queue has cleared.");
+  assert.equal(eventEvidence('{"description":"Incomplete'), "");
+  assert.equal(reviewDecisions({ decisions: ["review"] }, 2), undefined);
+  assert.equal(reviewDecisions({ decisions: ["review", "publish"] }, 2), undefined);
+  assert.equal(reviewDecisions({ act: true, blocker: "Invented" }, 1), undefined);
 });

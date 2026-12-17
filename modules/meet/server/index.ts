@@ -127,6 +127,7 @@ const events: EventDefinition[] = [
 
 export const meet: ServerModule = {
   manifest: {
+    knowledge: { bindings: [{ type: "Meeting", resource: "meet.meeting", events: ["meet.meeting.created", "meet.meeting.changed"] }] },
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
     requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS, MEETING_SERIES_MEMORY_POLICY, CALL_MEETING_INFO, CALL_ATTENDEE_NOTES, MEET_ATTENDEE_SYNC],
     optional: [

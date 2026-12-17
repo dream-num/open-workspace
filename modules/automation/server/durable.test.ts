@@ -556,3 +556,123 @@ test("a future event target is checked at runtime while a missing literal or a d
   denied = true;
   assert.ok((await check("${ $workflow.input[0].data.id }")).some(finding => finding.code === "step_forbidden" && finding.severity === "error"));
 });
+
+test("scheduled steps use the planned local day on late delivery across both daylight saving changes", async () => {
+  const at = world("2026-11-04T00:00:00.000Z");
+  const server = at.server();
+  const flow = { id: "dates", workspace: "default", name: "Dates", owner: ada, enabledBy: ada, activeRevision: 1, enabled: true, createdAt: 0 };
+  const definition: FlowDocument = {
+    document: { dsl: flowDslVersion, namespace: "default", name: "dates", version: "1.0.0" },
+    schedule: { cron: "0 9 * * *" },
+    do: [
+      { first: note("${ $workflow.input.schedule.yesterday.end }") },
+      { start: note("${ $workflow.input.schedule.today.start }") },
+      { end: note("${ $workflow.input.schedule.today.end }") },
+      { next: note("${ $workflow.input.schedule.tomorrow.start }") },
+    ],
+  };
+  const checked = await verifyFlow(definition, person(ada), { registry: server.registry, events: () => [], limits: { steps: 50, loop: 20, aiSteps: 0 }, waitDays: 30, time: server.time });
+  assert.deepEqual(checked.findings.filter(finding => finding.severity === "error"), []);
+  await at.repository.putDocumentFlow(flow);
+  await at.repository.putRevision({ flow: flow.id, workspace: "default", revision: 1, definition, savedAt: 0, verified: true });
+  for (const [day, hour, start, end] of [
+    ["2026-03-08", "13", "2026-03-08T05:00:00.000Z", "2026-03-09T04:00:00.000Z"],
+    ["2026-11-01", "14", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z"],
+  ]) {
+    const planned = { occurrence: day + "T09:00:00", at: day + "T" + hour + ":00:00.000Z", timeZone: "America/New_York" };
+    assert.equal(await server.runner.scheduled(at.repository, flow, planned, 6000), "started");
+    await server.work();
+    assert.deepEqual(at.calls.splice(0), [start, start, end, end]);
+  }
+});
+
+for (const scoped of [false, true]) test((scoped ? "Scoped" : "Ordinary") + " external observations need live grants at admission and dispatch", async () => {
+  const at = world(), on = at.server();
+  const type = "automation.externalRef.observed";
+  const definition: FlowDocument = {
+    document: { dsl: flowDslVersion, namespace: "default", name: "review", version: "1.0.0" },
+    schedule: { on: { one: { with: { type } } } }, do: [{ changed: note("review") }],
+  };
+  let readable = false;
+  const reference = { id: "ref", connectionId: "erp", decisionId: "decision", recordType: "dispatch", recordId: "order", lastSeenStatus: "Held" };
+  if (scoped) {
+    const outside = { connectionId: reference.connectionId, recordType: reference.recordType };
+    const term = { id: "org.Dispatch", lifecycle: [type], states: ["Held", "Released"], outside };
+    definition.document.metadata = { businessScope: { kind: "observation", type: term.id, state: "Held" } };
+    definition.schedule = { on: { one: { with: { type, data: { ...outside, lastSeenStatus: "Held" } } } } };
+    on.registry.register([{ definition: {
+      id: "knowledge.ontology.describe", module: "knowledge", version: 1, description: "Read the vocabulary.", kind: "query",
+      input: { type: "object" }, output: { type: "object" }, channels: ["automation"], requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "knowledge.ontology" }], effect: "none", execution: "inline", openWorld: false, idempotent: true,
+    }, run: async () => ({ types: [term] }) }]);
+  }
+  on.registry.register([{ definition: {
+    id: "automation.externalRef.get", module: "automation", version: 1, description: "Read an outside record.", kind: "query",
+    input: { type: "object" }, output: { type: "object" }, channels: ["automation"], requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "automation.connection" }], effect: "none", execution: "inline", openWorld: false, idempotent: true,
+  }, run: async (input, context) => {
+    assert.equal(context.actor.id, ada.id);
+    assert.deepEqual(input, { id: reference.id });
+    if (!readable) throw new WorkspaceError("not_found", "The record is no longer available.");
+    return reference;
+  } }]);
+  on.events.declare("automation", [{ type, version: 1, description: "An outside observation.", data: { type: "object" } }]);
+  let sequence = 0;
+  const observe = (decisionId = reference.decisionId) => on.events.publish({ ...person(bob), correlationId: `update-${++sequence}` }, type, { ...reference, decisionId }, { subject: reference.id });
+  const stale = await observe();
+  const enabled = await on.events.publish(person(ada), flowEvents.enabled.type, { id: "flow", revision: 1 }, { subject: "flow" });
+  await at.repository.putRevision({ flow: "flow", workspace: "default", revision: 1, definition, savedAt: at.now(), verified: true });
+  await at.repository.putDocumentFlow({ id: "flow", workspace: "default", name: "Review", owner: ada, createdAt: at.now(), enabled: true,
+    activeRevision: 1, enabledBy: ada, starterEvent: type, personalActivation: await on.events.position("default", enabled.id) });
+  const runs = () => at.repository.documentRuns("default", { flow: "flow", limit: 20 });
+  await on.runner.starting(await observe());
+  readable = true;
+  await on.runner.starting(stale);
+  await on.runner.starting(await observe("unrelated"));
+  assert.equal((await runs()).length, 0);
+  await on.runner.starting(await observe());
+  assert.equal((await runs()).length, 1);
+  readable = false;
+  await on.work();
+  assert.equal((await runs())[0].state, "failed");
+  assert.deepEqual(at.calls, []);
+  readable = true;
+  if (scoped) {
+    await on.runner.starting(await observe());
+    reference.lastSeenStatus = "Released";
+    await on.work();
+    assert.deepEqual(at.calls, [], "a superseded observation cannot authorize a write");
+    reference.lastSeenStatus = "Held";
+  }
+  await on.runner.starting(await observe());
+  await on.work();
+  assert.deepEqual(at.calls, ["review"]);
+});
+
+test("a resumed flow rechecks the current business risk before a write and rejects a missing guard", async () => {
+  const at = world(), on = at.server();
+  let active = true;
+  on.registry.register([{ definition: {
+    id: "knowledge.graph.context", module: "knowledge", version: 1, description: "Read risks.", kind: "query",
+    input: { type: "object" }, output: { type: "object" }, channels: ["automation"], requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "knowledge.entity" }], effect: "none", execution: "inline", openWorld: false, idempotent: true,
+  }, run: async () => ({ entities: [{ id: "bay" }], risks: [{ entity: active ? "bay" : "another" }] }) }]);
+  const metadata = { businessScope: { kind: "lookup", entity: "bay", risk: true } };
+  const review = { review: { call: "knowledge.graph.context:1@default", with: { entity: "bay" }, export: exportAs("review") } };
+  const record = { record: { ...note("pending"), if: '${ $context.review.risks | contains([{"entity":"bay"}]) }' } };
+  const stale = await at.start(on, [review, { pause: { wait: "PT1H" } }, record], { metadata });
+  const unsafe = await at.start(on, [review, { record: note("unguarded") }], { metadata });
+  await on.work();
+  assert.equal((await at.run(unsafe)).state, "failed");
+  assert.equal((await at.run(stale)).state, "waiting");
+  active = false;
+  at.clock.advance(3_600_000);
+  await on.work();
+  assert.equal((await at.run(stale)).state, "failed");
+  assert.deepEqual(at.calls, []);
+  active = true;
+  const current = await at.start(on, [review, record], { metadata });
+  await on.work();
+  assert.equal((await at.run(current)).state, "done");
+  assert.deepEqual(at.calls, ["pending"]);
+});

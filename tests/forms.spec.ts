@@ -120,9 +120,12 @@ test("runs a quiz template with delayed review, manual grade release & record lo
   // Verify Drive '+ New -> Forms' creates a real form bound to a smart table (no 'Form not found.')
   await page.goto("/#/drive");
   await page.getByRole("button", { name: /^New$/i }).first().click();
+  const opened = page.waitForEvent("popup");
   await page.getByRole("menuitem", { name: /^Forms$/i }).first().click();
-  await expect(page.getByRole("tab", { name: "Questions" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Smart table" })).toBeVisible();
+  const form = await opened;
+  await expect(form.getByRole("tab", { name: "Questions" })).toBeVisible();
+  await expect(form.getByRole("link", { name: "Smart table" })).toBeVisible();
+  await form.close();
 
   // Switch to Simplified Chinese (zh-CN) and verify zero missing keys
   await setLanguage(request, "zh-CN");

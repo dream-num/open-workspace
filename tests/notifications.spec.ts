@@ -367,8 +367,12 @@ test("the bell counts what is unread, shows it on the desktop where allowed, and
     await expect(ada.locator(".nt-badge")).toHaveText("1");
     // Opening a notification marks it read and goes where it leads.
     await expect(list.getByRole("link")).toHaveAttribute("href", "/d/" + target.id);
+    const opened = ada.waitForEvent("popup");
     await list.getByRole("link").click();
-    await expect(ada).toHaveURL(new RegExp(`/#/folder/${target.id}$`));
+    const destination = await opened;
+    await expect(destination).toHaveURL(new RegExp(`/#/folder/${target.id}$`));
+    await destination.close();
+    await expect(ada).toHaveURL(/#\/files$/);
     await expect.poll(async () => (await call<{ unread: number }>(ada, "notifications.notification.count")).unread).toBe(0);
 
     // The page: everything, or the unread ones; all marked read at once.

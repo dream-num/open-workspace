@@ -677,3 +677,17 @@ test("schema paging skips a tool that cannot fit and keeps the next scoped opera
     assert.doesNotMatch(JSON.stringify(asked[index + 1].messages), /scoped_0"/);
   }
 });
+
+test("only an authorized link from the result reaches an exact URL answer", async () => {
+  const url = "https://example.org/article";
+  for (const allowed of [true, false]) {
+    const { models } = scriptedModels([{ text: "The matching article is " + url }]);
+    const { hooks } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Give only the URL.", use: "copilot.chat", maxTurns: 2, context,
+      linkEvidence: new Set([allowed ? url : "https://example.org/other"]),
+    }, [], hooks).done;
+    assert.equal(result.state, allowed ? "done" : "failed");
+    assert.equal(result.answer, allowed ? url : "");
+  }
+});

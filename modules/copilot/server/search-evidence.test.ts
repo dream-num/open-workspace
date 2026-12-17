@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exactResult, lookupSources, searchCalls, searchPlan, sourceQuotes } from "./search-evidence.ts";
+import { evidenceLinks, verifiedLink, exactResult, lookupSources, searchCalls, searchPlan, sourceQuotes } from "./search-evidence.ts";
 
 test("only plain multi-source lookups can return quotes and a plan cannot introduce another API", () => {
   assert.equal(lookupSources("Find notes in Drive and mail")?.size, 2);
@@ -66,4 +66,14 @@ test("a prefix match requires one literal file name across the whole authorized 
   assert.equal(read(files, { folder: "somewhere" }), undefined);
   assert.equal(exactResult(prompt, "drive.file.search", { files }, "Minutes-", { query: "other" }), undefined);
   assert.equal(exactResult(prompt, "drive.file.search", { files, nextCursor: "more" }, "Minutes-", { query: "Minutes-" }), undefined);
+});
+
+test("one returned URL must match a complete unflagged source link rather than an outbound argument", () => {
+  const page = { outsideOrg: true, data: { result: "See https://example.org/item?q=123" }, sentArguments: { query: "https://other.org/" } };
+  const evidence = new Set(evidenceLinks(page));
+  assert.equal(verifiedLink("Details: https://example.org/item?q=123", evidence), "https://example.org/item?q=123");
+  assert.equal(verifiedLink("https://other.org/", evidence), undefined);
+  assert.equal(verifiedLink("https://example.org/item", evidence), undefined);
+  assert.equal(verifiedLink("https://example.org/item?q=123 https://other.org/", evidence), undefined);
+  assert.deepEqual(evidenceLinks({ ...page, injectionFlagged: true }), []);
 });

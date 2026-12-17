@@ -119,3 +119,25 @@ export function exactResult(prompt: string, capability: string, result: unknown,
     if (typeof text === "string" && plainValue(text.replace(/\r?\n$/, "")) && Buffer.byteLength(text) === files[0].size) return text;
   }
 }
+
+/** Keep verbatim links from successful responses apart from outgoing query arguments.
+ * Treat delimiters as boundaries. A prefix of a different path is not a citation. */
+export function evidenceLinks(result: unknown) {
+  const source = result as Row;
+  if (!source?.outsideOrg || source.failed || source.error || source.injectionFlagged || source.requiresDetailReview) return [];
+  return links(JSON.stringify(source.data ?? null));
+}
+
+function links(text: string) {
+  const found = text.match(/https?:\/\/[^\s<>"'\x60\\()[\]]+/giu) ?? [];
+  return found.map(link => link.replace(/[.,;\u3002\uff0c]+$/u, "")).filter(link => {
+    const url = URL.parse(link);
+    return url && !url.username && !url.password;
+  });
+}
+
+export function verifiedLink(answer: string, evidence: ReadonlySet<string>) {
+  const unique = new Set(links(answer));
+  const [link] = unique;
+  if (unique.size === 1 && evidence.has(link)) return link;
+}

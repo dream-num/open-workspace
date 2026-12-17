@@ -1,4 +1,5 @@
 import { findParameters, readParameters, readPage, READ_CONTEXT, toolPage, type ContextPage, type ToolSearch } from "@open-workspace/server-core/agent-access";
+import { verifiedLink } from "../search-evidence.ts";
 import { copilotMessages } from "../run-messages.ts";
 import { pageResults } from "../context-pages.ts";
 import { materialBudget, preservesFigures, textCost } from "@open-workspace/server-core/models";
@@ -550,7 +551,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       agent.subscribe((event) => {
         // Tool selection can include plausible-looking speculation before any
         // data has been read. Only finishTurn may publish a direct lookup.
-        if ((task.requireReadback || task.searchReadback) && (event.type === "message_update" || event.type === "message_end")) return;
+        if ((task.requireReadback || task.searchReadback || task.linkEvidence) && (event.type === "message_update" || event.type === "message_end")) return;
         if (event.type === "message_start" && event.message.role === "assistant") message = randomUUID();
         else if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
           // Wait for the stop reason before showing text that could precede an outside call.
@@ -576,6 +577,15 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (incompleteSource) return { answer: "", state: "failed" as const, error: incompleteSource };
         if (last?.stopReason === "error") return { answer: required.size ? "" : answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
+        if (task.linkEvidence) {
+          const link = last?.stopReason === "stop" && verifiedLink(textOf(last.content), task.linkEvidence);
+          if (!link || limited) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
+          try { await task.authorizeSources?.(); } catch {
+            return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
+          }
+          hooks.event({ type: "text.done", message: randomUUID(), text: link });
+          return { answer: link, state: "done" as const };
+        }
         if (task.searchReadback && !publishedRead) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
         if (task.requireReadback && !publishedRead) {
           return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.cells") };

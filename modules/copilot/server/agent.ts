@@ -69,6 +69,8 @@ export interface AgentTask {
   authorizeSources?(): Promise<void>;
   /** A direct spreadsheet lookup can only publish values from the authorized tool. */
   requireReadback?: boolean;
+  /** Available only after an outside read for a single verbatim link. */
+  linkEvidence?: ReadonlySet<string>;
   /** A plain multi-source lookup can publish quotes once every requested search succeeded. */
   searchReadback?(): string | undefined;
   /** An explicit app shortcut needs this authorized read before publishing an answer. */

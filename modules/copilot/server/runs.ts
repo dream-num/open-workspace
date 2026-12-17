@@ -1,5 +1,5 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
-import { exactResult, lookupSources, sourceQuotes } from "./search-evidence.ts";
+import { evidenceLinks, exactResult, lookupSources, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
@@ -286,6 +286,7 @@ function linkedFlows(choice?: Awaited<ReturnType<Skills["forRun"]>>) {
 interface Live {
   record: StoredRun;
   contextSources?: ContextSources;
+  linkEvidence?: Set<string>;
   searchQuotes?: Map<string, string | undefined>;
   lookupSheet?: { name: string; id?: string };
   skillFlows?: SkillFlow[];
@@ -1227,6 +1228,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.searchQuotes?.has(entry.id)) {
             const quotes = sourceQuotes(entry.id, material);
             if (quotes !== undefined) live.searchQuotes.set(entry.id, quotes);
+          }
+          if (entry.id === "automation.connection.read" && live.conversation && !live.bounded && !live.shared && !sources
+            && !live.background && !connector && /\b(?:return|give|reply with) only (?:its |the )?(?:exact )?url[.!]?$/i.test(live.record.prompt)) {
+            live.linkEvidence ??= new Set();
+            for (const link of evidenceLinks(material)) live.linkEvidence.add(link);
           }
           const serialized = JSON.stringify(material ?? null);
           if ((filename || entry.id === "automation.connection.read") && live.conversation && !live.shared && !live.bounded
@@ -2414,6 +2420,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           system, ...(sourceRead && { sourceRead }),
           // A normal conversation acquires evidence only after the first successful search.
           get authorizeSources() { return answerSources(record) ? authorize : undefined; },
+          get linkEvidence() { return live.linkEvidence; },
           officeFiles: live.officeFiles, initialTools: recap && pages?.history ? [] : initialTools, requireReadback: !!live.lookupSheet,
           ...(search && live.searchQuotes && {
             searchReadback: () => {

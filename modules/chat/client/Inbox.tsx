@@ -40,7 +40,8 @@ export function InboxSection({ inbox, current }: { inbox: ReturnType<typeof useI
   const Arrow = collapsed ? ChevronRight : ChevronDown;
   return <section className="ch-section" data-section="apps" aria-label={t("chat.apps")}>
     <div className="ch-section-head"><h2 className="ch-section-heading">
-      <button type="button" className="ch-section-toggle" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+      <button type="button" className="ch-section-toggle" aria-expanded={!collapsed}
+        aria-label={t(collapsed ? "chat.apps.expand" : "chat.apps.collapse")} onClick={() => setCollapsed(!collapsed)}>
         <Arrow size={16}/><span className="ch-section-title">{t("chat.apps")}</span>
       </button>
     </h2></div>

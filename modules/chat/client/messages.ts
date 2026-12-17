@@ -243,6 +243,8 @@ export default {
   "chat.anyone": "Anyone",
   "chat.feedUnavailable": "This app is unavailable.",
   "chat.apps": "Apps",
+  "chat.apps.collapse": "Collapse Apps list",
+  "chat.apps.expand": "Expand Apps list",
   "chat.apps.connections": "Manage my connections",
   "chat.apps.empty": "No connected apps are available in this conversation.",
   "chat.apps.mention": "Mention an app",

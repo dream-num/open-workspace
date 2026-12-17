@@ -246,6 +246,8 @@ export default {
   "chat.anyone": "任何人",
   "chat.feedUnavailable": "此应用暂不可用。",
   "chat.apps": "应用",
+  "chat.apps.collapse": "收起应用列表",
+  "chat.apps.expand": "展开应用列表",
   "chat.apps.connections": "管理我的连接",
   "chat.apps.empty": "当前会话没有可用的已连接应用。",
   "chat.apps.mention": "在消息中提及应用",

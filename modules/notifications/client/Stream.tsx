@@ -198,7 +198,7 @@ export default function Stream({ appId, title, mentions, historyApp, emptyHistor
     {failure && <p role="alert">{t("notifications.feedError")} <button type="button" className="nt-text-button" onClick={() => setRetry(n => n + 1)}>{t("notifications.admin.retry")}</button></p>}
     {!failure && !rows && <p className="nt-empty" role="status">{t("notifications.loading")}</p>}
     {!failure && rows?.length === 0 && (!unread && !filter && emptyHistory
-      ? emptyHistory : <p className="nt-empty"><Bell size={40}/>{t(unread ? "notifications.noneUnread" : "notifications.none")}</p>)}
+      ? emptyHistory : <p className="nt-empty"><Bell size={48}/>{t(unread ? "notifications.noneUnread" : "notifications.none")}</p>)}
     <ul ref={list}>
       {rows?.map((row, index) => {
         const { entry } = row;

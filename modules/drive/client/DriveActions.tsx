@@ -6,6 +6,7 @@ import { fileAsNow } from "@open-workspace/client-core/storage";
 import { isContainer, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
+import { TextArea } from "@open-workspace/client-core/ui/TextArea";
 import { UserText } from "@open-workspace/client-core/text";
 import type { NotificationView } from "@open-workspace/core/notification";
 
@@ -72,7 +73,7 @@ export default function DriveActions({ entry, onRead }: { entry: NotificationVie
         <Button size="sm" disabled={busy} onClick={() => { setDraft(""); setSent(false); }}>{t("drive.feed.reply")}</Button>
         <Button size="sm" disabled={busy} onClick={() => void send(true)}>{t("drive.feed.resolve")}</Button>
       </> : <>
-        <textarea autoFocus aria-label={t("drive.feed.reply")} value={draft} maxLength={10000} disabled={busy} onChange={event => setDraft(event.target.value)}/>
+        <TextArea autoFocus aria-label={t("drive.feed.reply")} value={draft} maxLength={10000} disabled={busy} onChange={event => setDraft(event.target.value)}/>
         <Button size="sm" disabled={busy || !draft.trim()} onClick={() => void send(false)}>{t("drive.feed.reply")}</Button>
         <Button size="sm" disabled={busy} onClick={() => setDraft(undefined)}>{t("drive.feed.cancel")}</Button>
       </>}

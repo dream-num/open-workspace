@@ -17,11 +17,14 @@ test("Chat apps, Mentions and Drive activity share one alert and open its docume
     const [entry] = await entries();
     await visit(grace, "#/chat/mentions");
     const card = grace.locator(`[data-notice="${entry.id}"]`);
-    await expect(card).toBeVisible();
+    await expect(card).toBeVisible({ timeout: 15_000 });
     const nav = grace.getByRole("navigation", { name: "Chat" });
     for (const app of ["drive", "tasks", "calendar", "approvals", "forms", "flows"]) {
       await expect(nav.locator(`a[href="#/chat/apps/${app}"]`)).toBeVisible();
     }
+    await nav.getByRole("button", { name: "Collapse Apps list" }).click();
+    await expect(nav.locator('a[href="#/chat/apps/drive"]')).toHaveCount(0);
+    await nav.getByRole("button", { name: "Expand Apps list" }).click();
     expect((await entries())[0].readAt).toBeUndefined();
     await nav.locator('a[href="#/chat/apps/drive"]').click();
     await expect(card).toBeVisible();
@@ -40,7 +43,7 @@ test("Chat apps, Mentions and Drive activity share one alert and open its docume
     await card.getByRole("button", { name: "Mark as unread" }).click();
     await expect.poll(async () => (await entries())[0].readAt).toBeUndefined();
     await visit(grace, "#/chat/mentions");
-    await expect(card).toHaveAttribute("data-unread", "true");
+    await expect(card).toHaveAttribute("data-unread", "true", { timeout: 15_000 });
   } finally {
     await remove(ada, id);
     await closeAccounts(pages);

@@ -692,6 +692,10 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   .ch-voice-tools :is(.ch-rec-time, .ow-voice-time) ~ button, .ch-tools > .ch-send { order: 2; }
   .ch-voice-tools:has(:is(.ch-rec-status, .ow-voice-status):not(:empty)) + .ch-grow { display: none; }
 }
+@container chat-field (500px <= width < 560px) {
+  /* All 64 bars must fit even at the minimum inline waveform width of 130px. */
+  .ch-rec .ch-voice-bars { gap: 1px; }
+}
 /* On a phone the microphone stands where Send is while the composer is empty, a target for a finger (VOI-031, decision 0062). */
 :root[data-form-factor="mobile"] .ch-field { --ch-tool-target: var(--ow-control-height-44); }
 :root[data-form-factor="mobile"] .ch-tools .ch-plus .popover-trigger { width: var(--ch-tool-target); height: var(--ch-tool-target); }

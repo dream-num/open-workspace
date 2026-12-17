@@ -20,8 +20,8 @@ import { after, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresDecisionRights, sqliteDecisionRights } from "../authorization-decision-rights.ts";
-import { postgresGoalInitiationPolicy, sqliteGoalInitiationPolicy } from "../authorization-goal-policy.ts";
-import { postgresDecisionGoals, sqliteDecisionGoals } from "../decisions-goals.ts";
+import { postgresProjectInitiationPolicy, sqliteProjectInitiationPolicy } from "../authorization-goal-policy.ts";
+import { postgresProjects, sqliteProjects } from "../project-store.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresScim } from "../postgres/scim.ts";
 import { postgresSso } from "../postgres/sso.ts";
@@ -50,13 +50,13 @@ import { postgresAiDisclosure } from "../postgres/ai-disclosure.ts";
 import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
-import { postgresDecisions } from "../postgres/decisions.ts";
-import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-evidence.ts";
-import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
-import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../decisions-briefs.ts";
-import { postgresDecisionsGovernance, sqliteDecisionsGovernance } from "../decisions-governance.ts";
-import { postgresDecisionTime, sqliteDecisionTime } from "../decisions-time.ts";
-import { postgresDecisionsPolicies, sqliteDecisionsPolicies } from "../decisions-policies.ts";
+import { postgresProjectRecords } from "../postgres/project-records.ts";
+import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../project-evidence.ts";
+import { postgresDecisionStances, sqliteDecisionStances } from "../project-stances.ts";
+import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../project-briefs.ts";
+import { postgresProjectGovernance, sqliteProjectGovernance } from "../project-governance.ts";
+import { postgresDecisionTime, sqliteDecisionTime } from "../project-time.ts";
+import { postgresProjectPolicies, sqliteProjectPolicies } from "../project-policies.ts";
 import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidence-extraction.ts";
 import { postgresFeatureSuites, sqliteFeatureSuites } from "../feature-suites.ts";
 import { postgresProductFeedback, sqliteProductFeedback } from "../product-feedback.ts";
@@ -96,7 +96,7 @@ import { sqliteProcessOps } from "../sqlite/process-ops.ts";
 import { sqliteAiDisclosure } from "../sqlite/ai-disclosure.ts";
 import { cloneDefaultStyles } from "@open-workspace/core/ai-disclosure";
 import { sqliteApprovals } from "../sqlite/approvals.ts";
-import { sqliteDecisions } from "../sqlite/decisions.ts";
+import { sqliteProjectRecords } from "../sqlite/project-records.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
@@ -858,11 +858,11 @@ async function seeded() {
     active: true, createdAt: now, updatedAt: now,
   });
   // BP73 decisions tables (migrations 705-707): decisions, options, option versions, materials, actions, source links, proposals.
-  const decisions = sqliteDecisions(database);
+  const decisions = sqliteProjectRecords(database);
   const decNowIso = new Date(now).toISOString();
   await decisions.putDecision({
     id: "dec-move-1", workspaceId: "default", question: "Choose supplier A or B for Q1?", typeId: "supplier_selection",
-    state: "open", sourcePath: "manual", source: { path: "manual", module: "decisions" }, ownerId: "u-ada",
+    state: "open", sourcePath: "manual", source: { path: "manual", module: "projects" }, ownerId: "u-ada",
     deciderIds: ["u-ada"], consultedIds: ["u-grace"], informedIds: [], deadlineAt: new Date(now + 86_400_000).toISOString(),
     chosenOptionId: null, chosenOptionVersion: null, decidedBy: null, decidedByKind: null, decidedAt: null,
     rationale: null, rationaleDraftedByAi: false, conditions: [], scope: "this_case_only", reversibility: "reversible",
@@ -1063,13 +1063,13 @@ async function seeded() {
   });
   await decisionStances.claimConsultedReminder({
     workspaceId: "default", decisionId: "dec-move-1", proposalId: "dsp-move-1", userId: "u-grace",
-    attentionItemId: "decisions.stance.consulted:dec-move-1:dsp-move-1:u-grace", sentAt: now + 6,
+    attentionItemId: "projects.stance.consulted:dec-move-1:dsp-move-1:u-grace", sentAt: now + 6,
   });
   // BP75 decision briefs, bitemporal rationale versions, and structured conditions (migrations 735-736).
   const decisionBriefs = sqliteDecisionBriefs(database);
   await decisionBriefs.putBrief({
     id: "dbrief-move-1", workspaceId: "default", decisionId: "dec-move-1", version: 1,
-    generatedForUserId: "u-ada", generatedByKind: "model", modelUse: "decisions.brief", modelId: "gpt-4.1",
+    generatedForUserId: "u-ada", generatedByKind: "model", modelUse: "projects.brief", modelId: "gpt-4.1",
     outputId: "out-brief-move-1", aiLabeled: true, knownAt: now + 8, templateKey: "default",
     brief: {
       question: "Approve Acme Q4 renewal discount?",
@@ -1098,8 +1098,8 @@ async function seeded() {
     createdAt: now + 10, createdBy: "u-ada", supersededAt: null,
   });
   // BP76 decision governance tables (migrations 740-742): decision types, post-decision reviews, retention legal holds.
-  const decisionsGovernance = sqliteDecisionsGovernance(database);
-  await decisionsGovernance.upsertType({
+  const projectsGovernance = sqliteProjectGovernance(database);
+  await projectsGovernance.upsertType({
     id: "dtype-move-1", workspaceId: "default", slug: "customer_discount", name: "Customer discount",
     description: "Standard customer discount approval type", examples: ["15% enterprise renewal discount"],
     requiredMaterials: ["Quote sheet"], formTemplateId: "form-move-1", briefTemplate: "## Summary",
@@ -1109,7 +1109,7 @@ async function seeded() {
     approvalTemplateId: "tmpl-move-1", starterKey: "customer_discount", enabled: true,
     createdAt: now + 8, updatedAt: now + 8, updatedBy: "u-ada",
   });
-  await decisionsGovernance.putReview({
+  await projectsGovernance.putReview({
     id: "drev-move-1", workspaceId: "default", decisionId: "dec-move-1", dueAt: now + 30 * 86_400_000,
     broughtForwardReason: null, status: "due", verdict: null, expectedSummary: "Expected Q1 revenue uplift",
     actualSummary: "Quote accepted by customer", outcomeSnapshot: {
@@ -1118,10 +1118,10 @@ async function seeded() {
       actionsSummary: { total: 1, businessCompleted: 1, inProgress: 0, failed: 0, unknown: 0 },
       compiledAt: new Date(now + 9).toISOString(),
     },
-    materialChanges: [], lessonsLearned: null, attentionItemId: "decisions.review.due:drev-move-1",
+    materialChanges: [], lessonsLearned: null, attentionItemId: "projects.review.due:drev-move-1",
     reviewedBy: null, reviewedAt: null, createdAt: now + 8, updatedAt: now + 9,
   });
-  await decisionsGovernance.putRetentionHold({
+  await projectsGovernance.putRetentionHold({
     id: "dhold-move-1", workspaceId: "default", decisionId: "dec-move-1", projectId: "project",
     holdId: "hold-move-1", retentionRuleId: "ret-move-1",
     pinnedMaterialVersions: [{
@@ -1150,8 +1150,8 @@ async function seeded() {
     updatedBy: "u-ada",
   });
   // BP84-Lite workspace policies in force, decision policy pins/exceptions, and user views (migrations 820-821).
-  const decisionsPolicies = sqliteDecisionsPolicies(database);
-  await decisionsPolicies.putPolicy({
+  const projectPolicies = sqliteProjectPolicies(database);
+  await projectPolicies.putPolicy({
     id: "pol-move-1", workspaceId: "default", slug: "travel-policy", title: "Travel Policy", category: "finance",
     driveFileId: "doc", pinnedFileVersion: "1", versionNumber: 1,
     summary: "Standard travel reimbursement limits.", rulesText: "Hotel limit is $200/night.",
@@ -1161,13 +1161,13 @@ async function seeded() {
     approvedBy: "u-ada", approvedAt: now - 86_400_000, approvalRequestId: null,
     createdAt: now - 86_400_000, updatedAt: now - 86_400_000,
   });
-  await decisionsPolicies.putDecisionPin({
+  await projectPolicies.putDecisionPin({
     id: "ppin-move-1", workspaceId: "default", decisionId: "dec-move-1", policyId: "pol-move-1",
     policyVersionNumber: 1, policyTitle: "Travel Policy", policyEffectiveFrom: now - 86_400_000,
     pinnedFileVersion: "1", isException: true, exceptionReason: "Client summit overflow rate",
     exceptionScope: "this_case_only", approvedByUserId: "u-ada", pinnedBy: "u-ada", pinnedAt: now + 11,
   });
-  await decisionsPolicies.upsertUserView({
+  await projectPolicies.upsertUserView({
     workspaceId: "default", policySlug: "travel-policy", userId: "u-ada", lastSeenVersion: 1, lastSeenAt: now + 12,
   });
   // BP92 forward-only evidence extraction tables (migrations 750-751): places, runs, batched owner notifications.
@@ -1180,18 +1180,18 @@ async function seeded() {
     id: "erun-move-1", workspaceId: "default", placeKey: "channel:studio",
     modelUse: "knowledge.evidence_extract", modelId: "gpt-4.1-mini", releaseId: "rel-1",
     status: "completed", scannedCount: 4, skippedHistoricalCount: 1, proposedEvidenceCount: 2,
-    proposedDecisionCount: 0, batchedAttentionIds: ["decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10"],
+    proposedDecisionCount: 0, batchedAttentionIds: ["projects.extraction.batch:dec-move-1:u-ada:2026-12-09T10"],
     startedAt: now + 11, endedAt: now + 12,
   });
   await evidenceExtraction.upsertBatch({
     id: "ebatch-move-1", workspaceId: "default", decisionId: "dec-move-1", ownerUserId: "u-ada",
-    attentionItemId: "decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10",
+    attentionItemId: "projects.extraction.batch:dec-move-1:u-ada:2026-12-09T10",
     windowKey: "2026-12-09T10", proposedEvidenceIds: ["dev-move-1"], createdAt: now + 12, updatedAt: now + 12,
   });
   // BP93 workspace Feature Suites overrides (migration 800).
   const featureSuites = sqliteFeatureSuites(database);
   await featureSuites.putMany("default", [
-    { suiteId: "decisions.governance", enabled: true, updatedBy: "u-ada", updatedAt: now + 13 },
+    { suiteId: "projects.governance", enabled: true, updatedBy: "u-ada", updatedAt: now + 13 },
     { suiteId: "ai.extraction", enabled: true, updatedBy: "u-ada", updatedAt: now + 13 },
   ]);
   // BP82 product feedback issues (migration 825).
@@ -1203,7 +1203,7 @@ async function seeded() {
     labels: ["feedback", "usability"],
     summary: "Decisions filter spacing",
     description: "Tighten spacing on the decision list filter bar.",
-    pagePath: "#/decisions",
+    pagePath: "#/projects",
     hasScreenshot: false,
     screenshotEdited: false,
     reporterIncluded: false,
@@ -1634,8 +1634,8 @@ async function seeded() {
     workspaceId: "default", formId: "form-move", sheetFileId: "sheet",
     lastSyncedAt: now + 8, syncedCount: 1, rowMap: { "resp-move": 2 },
   });
-  // ADR 0117 Decision Goal initiation policy and Decision Goals tables (migrations 853–855).
-  await sqliteGoalInitiationPolicy(database).put({
+  // ADR 0117 Project initiation policy and Projects tables (migrations 853–855).
+  await sqliteProjectInitiationPolicy(database).put({
     workspaceId: "default",
     mode: "scoped",
     groupIdsJson: JSON.stringify([]),
@@ -1645,13 +1645,13 @@ async function seeded() {
     updatedAt: now + 8,
     version: 0,
   }, 0);
-  const goalRepo = sqliteDecisionGoals(database);
+  const goalRepo = sqliteProjects(database);
   await goalRepo.insertGoal(
     {
       id: "goal-move-1",
       workspaceId: "default",
       title: "Approve Q4 Quote",
-      summary: "Seeded Decision Goal for SQLite-to-PostgreSQL move verification.",
+      summary: "Seeded Project for SQLite-to-PostgreSQL move verification.",
       state: "active",
       ownerId: "u-ada",
       deadlineAt: now + 86_400_000,
@@ -1664,11 +1664,11 @@ async function seeded() {
       updatedAt: now + 8,
       version: 1,
     },
-    [{ workspaceId: "default", goalId: "goal-move-1", userId: "u-ada", role: "owner", addedBy: "u-ada", addedAt: now + 8 }],
+    [{ workspaceId: "default", projectId: "goal-move-1", userId: "u-ada", role: "owner", addedBy: "u-ada", addedAt: now + 8 }],
     [{
       id: "bind-move-1",
       workspaceId: "default",
-      goalId: "goal-move-1",
+      projectId: "goal-move-1",
       resourceType: "drive.file",
       resourceId: "sheet",
       bindingRole: "primary_artifact",
@@ -1682,7 +1682,7 @@ async function seeded() {
   await goalRepo.insertFinding({
     id: "find-move-1",
     workspaceId: "default",
-    goalId: "goal-move-1",
+    projectId: "goal-move-1",
     kind: "consistency_mismatch",
     severity: "high",
     title: "Discount mismatch",
@@ -1698,7 +1698,7 @@ async function seeded() {
   await goalRepo.insertWatch({
     id: "watch-move-1",
     workspaceId: "default",
-    goalId: "goal-move-1",
+    projectId: "goal-move-1",
     decisionId: null,
     kind: "file_change",
     targetJson: JSON.stringify({ fileId: "sheet" }),
@@ -1714,7 +1714,7 @@ async function seeded() {
   await goalRepo.insertReport({
     id: "rep-move-1",
     workspaceId: "default",
-    goalId: "goal-move-1",
+    projectId: "goal-move-1",
     format: "smartdoc",
     resourceType: "drive.file",
     resourceId: "sheet",
@@ -1986,8 +1986,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(movedTargets, await sqliteChatTargets(source).list("default"));
   assert.deepEqual(await postgresForms(target).getForm("default", "form-move"), await sqliteForms(source).getForm("default", "form-move"));
   assert.deepEqual(await postgresForms(target).listResponses("default", "form-move"), await sqliteForms(source).listResponses("default", "form-move"));
-  assert.deepEqual(await postgresGoalInitiationPolicy(target).get("default"), await sqliteGoalInitiationPolicy(source).get("default"));
-  assert.deepEqual(await postgresDecisionGoals(target).getGoal("default", "goal-move-1"), await sqliteDecisionGoals(source).getGoal("default", "goal-move-1"));
+  assert.deepEqual(await postgresProjectInitiationPolicy(target).get("default"), await sqliteProjectInitiationPolicy(source).get("default"));
+  assert.deepEqual(await postgresProjects(target).getGoal("default", "goal-move-1"), await sqliteProjects(source).getGoal("default", "goal-move-1"));
   assert.deepEqual(movedTargets.find(row => row.id === "target-hook")?.secrets, { address: { ref: "secret:00000000-0000-4000-8000-000000000004" }, signingSecret: { ref: "secret:00000000-0000-4000-8000-000000000005" } });
   assert.equal(movedTargets.find(row => row.id === "target-hook")?.addressKey, "a".repeat(64));
   assert.equal(movedTargets.find(row => row.id === "target-channel")?.write, undefined);
@@ -2177,7 +2177,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await approvalsMoved.listChatCardsForRequest("default", "areq-move-1"), await approvalsBefore.listChatCardsForRequest("default", "areq-move-1"));
   assert.deepEqual(await approvalsMoved.listAwayDelegates("default"), await approvalsBefore.listAwayDelegates("default"));
   assert.deepEqual(await approvalsMoved.listAgentDelegations("default"), await approvalsBefore.listAgentDelegations("default"));
-  const [decisionsBefore, decisionsMoved] = [sqliteDecisions(source), postgresDecisions(target)];
+  const [decisionsBefore, decisionsMoved] = [sqliteProjectRecords(source), postgresProjectRecords(target)];
   assert.deepEqual(await decisionsMoved.listDecisions("default"), await decisionsBefore.listDecisions("default"));
   assert.deepEqual(await decisionsMoved.listOptions("default", "dec-move-1"), await decisionsBefore.listOptions("default", "dec-move-1"));
   assert.deepEqual(await decisionsMoved.listOptionVersions("default", "dec-move-1"), await decisionsBefore.listOptionVersions("default", "dec-move-1"));
@@ -2211,13 +2211,13 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await briefsMoved.listBriefsForUser("default", "dec-move-1", "u-ada"), await briefsBefore.listBriefsForUser("default", "dec-move-1", "u-ada"));
   assert.deepEqual(await briefsMoved.listRationaleVersions("default", "dec-move-1", { includeSuperseded: true }), await briefsBefore.listRationaleVersions("default", "dec-move-1", { includeSuperseded: true }));
   assert.deepEqual(await briefsMoved.listConditions("default", "dec-move-1", { includeSuperseded: true }), await briefsBefore.listConditions("default", "dec-move-1", { includeSuperseded: true }));
-  const [govBefore, govMoved] = [sqliteDecisionsGovernance(source), postgresDecisionsGovernance(target)];
+  const [govBefore, govMoved] = [sqliteProjectGovernance(source), postgresProjectGovernance(target)];
   assert.deepEqual(await govMoved.listTypes("default"), await govBefore.listTypes("default"));
   assert.deepEqual(await govMoved.listReviews("default"), await govBefore.listReviews("default"));
   assert.deepEqual(await govMoved.listRetentionHolds("default"), await govBefore.listRetentionHolds("default"));
   const [timeBefore, timeMoved] = [sqliteDecisionTime(source), postgresDecisionTime(target)];
   assert.deepEqual(await timeMoved.get("default", "dec-move-1"), await timeBefore.get("default", "dec-move-1"));
-  const [policiesBefore, policiesMoved] = [sqliteDecisionsPolicies(source), postgresDecisionsPolicies(target)];
+  const [policiesBefore, policiesMoved] = [sqliteProjectPolicies(source), postgresProjectPolicies(target)];
   assert.deepEqual(await policiesMoved.listPolicies("default"), await policiesBefore.listPolicies("default"));
   assert.deepEqual(await policiesMoved.listDecisionPins("default", "dec-move-1"), await policiesBefore.listDecisionPins("default", "dec-move-1"));
   assert.deepEqual(await policiesMoved.listUserViews("default", "u-ada"), await policiesBefore.listUserViews("default", "u-ada"));

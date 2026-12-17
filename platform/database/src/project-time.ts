@@ -1,7 +1,7 @@
 import type {
   DecisionTimeRepository,
   StoredDecisionTimeMetadata,
-} from "@open-workspace/decisions-server/time-service";
+} from "@open-workspace/projects-server/time-service";
 import { repositoryOf as pgRepositoryOf, type PostgresDatabase } from "./postgres/database.ts";
 import type { Migration } from "./schema/migration.ts";
 import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlite/database.ts";
@@ -199,7 +199,7 @@ export function sqliteDecisionTime(database: SqliteDatabase): DecisionTimeReposi
       return rows.map(fromRow);
     },
   }, {
-    // Allow DecisionsService transactions (`decide`, `reopen`) to record/clear `superseded_by_decision_id` atomically.
+    // Allow ProjectRecordsService transactions (`decide`, `reopen`) to record/clear `superseded_by_decision_id` atomically.
     joinMethods: ["get", "setSupersededBy"],
   });
 }
@@ -287,7 +287,7 @@ export function postgresDecisionTime(database: PostgresDatabase): DecisionTimeRe
       return rows.map(fromRow);
     },
   }, {
-    // Allow DecisionsService transactions (`decide`, `reopen`) to record/clear `superseded_by_decision_id` atomically.
+    // Allow ProjectRecordsService transactions (`decide`, `reopen`) to record/clear `superseded_by_decision_id` atomically.
     joinMethods: ["get", "setSupersededBy"],
   });
 }

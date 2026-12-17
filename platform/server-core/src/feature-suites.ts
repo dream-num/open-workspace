@@ -19,7 +19,7 @@ export { disabledSuiteForCapability, suiteDisabledReason, suiteForCapability } f
  * Workspace Feature Suites service and repository port (BP93).
  *
  * Persists per-workspace suite overrides in `workspace_feature_suites` (migration 800),
- * enforces lock (`workspace.core`) and dependency integrity (`decisions.core` <-> `decisions.governance`,
+ * enforces lock (`workspace.core`) and dependency integrity (`projects.core` <-> `projects.governance`,
  * `ai.extraction`), and exposes live resolution to CapabilityRegistry, `/workspace-api/session`,
  * Admin capabilities, and background callbacks.
  */

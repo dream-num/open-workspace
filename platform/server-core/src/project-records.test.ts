@@ -4,13 +4,13 @@ import {
   DECISION_EVIDENCE_PORT,
   DECISION_RIGHTS_PORT,
   DECISION_SOURCE_PORT,
-  DECISIONS_PORT,
-} from "./decisions.ts";
+  PROJECT_RECORDS_PORT,
+} from "./projects.ts";
 
 test("server-core decision ports expose distinct on-use tokens for decoupled module wiring", () => {
   const tokens = [
     DECISION_SOURCE_PORT,
-    DECISIONS_PORT,
+    PROJECT_RECORDS_PORT,
     DECISION_EVIDENCE_PORT,
     DECISION_RIGHTS_PORT,
   ];

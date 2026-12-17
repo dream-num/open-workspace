@@ -1,4 +1,4 @@
-import type { DecisionsRepository } from "@open-workspace/decisions-server/repository";
+import type { ProjectRecordsRepository } from "@open-workspace/projects-server/repository";
 import {
   decisionActionFromRow,
   decisionActionValues,
@@ -21,12 +21,12 @@ import {
   type DecisionProposalRow,
   type DecisionRow,
   type DecisionSourceLinkRow,
-} from "../schema/decisions.ts";
+} from "../schema/project-records.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 const marks = (n: number) => Array(n).fill("?").join(", ");
 
-export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
+export function sqliteProjectRecords(database: SqliteDatabase): ProjectRecordsRepository {
   const sql = (text: string) => database.prepare(text);
 
   const putDecision = sql(`INSERT INTO decisions (
@@ -139,7 +139,7 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
   );
   const findProposalByExternalKey = sql("SELECT * FROM decision_proposals WHERE workspace_id = ? AND external_source_key = ? LIMIT 1");
 
-  return repositoryOf<DecisionsRepository>(database, {
+  return repositoryOf<ProjectRecordsRepository>(database, {
     putDecision: (decision) => { putDecision.run(...decisionValues(decision)); },
     getDecision: (workspaceId, id) => {
       const row = getDecision.get(workspaceId, id) as DecisionRow | undefined;

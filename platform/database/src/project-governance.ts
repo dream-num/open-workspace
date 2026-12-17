@@ -1,8 +1,8 @@
-import type { OutcomeStepDefinition } from "@open-workspace/core/decisions";
+import type { OutcomeStepDefinition } from "@open-workspace/core/project-records";
 import type {
   DecisionReviewStatus,
   DecisionReviewVerdict,
-  DecisionsGovernanceRepository,
+  ProjectGovernanceRepository,
   GovernanceExecutionTargetKind,
   PinnedMaterialVersion,
   ReviewMaterialChange,
@@ -13,7 +13,7 @@ import type {
   StoredDecisionType,
   StoredDecisionTypeFilter,
   StoredRetentionHoldFilter,
-} from "@open-workspace/decisions-server/governance-repository";
+} from "@open-workspace/projects-server/governance-repository";
 import { repositoryOf as pgRepositoryOf, type PostgresDatabase } from "./postgres/database.ts";
 import type { Migration } from "./schema/migration.ts";
 import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlite/database.ts";
@@ -106,7 +106,7 @@ const migration742 = (big: string) => `
   CREATE INDEX decision_retention_holds_hold ON decision_retention_holds (workspace_id, hold_id);
 `;
 
-export const decisionsGovernanceMigrations: Migration[] = [
+export const projectsGovernanceMigrations: Migration[] = [
   {
     id: 785,
     name: "decisions_types_catalog",
@@ -127,7 +127,7 @@ export const decisionsGovernanceMigrations: Migration[] = [
   },
 ];
 
-export const decisionsGovernanceTables = [
+export const projectsGovernanceTables = [
   "decision_types",
   "decision_reviews",
   "decision_retention_holds",
@@ -426,7 +426,7 @@ function buildListHoldsSql(
   };
 }
 
-export function sqliteDecisionsGovernance(database: SqliteDatabase): DecisionsGovernanceRepository {
+export function sqliteProjectGovernance(database: SqliteDatabase): ProjectGovernanceRepository {
   const sql = (text: string) => database.prepare(text);
 
   const upsertType = sql(
@@ -505,7 +505,7 @@ export function sqliteDecisionsGovernance(database: SqliteDatabase): DecisionsGo
      ORDER BY placed_at ASC, id ASC`,
   );
 
-  return sqliteRepositoryOf<DecisionsGovernanceRepository>(database, {
+  return sqliteRepositoryOf<ProjectGovernanceRepository>(database, {
     upsertType: (record) => { upsertType.run(...typeValues(record)); },
     getType: (workspaceId, id) => {
       const row = getType.get(workspaceId, id) as DecisionTypeRow | undefined;
@@ -570,8 +570,8 @@ export function sqliteDecisionsGovernance(database: SqliteDatabase): DecisionsGo
   });
 }
 
-export function postgresDecisionsGovernance(database: PostgresDatabase): DecisionsGovernanceRepository {
-  return pgRepositoryOf<DecisionsGovernanceRepository>(database, {
+export function postgresProjectGovernance(database: PostgresDatabase): ProjectGovernanceRepository {
+  return pgRepositoryOf<ProjectGovernanceRepository>(database, {
     upsertType: async (on, record) => {
       await on.query(
         `INSERT INTO decision_types (${TYPE_COLS}) VALUES (${pgMarks(22)})

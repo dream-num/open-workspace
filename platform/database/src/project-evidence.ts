@@ -1,7 +1,7 @@
 import type {
   DecisionEvidenceRepository,
   StoredEvidenceFilter,
-} from "@open-workspace/decisions-server/evidence-repository";
+} from "@open-workspace/projects-server/evidence-repository";
 import { repositoryOf as postgresRepositoryOf, type PostgresDatabase } from "./postgres/database.ts";
 import {
   decisionEvidenceFromRow,
@@ -10,7 +10,7 @@ import {
   recommendationLabelValues,
   type DecisionEvidenceRow,
   type DecisionRecommendationLabelRow,
-} from "./schema/decisions-evidence.ts";
+} from "./schema/project-evidence.ts";
 import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlite/database.ts";
 
 /*
@@ -166,7 +166,7 @@ export function sqliteDecisionEvidence(database: SqliteDatabase): DecisionEviden
       deleteRecommendationLabels.run(workspaceId, decisionId);
     },
   }, {
-    // Allow DecisionsService transactions (`decide`, `syncResolution`, `reopen`) to persist or clear labels atomically.
+    // Allow ProjectRecordsService transactions (`decide`, `syncResolution`, `reopen`) to persist or clear labels atomically.
     joinMethods: ["putRecommendationLabel", "deleteRecommendationLabels"],
   });
 }
@@ -236,7 +236,7 @@ export function postgresDecisionEvidence(database: PostgresDatabase): DecisionEv
       );
     },
   }, {
-    // Allow DecisionsService transactions (`decide`, `syncResolution`, `reopen`) to persist or clear labels atomically.
+    // Allow ProjectRecordsService transactions (`decide`, `syncResolution`, `reopen`) to persist or clear labels atomically.
     joinMethods: ["putRecommendationLabel", "deleteRecommendationLabels"],
   });
 }

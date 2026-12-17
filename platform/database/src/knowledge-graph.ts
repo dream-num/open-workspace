@@ -224,7 +224,7 @@ export function entityFilters(query: { entities?: { type?: string }; about?: str
   }
   if (query.entityType) {
     const type = bind(query.entityType);
-    const direct = query.entityType === "Policy" ? "decisions.policy" : query.entityType === "Decision" ? "decisions.decision" : undefined;
+    const direct = query.entityType === "Policy" ? "projects.policy" : query.entityType === "Decision" ? "projects.decision" : undefined;
     filters.push(`(${direct ? `${alias}.resource_type=${bind(direct)} OR ` : ""}EXISTS (${own} AND e.type=${type})
       OR EXISTS (SELECT 1 ${sources} JOIN knowledge_entities e ON e.workspace_id=r.workspace_id AND e.id IN (r.from_id,r.to_id)
         WHERE ${stated} AND e.type=${type}))`);

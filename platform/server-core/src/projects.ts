@@ -1,13 +1,13 @@
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import type {
   ActiveGoalSummary,
-  DecisionIdentitySnapshot,
+  ProjectIdentitySnapshot,
   GoalAdvisorFinding,
   GoalAdvisorFindingKind,
   GoalAdvisorSeverity,
   GoalInitiationMode,
-  GoalInitiationPolicy,
-} from "@open-workspace/core/decision-goals";
+  ProjectInitiationPolicy,
+} from "@open-workspace/core/projects";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type {
   AgentDecisionMode,
@@ -31,7 +31,7 @@ import type {
   OutcomeStepState,
   RecommendationAdoptionLabel,
   StanceKind,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
@@ -39,7 +39,7 @@ import { token } from "./module.ts";
 /*
  * Cross-module server ports for the Decision Layer (Part Z, Z.2, Z.3, Z.3a, Z.17, BP85).
  *
- * Keeps `modules/decisions`, `modules/approvals`, `modules/copilot`, `modules/meet`, `modules/chat`,
+ * Keeps `modules/projects`, `modules/approvals`, `modules/copilot`, `modules/meet`, `modules/chat`,
  * `modules/office`, `modules/automation`, `modules/admin`, `modules/models`, `modules/knowledge`, and
  * `modules/authorization` strictly decoupled with zero module-to-module imports (scripts/boundaries.mjs).
  *
@@ -135,7 +135,7 @@ export interface ApprovalTemplateDecisionTypeSyncInput {
 }
 
 /**
- * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by Approvals, Pending Changes,
+ * Provided by `modules/projects/server`; consumed optionally (`on-use`) by Approvals, Pending Changes,
  * Minutes, Chat, Office Comments, Flows, AIOps, and AI Releases to register and emit decision proposals.
  */
 export interface DecisionSourcePort {
@@ -148,13 +148,13 @@ export interface DecisionSourcePort {
 }
 
 export const DECISION_SOURCE_PORT = token<DecisionSourcePort>(
-  "decisions.sources",
+  "projects.sources",
   "registers originating decision sources and emits or synchronizes decision proposals without copying source records",
   "on-use",
 );
 
 // ---------------------------------------------------------------------------
-// 2. DECISIONS_PORT (Cross-module decision queries, materials, actions & outcomes)
+// 2. PROJECT_RECORDS_PORT (Cross-module decision queries, materials, actions & outcomes)
 // ---------------------------------------------------------------------------
 
 export interface DecisionListQuery {
@@ -170,10 +170,10 @@ export interface DecisionListQuery {
 }
 
 /**
- * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by Copilot, Knowledge,
+ * Provided by `modules/projects/server`; consumed optionally (`on-use`) by Copilot, Knowledge,
  * Automation, Approvals, and Models to read decisions, search precedents, attach materials, and link outcomes.
  */
-export interface DecisionsPort {
+export interface ProjectRecordsPort {
   getDecision(context: ExecutionContext, decisionId: string): Promise<DecisionRecord | undefined>;
   listDecisions(
     context: ExecutionContext,
@@ -211,8 +211,8 @@ export interface DecisionsPort {
   ): Promise<DecisionPolicyPin[]>;
 }
 
-export const DECISIONS_PORT = token<DecisionsPort>(
-  "decisions.service",
+export const PROJECT_RECORDS_PORT = token<ProjectRecordsPort>(
+  "projects.service",
   "queries decisions and precedents, attaches pinned materials, links actions, and records outcome steps under caller rights",
   "on-use",
 );
@@ -269,7 +269,7 @@ export interface DecisionEvidenceListFilter {
 }
 
 /**
- * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by Chat platforms,
+ * Provided by `modules/projects/server`; consumed optionally (`on-use`) by Chat platforms,
  * Extraction (BP92), Outcomes (BP77), and Learning exports (BP54) to record and query evidence and stances.
  */
 export interface DecisionEvidencePort {
@@ -309,7 +309,7 @@ export interface DecisionEvidencePort {
 }
 
 export const DECISION_EVIDENCE_PORT = token<DecisionEvidencePort>(
-  "decisions.evidence",
+  "projects.evidence",
   "records, confirms, withdraws, and queries bitemporal decision evidence items, stances, and outcome steps",
   "on-use",
 );
@@ -437,7 +437,7 @@ export interface AgentDecisionUsageRecordInput {
 
 /**
  * Provided by the unified authorization / decisions rights layer (Z.3, Z.3a); consumed optionally (`on-use`)
- * by `modules/authorization`, `modules/decisions`, `modules/copilot`, `modules/approvals`, and `modules/admin`.
+ * by `modules/authorization`, `modules/projects`, `modules/copilot`, `modules/approvals`, and `modules/admin`.
  */
 export interface DecisionRightsPort {
   whoDecides(context: ExecutionContext, query: DecisionRightsQuery): Promise<ResolvedDecisionRights>;
@@ -471,14 +471,14 @@ export interface DecisionRightsPort {
 }
 
 export const DECISION_RIGHTS_PORT = token<DecisionRightsPort>(
-  "decisions.rights",
+  "projects.rights",
   "resolves whoDecides, consulted, informed, and agentDecision delegation mode through the unified authorization layer",
   "on-use",
 );
 
 /**
- * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by `modules/copilot` so
- * confirming or discarding a `decisions.decision` BP60 pending change atomically transitions the decision.
+ * Provided by `modules/projects/server`; consumed optionally (`on-use`) by `modules/copilot` so
+ * confirming or discarding a `projects.decision` BP60 pending change atomically transitions the decision.
  */
 export interface DecisionAgentReviewPort {
   reviewFromPendingChange(
@@ -493,7 +493,7 @@ export interface DecisionAgentReviewPort {
 }
 
 export const DECISION_AGENT_REVIEW_PORT = token<DecisionAgentReviewPort>(
-  "decisions.agent-review",
+  "projects.agent-review",
   "synchronizes BP60 pending-change confirmations and discards back to delegated agent decisions",
   "on-use",
 );
@@ -567,19 +567,19 @@ export interface DecisionTraceExportPort {
 }
 
 export const DECISION_TRACE_EXPORT_PORT = token<DecisionTraceExportPort>(
-  "decisions.trace-export",
+  "projects.trace-export",
   "supplies structured decision traces with bitemporal evidence assertions, lineage, and E.2 option-version adoption labels for BP54 dataset export",
   "on-use",
 );
 
 // ---------------------------------------------------------------------------
-// 6. GOAL_INITIATION_POLICY_PORT (ADR 0117 — Single authorization service)
+// 6. PROJECT_INITIATION_POLICY_PORT (ADR 0121 — Single authorization service)
 // ---------------------------------------------------------------------------
 
-export interface GoalInitiationPolicyPort {
-  /** Reads the workspace's configured goal-initiation policy (everyone vs scoped groups/departments/users). */
-  getPolicy(context: ExecutionContext): Promise<GoalInitiationPolicy>;
-  /** Updates the workspace's goal-initiation policy (requires organization/decision-rights administration privilege). */
+export interface ProjectInitiationPolicyPort {
+  /** Reads the workspace's configured project creation policy (everyone vs scoped groups/departments/users). */
+  getPolicy(context: ExecutionContext): Promise<ProjectInitiationPolicy>;
+  /** Updates the workspace's project creation policy (requires organization/decision-rights administration privilege). */
   setPolicy(
     context: ExecutionContext,
     input: {
@@ -589,31 +589,31 @@ export interface GoalInitiationPolicyPort {
       userIds?: string[];
       expectedVersion?: number;
     },
-  ): Promise<GoalInitiationPolicy>;
-  /** Evaluates whether the caller may initiate a new Decision Goal under the current live policy. */
+  ): Promise<ProjectInitiationPolicy>;
+  /** Evaluates whether the caller may initiate a new Project under the current live policy. */
   canInitiateGoal(context: ExecutionContext): Promise<{ allowed: boolean; mode: GoalInitiationMode; reason?: string }>;
 }
 
-export const GOAL_INITIATION_POLICY_PORT = token<GoalInitiationPolicyPort>(
+export const PROJECT_INITIATION_POLICY_PORT = token<ProjectInitiationPolicyPort>(
   "authorization.goal-initiation-policy",
-  "evaluates and administers who may initiate Decision Goals (everyone, groups, departments, or individual users; ADR 0117)",
+  "evaluates and administers who may initiate Projects (everyone, groups, departments, or individual users; ADR 0121)",
   "on-use",
 );
 
 // ---------------------------------------------------------------------------
-// 7. DECISION_IDENTITY_PORT (ADR 0117 — Shared server-side Decision Identity)
+// 7. PROJECT_IDENTITY_PORT (ADR 0121 — Shared server-side Project access)
 // ---------------------------------------------------------------------------
 
-export interface DecisionIdentityPort {
-  /** Returns the caller's live decision identity snapshot across all active goals. */
-  identityFor(context: ExecutionContext): Promise<DecisionIdentitySnapshot>;
+export interface ProjectIdentityPort {
+  /** Returns the caller's live project access snapshot across all active goals. */
+  identityFor(context: ExecutionContext): Promise<ProjectIdentitySnapshot>;
   /** Lists active goals bound to `resource` that the caller participates in. */
   goalsForResource(context: ExecutionContext, resource: ResourceRef): Promise<ActiveGoalSummary[]>;
   /** Records an asynchronous advisor finding (for example, an attending-agent meeting recap or consistency warning). */
   recordAdvisorFinding(
     context: ExecutionContext,
     input: {
-      goalId: string;
+      projectId: string;
       kind: GoalAdvisorFindingKind;
       severity: GoalAdvisorSeverity;
       title: string;
@@ -622,8 +622,8 @@ export interface DecisionIdentityPort {
       sourcePath?: "rule" | "model" | "attending_agent";
     },
   ): Promise<GoalAdvisorFinding>;
-  /** Links an existing or newly created Decision ID into a Decision Goal. */
-  linkDecisionToGoal(context: ExecutionContext, goalId: string, decisionId: string): Promise<void>;
+  /** Links an existing or newly created Decision ID into a Project. */
+  linkDecisionToGoal(context: ExecutionContext, projectId: string, decisionId: string): Promise<void>;
   /**
    * Notifies the goal watch & advisor layer that a workspace resource changed (for example, an
    * approved quote sheet was unlocked/edited to a newer version), triggering post-decision watches.
@@ -642,8 +642,8 @@ export interface DecisionIdentityPort {
   ): Promise<void>;
 }
 
-export const DECISION_IDENTITY_PORT = token<DecisionIdentityPort>(
-  "decisions.identity-port",
-  "queries active Decision Goal identity, resource bindings, advisor findings, and post-decision watches across modules (ADR 0117)",
+export const PROJECT_IDENTITY_PORT = token<ProjectIdentityPort>(
+  "projects.identity-port",
+  "queries active Project identity, resource bindings, advisor findings, and post-decision watches across modules (ADR 0121)",
   "on-use",
 );

@@ -1,15 +1,15 @@
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
-import type { EvidenceKind } from "@open-workspace/core/decisions";
+import type { EvidenceKind } from "@open-workspace/core/project-records";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { isCurrentSuiteEnabled, subscribeSession } from "./account.ts";
-import { mayShowDecisionButtons, subscribeDecisionIdentity } from "./decision-identity.ts";
+import { mayShowDecisionButtons, subscribeProjectIdentity } from "./project-identity.ts";
 
 /*
  * Optional client-core contribution hook for "Use as evidence" (E.15, BP91).
  *
  * Chat, Office, Mail, Minutes, Calendar, and Tasks menus check `hasDecisionEvidencePicker()` and call
- * `openDecisionEvidencePicker(target)` without importing `modules/decisions/client` or adding picker UI
+ * `openDecisionEvidencePicker(target)` without importing `modules/projects/client` or adding picker UI
  * to the first-load entry script.
  */
 
@@ -33,7 +33,7 @@ function notify(): void {
 }
 
 /**
- * Registers the workspace's "Use as evidence" picker handler (called by `modules/decisions/client`).
+ * Registers the workspace's "Use as evidence" picker handler (called by `modules/projects/client`).
  * Avoids spurious notifications when the handler is unchanged; returns a stale-safe disposer.
  */
 export function registerDecisionEvidencePicker(handler: DecisionEvidencePickerHandler | undefined): () => void {
@@ -52,7 +52,7 @@ export function registerDecisionEvidencePicker(handler: DecisionEvidencePickerHa
 export function hasDecisionEvidencePicker(): boolean {
   return (
     pickerHandler !== undefined
-    && isCurrentSuiteEnabled(FEATURE_SUITES.decisionsCore)
+    && isCurrentSuiteEnabled(FEATURE_SUITES.projectsCore)
     && mayShowDecisionButtons()
   );
 }
@@ -60,7 +60,7 @@ export function hasDecisionEvidencePicker(): boolean {
 export function subscribeDecisionEvidencePicker(listener: () => void): () => void {
   listeners.add(listener);
   const unsubSession = subscribeSession(listener);
-  const unsubIdentity = subscribeDecisionIdentity(listener);
+  const unsubIdentity = subscribeProjectIdentity(listener);
   return () => {
     listeners.delete(listener);
     unsubSession();

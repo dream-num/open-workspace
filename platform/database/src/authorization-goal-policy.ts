@@ -1,14 +1,14 @@
-import type { GoalInitiationMode } from "@open-workspace/core/decision-goals";
+import type { GoalInitiationMode } from "@open-workspace/core/projects";
 import type {
-  GoalInitiationPolicyRepository,
-  StoredGoalInitiationPolicy,
+  ProjectInitiationPolicyRepository,
+  StoredProjectInitiationPolicy,
 } from "@open-workspace/authorization-server/goal-policy-repository";
 import type { Migration } from "./schema/migration.ts";
 import { repositoryOf as pgRepositoryOf, type PostgresDatabase } from "./postgres/database.ts";
 import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlite/database.ts";
 
 /*
- * ADR 0117: Decision Goal initiation policy table inside unified authorization (migration 853).
+ * ADR 0117: Project initiation policy table inside unified authorization (migration 853).
  * Strictly additive; paired SQLite and PostgreSQL DDL.
  */
 
@@ -25,16 +25,16 @@ const migration853 = (big: string) => `
   );
 `;
 
-export const goalInitiationPolicyMigrations: Migration[] = [
+export const projectInitiationPolicyMigrations: Migration[] = [
   {
     id: 853,
-    name: "authorization: decision goal initiation policy (everyone or scoped groups, departments, and users)",
+    name: "authorization: project initiation policy (everyone or scoped groups, departments, and users)",
     sqlite: migration853("INTEGER"),
     postgres: migration853("BIGINT"),
   },
 ];
 
-export const goalInitiationPolicyTables = ["authorization_goal_initiation_policy"] as const;
+export const projectInitiationPolicyTables = ["authorization_goal_initiation_policy"] as const;
 
 interface PolicyRow {
   workspace_id: string;
@@ -47,7 +47,7 @@ interface PolicyRow {
   version: number | string;
 }
 
-function toStored(row: PolicyRow): StoredGoalInitiationPolicy {
+function toStored(row: PolicyRow): StoredProjectInitiationPolicy {
   return {
     workspaceId: row.workspace_id,
     mode: (row.mode === "scoped" ? "scoped" : "everyone") as GoalInitiationMode,
@@ -60,7 +60,7 @@ function toStored(row: PolicyRow): StoredGoalInitiationPolicy {
   };
 }
 
-export function sqliteGoalInitiationPolicy(database: SqliteDatabase): GoalInitiationPolicyRepository {
+export function sqliteProjectInitiationPolicy(database: SqliteDatabase): ProjectInitiationPolicyRepository {
   const selectStmt = database.prepare(
     "SELECT * FROM authorization_goal_initiation_policy WHERE workspace_id = ?",
   );
@@ -78,7 +78,7 @@ export function sqliteGoalInitiationPolicy(database: SqliteDatabase): GoalInitia
       version = excluded.version`,
   );
 
-  return sqliteRepositoryOf<GoalInitiationPolicyRepository>(database, {
+  return sqliteRepositoryOf<ProjectInitiationPolicyRepository>(database, {
     get: (workspaceId) => {
       const row = selectStmt.get(workspaceId) as PolicyRow | undefined;
       return row ? toStored(row) : undefined;
@@ -105,8 +105,8 @@ export function sqliteGoalInitiationPolicy(database: SqliteDatabase): GoalInitia
   }, { joins: true });
 }
 
-export function postgresGoalInitiationPolicy(database: PostgresDatabase): GoalInitiationPolicyRepository {
-  return pgRepositoryOf<GoalInitiationPolicyRepository>(database, {
+export function postgresProjectInitiationPolicy(database: PostgresDatabase): ProjectInitiationPolicyRepository {
+  return pgRepositoryOf<ProjectInitiationPolicyRepository>(database, {
     get: async (on, workspaceId) => {
       const res = await on.query<PolicyRow>(
         "SELECT * FROM authorization_goal_initiation_policy WHERE workspace_id = $1",

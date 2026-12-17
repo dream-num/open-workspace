@@ -3,23 +3,23 @@ import { pinnedAnchorSchema, type PinnedAnchor } from "./anchors.ts";
 import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 
 /*
- * Shared Decision Goal, Decision Identity, Asynchronous Advisor, Post-Decision Watch,
- * and Flexible Goal Report contracts (ADR 0117).
+ * Shared Project, Project access, Asynchronous Advisor, Post-Decision Watch,
+ * and Flexible Goal Report contracts (ADR 0121).
  *
  * Pure TypeScript types, constants, JSON Schemas, and deterministic helpers shared across
  * page, server, worker, database, and CLI with zero Node-only or domain-module imports.
  */
 
-export const DECISION_GOAL_RESOURCE_TYPE = "decisions.goal";
+export const PROJECT_RESOURCE_TYPE = "projects.project";
 export const GOAL_INITIATION_POLICY_RESOURCE_TYPE = "authorization.goal_initiation_policy";
 
-export const DECISION_GOAL_STATES = ["active", "archived", "cancelled"] as const;
-export type DecisionGoalState = (typeof DECISION_GOAL_STATES)[number];
+export const PROJECT_STATES = ["active", "archived", "cancelled"] as const;
+export type ProjectState = (typeof PROJECT_STATES)[number];
 
-export const DECISION_GOAL_ROLES = ["owner", "decider", "contributor", "observer"] as const;
-export type DecisionGoalRole = (typeof DECISION_GOAL_ROLES)[number];
+export const PROJECT_ROLES = ["owner", "decider", "contributor", "observer"] as const;
+export type ProjectRole = (typeof PROJECT_ROLES)[number];
 
-export const COLLECTOR_GOAL_ROLES: readonly DecisionGoalRole[] = ["owner", "decider", "contributor"];
+export const COLLECTOR_GOAL_ROLES: readonly ProjectRole[] = ["owner", "decider", "contributor"];
 
 export const GOAL_BINDING_ROLES = [
   "primary_artifact",
@@ -69,7 +69,7 @@ export type GoalReportFormat = (typeof GOAL_REPORT_FORMATS)[number];
 export const GOAL_REPORT_GENERATOR_KINDS = ["template", "model", "secretary"] as const;
 export type GoalReportGeneratorKind = (typeof GOAL_REPORT_GENERATOR_KINDS)[number];
 
-export interface GoalInitiationPolicy {
+export interface ProjectInitiationPolicy {
   workspaceId: string;
   mode: GoalInitiationMode;
   groupIds: string[];
@@ -81,10 +81,11 @@ export interface GoalInitiationPolicy {
 }
 
 export interface GoalParticipant {
+  responsibility?: string;
   userId: string;
   name?: string;
   email?: string;
-  role: DecisionGoalRole;
+  role: ProjectRole;
   addedBy: string;
   addedAt: string;
 }
@@ -104,11 +105,13 @@ export interface GoalShareGrantView {
 }
 
 export interface GoalBinding {
+  retained?: boolean;
   id: string;
-  goalId: string;
+  projectId: string;
   resource: ResourceRef;
   bindingRole: GoalBindingRole;
   title?: string;
+  communication?: PinnedAnchor;
   pinnedRevision?: string;
   pinnedNativeRevision?: number;
   addedBy: string;
@@ -117,7 +120,7 @@ export interface GoalBinding {
 
 export interface GoalAdvisorFinding {
   id: string;
-  goalId: string;
+  projectId: string;
   kind: GoalAdvisorFindingKind;
   severity: GoalAdvisorSeverity;
   title: string;
@@ -133,7 +136,7 @@ export interface GoalAdvisorFinding {
 
 export interface GoalWatch {
   id: string;
-  goalId: string;
+  projectId: string;
   decisionId?: string;
   kind: GoalWatchKind;
   target: Record<string, unknown>;
@@ -161,7 +164,7 @@ export interface GoalReportEvidenceRef {
 
 export interface GoalReportArtifact {
   id: string;
-  goalId: string;
+  projectId: string;
   format: GoalReportFormat;
   resource: ResourceRef;
   title: string;
@@ -175,12 +178,14 @@ export interface GoalReportArtifact {
   createdAt: string;
 }
 
-export interface DecisionGoalRecord {
+export interface ProjectRecord {
+  canEdit?: boolean;
+  canManage?: boolean;
   id: string;
   workspaceId: string;
   title: string;
   summary?: string;
-  state: DecisionGoalState;
+  state: ProjectState;
   ownerId: string;
   deadlineAt?: string;
   primaryDecisionId?: string;
@@ -202,8 +207,8 @@ export interface DecisionGoalRecord {
 export interface ActiveGoalSummary {
   id: string;
   title: string;
-  state: DecisionGoalState;
-  myRole: DecisionGoalRole;
+  state: ProjectState;
+  myRole: ProjectRole;
   canCollectEvidence: boolean;
   canDecide: boolean;
   canManageGoal: boolean;
@@ -213,7 +218,7 @@ export interface ActiveGoalSummary {
   boundResources: Array<{ type: string; id: string; bindingRole: GoalBindingRole; title?: string }>;
 }
 
-export interface DecisionIdentitySnapshot {
+export interface ProjectIdentitySnapshot {
   workspaceId: string;
   userId: string;
   canInitiateGoal: boolean;
@@ -224,61 +229,65 @@ export interface DecisionIdentitySnapshot {
   updatedAt: string;
 }
 
-export function roleCanCollectEvidence(role: DecisionGoalRole): boolean {
+export function roleCanCollectEvidence(role: ProjectRole): boolean {
   return role === "owner" || role === "decider" || role === "contributor";
 }
 
-export function roleCanManageGoal(role: DecisionGoalRole): boolean {
+export function roleCanManageGoal(role: ProjectRole): boolean {
   return role === "owner";
 }
 
-export function roleCanDecideGoal(role: DecisionGoalRole): boolean {
+export function roleCanDecideGoal(role: ProjectRole): boolean {
   return role === "decider" || role === "owner";
 }
 
-export const DECISION_GOAL_CAPABILITIES = {
-  policyGet: "authorization.goal.policy.get",
-  policySet: "authorization.goal.policy.set",
-  identityMe: "decisions.identity.me",
-  goalCreate: "decisions.goal.create",
-  goalGet: "decisions.goal.get",
-  goalList: "decisions.goal.list",
-  goalUpdate: "decisions.goal.update",
-  goalParticipantsSet: "decisions.goal.participants.set",
-  goalShareList: "decisions.goal.share.list",
-  goalShareGrant: "decisions.goal.share.grant",
-  goalShareRevoke: "decisions.goal.share.revoke",
-  goalBind: "decisions.goal.bind",
-  goalUnbind: "decisions.goal.unbind",
-  goalApprovalStart: "decisions.goal.approval.start",
-  goalArchive: "decisions.goal.archive",
-  goalReopen: "decisions.goal.reopen",
-  advisorRun: "decisions.goal.advisor.run",
-  advisorFindingsList: "decisions.goal.advisor.list",
-  advisorFindingUpdate: "decisions.goal.advisor.update",
-  watchCreate: "decisions.goal.watch.create",
-  watchList: "decisions.goal.watch.list",
-  watchEvaluate: "decisions.goal.watch.evaluate",
-  watchDismiss: "decisions.goal.watch.dismiss",
-  reportGenerate: "decisions.goal.report.generate",
-  reportList: "decisions.goal.report.list",
-  reportForResource: "decisions.goal.report.resource",
+export const PROJECT_CAPABILITIES = {
+  policyGet: "authorization.project.policy.get",
+  policySet: "authorization.project.policy.set",
+  identityMe: "projects.identity.me",
+  goalTransfer: "projects.project.transfer",
+  goalRemove: "projects.project.remove",
+  materialRead: "projects.material.read",
+  goalCreate: "projects.project.create",
+  goalGet: "projects.project.get",
+  goalList: "projects.project.list",
+  goalUpdate: "projects.project.update",
+  goalParticipantsSet: "projects.project.participants.set",
+  goalShareList: "projects.project.share.list",
+  goalShareGrant: "projects.project.share.grant",
+  goalShareRevoke: "projects.project.share.revoke",
+  goalBind: "projects.project.bind",
+  goalUnbind: "projects.project.unbind",
+  goalApprovalStart: "projects.project.approval.start",
+  goalArchive: "projects.project.archive",
+  goalReopen: "projects.project.reopen",
+  advisorRun: "projects.project.advisor.run",
+  advisorFindingsList: "projects.project.advisor.list",
+  advisorFindingUpdate: "projects.project.advisor.update",
+  watchCreate: "projects.project.watch.create",
+  watchList: "projects.project.watch.list",
+  watchEvaluate: "projects.project.watch.evaluate",
+  watchDismiss: "projects.project.watch.dismiss",
+  reportGenerate: "projects.project.report.generate",
+  reportList: "projects.project.report.list",
+  reportForResource: "projects.project.report.resource",
 } as const;
 
-export const DECISION_GOAL_EVENTS = {
-  policyUpdated: "authorization.goal.policy.updated",
-  goalCreated: "decisions.goal.created",
-  goalUpdated: "decisions.goal.updated",
-  goalArchived: "decisions.goal.archived",
-  goalReopened: "decisions.goal.reopened",
-  resourceBound: "decisions.goal.resource.bound",
-  approvalLinked: "decisions.goal.approval.linked",
-  advisorFindingCreated: "decisions.goal.advisor.finding",
-  watchTriggered: "decisions.goal.watch.triggered",
-  reportGenerated: "decisions.goal.report.generated",
+export const PROJECT_EVENTS = {
+  policyUpdated: "authorization.project.policy.updated",
+  goalRemoved: "projects.project.removed",
+  goalCreated: "projects.project.created",
+  goalUpdated: "projects.project.updated",
+  goalArchived: "projects.project.archived",
+  goalReopened: "projects.project.reopened",
+  resourceBound: "projects.project.resource.bound",
+  approvalLinked: "projects.project.approval.linked",
+  advisorFindingCreated: "projects.project.advisor.finding",
+  watchTriggered: "projects.project.watch.triggered",
+  reportGenerated: "projects.project.report.generated",
 } as const;
 
-export const goalInitiationPolicySchema: JsonSchema = {
+export const projectInitiationPolicySchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
   required: ["workspaceId", "mode", "groupIds", "departmentIds", "userIds", "updatedBy", "updatedAt", "version"],
@@ -302,7 +311,8 @@ export const goalParticipantSchema: JsonSchema = {
     userId: { type: "string" },
     name: { type: "string" },
     email: { type: "string" },
-    role: { type: "string", enum: [...DECISION_GOAL_ROLES] },
+    role: { type: "string", enum: [...PROJECT_ROLES] },
+    responsibility: { type: "string" },
     addedBy: { type: "string" },
     addedAt: { type: "string" },
   },
@@ -311,14 +321,16 @@ export const goalParticipantSchema: JsonSchema = {
 export const goalBindingSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "goalId", "resource", "bindingRole", "addedBy", "addedAt"],
+  required: ["id", "projectId", "resource", "bindingRole", "addedBy", "addedAt"],
   properties: {
     id: { type: "string" },
-    goalId: { type: "string" },
+    projectId: { type: "string" },
     resource: resourceRefSchema,
     bindingRole: { type: "string", enum: [...GOAL_BINDING_ROLES] },
     title: { type: "string" },
+    communication: pinnedAnchorSchema,
     pinnedRevision: { type: "string" },
+    retained: { type: "boolean" },
     pinnedNativeRevision: { type: "integer" },
     addedBy: { type: "string" },
     addedAt: { type: "string" },
@@ -328,10 +340,10 @@ export const goalBindingSchema: JsonSchema = {
 export const goalAdvisorFindingSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "goalId", "kind", "severity", "title", "summary", "anchors", "status", "sourcePath", "createdAt", "updatedAt"],
+  required: ["id", "projectId", "kind", "severity", "title", "summary", "anchors", "status", "sourcePath", "createdAt", "updatedAt"],
   properties: {
     id: { type: "string" },
-    goalId: { type: "string" },
+    projectId: { type: "string" },
     kind: { type: "string", enum: [...GOAL_ADVISOR_FINDING_KINDS] },
     severity: { type: "string", enum: [...GOAL_ADVISOR_SEVERITIES] },
     title: { type: "string" },
@@ -349,10 +361,10 @@ export const goalAdvisorFindingSchema: JsonSchema = {
 export const goalWatchSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "goalId", "kind", "target", "conditionSummary", "status", "createdBy", "createdAt", "updatedAt"],
+  required: ["id", "projectId", "kind", "target", "conditionSummary", "status", "createdBy", "createdAt", "updatedAt"],
   properties: {
     id: { type: "string" },
-    goalId: { type: "string" },
+    projectId: { type: "string" },
     decisionId: { type: "string" },
     kind: { type: "string", enum: [...GOAL_WATCH_KINDS] },
     target: { type: "object" },
@@ -387,10 +399,10 @@ export const goalReportEvidenceRefSchema: JsonSchema = {
 export const goalReportArtifactSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "goalId", "format", "resource", "title", "companionReportIds", "evidenceRefs", "generatedByKind", "href", "createdBy", "createdAt"],
+  required: ["id", "projectId", "format", "resource", "title", "companionReportIds", "evidenceRefs", "generatedByKind", "href", "createdBy", "createdAt"],
   properties: {
     id: { type: "string" },
-    goalId: { type: "string" },
+    projectId: { type: "string" },
     format: { type: "string", enum: [...GOAL_REPORT_FORMATS] },
     resource: resourceRefSchema,
     title: { type: "string" },
@@ -405,7 +417,7 @@ export const goalReportArtifactSchema: JsonSchema = {
   },
 };
 
-export const decisionGoalRecordSchema: JsonSchema = {
+export const projectRecordSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
   required: [
@@ -418,9 +430,11 @@ export const decisionGoalRecordSchema: JsonSchema = {
     workspaceId: { type: "string" },
     title: { type: "string" },
     summary: { type: "string" },
-    state: { type: "string", enum: [...DECISION_GOAL_STATES] },
+    state: { type: "string", enum: [...PROJECT_STATES] },
     ownerId: { type: "string" },
     deadlineAt: { type: "string" },
+    canManage: { type: "boolean" },
+    canEdit: { type: "boolean" },
     primaryDecisionId: { type: "string" },
     decisionIds: { type: "array", items: { type: "string" } },
     participants: { type: "array", items: goalParticipantSchema },
@@ -448,8 +462,8 @@ export const activeGoalSummarySchema: JsonSchema = {
   properties: {
     id: { type: "string" },
     title: { type: "string" },
-    state: { type: "string", enum: [...DECISION_GOAL_STATES] },
-    myRole: { type: "string", enum: [...DECISION_GOAL_ROLES] },
+    state: { type: "string", enum: [...PROJECT_STATES] },
+    myRole: { type: "string", enum: [...PROJECT_ROLES] },
     canCollectEvidence: { type: "boolean" },
     canDecide: { type: "boolean" },
     canManageGoal: { type: "boolean" },
@@ -473,7 +487,7 @@ export const activeGoalSummarySchema: JsonSchema = {
   },
 };
 
-export const decisionIdentitySnapshotSchema: JsonSchema = {
+export const projectIdentitySnapshotSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
   required: [

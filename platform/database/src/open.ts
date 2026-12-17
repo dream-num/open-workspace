@@ -1,3 +1,5 @@
+import type { ProjectMaterials } from "@open-workspace/projects-server/material-repository";
+import { postgresProjectMaterials, sqliteProjectMaterials } from "./projects.ts";
 import type { RtcRepository } from "@open-workspace/rtc-server/repository";
 import { postgresRtc } from "./postgres/rtc.ts";
 import { sqliteRtc } from "./sqlite/rtc.ts";
@@ -10,23 +12,23 @@ import type { MeetRepository } from "@open-workspace/meet-server/repository";
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
 import type { DecisionRightsRepository } from "@open-workspace/authorization-server/decision-rights-repository";
 import { postgresDecisionRights, sqliteDecisionRights } from "./authorization-decision-rights.ts";
-import type { GoalInitiationPolicyRepository } from "@open-workspace/authorization-server/goal-policy-repository";
-import { postgresGoalInitiationPolicy, sqliteGoalInitiationPolicy } from "./authorization-goal-policy.ts";
+import type { ProjectInitiationPolicyRepository } from "@open-workspace/authorization-server/goal-policy-repository";
+import { postgresProjectInitiationPolicy, sqliteProjectInitiationPolicy } from "./authorization-goal-policy.ts";
 import type { ApprovalsRepository } from "@open-workspace/approvals-server/repository";
-import type { DecisionsRepository } from "@open-workspace/decisions-server/repository";
-import type { DecisionEvidenceRepository } from "@open-workspace/decisions-server/evidence-repository";
-import type { DecisionStancesRepository } from "@open-workspace/decisions-server/stance-repository";
-import { postgresDecisionStances, sqliteDecisionStances } from "./decisions-stances.ts";
-import type { DecisionBriefsRepository } from "@open-workspace/decisions-server/brief-repository";
-import { postgresDecisionBriefs, sqliteDecisionBriefs } from "./decisions-briefs.ts";
-import type { DecisionsGovernanceRepository } from "@open-workspace/decisions-server/governance-repository";
-import { postgresDecisionsGovernance, sqliteDecisionsGovernance } from "./decisions-governance.ts";
-import type { DecisionTimeRepository } from "@open-workspace/decisions-server/time-service";
-import { postgresDecisionTime, sqliteDecisionTime } from "./decisions-time.ts";
-import type { DecisionsPoliciesRepository } from "@open-workspace/decisions-server/policy-repository";
-import { postgresDecisionsPolicies, sqliteDecisionsPolicies } from "./decisions-policies.ts";
-import type { DecisionGoalsRepository } from "@open-workspace/decisions-server/goal-repository";
-import { postgresDecisionGoals, sqliteDecisionGoals } from "./decisions-goals.ts";
+import type { ProjectRecordsRepository } from "@open-workspace/projects-server/repository";
+import type { DecisionEvidenceRepository } from "@open-workspace/projects-server/evidence-repository";
+import type { DecisionStancesRepository } from "@open-workspace/projects-server/stance-repository";
+import { postgresDecisionStances, sqliteDecisionStances } from "./project-stances.ts";
+import type { DecisionBriefsRepository } from "@open-workspace/projects-server/brief-repository";
+import { postgresDecisionBriefs, sqliteDecisionBriefs } from "./project-briefs.ts";
+import type { ProjectGovernanceRepository } from "@open-workspace/projects-server/governance-repository";
+import { postgresProjectGovernance, sqliteProjectGovernance } from "./project-governance.ts";
+import type { DecisionTimeRepository } from "@open-workspace/projects-server/time-service";
+import { postgresDecisionTime, sqliteDecisionTime } from "./project-time.ts";
+import type { ProjectPoliciesRepository } from "@open-workspace/projects-server/policy-repository";
+import { postgresProjectPolicies, sqliteProjectPolicies } from "./project-policies.ts";
+import type { ProjectsRepository } from "@open-workspace/projects-server/project-repository";
+import { postgresProjects, sqliteProjects } from "./project-store.ts";
 import type { CrossSystemOutcomesRepository } from "@open-workspace/server-core/outcomes-stages";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "./cross-system-outcomes.ts";
 import type { CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
@@ -113,8 +115,8 @@ import { postgresApps } from "./postgres/apps.ts";
 import { postgresDelegations } from "./postgres/delegations.ts";
 import { postgresAccess } from "./postgres/access.ts";
 import { postgresApprovals } from "./postgres/approvals.ts";
-import { postgresDecisions } from "./postgres/decisions.ts";
-import { postgresDecisionEvidence, sqliteDecisionEvidence } from "./decisions-evidence.ts";
+import { postgresProjectRecords } from "./postgres/project-records.ts";
+import { postgresDecisionEvidence, sqliteDecisionEvidence } from "./project-evidence.ts";
 import { postgresAutomation } from "./postgres/automation.ts";
 import { postgresChat } from "./postgres/chat.ts";
 import { postgresCollaboration } from "./postgres/collaboration.ts";
@@ -163,7 +165,7 @@ import { sqliteApps } from "./sqlite/apps.ts";
 import { sqliteDelegations } from "./sqlite/delegations.ts";
 import { sqliteAccess } from "./sqlite/access.ts";
 import { sqliteApprovals } from "./sqlite/approvals.ts";
-import { sqliteDecisions } from "./sqlite/decisions.ts";
+import { sqliteProjectRecords } from "./sqlite/project-records.ts";
 import { sqliteAutomation } from "./sqlite/automation.ts";
 import { sqliteChat } from "./sqlite/chat.ts";
 import { sqliteCollaboration } from "./sqlite/collaboration.ts";
@@ -250,7 +252,7 @@ export interface WorkspaceDatabase {
   organization: OrganizationRepository;
   approvals: ApprovalsRepository;
   /** Working decisions, versioned options, pinned materials, actions, source links and proposals (BP73). */
-  decisions: DecisionsRepository;
+  projectRecords: ProjectRecordsRepository;
   /** Bitemporal decision evidence items, PROV-O lineage, and E.2 recommendation adoption labels (BP89). */
   decisionEvidence: DecisionEvidenceRepository;
   /** Decision stance proposals, bitemporal stated stances, and consulted-only reminders (BP90). */
@@ -258,13 +260,14 @@ export interface WorkspaceDatabase {
   /** Decision briefs, bitemporal rationale history, and structured conditions (BP75, migrations 780–781). */
   decisionBriefs: DecisionBriefsRepository;
   /** Decision types, post-decision reviews, and retention/legal holds with pinned materials (BP76, migrations 785–787). */
-  decisionsGovernance: DecisionsGovernanceRepository;
+  projectsGovernance: ProjectGovernanceRepository;
   /** Lightweight decision time metadata: deadlines, option closing times, validity windows, supersession, and alert claims (BP83-Lite, migration 815). */
   decisionTime: DecisionTimeRepository;
   /** Policies in force, decision policy pins/exceptions, and per-user opened policy versions (BP84-Lite, migrations 820–821). */
-  decisionsPolicies: DecisionsPoliciesRepository;
-  /** Decision Goals, participants, resource bindings, advisor findings, watches, and goal reports (ADR 0117, migrations 854–855). */
-  decisionGoals: DecisionGoalsRepository;
+  projectPolicies: ProjectPoliciesRepository;
+  /** Projects, participants, resource bindings, advisor findings, watches, and goal reports (ADR 0117, migrations 854–855). */
+  projects: ProjectsRepository;
+  projectMaterials: ProjectMaterials;
   /** Forward-only evidence extraction places, runs, and batched Part K owner attention records (BP92, migrations 795–796). */
   evidenceExtraction: EvidenceExtractionRepository;
   /** Per-workspace Feature Suites ON/OFF overrides (BP93, migration 801). */
@@ -295,8 +298,8 @@ export interface WorkspaceDatabase {
   access: AccessRepository;
   /** Unified authorization decision-rights rules, agent delegations, and atomic daily caps (BP74, migrations 720–721). */
   decisionRights: DecisionRightsRepository;
-  /** Unified authorization Decision Goal initiation policy (everyone vs scoped groups/departments/users; ADR 0117, migration 853). */
-  goalInitiationPolicy: GoalInitiationPolicyRepository;
+  /** Unified authorization Project initiation policy (everyone vs scoped groups/departments/users; ADR 0117, migration 853). */
+  projectInitiationPolicy: ProjectInitiationPolicyRepository;
   /** Connections to model providers, their models, each organization's uses and usage (A1). */
   models: ModelsRepository;
   /** Learning capture policies, captures, datasets, releases, exports, erasures, evaluations and rollouts (BP54). */
@@ -379,7 +382,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
     });
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, platformGrants: postgresPlatformGrants(database), platformSchedules: postgresPlatformSchedules(database), chatPlatforms: postgresChatPlatforms(database), chatTargets: postgresChatTargets(database), embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), setup: postgresSetup(database), dataExports: postgresDataExports(database), exportImports: postgresExportImports(database), securityAlerts: postgresSecurityAlerts(database), aiops: postgresAiops(database), retention: postgresRetention(database), pendingChanges: postgresPendingChanges(database), storageQuota: postgresStorageQuota(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), calendarCoexistence: postgresCalendarCoexistence(database), contacts: postgresContacts(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database), sso: postgresSso(database), scim: postgresScim(database) }), apps: Object.assign(postgresApps(database), { delegations: postgresDelegations(database) }), organization: postgresOrganization(database), approvals: postgresApprovals(database), decisions: postgresDecisions(database), decisionEvidence: postgresDecisionEvidence(database), decisionStances: postgresDecisionStances(database), decisionBriefs: postgresDecisionBriefs(database), decisionsGovernance: postgresDecisionsGovernance(database), decisionTime: postgresDecisionTime(database), decisionsPolicies: postgresDecisionsPolicies(database), decisionGoals: postgresDecisionGoals(database), evidenceExtraction: postgresEvidenceExtraction(database), featureSuites: postgresFeatureSuites(database), productFeedback: postgresProductFeedback(database), crossSystemOutcomes: postgresCrossSystemOutcomes(database), crossSystemTraces: postgresCrossSystemTraces(database), outsideHealthTelemetry: postgresOutsideHealthTelemetry(database), processStandards: postgresProcessStandards(database), automation: postgresAutomation(database), access: postgresAccess(database), decisionRights: postgresDecisionRights(database), goalInitiationPolicy: postgresGoalInitiationPolicy(database), models: postgresModels(database), learning: postgresLearning(database), processOps: postgresProcessOps(database), aiDisclosure: postgresAiDisclosure(database), chat: postgresChat(database), sites: postgresSites(database), forms: postgresForms(database), translations: postgresTranslations(database), transcripts: postgresTranscripts(database), minutes: postgresMeetingSummaries(database), recordings: postgresRecordings(database), office: postgresOffice(database), copilot: postgresCopilot(database), aiFeedback: postgresAiFeedback(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
+      kind, platformGrants: postgresPlatformGrants(database), platformSchedules: postgresPlatformSchedules(database), chatPlatforms: postgresChatPlatforms(database), chatTargets: postgresChatTargets(database), embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), setup: postgresSetup(database), dataExports: postgresDataExports(database), exportImports: postgresExportImports(database), securityAlerts: postgresSecurityAlerts(database), aiops: postgresAiops(database), retention: postgresRetention(database), pendingChanges: postgresPendingChanges(database), storageQuota: postgresStorageQuota(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), calendarCoexistence: postgresCalendarCoexistence(database), contacts: postgresContacts(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database), sso: postgresSso(database), scim: postgresScim(database) }), apps: Object.assign(postgresApps(database), { delegations: postgresDelegations(database) }), organization: postgresOrganization(database), approvals: postgresApprovals(database), projectRecords: postgresProjectRecords(database), decisionEvidence: postgresDecisionEvidence(database), decisionStances: postgresDecisionStances(database), decisionBriefs: postgresDecisionBriefs(database), projectsGovernance: postgresProjectGovernance(database), decisionTime: postgresDecisionTime(database), projectPolicies: postgresProjectPolicies(database), projects: postgresProjects(database), projectMaterials: postgresProjectMaterials(database), evidenceExtraction: postgresEvidenceExtraction(database), featureSuites: postgresFeatureSuites(database), productFeedback: postgresProductFeedback(database), crossSystemOutcomes: postgresCrossSystemOutcomes(database), crossSystemTraces: postgresCrossSystemTraces(database), outsideHealthTelemetry: postgresOutsideHealthTelemetry(database), processStandards: postgresProcessStandards(database), automation: postgresAutomation(database), access: postgresAccess(database), decisionRights: postgresDecisionRights(database), projectInitiationPolicy: postgresProjectInitiationPolicy(database), models: postgresModels(database), learning: postgresLearning(database), processOps: postgresProcessOps(database), aiDisclosure: postgresAiDisclosure(database), chat: postgresChat(database), sites: postgresSites(database), forms: postgresForms(database), translations: postgresTranslations(database), transcripts: postgresTranscripts(database), minutes: postgresMeetingSummaries(database), recordings: postgresRecordings(database), office: postgresOffice(database), copilot: postgresCopilot(database), aiFeedback: postgresAiFeedback(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database), requests: postgresRequests(database),
@@ -399,7 +402,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, platformGrants: sqlitePlatformGrants(database), platformSchedules: sqlitePlatformSchedules(database), chatPlatforms: sqliteChatPlatforms(database), chatTargets: sqliteChatTargets(database), embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), setup: sqliteSetup(database), dataExports: sqliteDataExports(database), exportImports: sqliteExportImports(database), securityAlerts: sqliteSecurityAlerts(database), aiops: sqliteAiops(database), retention: sqliteRetention(database), pendingChanges: sqlitePendingChanges(database), storageQuota: sqliteStorageQuota(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), calendarCoexistence: sqliteCalendarCoexistence(database), contacts: sqliteContacts(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database), sso: sqliteSso(database), scim: sqliteScim(database) }), apps: Object.assign(sqliteApps(database), { delegations: sqliteDelegations(database) }), organization: sqliteOrganization(database), approvals: sqliteApprovals(database), decisions: sqliteDecisions(database), decisionEvidence: sqliteDecisionEvidence(database), decisionStances: sqliteDecisionStances(database), decisionBriefs: sqliteDecisionBriefs(database), decisionsGovernance: sqliteDecisionsGovernance(database), decisionTime: sqliteDecisionTime(database), decisionsPolicies: sqliteDecisionsPolicies(database), decisionGoals: sqliteDecisionGoals(database), evidenceExtraction: sqliteEvidenceExtraction(database), featureSuites: sqliteFeatureSuites(database), productFeedback: sqliteProductFeedback(database), crossSystemOutcomes: sqliteCrossSystemOutcomes(database), crossSystemTraces: sqliteCrossSystemTraces(database), outsideHealthTelemetry: sqliteOutsideHealthTelemetry(database), processStandards: sqliteProcessStandards(database), automation: sqliteAutomation(database), access: sqliteAccess(database), decisionRights: sqliteDecisionRights(database), goalInitiationPolicy: sqliteGoalInitiationPolicy(database), models: sqliteModels(database), learning: sqliteLearning(database), processOps: sqliteProcessOps(database), aiDisclosure: sqliteAiDisclosure(database), chat: sqliteChat(database), sites: sqliteSites(database), forms: sqliteForms(database), translations: sqliteTranslations(database), transcripts: sqliteTranscripts(database), minutes: sqliteMeetingSummaries(database), recordings: sqliteRecordings(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), aiFeedback: sqliteAiFeedback(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
+    kind, platformGrants: sqlitePlatformGrants(database), platformSchedules: sqlitePlatformSchedules(database), chatPlatforms: sqliteChatPlatforms(database), chatTargets: sqliteChatTargets(database), embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), setup: sqliteSetup(database), dataExports: sqliteDataExports(database), exportImports: sqliteExportImports(database), securityAlerts: sqliteSecurityAlerts(database), aiops: sqliteAiops(database), retention: sqliteRetention(database), pendingChanges: sqlitePendingChanges(database), storageQuota: sqliteStorageQuota(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), calendarCoexistence: sqliteCalendarCoexistence(database), contacts: sqliteContacts(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database), sso: sqliteSso(database), scim: sqliteScim(database) }), apps: Object.assign(sqliteApps(database), { delegations: sqliteDelegations(database) }), organization: sqliteOrganization(database), approvals: sqliteApprovals(database), projectRecords: sqliteProjectRecords(database), decisionEvidence: sqliteDecisionEvidence(database), decisionStances: sqliteDecisionStances(database), decisionBriefs: sqliteDecisionBriefs(database), projectsGovernance: sqliteProjectGovernance(database), decisionTime: sqliteDecisionTime(database), projectPolicies: sqliteProjectPolicies(database), projects: sqliteProjects(database), projectMaterials: sqliteProjectMaterials(database), evidenceExtraction: sqliteEvidenceExtraction(database), featureSuites: sqliteFeatureSuites(database), productFeedback: sqliteProductFeedback(database), crossSystemOutcomes: sqliteCrossSystemOutcomes(database), crossSystemTraces: sqliteCrossSystemTraces(database), outsideHealthTelemetry: sqliteOutsideHealthTelemetry(database), processStandards: sqliteProcessStandards(database), automation: sqliteAutomation(database), access: sqliteAccess(database), decisionRights: sqliteDecisionRights(database), projectInitiationPolicy: sqliteProjectInitiationPolicy(database), models: sqliteModels(database), learning: sqliteLearning(database), processOps: sqliteProcessOps(database), aiDisclosure: sqliteAiDisclosure(database), chat: sqliteChat(database), sites: sqliteSites(database), forms: sqliteForms(database), translations: sqliteTranslations(database), transcripts: sqliteTranscripts(database), minutes: sqliteMeetingSummaries(database), recordings: sqliteRecordings(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), aiFeedback: sqliteAiFeedback(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database), requests: sqliteRequests(database),

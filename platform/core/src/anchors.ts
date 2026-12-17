@@ -1027,7 +1027,7 @@ export function passageAnchorHref(
     return `#/calendar/tasks/item/${encodeURIComponent(anchor.taskId)}?${params.toString()}`;
   }
   if (anchor.kind === "decision") {
-    return `#/decisions/${encodeURIComponent(anchor.decisionId)}`;
+    return `#/projects/${encodeURIComponent(anchor.decisionId)}`;
   }
   if (anchor.kind === "outsideRecord") {
     const params = new URLSearchParams();

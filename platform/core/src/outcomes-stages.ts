@@ -9,7 +9,7 @@ import {
   type OutcomeStepDefinition,
   type WorkFailureClass,
   type WorkTimeClass,
-} from "./decisions.ts";
+} from "./project-records.ts";
 import { externalRecordSchema, type ExternalRecordReference } from "./resource.ts";
 
 /*
@@ -630,9 +630,9 @@ export const AUTOMATION_OUTCOME_CAPABILITIES = {
 } as const;
 
 export const DECISION_OUTCOME_CAPABILITIES = {
-  recordStep: "decisions.outcome.recordStep",
-  withdrawStep: "decisions.outcome.withdrawStep",
-  list: "decisions.outcome.list",
+  recordStep: "projects.outcome.recordStep",
+  withdrawStep: "projects.outcome.withdrawStep",
+  list: "projects.outcome.list",
 } as const;
 
 export const MODELS_OUTCOME_LABEL_CAPABILITIES = {
@@ -644,8 +644,8 @@ export const MODELS_OUTCOME_LABEL_CAPABILITIES = {
 export const OUTCOMES_STAGES_EVENTS = {
   stageRecorded: "automation.stage.recorded",
   outcomeGraded: "automation.outcome.graded",
-  outcomeStepRecorded: "decisions.outcome.stepRecorded",
-  outcomeStepWithdrawn: "decisions.outcome.stepWithdrawn",
+  outcomeStepRecorded: "projects.outcome.stepRecorded",
+  outcomeStepWithdrawn: "projects.outcome.stepWithdrawn",
 } as const;
 
 // ---------------------------------------------------------------------------

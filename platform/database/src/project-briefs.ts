@@ -1,4 +1,4 @@
-import type { DecisionScope } from "@open-workspace/core/decisions";
+import type { DecisionScope } from "@open-workspace/core/project-records";
 import type {
   BriefGeneratorKind,
   ConditionWatchStatus,
@@ -7,7 +7,7 @@ import type {
   StoredDecisionBrief,
   StoredDecisionCondition,
   StoredDecisionRationaleVersion,
-} from "@open-workspace/decisions-server/brief-repository";
+} from "@open-workspace/projects-server/brief-repository";
 import { repositoryOf as pgRepositoryOf, type PostgresDatabase } from "./postgres/database.ts";
 import type { Migration } from "./schema/migration.ts";
 import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlite/database.ts";

@@ -113,7 +113,7 @@ export function scrubFeedbackMetadataText(raw: string, maxLength = 200): string 
 }
 
 /**
- * Sanitizes a browser route/hash into a clean, parameter-free path (e.g. `#/decisions` or `#/drive`).
+ * Sanitizes a browser route/hash into a clean, parameter-free path (e.g. `#/projects` or `#/drive`).
  * Strips query strings, credentials, tokens, and email addresses so unintended personal data never leaks.
  */
 export function sanitizeFeedbackPagePath(raw: string): string {

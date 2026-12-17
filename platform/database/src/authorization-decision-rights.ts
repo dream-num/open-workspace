@@ -3,7 +3,7 @@ import type {
   DecisionRightsCondition,
   DecisionRightsSubject,
   DecisionType,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import type {
   AgentDecisionUsageMode,
   DecisionRightsRepository,

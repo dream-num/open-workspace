@@ -7,12 +7,12 @@ import type { EventDefinition } from "./event.ts";
  * MCP toolsets, Copilot tool budgets, and background callbacks:
  *   1. workspace.core       (default ON, locked)
  *   2. automation.flows     (default ON)
- *   3. decisions.core       (default ON)
- *   4. decisions.governance (default OFF, requires: ["decisions.core"])
+ *   3. projects.core       (default ON)
+ *   4. projects.governance (default OFF, requires: ["projects.core"])
  *   5. policies             (default OFF)
  *   6. ai.assistant         (default ON, requiresModel: true)
  *   7. ai.operations        (default OFF, requiresModel: true)
- *   8. ai.extraction        (default OFF, requiresModel: true, requires: ["decisions.core"])
+ *   8. ai.extraction        (default OFF, requiresModel: true, requires: ["projects.core"])
  *
  * Pure types, constants, and dependency resolution helpers only — safe for both client and server.
  */
@@ -20,8 +20,8 @@ import type { EventDefinition } from "./event.ts";
 export const FEATURE_SUITES = {
   workspaceCore: "workspace.core",
   automationFlows: "automation.flows",
-  decisionsCore: "decisions.core",
-  decisionsGovernance: "decisions.governance",
+  projectsCore: "projects.core",
+  projectsGovernance: "projects.governance",
   policies: "policies",
   aiAssistant: "ai.assistant",
   aiOperations: "ai.operations",
@@ -31,8 +31,8 @@ export const FEATURE_SUITES = {
 export const FEATURE_SUITE_IDS = [
   FEATURE_SUITES.workspaceCore,
   FEATURE_SUITES.automationFlows,
-  FEATURE_SUITES.decisionsCore,
-  FEATURE_SUITES.decisionsGovernance,
+  FEATURE_SUITES.projectsCore,
+  FEATURE_SUITES.projectsGovernance,
   FEATURE_SUITES.policies,
   FEATURE_SUITES.aiAssistant,
   FEATURE_SUITES.aiOperations,
@@ -41,7 +41,7 @@ export const FEATURE_SUITE_IDS = [
 
 export type FeatureSuiteId = (typeof FEATURE_SUITE_IDS)[number];
 
-export const FEATURE_SUITE_GROUPS = ["workspace", "decisions", "policies", "ai"] as const;
+export const FEATURE_SUITE_GROUPS = ["workspace", "projects", "policies", "ai"] as const;
 export type FeatureSuiteGroup = (typeof FEATURE_SUITE_GROUPS)[number];
 
 export interface FeatureSuiteDefinition {
@@ -88,32 +88,32 @@ export const FEATURE_SUITES_CATALOG: readonly FeatureSuiteDefinition[] = [
     ],
   },
   {
-    id: "decisions.core",
-    group: "decisions",
+    id: "projects.core",
+    group: "projects",
     defaultEnabled: true,
     locked: false,
     requires: [],
     requiresModel: false,
-    name: "Decisions Core",
-    summary: "Lightweight working decisions with options, anchored evidence, rationale, precedents, 1-line execution status, and review reminders.",
+    name: "Projects",
+    summary: "Organize people, communication, file revisions, tasks, schedules, approvals, reports and reviews around each project.",
     includes: [
-      "Working decisions, options, rationale, and 'One-off: this case only' scope",
+      "Shared project dashboards, participant roles, approval requests and historical references",
       "Anchored evidence and 'Use as evidence' menus across Chat, Office, Mail, and Meet",
       "Precedent search, 1-line execution status, review reminders, and agent proposals (with review)",
     ],
   },
   {
-    id: "decisions.governance",
-    group: "decisions",
+    id: "projects.governance",
+    group: "projects",
     defaultEnabled: false,
     locked: false,
-    requires: ["decisions.core"],
+    requires: ["projects.core"],
     requiresModel: false,
-    name: "Decisions Governance",
+    name: "Project governance",
     summary: "Enterprise decision rights matrix, autonomous agent decisions, 11-type catalog, S.1 reporting, legal holds, one-action stances, lineage graph, and bitemporal outcome editor.",
     includes: [
       "Admin › Directory › Decision rights matrix and bounded autonomous agent decisions (without review)",
-      "Admin › Apps › Decisions (11-type catalog & BP21 legal holds) and Admin › Reporting › Decisions (S.1)",
+      "Admin › Apps › Projects (11-type catalog & BP21 legal holds) and Admin › Reporting › Projects (S.1)",
       "One-action stances & 7 IM buttons, PROV-O 'Explain lineage', 'My inferred positions', and 'As known at' outcome editor",
     ],
   },
@@ -167,7 +167,7 @@ export const FEATURE_SUITES_CATALOG: readonly FeatureSuiteDefinition[] = [
     group: "ai",
     defaultEnabled: false,
     locked: false,
-    requires: ["decisions.core"],
+    requires: ["projects.core"],
     requiresModel: true,
     name: "Evidence Extraction",
     summary: "Forward-only AI extraction of inferred evidence proposals across Office comments, Chat, Mail, Transcripts, and Minutes. Automatically hidden when no AI model is configured.",
@@ -350,8 +350,8 @@ export function resolveFeatureSuites(
 
 /**
  * Computes the exact set of suite updates needed when toggling `suiteId` to `enabled`:
- *   - Turning OFF a suite cascades OFF to every dependent suite (e.g. `decisions.core` -> `decisions.governance`, `ai.extraction`).
- *   - Turning ON a suite cascades ON to every prerequisite suite (e.g. `decisions.governance` -> `decisions.core`).
+ *   - Turning OFF a suite cascades OFF to every dependent suite (e.g. `projects.core` -> `projects.governance`, `ai.extraction`).
+ *   - Turning ON a suite cascades ON to every prerequisite suite (e.g. `projects.governance` -> `projects.core`).
  */
 export function planFeatureSuiteToggle(
   current: readonly ResolvedFeatureSuite[],
@@ -386,25 +386,25 @@ export function planFeatureSuiteToggle(
  */
 export function suiteForCapability(capabilityId: string): FeatureSuiteId | undefined {
   if (
-    capabilityId.startsWith("decisions.stance.")
+    capabilityId.startsWith("projects.stance.")
     || capabilityId.startsWith("authorization.decisionRights.")
-    || capabilityId.startsWith("decisions.type.")
-    || capabilityId.startsWith("decisions.measures.")
-    || capabilityId.startsWith("decisions.governance.")
-    || capabilityId === "decisions.context.completeness"
-    || capabilityId === "decisions.rights.list"
-    || capabilityId === "decisions.rights.set"
-    || capabilityId === "decisions.evidence.explain"
-    || capabilityId === "decisions.evidence.mine"
+    || capabilityId.startsWith("projects.type.")
+    || capabilityId.startsWith("projects.measures.")
+    || capabilityId.startsWith("projects.governance.")
+    || capabilityId === "projects.context.completeness"
+    || capabilityId === "projects.rights.list"
+    || capabilityId === "projects.rights.set"
+    || capabilityId === "projects.evidence.explain"
+    || capabilityId === "projects.evidence.mine"
   ) {
-    return "decisions.governance";
+    return "projects.governance";
   }
-  if (capabilityId.startsWith("decisions.policy.")) {
+  if (capabilityId.startsWith("projects.policy.")) {
     return "policies";
   }
   if (
     capabilityId.startsWith("knowledge.extraction.evidence.")
-    || capabilityId.startsWith("decisions.extraction.")
+    || capabilityId.startsWith("projects.extraction.")
   ) {
     return "ai.extraction";
   }
@@ -427,8 +427,8 @@ export function suiteForCapability(capabilityId: string): FeatureSuiteId | undef
   ) {
     return "ai.operations";
   }
-  if (capabilityId.startsWith("decisions.") || capabilityId === "copilot.decisions.route") {
-    return "decisions.core";
+  if (capabilityId.startsWith("projects.") || capabilityId === "copilot.projects.route") {
+    return "projects.core";
   }
   if (
     capabilityId.startsWith("copilot.")
@@ -441,19 +441,19 @@ export function suiteForCapability(capabilityId: string): FeatureSuiteId | undef
 
 /**
  * Returns the disabled Feature Suite blocking `capabilityId`, or `undefined` if allowed under
- * `enabledSuites`. Handles capabilities unlocked by either of two suites (`decisions.evidence.mine`
- * is unlocked whenever `decisions.governance` OR `ai.extraction` is enabled).
+ * `enabledSuites`. Handles capabilities unlocked by either of two suites (`projects.evidence.mine`
+ * is unlocked whenever `projects.governance` OR `ai.extraction` is enabled).
  */
 export function disabledSuiteForCapability(
   capabilityId: string,
   enabledSuites: ReadonlySet<FeatureSuiteId>,
   declaredSuite?: FeatureSuiteId,
 ): FeatureSuiteId | undefined {
-  if (capabilityId === "decisions.evidence.mine") {
-    if (enabledSuites.has("decisions.governance") || enabledSuites.has("ai.extraction")) {
+  if (capabilityId === "projects.evidence.mine") {
+    if (enabledSuites.has("projects.governance") || enabledSuites.has("ai.extraction")) {
       return undefined;
     }
-    return "decisions.governance";
+    return "projects.governance";
   }
   const suite = declaredSuite ?? suiteForCapability(capabilityId);
   if (suite && !enabledSuites.has(suite)) return suite;

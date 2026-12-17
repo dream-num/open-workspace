@@ -64,7 +64,7 @@ import {
   type OptionVersion,
   type OutcomeStepDefinition,
   type OutcomeStepState,
-} from "./decisions.ts";
+} from "./project-records.ts";
 import { EVENT_TYPE } from "./event.ts";
 import {
   externalRecordSchema as outsideExternalRecordSchema,
@@ -94,9 +94,9 @@ test("all DECISION_CAPABILITIES and DECISION_EVENTS satisfy CAPABILITY_ID and EV
     "decisions.",
     "decisions..decide",
     "DECISIONS.x",
-    "decisions.unknown",
-    "decisions.rights.WhoDecides",
-    "decisions.rights.who_decides",
+    "projects.unknown",
+    "projects.rights.WhoDecides",
+    "projects.rights.who_decides",
   ]) {
     assert.equal(CAPABILITY_ID.test(invalidCap), false, `CAPABILITY_ID unexpectedly accepted ${invalidCap}`);
   }
@@ -106,8 +106,8 @@ test("all DECISION_CAPABILITIES and DECISION_EVENTS satisfy CAPABILITY_ID and EV
     "decisions.",
     "decisions..decide",
     "DECISIONS.x",
-    "decisions.policy.InForce",
-    "decisions.decision.Opened",
+    "projects.policy.InForce",
+    "projects.decision.Opened",
   ]) {
     assert.equal(EVENT_TYPE.test(invalidEvent), false, `EVENT_TYPE unexpectedly accepted ${invalidEvent}`);
   }
@@ -297,7 +297,7 @@ test("OptionVersion, EvidenceProvenance, EvidenceItem, EvidenceExplanation, and 
   assert.equal(isProvenanceActivity({ kind: "extraction_run", modelId: "" }), false);
   assert.equal(isProvenanceActivity({ kind: "extraction_run", unknownKey: "x" }), false);
 
-  // EvidenceExplanation (`decisions.evidence.explain`) validation.
+  // EvidenceExplanation (`projects.evidence.explain`) validation.
   const explanation: EvidenceExplanation = {
     item: evidence,
     rootOriginId: "ev-1",
@@ -609,7 +609,7 @@ test("DecisionRecord, DecisionType, DecisionRightsRule, DecisionReview, Decision
     unknowns: ["Competitor quote validity unverified"],
     contextCompleteness: decision.contextCompleteness,
     aiGenerated: true,
-    modelUse: "decisions.brief",
+    modelUse: "projects.brief",
     generatedBy: "agent-secretary",
     audienceUserId: "user-director",
     generatedAt: "2026-12-08T09:05:00Z",

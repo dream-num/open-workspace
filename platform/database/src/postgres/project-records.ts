@@ -1,4 +1,4 @@
-import type { DecisionsRepository } from "@open-workspace/decisions-server/repository";
+import type { ProjectRecordsRepository } from "@open-workspace/projects-server/repository";
 import {
   decisionActionFromRow,
   decisionActionValues,
@@ -21,13 +21,13 @@ import {
   type DecisionProposalRow,
   type DecisionRow,
   type DecisionSourceLinkRow,
-} from "../schema/decisions.ts";
+} from "../schema/project-records.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 const ph = (n: number) => Array.from({ length: n }, (_, i) => `$${i + 1}`).join(", ");
 
-export function postgresDecisions(database: PostgresDatabase): DecisionsRepository {
-  return repositoryOf<DecisionsRepository>(database, {
+export function postgresProjectRecords(database: PostgresDatabase): ProjectRecordsRepository {
+  return repositoryOf<ProjectRecordsRepository>(database, {
     putDecision: async (on, decision) => {
       await on.query(`INSERT INTO decisions (
           id, workspace_id, question, type_id, state, source_path, source_json, owner_id,

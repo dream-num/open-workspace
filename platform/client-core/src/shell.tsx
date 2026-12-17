@@ -6,7 +6,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import type { ModalProps, PopoverProps } from "./overlays";
 export { PopoverPlacement, type PopoverPlacementOptions } from "./overlays/placement";
 import { isSuiteEnabled, sessionScope, useSession } from "./account";
-import { useDecisionIdentity } from "./decision-identity";
+import { useProjectIdentity } from "./project-identity";
 import { useDelegatedAdminScopes } from "./admin";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appIdentityName, appName, apps, panelLabel, turnedOff, type AppManifest } from "./apps";
@@ -169,18 +169,18 @@ export function AppsLauncherButton({ current }: { current: string }) {
 }
 
 /**
- * Calm, restrained top-bar indicator for the user's focused Decision Goal (ADR 0117).
- * Completely invisible (`null`) whenever the user holds zero active Decision Goal roles.
+ * Calm, restrained top-bar indicator for the user's focused Project (ADR 0117).
+ * Completely invisible (`null`) whenever the user holds zero active Project roles.
  */
-function DecisionGoalIndicator() {
+function ProjectIndicator() {
   const t = useT();
-  const { activeGoals, focusedGoal, setFocusedGoalId } = useDecisionIdentity();
+  const { activeGoals, focusedGoal, setFocusedProjectId } = useProjectIdentity();
   if (!focusedGoal || activeGoals.length === 0) return null;
-  const roleLabel = t(`workspace.decisionGoal.role.${focusedGoal.myRole}`);
+  const roleLabel = t(`workspace.project.role.${focusedGoal.myRole}`);
   return (
     <Popover
       className="ow-goal-indicator"
-      label={t("workspace.decisionGoal.switchLabel")}
+      label={t("workspace.project.switchLabel")}
       title={`${focusedGoal.title} · ${roleLabel}`}
       icon={
         <span
@@ -210,21 +210,21 @@ function DecisionGoalIndicator() {
       offset={8}
     >
       <div style={{ padding: "6px 10px", fontSize: "var(--ow-font-size-12)", color: "var(--ow-color-on-surface-variant)" }}>
-        {t("workspace.decisionGoal.activeHeading")}
+        {t("workspace.project.activeHeading")}
       </div>
       {activeGoals.map((g) => (
         <button
           key={g.id}
           type="button"
           data-testid={`shell-goal-option-${g.id}`}
-          onClick={() => setFocusedGoalId(g.id)}
+          onClick={() => setFocusedProjectId(g.id)}
           style={{ fontWeight: g.id === focusedGoal.id ? 600 : 400 }}
         >
-          {g.title} ({t(`workspace.decisionGoal.role.${g.myRole}`)})
+          {g.title} ({t(`workspace.project.role.${g.myRole}`)})
         </button>
       ))}
-      <a href={`#/decisions/goals/${encodeURIComponent(focusedGoal.id)}`} data-testid="shell-goal-open-dashboard">
-        {t("workspace.decisionGoal.openDashboard")}
+      <a href={`#/projects/p/${encodeURIComponent(focusedGoal.id)}`} data-testid="shell-goal-open-dashboard">
+        {t("workspace.project.openDashboard")}
       </a>
     </Popover>
   );
@@ -236,15 +236,15 @@ function DecisionGoalIndicator() {
  * Escape, and on a click anywhere else.
  */
 export function AppsLauncher({ current, help, beforeLauncher }: { current: string; beforeLauncher?: ReactNode; help?: { label: string; action: string; open(): void } }) {
-  return <><DecisionGoalIndicator/><PanelButtons/><HeaderStatusWidgets/><HelpTrigger help={help}/>{beforeLauncher}<AppsLauncherButton current={current}/></>;
+  return <><ProjectIndicator/><PanelButtons/><HeaderStatusWidgets/><HelpTrigger help={help}/>{beforeLauncher}<AppsLauncherButton current={current}/></>;
 }
 
 const LAUNCHER_COMMUNICATION = new Set(["mail", "meet", "chat", "contacts", "groups", "calendar", "tasks"]);
 const LAUNCHER_FILES = new Set(["drive", "doc", "smartdoc", "sheet", "slide", "base", "board", "pdf"]);
-const LAUNCHER_WORKSPACE = new Set(["copilot", "flows", "approvals", "decisions", "forms", "sites", "company"]);
+const LAUNCHER_WORKSPACE = new Set(["copilot", "flows", "approvals", "projects", "forms", "sites", "company"]);
 
 function launcherGroupOf(app: AppManifest): string {
-  if (app.id === "admin") return "admin";
+  if (app.launcherGroup) return app.launcherGroup;
   if (LAUNCHER_COMMUNICATION.has(app.id)) return "communication";
   if (LAUNCHER_FILES.has(app.id) || app.home || Boolean(app.kinds?.length && app.service === "office")) return "files";
   if (LAUNCHER_WORKSPACE.has(app.id)) return "workspace";
@@ -484,22 +484,12 @@ function LauncherApps({ current }: { current: string }) {
   const tile = (entry: LauncherEntry) => entry.app
     ? <a key={entry.id} href={appPath(entry.app)} {...launch} aria-current={entry.app.id === current ? "page" : undefined}
       className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
-      <ProductIcon kind={entry.app.id} size={compactLauncher ? 24 : 40} menu/><span><AppDisplayName app={entry.app}/></span>
+      <ProductIcon kind={entry.app.id} size={compactLauncher ? 24 : entry.group === "footer" ? 28 : 40} menu/><span><AppDisplayName app={entry.app}/></span>
       {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
     </a>
     : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? launch : newTab)}>
       <span className="apps-link-mark" aria-hidden>{[...entry.link.label.trim()][0]?.toLocaleUpperCase() ?? ""}</span><span><UserText>{entry.link.label}</UserText></span>
     </a>;
-
-  const rowTile = (entry: LauncherEntry) => entry.app
-    ? <a key={entry.id} href={appPath(entry.app)} {...launch} aria-current={entry.app.id === current ? "page" : undefined}
-      className={entry.app.state === "planned" ? "planned" : undefined} title={entry.app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
-      <ProductIcon kind={entry.app.id} size={compactLauncher ? 24 : 28} menu/>
-      <span><AppDisplayName app={entry.app}/></span>
-      {entry.app.count && entry.app.state !== "planned" && <LauncherCount count={entry.app.count}/>}
-      <ChevronRight size={18} className="ow-mirror" aria-hidden/>
-    </a>
-    : tile(entry);
 
   // For packs with a pinnable persistent navigation rail (e.g. Slack), show all currently unpinned overflow apps
   // with one-click Pin toggles, plus a compact Pinned-to-sidebar section for one-click Unpin / Reset.
@@ -514,7 +504,7 @@ function LauncherApps({ current }: { current: string }) {
     const groupOrder = ["communication", "files", "workspace", "more"];
     const unpinnedGroups: { key: string; items: LauncherEntry[] }[] = [];
     for (const key of groupOrder) {
-      const items = unpinnedApps.filter((entry) => (entry.group === "admin" ? "more" : entry.group ?? "more") === key);
+      const items = unpinnedApps.filter((entry) => (entry.group === "footer" ? "more" : entry.group ?? "more") === key);
       if (items.length) unpinnedGroups.push({ key, items });
     }
     const groupTitleOf = (key: string) => {
@@ -627,9 +617,10 @@ function LauncherApps({ current }: { current: string }) {
   }
 
   const groups = navigationGroups(arrangeNavigation("launcher", entries));
-  const appGroups = groups.filter((group) => group.length > 0 && group.some((entry) => entry.app));
+  const footer = groups.find((group) => group[0]?.group === "footer");
+  const appGroups = groups.filter((group) => group !== footer && group.some((entry) => entry.app));
   const linkGroups = groups.filter((group) => group.length > 0 && group.every((entry) => entry.link));
-  const showTitles = appGroups.filter((group) => group[0]?.group !== "admin").length > 1;
+  const showTitles = appGroups.length > 1;
   const groupTitleOf = (group: LauncherEntry[]) => {
     const key = group[0]?.group;
     if (!key) return "";
@@ -637,18 +628,14 @@ function LauncherApps({ current }: { current: string }) {
     const label = t(messageId);
     return label === messageId ? "" : label;
   };
-  return <>
-    <div className="apps-card">
-      {appGroups.length === 0 ? <div className="apps-group"><div className="apps-group-grid"/></div> : appGroups.map((group, index) => {
-        const key = group[0]?.group;
-        const row = key === "admin";
-        const title = showTitles && !row ? groupTitleOf(group) : "";
-        return <section key={key ?? index} className="apps-group" data-variant={row ? "row" : undefined} aria-label={title || undefined}>
-          {title && <h3 className="apps-group-title">{title}</h3>}
-          <div className="apps-group-grid">{group.map((entry) => row ? rowTile(entry) : tile(entry))}</div>
-        </section>;
-      })}
-    </div>
+  return <div className="apps-card">
+    {appGroups.map((group, index) => {
+      const title = showTitles ? groupTitleOf(group) : "";
+      return <section key={group[0]?.group ?? index} className="apps-group" aria-label={title || undefined}>
+        {title && <h3 className="apps-group-title">{title}</h3>}
+        <div className="apps-group-grid">{group.map(tile)}</div>
+      </section>;
+    })}
     {linkGroups.map((group, index) => (
       <div key={`links-${index}`} className="apps-links" role="group" aria-label={brand?.name ?? undefined}>{group.map(tile)}</div>
     ))}
@@ -677,7 +664,10 @@ function LauncherApps({ current }: { current: string }) {
         </div>;
       })}
     </div>}
-  </>;
+    {footer && <section className="apps-group" data-variant="row">
+      <div className="apps-group-grid">{footer.map(tile)}</div>
+    </section>}
+  </div>;
 }
 
 /** An entry of the launcher or rail: an app this person is offered, or a link their organization added. */

@@ -462,6 +462,14 @@ export interface ApprovalHubItem {
   link: string;
   createdAt: number;
   updatedAt: number;
+  /** Final resolution time from the request. Later comments may change updatedAt. */
+  completedAt?: number;
+}
+
+export interface ApprovalRequestPage {
+  items: ApprovalHubItem[];
+  /** Another visible request matches the filters beyond the returned page. */
+  hasMore?: boolean;
 }
 
 export interface ApprovalDelegateView {

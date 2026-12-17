@@ -20,7 +20,7 @@ import type {
   OutcomeStepState,
   WorkDriver,
   WorkFailureClass,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
 import type {
   DecisionProposalStatus,
@@ -31,8 +31,8 @@ import type {
   StoredDecisionOptionVersion,
   StoredDecisionProposal,
   StoredDecisionSourceLink,
-} from "@open-workspace/decisions-server/repository";
-import type { DecisionProposalOptionInput, DecisionSourceKind } from "@open-workspace/server-core/decisions";
+} from "@open-workspace/projects-server/repository";
+import type { DecisionProposalOptionInput, DecisionSourceKind } from "@open-workspace/server-core/projects";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -228,7 +228,7 @@ const migration707 = (big: string) => `
   CREATE INDEX decision_proposals_source_key ON decision_proposals (workspace_id, external_source_key);
 `;
 
-export const decisionsMigrations: Migration[] = [
+export const projectRecordsMigrations: Migration[] = [
   {
     id: 705,
     name: "decisions_core",
@@ -249,7 +249,7 @@ export const decisionsMigrations: Migration[] = [
   },
 ];
 
-export const decisionsTables = [
+export const projectRecordsTables = [
   "decisions",
   "decision_options",
   "decision_option_versions",

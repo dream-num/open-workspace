@@ -1,11 +1,11 @@
-import type { DecisionScope } from "@open-workspace/core/decisions";
+import type { DecisionScope } from "@open-workspace/core/project-records";
 import type {
-  DecisionsPoliciesRepository,
+  ProjectPoliciesRepository,
   PolicyStatus,
   StoredDecisionPolicyPin,
   StoredPolicyUserView,
   StoredWorkspacePolicy,
-} from "@open-workspace/decisions-server/policy-repository";
+} from "@open-workspace/projects-server/policy-repository";
 import { repositoryOf as pgRepositoryOf, type PostgresDatabase } from "./postgres/database.ts";
 import type { Migration } from "./schema/migration.ts";
 import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlite/database.ts";
@@ -94,7 +94,7 @@ const migration821 = (big: string) => `
     ON policy_user_views (workspace_id, user_id, last_seen_at DESC);
 `;
 
-export const decisionsPoliciesMigrations: Migration[] = [
+export const projectPoliciesMigrations: Migration[] = [
   {
     id: 820,
     name: "decisions_workspace_policies",
@@ -109,7 +109,7 @@ export const decisionsPoliciesMigrations: Migration[] = [
   },
 ];
 
-export const decisionsPoliciesTables = [
+export const projectPoliciesTables = [
   "workspace_policies",
   "decision_policy_pins",
   "policy_user_views",
@@ -282,7 +282,7 @@ function viewFromRow(row: PolicyUserViewRow): StoredPolicyUserView {
 const marks = (n: number) => Array(n).fill("?").join(", ");
 const ph = (n: number) => Array.from({ length: n }, (_, i) => `$${i + 1}`).join(", ");
 
-export function sqliteDecisionsPolicies(database: SqliteDatabase): DecisionsPoliciesRepository {
+export function sqliteProjectPolicies(database: SqliteDatabase): ProjectPoliciesRepository {
   const sql = (text: string) => database.prepare(text);
 
   const putPolicy = sql(`INSERT INTO workspace_policies (
@@ -367,7 +367,7 @@ export function sqliteDecisionsPolicies(database: SqliteDatabase): DecisionsPoli
     "SELECT * FROM policy_user_views WHERE workspace_id = ? AND user_id = ? ORDER BY last_seen_at DESC",
   );
 
-  return sqliteRepositoryOf<DecisionsPoliciesRepository>(database, {
+  return sqliteRepositoryOf<ProjectPoliciesRepository>(database, {
     putPolicy: (policy) => {
       putPolicy.run(...policyValues(policy));
     },
@@ -463,8 +463,8 @@ export function sqliteDecisionsPolicies(database: SqliteDatabase): DecisionsPoli
   });
 }
 
-export function postgresDecisionsPolicies(database: PostgresDatabase): DecisionsPoliciesRepository {
-  return pgRepositoryOf<DecisionsPoliciesRepository>(database, {
+export function postgresProjectPolicies(database: PostgresDatabase): ProjectPoliciesRepository {
+  return pgRepositoryOf<ProjectPoliciesRepository>(database, {
     putPolicy: async (on, policy) => {
       await on.query(
         `INSERT INTO workspace_policies (

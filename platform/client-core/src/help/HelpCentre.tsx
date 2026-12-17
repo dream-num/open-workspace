@@ -40,7 +40,7 @@ interface ConceptGuide {
 }
 
 const CONCEPT_GUIDES: readonly ConceptGuide[] = [
-  { id: "decisions", audience: "both", icon: Compass, href: "#/decisions" },
+  { id: "projects", audience: "both", icon: Compass, href: "#/projects" },
   { id: "secretary", audience: "member", icon: AgentEntryMark, href: "#/copilot" },
   { id: "pendingChanges", audience: "both", icon: ShieldCheck, href: "#/approvals" },
   { id: "attention", audience: "member", icon: Bell, href: "#/notifications/settings" },
@@ -57,7 +57,7 @@ interface ChecklistStep {
 const MEMBER_STEPS: readonly ChecklistStep[] = [
   { id: "drive", href: "#/files" },
   { id: "attention", href: "#/notifications/settings" },
-  { id: "decision", href: "#/decisions" },
+  { id: "decision", href: "#/projects" },
   { id: "personalize", href: "#/onboarding" },
   { id: "feedback", action: "feedback" },
 ];

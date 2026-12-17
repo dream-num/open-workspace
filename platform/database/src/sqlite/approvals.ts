@@ -172,8 +172,11 @@ export function sqliteApprovals(database: SqliteDatabase): ApprovalsRepository {
       if (filter.requesterId) { where.push("requester_id = ?"); params.push(filter.requesterId); }
       if (filter.dateFrom !== undefined) { where.push("created_at >= ?"); params.push(filter.dateFrom); }
       if (filter.dateTo !== undefined) { where.push("created_at <= ?"); params.push(filter.dateTo); }
+      if (filter.completedFrom !== undefined) { where.push("completed_at >= ?"); params.push(filter.completedFrom); }
+      if (filter.completedBefore !== undefined) { where.push("completed_at < ?"); params.push(filter.completedBefore); }
+      const order = filter.completedFrom !== undefined || filter.completedBefore !== undefined ? "completed_at" : "created_at";
       params.push(filter.limit ?? 200);
-      return (sql(`SELECT * FROM approvals_requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT ?`).all(...params) as ApprovalRequestRow[]).map(approvalRequestFromRow);
+      return (sql(`SELECT * FROM approvals_requests WHERE ${where.join(" AND ")} ORDER BY ${order} DESC, id ASC LIMIT ?`).all(...params) as ApprovalRequestRow[]).map(approvalRequestFromRow);
     },
     listRequestsSyncedToBase(workspaceId, baseFileId) {
       return (sql("SELECT * FROM approvals_requests WHERE workspace_id = ? AND instr(resolved_chain_json, ?) > 0").all(workspaceId, baseFileId) as ApprovalRequestRow[])

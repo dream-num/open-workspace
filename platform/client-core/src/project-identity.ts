@@ -1,10 +1,10 @@
 import { createElement, useEffect, useSyncExternalStore, type ComponentType } from "react";
 import {
-  DECISION_GOAL_CAPABILITIES,
-  DECISION_GOAL_EVENTS,
+  PROJECT_CAPABILITIES,
+  PROJECT_EVENTS,
   type ActiveGoalSummary,
-  type DecisionIdentitySnapshot,
-} from "@open-workspace/core/decision-goals";
+  type ProjectIdentitySnapshot,
+} from "@open-workspace/core/projects";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
@@ -18,36 +18,36 @@ import { callCapability } from "./capabilities.ts";
 import { liveChannel } from "./live.ts";
 
 /*
- * Shared Client-Core Decision Identity Service (ADR 0117).
+ * Shared Client-Core Project access Service (ADR 0121).
  *
  * Single source of truth across Drive, Office, Chat, Mail, Calendar, Meet, and Shell for:
- *   - Whether the signed-in user may initiate Decision Goals (`canInitiateGoal`)
- *   - Which active Decision Goals they participate in and their exact role (`owner`/`decider`/`contributor`/`observer`)
- *   - Which active Decision Goal is currently focused (`focusedGoalId`)
+ *   - Whether the signed-in user may initiate Projects (`canInitiateGoal`)
+ *   - Which active Projects they participate in and their exact role (`owner`/`decider`/`contributor`/`observer`)
+ *   - Which active Project is currently focused (`focusedProjectId`)
  *   - Whether contextual decision collection controls should appear (`mayShowDecisionButtons`)
  *
  * Syncs automatically on session changes and over the shared `live` channel whenever goals
- * or the organization's goal-initiation policy change.
+ * or the organization's project creation policy change.
  */
 
-export interface DecisionIdentityState {
+export interface ProjectIdentityState {
   loaded: boolean;
-  snapshot?: DecisionIdentitySnapshot;
-  focusedGoalId?: string;
+  snapshot?: ProjectIdentitySnapshot;
+  focusedProjectId?: string;
 }
 
-const FOCUS_STORAGE_PREFIX = "ow.decisionGoal.focus.";
+const FOCUS_STORAGE_PREFIX = "ow.project.focus.";
 const LIVE_EVENT_TYPES = [
-  DECISION_GOAL_EVENTS.goalCreated,
-  DECISION_GOAL_EVENTS.goalUpdated,
-  DECISION_GOAL_EVENTS.goalArchived,
-  DECISION_GOAL_EVENTS.goalReopened,
-  DECISION_GOAL_EVENTS.policyUpdated,
+  PROJECT_EVENTS.goalCreated,
+  PROJECT_EVENTS.goalUpdated,
+  PROJECT_EVENTS.goalArchived,
+  PROJECT_EVENTS.goalReopened,
+  PROJECT_EVENTS.policyUpdated,
 ];
 
-let state: DecisionIdentityState = { loaded: false };
+let state: ProjectIdentityState = { loaded: false };
 let activeScope: string | undefined;
-let inflight: Promise<DecisionIdentitySnapshot | undefined> | undefined;
+let inflight: Promise<ProjectIdentitySnapshot | undefined> | undefined;
 let stopLive: (() => void) | undefined;
 let initializedSessionWatch = false;
 const listeners = new Set<() => void>();
@@ -66,19 +66,19 @@ function readStoredFocus(scope: string): string | undefined {
   }
 }
 
-function writeStoredFocus(scope: string | undefined, goalId: string | undefined): void {
+function writeStoredFocus(scope: string | undefined, projectId: string | undefined): void {
   if (!scope) return;
   try {
     if (typeof sessionStorage === "undefined") return;
-    if (goalId) sessionStorage.setItem(`${FOCUS_STORAGE_PREFIX}${scope}`, goalId);
+    if (projectId) sessionStorage.setItem(`${FOCUS_STORAGE_PREFIX}${scope}`, projectId);
     else sessionStorage.removeItem(`${FOCUS_STORAGE_PREFIX}${scope}`);
   } catch {
     // Ignore storage quota or private-mode restrictions.
   }
 }
 
-function resolveFocusedGoalId(
-  snapshot: DecisionIdentitySnapshot | undefined,
+function resolveFocusedProjectId(
+  snapshot: ProjectIdentitySnapshot | undefined,
   preferred: string | undefined,
 ): string | undefined {
   const active = snapshot?.activeGoals ?? [];
@@ -94,7 +94,7 @@ function ensureSessionWatcher(): void {
     const nextScope = sessionScope(currentSession());
     if (nextScope !== activeScope) {
       resetForScope(nextScope);
-      if (nextScope) void refreshDecisionIdentity();
+      if (nextScope) void refreshProjectIdentity();
     }
   });
 }
@@ -106,7 +106,7 @@ function resetForScope(nextScope: string | undefined): void {
   activeScope = nextScope;
   state = {
     loaded: false,
-    focusedGoalId: nextScope ? readStoredFocus(nextScope) : undefined,
+    focusedProjectId: nextScope ? readStoredFocus(nextScope) : undefined,
   };
   notify();
 }
@@ -118,14 +118,14 @@ function ensureLiveSubscription(scope: string): void {
       if (activeScope !== scope || stopLive) return;
       stopLive = channel.listen(
         LIVE_EVENT_TYPES,
-        () => { void refreshDecisionIdentity(); },
-        () => { void refreshDecisionIdentity(); },
+        () => { void refreshProjectIdentity(); },
+        () => { void refreshProjectIdentity(); },
       );
     })
     .catch(() => undefined);
 }
 
-export async function refreshDecisionIdentity(): Promise<DecisionIdentitySnapshot | undefined> {
+export async function refreshProjectIdentity(): Promise<ProjectIdentitySnapshot | undefined> {
   ensureSessionWatcher();
   const who = currentSession();
   const scope = sessionScope(who);
@@ -138,20 +138,20 @@ export async function refreshDecisionIdentity(): Promise<DecisionIdentitySnapsho
   if (scope !== activeScope) {
     resetForScope(scope);
   }
-  if (!isCurrentSuiteEnabled(FEATURE_SUITES.decisionsCore)) {
-    state = { loaded: true, snapshot: undefined, focusedGoalId: undefined };
+  if (!isCurrentSuiteEnabled(FEATURE_SUITES.projectsCore)) {
+    state = { loaded: true, snapshot: undefined, focusedProjectId: undefined };
     notify();
     return undefined;
   }
   if (inflight) return inflight;
 
   const expectedScope = scope;
-  const run = callCapability<DecisionIdentitySnapshot>(DECISION_GOAL_CAPABILITIES.identityMe, {})
+  const run = callCapability<ProjectIdentitySnapshot>(PROJECT_CAPABILITIES.identityMe, {})
     .then((snapshot) => {
       if (activeScope !== expectedScope) return undefined;
-      const focusedGoalId = resolveFocusedGoalId(snapshot, state.focusedGoalId ?? readStoredFocus(expectedScope));
-      writeStoredFocus(expectedScope, focusedGoalId);
-      state = { loaded: true, snapshot, focusedGoalId };
+      const focusedProjectId = resolveFocusedProjectId(snapshot, state.focusedProjectId ?? readStoredFocus(expectedScope));
+      writeStoredFocus(expectedScope, focusedProjectId);
+      state = { loaded: true, snapshot, focusedProjectId };
       ensureLiveSubscription(expectedScope);
       notify();
       return snapshot;
@@ -170,20 +170,20 @@ export async function refreshDecisionIdentity(): Promise<DecisionIdentitySnapsho
   return run;
 }
 
-export function getDecisionIdentityState(): DecisionIdentityState {
+export function getProjectIdentityState(): ProjectIdentityState {
   ensureSessionWatcher();
   const who = currentSession();
   const scope = sessionScope(who);
   if (scope && scope !== activeScope) {
     resetForScope(scope);
-    void refreshDecisionIdentity();
-  } else if (scope && !state.loaded && !inflight && isCurrentSuiteEnabled(FEATURE_SUITES.decisionsCore)) {
-    void refreshDecisionIdentity();
+    void refreshProjectIdentity();
+  } else if (scope && !state.loaded && !inflight && isCurrentSuiteEnabled(FEATURE_SUITES.projectsCore)) {
+    void refreshProjectIdentity();
   }
   return state;
 }
 
-export function subscribeDecisionIdentity(listener: () => void): () => void {
+export function subscribeProjectIdentity(listener: () => void): () => void {
   ensureSessionWatcher();
   listeners.add(listener);
   const unsubSession = subscribeSession(listener);
@@ -193,11 +193,11 @@ export function subscribeDecisionIdentity(listener: () => void): () => void {
   };
 }
 
-export function setFocusedGoalId(goalId: string | undefined): void {
-  const next = resolveFocusedGoalId(state.snapshot, goalId);
-  if (next === state.focusedGoalId) return;
+export function setFocusedProjectId(projectId: string | undefined): void {
+  const next = resolveFocusedProjectId(state.snapshot, projectId);
+  if (next === state.focusedProjectId) return;
   writeStoredFocus(activeScope, next);
-  state = { ...state, focusedGoalId: next };
+  state = { ...state, focusedProjectId: next };
   notify();
 }
 
@@ -214,40 +214,31 @@ export function goalsForResource(type: string, id: string): ActiveGoalSummary[] 
  * should be displayed for the signed-in caller across workspace apps.
  *
  * - Under `scoped` initiation policy (enterprise strict mode): ONLY users holding an active
- *   `owner`, `decider`, or `contributor` role on at least one active Decision Goal see collection buttons.
- * - Under `everyone` initiation policy (default): active members who may initiate goals or hold
- *   an active collector role see collection controls; guests and excluded users never see them.
+ *   `owner`, `decider`, or `contributor` role on at least one active Project see collection buttons.
+ * Project creation permission alone never implies an active project.
  */
 export function mayShowDecisionButtons(): boolean {
-  if (!isCurrentSuiteEnabled(FEATURE_SUITES.decisionsCore)) return false;
+  if (!isCurrentSuiteEnabled(FEATURE_SUITES.projectsCore)) return false;
   const who = currentSession();
-  // Before a session loads (or in unit tests without a live session), keep suite default.
-  if (who === undefined) return true;
+  if (!who) return false;
   if (!who?.principal?.workspace) return false;
   if (who.principal.workspace.role === "guest") return false;
-  const current = getDecisionIdentityState();
-  if (!current.snapshot) {
-    // Before initial identity snapshot resolves, avoid flashing controls out of existing flows.
-    return !current.loaded;
-  }
-  if (current.snapshot.initiationPolicyMode === "scoped") {
-    return current.snapshot.hasActiveCollectorIdentity;
-  }
-  return current.snapshot.hasActiveCollectorIdentity || current.snapshot.canInitiateGoal;
+  const current = getProjectIdentityState();
+  return current.snapshot?.hasActiveCollectorIdentity ?? false;
 }
 
-export function useDecisionIdentity(resource?: { type: string; id: string }) {
+export function useProjectIdentity(resource?: { type: string; id: string }) {
   const session = useSession();
   const current = useSyncExternalStore(
-    subscribeDecisionIdentity,
-    getDecisionIdentityState,
-    getDecisionIdentityState,
+    subscribeProjectIdentity,
+    getProjectIdentityState,
+    getProjectIdentityState,
   );
   const scope = sessionScope(session);
 
   useEffect(() => {
     if (scope && !current.loaded) {
-      void refreshDecisionIdentity();
+      void refreshProjectIdentity();
     }
   }, [scope, current.loaded]);
 
@@ -263,7 +254,7 @@ export function useDecisionIdentity(resource?: { type: string; id: string }) {
     : [];
   const focusedGoal =
     resourceGoals[0]
-    ?? activeGoals.find((g) => g.id === current.focusedGoalId)
+    ?? activeGoals.find((g) => g.id === current.focusedProjectId)
     ?? activeGoals[0];
 
   return {
@@ -274,13 +265,13 @@ export function useDecisionIdentity(resource?: { type: string; id: string }) {
     activeGoals,
     resourceGoals,
     focusedGoal,
-    focusedGoalId: focusedGoal?.id,
-    hasActiveGoalIdentity: activeGoals.length > 0,
+    focusedProjectId: focusedGoal?.id,
+    hasActiveProjectIdentity: activeGoals.length > 0,
     hasActiveCollectorIdentity: current.snapshot?.hasActiveCollectorIdentity ?? false,
     hasActiveDeciderIdentity: current.snapshot?.hasActiveDeciderIdentity ?? false,
     mayShowDecisionButtons: mayShowDecisionButtons(),
-    setFocusedGoalId,
-    refresh: refreshDecisionIdentity,
+    setFocusedProjectId,
+    refresh: refreshProjectIdentity,
   };
 }
 

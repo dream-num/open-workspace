@@ -7,13 +7,13 @@ import type {
   GradedOutcomeState,
   RecommendationAdoptionLabel,
   StanceKind,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import type {
   StoredDecisionEvidence,
   StoredRecommendationLabel,
   StoredRecommendationPreferencePair,
-} from "@open-workspace/decisions-server/evidence-repository";
+} from "@open-workspace/projects-server/evidence-repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -94,7 +94,7 @@ const migration717 = (big: string) => `
   CREATE INDEX decision_option_versions_evidence ON decision_option_versions (workspace_id, proposed_by_evidence_id);
 `;
 
-export const decisionsEvidenceMigrations: Migration[] = [
+export const projectEvidenceMigrations: Migration[] = [
   {
     id: 715,
     name: "decisions_evidence_core",
@@ -115,7 +115,7 @@ export const decisionsEvidenceMigrations: Migration[] = [
   },
 ];
 
-export const decisionsEvidenceTables = [
+export const projectEvidenceTables = [
   "decision_evidence",
   "decision_recommendation_labels",
 ] as const;

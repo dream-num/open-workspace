@@ -21,7 +21,7 @@ import { token } from "./module.ts";
  *   - Y.9 Business Outcomes as Highest-Weight Labels (`OUTCOME_LABELS_PORT`)
  *   - Z.17 E.6 Bitemporal Outcome Ladder (`decision_outcome_steps`)
  *
- * Keeps `modules/automation`, `modules/models`, `modules/decisions`, and `modules/admin`
+ * Keeps `modules/automation`, `modules/models`, `modules/projects`, and `modules/admin`
  * strictly decoupled with zero module-to-module imports.
  */
 

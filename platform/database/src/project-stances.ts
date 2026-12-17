@@ -1,12 +1,12 @@
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
-import type { QuickStanceKind } from "@open-workspace/core/decisions";
+import type { QuickStanceKind } from "@open-workspace/core/project-records";
 import type {
   DecisionStancesRepository,
   StanceProposalSourceKind,
   StoredConsultedReminder,
   StoredDecisionStance,
   StoredDecisionStanceProposal,
-} from "@open-workspace/decisions-server/stance-repository";
+} from "@open-workspace/projects-server/stance-repository";
 import { repositoryOf as pgRepositoryOf, type PostgresDatabase } from "./postgres/database.ts";
 import type { Migration } from "./schema/migration.ts";
 import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlite/database.ts";

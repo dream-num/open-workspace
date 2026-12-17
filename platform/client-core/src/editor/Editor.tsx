@@ -16,7 +16,7 @@ import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
 import { can, formatActivity, portableSnapshot, type Kind, type WorkspaceFile } from "../model";
 import { session as whoIsHere, useSession } from "../account";
-import { EditorGoalSlot } from "../decision-identity";
+import { EditorGoalSlot } from "../project-identity";
 import { PanelButtons } from "../panels";
 import { provideSurface } from "../surface";
 import { composing, limited, limitedInput, NAME_LENGTH } from "../text";

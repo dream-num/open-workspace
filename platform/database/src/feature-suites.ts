@@ -20,8 +20,8 @@ const migration801 = (big: string) => `
     suite_id TEXT NOT NULL CHECK (suite_id IN (
       'workspace.core',
       'automation.flows',
-      'decisions.core',
-      'decisions.governance',
+      'projects.core',
+      'projects.governance',
       'policies',
       'ai.assistant',
       'ai.operations',

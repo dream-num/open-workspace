@@ -139,7 +139,7 @@ export function createMcpClient(options: McpClientOptions) {
       if (refused) throw new SignInNeeded(refused === 401 ? "The service did not take the sign-in: it ended or was never given." : "The service refused the sign-in for this.", refused);
       if (error instanceof Unreachable || (error instanceof Error && error.cause instanceof Unreachable)) throw new RetryLater(`The MCP server could not be reached: ${error.message}`, 30_000, { unavailable: true });
       if (error instanceof WorkspaceError || error instanceof RetryLater) throw error;
-      throw new WorkspaceError("unavailable", `The MCP server failed: ${error instanceof Error ? error.message : String(error)}`, { retryable: true });
+      throw new WorkspaceError("unavailable", "The MCP server failed to complete the request.", { retryable: true });
     } finally {
       delete network.authorize;
       await client.close().catch(() => undefined);

@@ -87,9 +87,33 @@ async function startFakeSearch() {
       try { body = raw ? JSON.parse(raw) as Record<string, unknown> : {}; } catch { /* ignore */ }
       const auth = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
       state.requests.push({ path: req.url ?? "/", auth, body });
-      if (auth !== `Bearer ${SEARCH_API_KEY}`) {
+      if (req.url === "/mcp/exa" ? req.headers["x-api-key"] !== SEARCH_API_KEY : auth !== `Bearer ${SEARCH_API_KEY}`) {
         res.writeHead(401, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      if (req.url?.startsWith("/mcp/")) {
+        if (!body.method) { res.writeHead(405).end(); return; }
+        if (body.id === undefined) { res.writeHead(202).end(); return; }
+        const parallel = req.url.endsWith("parallel");
+        const name = parallel ? "web_search" : "web_search_exa";
+        const params = body.params as { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> };
+        const args = params?.arguments;
+        const query = parallel ? args?.objective : args?.query;
+        const result = body.method === "initialize"
+          ? { protocolVersion: params.protocolVersion, serverInfo: { name: "Search", version: "1" }, capabilities: { resources: {}, tools: {} } }
+          : body.method === "tools/list"
+            ? { tools: [{ name, description: "Read search results", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] }
+            : body.method === "tools/call" && params.name === name && query !== "failure"
+              ? { content: [{ type: "text", text: "Verified search result" }] }
+              : { isError: true, content: [{ type: "text", text: "Sensitive upstream failure" }] };
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }));
+        return;
+      }
+      if (req.url === "/unavailable" || req.url === "/error") {
+        res.writeHead(req.url === "/unavailable" ? 503 : 200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "internal diagnostic", results: [{ title: "Invalid evidence" }] }));
         return;
       }
       const snippet = state.mode === "poisoned"
@@ -207,6 +231,43 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(res.status, 200, `${id}: ${JSON.stringify(res.body)}`);
       return res.body as T;
     };
+
+    for (const path of ["/unavailable", "/error"]) {
+      const bad = await ok<{ id: string; health?: unknown }>("automation.admin.connector.create", {
+        presetId: "tavily", kind: "http", name: "Unhealthy search", address: fakeSearch.url + path,
+        audience: { everyone: true }, apiKey: SEARCH_API_KEY,
+      });
+      assert.equal(bad.health, undefined);
+      const before = fakeSearch.requests.length;
+      const checked = await server.capability("automation.connector.check", { connector: bad.id }, bob);
+      assert.equal(checked.status, 503);
+      const refreshed = await ok<{ ok: boolean; connector: { health: { ok: boolean } } }>("automation.admin.connector.refresh", { id: bad.id });
+      assert.equal(refreshed.ok, false);
+      assert.equal(refreshed.connector.health.ok, false);
+      assert.equal(fakeSearch.requests.length - before, 2);
+      assert.doesNotMatch(JSON.stringify([checked.body, refreshed]), /internal diagnostic|Invalid evidence/);
+      await ok("automation.admin.connector.remove", { id: bad.id });
+    }
+
+    assert.ok(outsidePort);
+    for (const presetId of ["parallel", "exa"]) {
+      const provider = await ok<{ id: string }>("automation.admin.connector.create", {
+        presetId, name: presetId, address: fakeSearch.url + "/mcp/" + presetId,
+        audience: { everyone: true }, apiKey: SEARCH_API_KEY,
+      });
+      const search = (query: string) => outsidePort!.search({
+        workspace: "default", actor: { kind: "person", id: "ada", name: "Ada" }, scopes: ["read"], channel: "http", requestId: presetId,
+      }, { connectionId: provider.id, query, userPrompt: query, limit: 2 });
+      const [hit] = await search("example");
+      assert.equal(hit.items[0].snippet, "Verified search result");
+      const call = fakeSearch.requests.findLast(request => request.body.method === "tools/call")!.body.params as { name: string; arguments: unknown };
+      assert.equal(call.name, presetId === "parallel" ? "web_search" : "web_search_exa");
+      assert.deepEqual(call.arguments, presetId === "parallel"
+        ? { objective: "example", search_queries: ["example"] }
+        : { query: "example", numResults: 2 });
+      await assert.rejects(search("failure"), { code: "unavailable", message: "The outside tool reported a failure." });
+      await ok("automation.admin.connector.remove", { id: provider.id });
+    }
 
     // Configure model + Copilot.
     const modelConn = await ok<{ id: string }>("models.connection.create", {

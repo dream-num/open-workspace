@@ -132,11 +132,11 @@ export async function outsideSource(request: ConnectorRunRequest, tool: OutsideT
   audit: Pick<AuditRepository, "atomically"> | undefined, since: number): Promise<ResourceRef | undefined> {
   if (!output || typeof output !== "object" || !("operation" in output) || output.operation !== tool.operation
     || !("connector" in output) || typeof output.connector !== "string" || !("data" in output) || !("note" in output) || typeof output.note !== "string"
-    || ("failed" in output && output.failed !== true)) return;
+    || ("failed" in output && output.failed === true)) return;
   let link = tool.organizationLink;
   if (!link && audit) {
     // X8 can reselect a personal connection between discovery and execution. Only its own record of this call identifies it.
-    const ending = "failed" in output ? "tool_error" : "answered";
+    const ending = "answered";
     const filter = { workspace: context.workspace, actor: context.actor.id, capability: tool.entry.id, outcome: "done", resource: request.connector, from: since, limit: 100 };
     // An ordinary audit list may read a replica that has not received this call yet.
     link = await audit.atomically(async store => {

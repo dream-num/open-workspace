@@ -42,6 +42,15 @@ export type OutsideTransport = (request: OutsideRequest) => Promise<OutsideAnswe
 /** The service did not answer: it could not be reached, was refused by the address rules, or took too long. */
 export class Unreachable extends Error {}
 
+/** Check the response envelope only. An error column in an individual record is business data. */
+export function failedResponse(data: unknown): boolean {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const result = data as Record<string, unknown>;
+  return result.isError === true || result.success === false || result.ok === false || result.failed === true
+    || result.status === "error" || result.status === "failed" || !!result.error
+    || (Array.isArray(result.errors) && result.errors.length > 0);
+}
+
 /** The most of an answer that is read. */
 export const ANSWER_LIMIT = 1024 * 1024;
 

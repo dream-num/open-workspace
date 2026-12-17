@@ -844,6 +844,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         const flowCheck = await connections?.canProbe(workspaceId, connectionId);
         if (flowCheck) return flowCheck;
         const connector = await repository.connector(workspaceId, connectionId).catch(() => undefined);
+        if (connectors && connector?.enabled && connector.kind !== "agent") return { probeable: true };
         if (connector && !connector.enabled) {
           return {
             probeable: false,
@@ -857,7 +858,8 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
           reason: `Connection ${connectionId} has no live probeable endpoint configured.`,
         };
       },
-      probeConnection: (workspaceId, connectionId, ctx) => connections?.probe(workspaceId, connectionId, ctx) ?? Promise.resolve(undefined),
+      probeConnection: async (workspaceId, connectionId, ctx) =>
+        await connections?.probe(workspaceId, connectionId, ctx) ?? connectors?.probe(ctx, connectionId),
       testing: context.config.testing,
       now,
     });

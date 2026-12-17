@@ -54,7 +54,9 @@ export const chineseStarterWords: typeof englishStarterWords = {
 /** Only the trigger clause is evidence for an automatic start. */
 export const quotedMaterial = /"[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』/gu;
 export const clauseBreak = /[，。；、]|然后|接着|随后|并且/u;
-export const negativeAction = /^(?:请)?(?:无需|不用|别|不要|不需要|禁止|不得|不再|不允许|不(?=创建|新建|添加|改|写入|发|保存|通知|删除|更新|分享))/u;
+const prohibition = /无需|不用|别(?=创建|新建|添加|改|写|发|保存|通知|删除|更新|分享)|不要|不需要|禁止|不得|不再|不允许|不(?=创建|新建|添加|改|写入|发|保存|通知|删除|更新|分享)/u;
+export const negativeBoundary = new RegExp(`(?=${prohibition.source})`, "u");
+export const negativeAction = new RegExp(`^(?:请)?(?:${prohibition.source}|别)`, "u");
 export const readOnlyRequest = /只读|仅读取|仅查看/u;
 export const resultOnly = /(?:只|仅)(?:需|要)?(?:在(?:流程|运行|执行)?结果(?:中|里)?(?:查看|显示|可见)|(?:有我|供我|给我|让我)(?:能|可以)?(?:在(?:流程|运行|执行)?结果(?:中|里)?)?(?:看|查看|阅读|可见)|返回|保留结果)|结果(?:仅|只)?留在流程里/u;
 export const humanDecision = /(?:我本人|由我|人工|真人|亲自).{0,8}(?:审批|批准|确认|过目)/u;
@@ -129,5 +131,6 @@ export const riskRead = /(?:查|读|列出|获取|查看|存在|有)[^，。；]
 export const negativeRisk = /(?:无|没有|不存在|不再有)风险/u;
 export const personalRisk = /(?:我能看到|我可见|我的|个人|能看到|可见|全部|所有)[^，。；]{0,20}(?:事项|风险|工作)/u;
 export const externalObservation = /(?:外部|外接|第三方)[^，。；]{0,22}(?:观测|上报|记录|状态|更新|变更)|(?:观测|状态)[^，。；]{0,12}外部/u;
-export const riskRequired = /(?:仅|只|当|若|如果|在|存在|有)[^，。；]{0,14}风险[^，。；]{0,6}(?:才|就|则)/u;
+// A condition can end at a comma. The action does not require a second conditional marker.
+export const riskRequired = /(?:如果|假如|若|只有|只要|仅在|当(?!前|天))[^，,。；;\n]{0,24}风险|(?:仅|只|在|有)[^，,。；;\n]{0,14}风险(?:时|[^，,。；;\n]{0,6}[,，]?\s*(?:才|就|则))/u;
 export const outsideChange = /外部|外接|第三方|观测/u;

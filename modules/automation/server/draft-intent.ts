@@ -1,6 +1,6 @@
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { approvalRequest, clauseBreak, createObject, draftKeywords, eventBoundary, eventClause, humanDecision, negativeAction, quotedMaterial, readOnlyRequest, resultOnly } from "./starter-words.zh-CN.ts";
+import { approvalRequest, clauseBreak, createObject, draftKeywords, eventBoundary, eventClause, humanDecision, negativeAction, negativeBoundary, quotedMaterial, readOnlyRequest, resultOnly } from "./starter-words.zh-CN.ts";
 
 export const draftFunctionLimit = 12;
 
@@ -88,7 +88,8 @@ function candidate(id: string, detail: string, fields: string[] = []) {
 export function draftIntent(description: string, entries: CatalogEntry[], events: EventDefinition[], starter?: "event" | "manual" | "schedule") {
   // Quoted data can contain an imperative. It is never evidence of permission to change another resource.
   const text = description.replace(quotedMaterial, " ");
-  const clauses = text.split(eventBoundary).flatMap(part => part.split(clauseBreak)).flatMap(part => part.split(/[,;\n]|\.\s+|\b(?:and then|then)\b/i)).map(part => part.trim()).filter(Boolean);
+  const clauses = text.split(eventBoundary).flatMap(part => part.split(clauseBreak)).flatMap(part => part.split(negativeBoundary))
+    .flatMap(part => part.split(/[,;\n]|\.\s+|\b(?:and then|then)\b/i)).map(part => part.trim()).filter(Boolean);
   const eventAt = clauses.findIndex(part => eventClause.test(part) ||
     /^(?:when|whenever|each time|once|upon|after)\b(?! (?:I|we|you) (?:run|start|trigger)\b)/i.test(part));
   const triggered = starter ? starter === "event" : eventAt >= 0;

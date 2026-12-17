@@ -718,7 +718,13 @@ test("a name with no visible graph target stays a query and cannot authorize a m
 test("an explicit risk condition cannot disappear when graph ranking is disabled or unavailable", async () => {
   const entries = [entry("knowledge.graph.context", { effect: "none" }), entry(note.function)];
   for (const graph of [undefined, () => { throw new Error("denied"); }]) {
-    for (const goal of ["Manually inspect my risks. Only if there are risks create a note", "手动检查我的工作，有风险才创建笔记"]) {
+    for (const goal of [
+      "Manually inspect my risks. Only if there are risks create a note",
+      "Manually inspect my work. If there are risks, create a note.",
+      "手动检查我的工作，有风险才创建笔记",
+      "手动检查我的工作，如果有风险，才创建笔记",
+      "手动检查我的工作，如果有风险，创建笔记",
+    ]) {
       const { draft, verified, asked } = drafts([], { entries, graph });
       await assert.rejects(draft(goal, ada), (error: unknown) =>
         error instanceof WorkspaceError && (error.toBody().detail as { draftNeeds: string }).draftNeeds === "target");
@@ -729,17 +735,25 @@ test("an explicit risk condition cannot disappear when graph ranking is disabled
 });
 
 test("a personal risk review uses caller scope and checks the sample before a write", async () => {
-  const read = { kind: "step", name: "review", function: "knowledge.graph.context", input: { query: "risks" } };
-  const { draft } = drafts([{ name: "Review", starter: { kind: "manual" }, steps: [read, note] }], {
-    entries: [entry(read.function, { effect: "none" }), entry(note.function)],
-    graph: () => ({ entities: [], types: [], reads: [], events: [], actions: [] }),
-  });
-  const { definition } = await draft("Manually inspect my risks. Only if there are risks create a note", ada);
-  const [root, write] = readFlow(definition);
-  assert.ok(root.kind === "call" && "with" in root.task && write.kind === "call" && write.task.if);
-  assert.deepEqual(root.task.with, {});
-  for (const risks of [0, 1]) {
-    assert.equal(resolve(write.task.if, { input: null, variables: { context: { review: { sample: { risks } } } } }), risks > 0);
+  for (const goal of [
+    "Manually inspect my risks. Only if there are risks create a note",
+    "Manually inspect my risks. If there are risks, create a note.",
+    "手动检查我的工作，如果有风险，才创建笔记",
+    "手动检查我的工作，有风险时, 则创建笔记",
+    "手动检查我的工作，有风险时，创建笔记",
+  ]) {
+    const read = { kind: "step", name: "review", function: "knowledge.graph.context", input: { query: "risks" } };
+    const { draft } = drafts([{ name: "Review", starter: { kind: "manual" }, steps: [read, note] }], {
+      entries: [entry(read.function, { effect: "none" }), entry(note.function)],
+      graph: () => ({ entities: [], types: [], reads: [], events: [], actions: [] }),
+    });
+    const { definition } = await draft(goal, ada);
+    const [root, write] = readFlow(definition);
+    assert.ok(root.kind === "call" && "with" in root.task && write.kind === "call" && write.task.if);
+    assert.deepEqual(root.task.with, {});
+    for (const risks of [0, 1]) {
+      assert.equal(resolve(write.task.if, { input: null, variables: { context: { review: { sample: { risks } } } } }), risks > 0);
+    }
   }
 });
 
@@ -905,7 +919,7 @@ test("a forbidden resource effect applies to aliases in drafts and suggestions w
   const good = { name: "Follow up", starter: { kind: "manual" }, steps: [task] };
   const bad = { ...good, steps: [task, { kind: "step", name: "report", function: "reports.compile" }] };
   for (const goal of ["Manually create a todo, do not create any files", "手动创建一个待办，不要保存文件",
-    "Manually create a todo. Do not create a document.", "手动创建一个待办，不要创建文档。"]) {
+    "Manually create a todo. Do not create a document.", "手动创建一个待办，不要创建文档。", "手动创建待办但不要创建文档"]) {
     const { draft, suggest, verified, asked } = drafts([structuredClone(bad), structuredClone(good), {
       suggestions: [{ id: "minutes.publish", reason: "Report" }, { id: "tasks.todo.create", reason: "Follow up" }],
     }], { entries });

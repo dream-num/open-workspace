@@ -151,6 +151,11 @@ export interface Memberships {
   groupNames?(workspace: string, groupIds: string[]): Promise<Map<string, string>>;
   /** Active non-suspended member user ids in `groupId`, expanding nested groups transitively (BP25). */
   groupMemberUsers?(workspace: string, groupId: string): Promise<string[]>;
+  /** Filter by both discoverability and permission to identify group members. */
+  visibleMembershipNames?(context: ExecutionContext, groupIds: string[]): Promise<Map<string, string>>;
+  canManageGroup?(context: ExecutionContext, groupId: string): Promise<boolean>;
+  /** Spaces exclusively managed by the department tree cannot take other membership sources. */
+  departmentSpaceIds?(workspace: string): Promise<Set<string>>;
   /** Whether `context`'s caller is allowed to see the members of `groupId` (honors guest refusal and `organization.groupMembers`, BP25). */
   canSeeGroupMembers?(context: ExecutionContext, groupId: string): Promise<boolean>;
   /**

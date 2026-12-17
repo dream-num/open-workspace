@@ -150,6 +150,10 @@ export interface Memberships {
   /** The display names of these organization groups, by group id, for directory-backed summaries such as join request advice (AGH-221). */
   groupNames?(workspace: string, groupIds: string[]): Promise<Map<string, string>>;
   /** Active non-suspended member user ids in `groupId`, expanding nested groups transitively (BP25). */
+  mailGroup?(workspace: string, groupId: string, user?: string): Promise<{
+    name: string; email: string; member: boolean; manager: boolean;
+    managers: { user: string; email: string }[]; recipients: { user: string; email: string }[];
+  } | undefined>;
   groupMemberUsers?(workspace: string, groupId: string): Promise<string[]>;
   /** Filter by both discoverability and permission to identify group members. */
   visibleMembershipNames?(context: ExecutionContext, groupIds: string[]): Promise<Map<string, string>>;
@@ -168,7 +172,7 @@ export interface Memberships {
     matchedGroups: { id: string; name: string; email: string; recipients: string[]; moderationState: "approved" | "pending" }[];
   }>;
   /** Archives an email sent to a workspace group address into that group's discussion / collaborative inbox (BP25). */
-  deliverToGroup?(context: ExecutionContext, input: { groupEmail: string; subject: string; body: string }): Promise<{
+  deliverToGroup?(context: ExecutionContext, input: { groupEmail: string; subject: string; body: string; topicId?: string; externalSender?: string; sentAsGroup?: boolean }): Promise<{
     groupId: string;
     topicId: string;
     postId: string;
@@ -204,6 +208,7 @@ export interface Memberships {
     departmentId?: string;
     includeDescendants?: boolean;
     ruleExpression?: string;
+    email?: string; policyOnly?: boolean;
     directUserIds: string[];
     directChildGroupIds: string[];
   }[]>;

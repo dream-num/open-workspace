@@ -68,7 +68,9 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     }
     const reach = await auth.check(ctx, item.resource, check);
     if (!atLeast(reach.role, role)) throw denied();
-    if (check !== "share") return;
+    if (check === "share") await checkSources(ctx, item);
+  }
+  async function checkSources(ctx: ExecutionContext, item: ArtifactPlacement) {
     // A downstream artifact cannot be shared more widely than the sources from which it was made.
     const seen = new Set<string>([JSON.stringify([item.resource.type, item.resource.id])]);
     let source = item.source;
@@ -119,15 +121,40 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
           ? await auth.indexTokensFor?.(item.source) : undefined;
         return { allow: ["user:" + item.owner], labels: parent?.labels ?? [] };
       });
-      auth.register({ type, async resolve(workspace, ids) {
-        const found = new Map<string, { owner: string; parents: string[] }>();
-        for (const id of ids) {
-          const resource = { workspace, type, id };
-          const item = await source.get(workspace, id);
-          if (item && same(resource, item.resource)) found.set(id, { owner: item.owner, parents: [] });
-        }
-        return found;
-      } });
+      auth.register({
+        type,
+        reviewActions: type === recording ? ["read", "export", "share"] : ["read", "edit", "export", "share"],
+        async reviewDecision(context, id, decision) {
+          const item = await source.get(context.workspace, id);
+          // A filed recording is reviewed as its Drive file, never against a stale artifact grant.
+          if (!item || item.source.workspace !== context.workspace || (item.file && documents)) return;
+          for (const action of Object.keys(rules) as ResourceAction[]) {
+            const [target, check, role] = rules[action];
+            if (type !== target || action === "transcript.create" || action === "minutes.generate") continue;
+            if (!decision.actions[check].allowed) continue;
+            if (!atLeast(decision.role ?? undefined, role)) {
+              decision.actions[check] = { allowed: false, limitedBy: { kind: "role", needs: role } };
+            } else if (check === "share") {
+              try {
+                await checkSources(context, item);
+              } catch (error) {
+                if (!(error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found"))) throw error;
+                decision.actions.share = { allowed: false, limitedBy: { kind: "policy" } };
+              }
+            }
+          }
+          return decision;
+        },
+        async resolve(workspace, ids) {
+          const found = new Map<string, { owner: string; parents: string[] }>();
+          for (const id of ids) {
+            const resource = { workspace, type, id };
+            const item = await source.get(workspace, id);
+            if (item && same(resource, item.resource)) found.set(id, { owner: item.owner, parents: [] });
+          }
+          return found;
+        },
+      });
     },
     async record(context, call, action) {
       await audited(context, action, { parent: callRef(context.workspace, call) }, async () => {

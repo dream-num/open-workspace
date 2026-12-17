@@ -52,6 +52,7 @@ export function siteAccess(documents: Documents, authorization: Authorization, r
 
   authorization.register({
     type: PUBLISHED_SITE,
+    reviewActions: ["read", "edit", "share", "manage_access"],
     async reviewCatalog(context, id, _departments, source) {
       const projects = await repository.projects(context.workspace, id ? [id] : undefined);
       const names = new Map<string, string>();

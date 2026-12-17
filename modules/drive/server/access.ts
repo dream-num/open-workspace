@@ -301,6 +301,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
 
   authorization?.register({
     type: FILE,
+    reviewActions: actions,
     async reviewCatalog(context, id, departments) {
       const { workspace, actor } = context;
       const catalog = await repository.catalog(workspace, id ? [id] : undefined);

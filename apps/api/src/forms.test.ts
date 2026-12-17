@@ -290,6 +290,13 @@ copilotScenario("BP56 F.1: new form creates smart table, responses write records
   const bobMine = await ok<{ responses: FormResponseView[] }>("forms.response.mine", { formId: form.id }, bob);
   assert.equal(bobMine.responses.length, 1);
   assert.equal(bobMine.responses[0].answers["q-summary"], "VPN access");
+  const own = await ok<import("@open-workspace/core/access-review").AccessReviewByPersonResult>(
+    "authorization.review.byPerson", { userId: "bob", resourceType: "forms.response" }, ada);
+  const entry = own.entries.find(item => item.resource.id === submitted.response.id);
+  assert.equal(entry?.actions?.read?.allowed, true);
+  assert.equal(entry?.actions?.delete?.allowed, false);
+  assert.ok(entry?.sources.some(source => source.via === "respondent"));
+  assert.ok(!JSON.stringify(own).includes("VPN access"));
 
   // Ada reads the bound smart table via office.base.read and sees the written record!
   const baseRead = await ok<{ records: { id: string; values: Record<string, unknown> }[] }>(
@@ -522,6 +529,9 @@ copilotScenario("BP56 F.3: anonymous internal form enforces one response per per
     answers: { "q-mood": 4, "q-note": "Great team culture" },
   }, bob);
   assert.equal(first.response.respondentUserId, null);
+  const anonymous = await ok<import("@open-workspace/core/access-review").AccessReviewByPersonResult>(
+    "authorization.review.byPerson", { userId: "bob", resourceType: "forms.response" }, ada);
+  assert.ok(!anonymous.entries.some(entry => entry.resource.id === first.response.id));
 
   // Bob tries a second submission -> 409 conflict via keyed HMAC-SHA256 dedup!
   const dup = await capability("forms.response.submit", {

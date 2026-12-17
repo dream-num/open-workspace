@@ -520,13 +520,22 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   // Register boundary-aware resolvers in the single authorization service for both decisions and proposals.
   authorization?.register({
     type: DECISION_RESOURCE,
+    reviewActions: ["read", "comment", "edit"],
+    async reviewResources({ workspace }, id) {
+      if (id) {
+        const item = await repository.getDecision(workspace, id);
+        return new Map(item ? [[id, item.question]] : []);
+      }
+      const items = await repository.listDecisions(workspace, { limit: Number.MAX_SAFE_INTEGER });
+      return new Map(items.map(item => [item.id, item.question]));
+    },
     async resolve(workspace, ids, context) {
       const placements = new Map<string, Placement>();
       for (const id of ids) {
         const d = await repository.getDecision(workspace, id);
         if (!d) continue;
         if (context.actor.kind === "system") {
-          placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, role: "manager" } });
+          placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, reviewSource: d.ownerId === context.actor.id ? "owner" : "participant", role: "manager" } });
           continue;
         }
         if (context.role === "guest" || context.actor.kind === "service") {
@@ -539,7 +548,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
             placements.set(id, {
               owner: d.ownerId,
               parents: [],
-              boundary: { id, role: "viewer", actions: { read: true, comment: false, edit: false } },
+              boundary: { id, reviewSource: d.ownerId === context.actor.id ? "owner" : "participant", role: "viewer", actions: { read: true, comment: false, edit: false } },
             });
             continue;
           }
@@ -551,25 +560,25 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           placements.set(id, {
             owner: d.ownerId,
             parents: [],
-            boundary: { id, role: "manager", actions: { read: true, comment: true, edit: true } },
+            boundary: { id, reviewSource: d.ownerId === context.actor.id ? "owner" : "participant", role: "manager", actions: { read: true, comment: true, edit: true } },
           });
         } else if (rightsRole === "driver") {
           placements.set(id, {
             owner: d.ownerId,
             parents: [],
-            boundary: { id, role: "editor", actions: { read: true, comment: true, edit: true } },
+            boundary: { id, reviewSource: d.ownerId === context.actor.id ? "owner" : "participant", role: "editor", actions: { read: true, comment: true, edit: true } },
           });
         } else if (d.consultedIds.includes(context.actor.id) || rightsRole === "consulted") {
           placements.set(id, {
             owner: d.ownerId,
             parents: [],
-            boundary: { id, role: "commenter", actions: { read: true, comment: true, edit: true } },
+            boundary: { id, reviewSource: d.ownerId === context.actor.id ? "owner" : "participant", role: "commenter", actions: { read: true, comment: true, edit: true } },
           });
         } else {
           placements.set(id, {
             owner: d.ownerId,
             parents: [],
-            boundary: { id, role: "viewer", actions: { read: true, comment: false, edit: false } },
+            boundary: { id, reviewSource: d.ownerId === context.actor.id ? "owner" : "participant", role: "viewer", actions: { read: true, comment: false, edit: false } },
           });
         }
       }
@@ -579,6 +588,15 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
 
   authorization?.register({
     type: PROPOSAL_RESOURCE,
+    reviewActions: ["read", "comment", "edit"],
+    async reviewResources({ workspace }, id) {
+      if (id) {
+        const item = await repository.getProposal(workspace, id);
+        return new Map(item ? [[id, item.question]] : []);
+      }
+      const items = await repository.listProposals(workspace, { limit: Number.MAX_SAFE_INTEGER });
+      return new Map(items.map(item => [item.id, item.question]));
+    },
     async resolve(workspace, ids, context) {
       const placements = new Map<string, Placement>();
       for (const id of ids) {
@@ -596,13 +614,13 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           placements.set(id, {
             owner: p.ownerId,
             parents: [],
-            boundary: { id, role: "editor", actions: { read: true, comment: true, edit: true } },
+            boundary: { id, reviewSource: p.ownerId === context.actor.id ? "owner" : "participant", role: "editor", actions: { read: true, comment: true, edit: true } },
           });
         } else {
           placements.set(id, {
             owner: p.ownerId,
             parents: [],
-            boundary: { id, role: "viewer", actions: { read: true, comment: false, edit: false } },
+            boundary: { id, reviewSource: p.ownerId === context.actor.id ? "owner" : "participant", role: "viewer", actions: { read: true, comment: false, edit: false } },
           });
         }
       }

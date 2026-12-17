@@ -158,8 +158,8 @@ for (const engine of engines) {
     assert.ok(csv.content.includes("effectiveRole"));
     assert.ok(csv.content.includes("Sales Playbook Folder → East → Reports"));
     assert.equal(merged?.role, "commenter");
-    assert.equal(merged?.actions?.edit.allowed, false);
-    assert.equal(merged?.actions?.download.limitedBy?.where, createdDoc.id);
+    assert.equal(merged?.actions?.edit?.allowed, false);
+    assert.equal(merged?.actions?.download?.limitedBy?.where, createdDoc.id);
     assert.equal(merged?.limitNames?.[createdDoc.id], "Sales Playbook Folder");
     const inherited = merged?.sources.find(source => source.via === "department_group");
     assert.equal(inherited?.inheritedFrom?.id, createdDoc.id);

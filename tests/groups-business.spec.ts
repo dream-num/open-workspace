@@ -390,6 +390,13 @@ test("Publish an approval template and route a request to a group member", async
     await modal.getByRole("button", { name: "Submit request" }).click();
     await expect(requester.page.locator(".ap-step-active")).toContainText(reviewer.name);
 
+    const requests = async (userId: string) => (await call<import("@open-workspace/core/access-review").AccessReviewByPersonResult>(
+      page, "authorization.review.byPerson", { userId, resourceType: "approvals.request" })).entries;
+    const request = (await requests(requester.id)).find(entry => entry.name === name);
+    expect(request?.actions?.read?.allowed).toBe(true);
+    expect((await requests(reviewer.id)).some(entry => entry.resource.id === request!.resource.id)).toBe(true);
+    expect((await requests(other.id)).some(entry => entry.resource.id === request!.resource.id)).toBe(false);
+
     await visit(other.page, "#/approvals");
     await expect(other.page.getByRole("heading", { name: "Awaiting me" })).toBeVisible();
     await expect(other.page.getByRole("link", { name })).toHaveCount(0);
@@ -518,7 +525,7 @@ test("Effective access matches each reader, inherited changes and public form av
         name: "Research milestones", timeZone: "Asia/Tokyo", kind: "team", organization: "read",
       });
       await inspect(analyst.id);
-      const calendar = table.getByRole("row").filter({ hasText: "Research milestones" });
+      const calendar = table.getByRole("row").filter({ hasText: "calendar.calendar" }).filter({ hasText: "Research milestones" });
       await expect(calendar).toContainText("Organization-wide read access");
       await calendar.getByRole("button", { name: "Research milestones" }).click();
       await expect(people).toContainText("Owner");
@@ -528,5 +535,129 @@ test("Effective access matches each reader, inherited changes and public form av
     } finally {
       await anonymous.close();
     }
+  });
+});
+
+test("Access review follows list membership, protected ranges, space membership and decision sharing", async ({ browser }) => {
+  test.setTimeout(150_000);
+  await withGroupMembers(browser, ["Writer", "Reader", "Unrelated"], async (admin, [writer, reader, outside]) => {
+    const owner = await sessionUserId(admin);
+    const create = (id: string, input: object) => call<{ id: string }>(admin, id, input);
+    const contents = (userId: string, resourceType?: string) => call<import("@open-workspace/core/access-review").AccessReviewByPersonResult>(
+      admin, "authorization.review.byPerson", { userId, resourceType });
+    const entry = async (userId: string, type: string, id: string) =>
+      (await contents(userId, type)).entries.find(item => item.resource.id === id);
+    const denied = async (page: Page, capability: string, data: object) => {
+      const response = await page.request.post(api("capabilities/" + capability), { data });
+      expect([403, 404], capability + " returned " + response.status()).toContain(response.status());
+    };
+    const show = async (userId: string, type: string, name: string, role: string, capture: string) => {
+      await visit(admin, "#/admin/p/organization.accessReview/person/" + encodeURIComponent(userId));
+      const table = admin.getByRole("table", { name: "Reachable resources across apps" });
+      const row = table.getByRole("row").filter({ hasText: type }).filter({ has: admin.getByRole("button", { name, exact: true }) });
+      await expect(row.locator(".og-review-role")).toContainText(role);
+      await row.getByText("View actions").click();
+      await row.scrollIntoViewIfNeeded();
+      if (process.env.GOUT) await admin.screenshot({ animations: "disabled", path: `${process.env.GOUT}/screens/${process.env.WORKSPACE_E2E_PACK}/${capture}.png` });
+      await row.getByRole("button", { name, exact: true }).click();
+      const people = admin.getByRole("table", { name: "People who gain access" });
+      await expect(people).toContainText(writer.name);
+      await expect(people).not.toContainText(outside.name);
+    };
+
+    await admin.setViewportSize({ width: 1440, height: 1000 });
+    await visit(outside.page, "#/groups");
+    await expect(outside.page.getByRole("heading", { name: "My groups" })).toBeVisible();
+    await denied(outside.page, "authorization.review.byPerson", { userId: owner });
+    if (process.env.WORKSPACE_E2E_PACK === "slack") {
+      await expect(outside.page.getByTestId("slack-topbar-admin")).toHaveCount(0);
+      await outside.page.getByLabel("Apps", { exact: true }).click();
+      await expect(outside.page.locator('[data-rail-pin="admin"]')).toHaveCount(0);
+      await expect(outside.page.locator(".popover.apps .popover-items")).not.toContainText("Admin");
+      await visit(admin, "#/groups");
+      await admin.getByLabel("Apps", { exact: true }).click();
+      const toggle = admin.locator('[data-rail-pin="admin"]');
+      const saved = () => admin.waitForResponse(response => response.url().endsWith("/capabilities/admin.appearance.update") && response.ok());
+      if (await toggle.getAttribute("aria-pressed") === "true") await Promise.all([saved(), toggle.click()]);
+      await Promise.all([saved(), toggle.click()]);
+      await admin.reload();
+      const pinned = admin.getByTestId("slack-rail").getByRole("link", { name: "Admin", exact: true });
+      await pinned.click();
+      await expect(admin).toHaveURL(/#\/admin/);
+      await expect(admin.getByTestId("slack-topbar-admin")).toBeVisible();
+      await admin.mouse.move(540, 350);
+      await visit(admin, "#/admin/p/organization.accessReview");
+      await expect(admin.getByRole("heading", { name: "Access review" })).toBeVisible();
+      if (process.env.GOUT) await admin.screenshot({ animations: "disabled", path: `${process.env.GOUT}/screens/slack/admin-pinned.png` });
+      await pinned.hover();
+      await Promise.all([saved(), admin.getByTestId("rail-flyout-unpin-admin").click()]);
+      await expect(pinned).toHaveCount(0);
+    }
+
+    const group = await create("organization.group.create", { name: "Launch team" });
+    const subject = { kind: "group", id: group.id };
+    await call(admin, "organization.group.member.add", { id: group.id, kind: "user", member: writer.id });
+    const list = (await create("todos.list.create", { title: "Launch checklist" })).id;
+    const item = (await create("todos.item.create", { list, title: "Validate sign-up" })).id;
+    await call(admin, "todos.list.share", { list, subject, level: "write" });
+    await call(admin, "todos.list.share", { list, subject: { kind: "user", id: reader.id }, level: "read" });
+    await call(writer.page, "todos.item.update", { item, title: "Verify sign-up" });
+    await call(reader.page, "todos.item.get", { item });
+    await denied(reader.page, "todos.item.update", { item, title: "Blocked" });
+    await denied(outside.page, "todos.item.get", { item });
+    expect((await entry(writer.id, "todos.item", item))?.actions?.edit?.allowed).toBe(true);
+    expect((await entry(reader.id, "todos.item", item))?.actions?.edit?.allowed).toBe(false);
+    expect(await entry(outside.id, "todos.item", item)).toBeUndefined();
+    expect((await entry(writer.id, "todos.list", list))?.sources.some(s => s.subjectId === group.id)).toBe(true);
+    await show(writer.id, "todos.list", "Launch checklist", "Editor", "45-list");
+    await call(admin, "todos.list.unshare", { list, subject });
+    await denied(writer.page, "todos.item.get", { item });
+    expect(await entry(writer.id, "todos.item", item)).toBeUndefined();
+
+    const room = await create("chat.conversation.create", { kind: "space", name: "Launch room", people: [writer.id] });
+    await call(writer.page, "chat.member.list", { conversation: room.id });
+    expect((await entry(writer.id, "chat.conversation", room.id))?.actions?.read?.allowed).toBe(true);
+    expect(await entry(outside.id, "chat.conversation", room.id)).toBeUndefined();
+    await show(writer.id, "chat.conversation", "Launch room", "Editor", "46-space");
+
+    const file = (await create("office.document.create", { kind: "sheet", name: "Budget", rows: [["Item", "Cost"], ["Desk", 100]] })).id;
+    await call(admin, "drive.access.grant", { id: file, subject, role: "editor" });
+    await call(admin, "drive.access.grant", { id: file, subject: { kind: "user", id: reader.id }, role: "viewer" });
+    const part = (await create("office.part.protect", { file, range: "A1:B1", name: "Locked headers" })).id;
+    const write = { id: file, cell: "A1", rows: [["Updated"]] };
+    await denied(writer.page, "office.sheet.write", write);
+    expect((await entry(writer.id, "office.part", part))?.actions?.edit?.allowed).toBe(false);
+    for (const person of [reader, writer]) await call(admin, "office.part.grant", { file, part, subject: { kind: "user", id: person.id } });
+    await call(writer.page, "office.sheet.write", write);
+    await denied(reader.page, "office.sheet.write", write);
+    expect((await entry(reader.id, "office.part", part))?.actions?.edit?.allowed).toBe(false);
+    expect((await entry(writer.id, "office.part", part))?.actions?.edit?.allowed).toBe(true);
+    expect(await entry(outside.id, "office.part", part)).toBeUndefined();
+    await show(reader.id, "office.part", "Locked headers", "Viewer", "47-part");
+
+    const goalId = (await create("decisions.goal.create", { title: "Launch approval" })).id;
+    await call(admin, "decisions.goal.share.grant", { goalId, subject, role: "viewer" });
+    await call(writer.page, "decisions.goal.get", { goalId });
+    await denied(writer.page, "decisions.goal.update", { goalId, title: "Blocked" });
+    await denied(outside.page, "decisions.goal.get", { goalId });
+    expect((await entry(writer.id, "decisions.goal", goalId))?.actions?.edit?.allowed).toBe(false);
+    await show(writer.id, "decisions.goal", "Launch approval", "Viewer", "48-goal");
+    await call(admin, "decisions.goal.share.revoke", { goalId, subject });
+    await denied(writer.page, "decisions.goal.get", { goalId });
+    expect(await entry(writer.id, "decisions.goal", goalId)).toBeUndefined();
+
+    const calendar = (await create("calendar.calendar.create", { name: "Launch slots", timeZone: "UTC", organization: "none" })).id;
+    const guest = { kind: "user", id: writer.id };
+    const access = async (page: Page) => (await call<{ id: string; access: string }[]>(page, "calendar.calendar.list", {}))
+      .find(record => record.id === calendar)?.access;
+    await call(admin, "calendar.access.share", { calendar, subject: guest, level: "freeBusy" });
+    expect(await access(writer.page)).toBe("freeBusy");
+    expect(await access(outside.page)).toBeUndefined();
+    expect(await entry(writer.id, "calendar.calendar", calendar)).toBeUndefined();
+    expect(Object.keys((await entry(writer.id, "calendar.freebusy", calendar))?.actions ?? {})).toEqual(["read"]);
+    await show(writer.id, "calendar.freebusy", "Launch slots", "Free/busy only", "49-freebusy");
+    await call(admin, "calendar.access.remove", { calendar, subject: guest });
+    expect(await access(writer.page)).toBeUndefined();
+    expect(await entry(writer.id, "calendar.freebusy", calendar)).toBeUndefined();
   });
 });

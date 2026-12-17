@@ -2,20 +2,25 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { actions, type Role } from "@open-workspace/core/access";
 import type { AccessReviewDecision, AccessReviewSource, ReviewPublication } from "@open-workspace/core/access-review";
 
-export function EffectiveRole({ decision, role }: { decision: AccessReviewDecision; role: Role }) {
+export function EffectiveRole({ decision, role, type }: { decision: AccessReviewDecision; role: Role; type: string }) {
   const t = useT();
   const checks = decision.actions;
+  const busy = type === "calendar.freebusy";
+  const label = busy ? t("organization.accessReview.freeBusy")
+    : decision.owner ? t("organization.accessReview.owner") : t(`workspace.share.role.${role}`);
   return <div className="og-review-role">
-    <span className="og-dept-badge primary">{decision.owner ? t("organization.accessReview.owner") : t(`workspace.share.role.${role}`)}</span>
+    <span className="og-dept-badge primary">{label}</span>
     {decision.protected && <small>{t("organization.accessReview.protected")}</small>}
     {checks && <details>
       <summary>{t("organization.accessReview.actions")}</summary>
       <ul className="og-review-checks">
         {actions.map(action => {
-          const { allowed, limitedBy } = checks[action];
+          const answer = checks[action];
+          if (!answer) return null;
+          const { allowed, limitedBy } = answer;
           const origin = limitedBy?.where && decision.limitNames?.[limitedBy.where];
           return <li key={action}>
-            <strong>{t(`organization.accessReview.action.${action}`)}</strong>
+            <strong>{busy && action === "read" ? t("organization.accessReview.viewBusy") : t(`organization.accessReview.action.${action}`)}</strong>
             <span className={allowed ? "og-allowed" : ""}>
               {allowed ? t("organization.accessReview.yes") : t("organization.accessReview.no")}
               {limitedBy && <> · {t(`organization.accessReview.limit.${limitedBy.kind}`)}

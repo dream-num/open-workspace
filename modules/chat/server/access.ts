@@ -27,7 +27,7 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
   const hidden = (id: string): Placement => ({ owner: "", parents: [], boundary: { id, hidden: true } });
   function inConversation(room: StoredConversation, role?: WorkspaceRole, member?: StoredMember["role"]): Placement {
     if (!member || !role || (role === "guest" && !admitsGuests(room))) return hidden(room.id);
-    return { owner: room.createdBy, parents: [], boundary: { id: room.id, role: member === "manager" ? "manager" : "editor" } };
+    return { owner: room.createdBy, parents: [], boundary: { id: room.id, reviewSource: "membership", role: member === "manager" ? "manager" : "editor" } };
   }
   function inbox(id: string, context: ExecutionContext): Placement {
     return id === context.actor.id && context.actor.kind !== "system"
@@ -36,6 +36,11 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
 
   authorization.register({
     type: CONVERSATION,
+    reviewActions: ["read"],
+    async reviewResources(context, id) {
+      const rooms = await repository.activeConversationMemberships(context.workspace, context.actor.id, id ? [id] : undefined);
+      return new Map(rooms.map(({ conversation }) => [conversation.id, conversation.name || conversation.id]));
+    },
     directReaderRules: true,
     async resolve(workspace, ids, context) {
       const user = context.actor.id;

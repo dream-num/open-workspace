@@ -55,6 +55,12 @@ function reader(workspace: string, member: ReviewMember): ExecutionContext {
   };
 }
 
+function reviewActions(data: ReviewResult, id: string) {
+  const checks = data.decisions.get(id)!.actions;
+  if (!data.actions) return checks;
+  return Object.fromEntries(data.actions.map(action => [action, checks[action]]));
+}
+
 function limitNames(data: ReviewResult, id: string) {
   const names = new Map<string, string>();
   for (const { limitedBy } of Object.values(data.decisions.get(id)!.actions)) {
@@ -74,12 +80,13 @@ function sourcesOf(
   const nameOf = (key: string) => data.names.get(key) ?? key;
   const result: AccessReviewSource[] = [];
   for (const { via, on, role, subject } of decision.sources) {
-    if (via === "drive" && data.organizationRead) {
-      const origin = decision.owner ? "owner" : "organization";
-      const label = decision.owner ? member.name : "Organization-wide read access";
+    const reason = placement.boundary?.reviewSource ?? (data.organizationRead ? "organization" : undefined);
+    if (via === "drive" && reason) {
+      const origin = decision.owner && reason !== "parent" ? "owner" : reason;
+      const label = origin === "owner" ? member.name : data.origins?.get(id) ?? nameOf(on);
       result.push({
-        via: origin, role, subjectKind: origin, subjectId: decision.owner ? member.userId : id,
-        subjectName: label, chain: [], explanation: decision.owner ? "Resource owner" : label, grantedBy: "", grantedAt: 0,
+        via: origin, role, subjectKind: origin, subjectId: origin === "owner" ? member.userId : on,
+        subjectName: label, chain: origin === "parent" ? [label] : [], explanation: origin === "owner" ? "Resource owner" : label, grantedBy: "", grantedAt: 0,
       });
       continue;
     }
@@ -129,6 +136,17 @@ export function createAccessReview(options: AccessReviewOptions) {
   const clock = options.now ?? Date.now;
   const normalizedMappings = normalizeResourceRoleMappings(manifests);
   const mappingsByKind = new Map(normalizedMappings.map((m) => [m.resourceKind, m]));
+
+  async function reviewProtection(workspace: string, type: string, data: ReviewResult) {
+    const protectedIds = await options.protectedAmong(workspace, type, data.placements);
+    if (data.parent) {
+      const parents = await options.protectedAmong(workspace, data.parent.type, data.parent.placements);
+      for (const [id, placement] of data.placements) {
+        if (placement.boundary && parents.has(placement.boundary.id)) protectedIds.add(id);
+      }
+    }
+    return protectedIds;
+  }
 
   async function assertCanReview(context: ExecutionContext): Promise<void> {
     if (isUnrestrictedOrgAdmin(context)) return;
@@ -246,7 +264,6 @@ export function createAccessReview(options: AccessReviewOptions) {
     const byResource = new Map<string, ReviewedResource>();
     const addGrant = (grant: GrantRow, source: AccessReviewSource) => {
       if (isRemovalMarker(grant.type)) return;
-      if (input.resourceType && grant.type !== input.resourceType) return;
       const key = `${grant.type}\u0000${grant.resource}`;
       const existing = byResource.get(key);
       if (!existing) {
@@ -424,21 +441,28 @@ export function createAccessReview(options: AccessReviewOptions) {
     // Grants describe the subjects. Only the authorization engine can decide whether they apply,
     // including parent grants, ownership, shared storage, removals, ceilings and sensitivity labels.
     if (member.state === "active") {
-      const review = engine.reviewSession();
+      const candidates = new Map<string, string[]>();
+      for (const item of byResource.values()) {
+        const ids = candidates.get(item.type) ?? [];
+        ids.push(item.id);
+        candidates.set(item.type, ids);
+      }
+      const review = engine.reviewSession(candidates);
       for (const type of engine.reviewTypes()) {
         if (input.resourceType && input.resourceType !== type) continue;
-        const data = await review(reader(workspace, member), type, undefined, projection);
-        const protectedIds = await options.protectedAmong(workspace, type, data.placements);
         const byId = new Map<string, AccessReviewSource[]>();
         for (const [key, entry] of byResource) {
           if (entry.type !== type) continue;
           byId.set(entry.id, entry.sources);
           byResource.delete(key);
         }
+        const data = await review(reader(workspace, member), type, undefined, projection);
+        if (!data.decisions.size) continue;
+        const protectedIds = await reviewProtection(workspace, type, data);
         for (const [id, decision] of data.decisions) {
           if (!decision.role) continue;
           byResource.set(`${type}\u0000${id}`, {
-            type, id, name: data.names.get(id), role: decision.role, actions: decision.actions,
+            type, id, name: data.names.get(id), role: decision.role, actions: reviewActions(data, id),
             owner: decision.owner, limitNames: limitNames(data, id), protected: protectedIds.has(id),
             sources: sourcesOf(data, id, member, on => byId.get(on) ?? []),
           });
@@ -448,6 +472,7 @@ export function createAccessReview(options: AccessReviewOptions) {
     const publications = input.assignment ? [] : (await engine.publications(workspace))
       .filter(p => !input.resourceType || p.type === input.resourceType || p.related?.type === input.resourceType);
     const sortedResources = [...byResource.values()]
+      .filter(item => !input.resourceType || item.type === input.resourceType)
       .sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
     const entries: AccessReviewResourceEntry[] = sortedResources.slice(input.offset ?? 0, (input.offset ?? 0) + limit).map((item) => ({
       name: item.name, owner: item.owner, actions: item.actions, limitNames: item.limitNames, protected: item.protected,
@@ -809,7 +834,7 @@ export function createAccessReview(options: AccessReviewOptions) {
             const data = await review(reader(workspace, member), type, id);
             const decision = data.decisions.get(id);
             if (!decision?.role) continue;
-            protectedResource ??= (await options.protectedAmong(workspace, type, data.placements)).has(id);
+            protectedResource ??= (await reviewProtection(workspace, type, data)).has(id);
             for (const source of sourcesOf(data, id, member)) {
               const kind = source.subjectKind;
               const target = source.subjectId ?? "";
@@ -828,7 +853,7 @@ export function createAccessReview(options: AccessReviewOptions) {
               row.resourceName = data.names.get(id);
               (row.people ??= []).push({
                 userId: member.userId, name: member.name, role: decision.role, owner: decision.owner,
-                actions: decision.actions, limitNames: limitNames(data, id), protected: protectedResource,
+                actions: reviewActions(data, id), limitNames: limitNames(data, id), protected: protectedResource,
               });
             }
           }

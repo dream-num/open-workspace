@@ -622,6 +622,33 @@ test("a local lookup alongside one verified read preserves its value without hid
   }
 });
 
+test("a search plan overlaps independent reads after the gates and publishes only the verified result", async () => {
+  const sources = ["drive_file_search", "chat_message_search"];
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "plan", name: "search_workspace_sources", input: { query: "Budget", sources } }] },
+  ]);
+  const { hooks, after } = recorder();
+  let active = 0;
+  let peak = 0;
+  const tools: AgentTool[] = sources.map(name => ({
+    ...sheetRead, name, capability: name.replaceAll("_", "."),
+    input: { type: "object", properties: { query: { type: "string" } } },
+    async execute() {
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      return { text: "Authorized", isError: false };
+    },
+  }));
+  const run = await piProvider(models).start({
+    system: "S", history: [], prompt: "Search files and chat", use: "copilot.chat", maxTurns: 2, context,
+    searchReadback: () => after.length === 2 ? "Checked" : undefined,
+  }, tools, hooks).done;
+  assert.equal(peak, 2);
+  assert.equal(run.answer, "Checked");
+  assert.equal(asked.length, 1);
+});
+
 test("file searches in Chinese and English load only the eligible Drive operation", async () => {
   const { models, asked } = scriptedModels([
     { toolCalls: [{ id: "lookup", name: "find_workspace_tools", input: { query: "文件搜索" } }] },

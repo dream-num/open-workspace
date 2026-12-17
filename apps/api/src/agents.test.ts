@@ -120,6 +120,7 @@ scenario("the compact MCP and CLI adapters discover one schema and read one skil
   assert.equal(denied.structuredContent.code, "not_found");
   const skill = (await cli({ tool: "read_workspace_context", arguments: { source: "skill/core" } })).body;
   assert.match(skill.items[0], /name: core/);
+  assert.equal(JSON.parse(skills.items[0]).version, skill.version);
   assert.equal((await call("POST", "/workspace-api/capabilities", {}, { "x-workspace-client": "cli" })).status, 401);
 });
 

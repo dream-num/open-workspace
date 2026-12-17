@@ -379,9 +379,9 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
 }
 
 /** A capability as a pi tool. Its arguments are checked by pi against the schema and again by the pipeline. */
-function piTool(tool: AgentTool, remember: (call: string, result: Awaited<ReturnType<AgentTool["execute"]>>) => void): PiTool<object> {
+function piTool(tool: AgentTool, parallel: boolean, remember: (call: string, result: Awaited<ReturnType<AgentTool["execute"]>>) => void): PiTool<object> {
   return {
-    name: tool.name, label: tool.capability, description: tool.description, parameters: tool.input, executionMode: "sequential",
+    name: tool.name, label: tool.capability, description: tool.description, parameters: tool.input, executionMode: parallel ? "parallel" : "sequential",
     async execute(call, params, signal) {
       const result = await tool.execute(call, params, signal ?? new AbortController().signal);
       if (!result.isError && (tool.capability === "office.sheet.read" || tool.capability === "office.sheet.cell.get" || tool.capability === "automation.datanode.read"
@@ -463,7 +463,11 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       const verified = new Map<string, string>();
       const pending = new Map<string, number>();
       const required = new Set<string>();
-      const registered = tools.map(tool => piTool(tool, (call, result) => {
+      // Only the four independent read-only searches in a single verified plan can overlap.
+      // pi checks every gate before it starts the batch and orders results by call.
+      const searches = new Set(["drive.file.search", "mail.message.search", "chat.message.search", "knowledge.search"]);
+      const parallel = (tool: AgentTool) => !!task.searchReadback && tool.effect === "none" && searches.has(tool.capability);
+      const registered = tools.map(tool => piTool(tool, parallel(tool), (call, result) => {
         if (result.readback) verified.set(call, result.readback);
         if (result.pending) {
           pending.set(result.pending.source, result.pending.offset);
@@ -499,8 +503,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       const agent = new Agent({
         initialState: { systemPrompt: task.system, model, thinkingLevel: "off", tools: registered, messages: history },
         streamFn: streamOver(models, task, visible, pending, required),
-        // Calls are made one after another: a change may depend on the one before it.
-        toolExecution: "sequential",
+        toolExecution: task.searchReadback ? "parallel" : "sequential",
         identity: { attribution: null },
         async beforeToolCall({ toolCall, args }, signal) {
           if ((visible && toolCall.name === FIND_TOOLS) || (sources && toolCall.name === READ_CONTEXT)) return undefined;

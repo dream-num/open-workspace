@@ -2354,9 +2354,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
           pages?.history ? "There are " + previous.length + " earlier turns in the history source. Inline messages and individual pages may be excerpts." : "",
           pages ? pageGuide(pages, chosen) : skillsBlock(chosen?.applied ?? [], context.actor.name),
+          live.linkEvidence ? "For an exact URL, compare multiple search results. Prefer the dedicated page over a general index. Return only a URL present in the results." : "",
           pages && !profile.items.language.value && !input.language && /\p{Script=Han}{2}/u.test(prompt) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prompt)
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",
           pages ? "" : serverSkillsBlock(serverSkills, discover),
+          lookup ? "Select the sources and query in a single tool call without any accompanying text. The application displays the verified results." : "",
           discover ? `Answer self-contained questions directly. Skip preambles before calls. Ask for missing details in one short question. The open app is background context only. Use tools only when the request needs workspace data or actions. If the required tool is missing, call ${FIND_TOOLS} with its exact name or English keywords to load matching tools for the next step.` : "",
         ].filter(Boolean).join("\n\n");
         const exists = await repository.run(record.workspace, record.id);

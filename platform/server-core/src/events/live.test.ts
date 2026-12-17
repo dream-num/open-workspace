@@ -885,6 +885,56 @@ test("a stalled reader is reset when its pending application deliveries reach th
   assert.deepEqual(grace.end.events(), []);
 });
 
+test("RT1: a blocked socket waits before authorization without delaying a writable reader", async t => {
+  const { hub, connect, readable, publish, questions } = workspace();
+  const slow = connect(person("ada"));
+  const fast = connect(person("grace"));
+  let blocked = true;
+  let resume!: () => void;
+  const ready = new Promise<void>(resolve => { resume = resolve; });
+  t.after(() => { resume(); hub.close(); });
+  Object.assign(slow.end, { writable: () => blocked ? ready : undefined });
+  for (const reader of [slow, fast]) reader.say({ type: "subscribe", types: ["notes.*"] });
+  readable.add("ada:n1").add("grace:n1");
+  await publish("ada", "notes.note.changed", "first", "n1");
+  await t.waitFor(() => assert.deepEqual(fast.end.events(), ["first"]));
+  assert.equal(questions(), 1);
+  readable.delete("ada:n1");
+  blocked = false;
+  resume();
+  await t.waitFor(() => assert.equal(questions(), 2));
+  assert.deepEqual(slow.end.events(), []);
+});
+
+test("RT1: a private delivery proceeds while a multi-page broadcast awaits its decisions", async t => {
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const sizes: number[] = [];
+  const { hub, publish, connect } = workspace({
+    async readBatch(resource, readers) {
+      if (resource.id === "large") {
+        sizes.push(readers.length);
+        await gate;
+      }
+      return readers.map(() => true);
+    },
+  });
+  t.after(() => { resume(); hub.close(); });
+  const readers = Array.from({ length: 2049 }, (_, id) => connect(person(String(id))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  const owner = connect(person("ada"));
+  owner.say({ type: "subscribe", types: ["notes.inbox.*"] });
+  await publish("ada", "notes.note.changed", "broadcast", "large");
+  await t.waitFor(() => assert.ok(sizes.length));
+  await publish("grace", "notes.inbox.changed", "private", "ada");
+  await t.waitFor(() => assert.deepEqual(owner.end.events(), ["private"]));
+  assert.deepEqual(readers[0].end.events(), []);
+  resume();
+  await t.waitFor(() => assert.ok(readers.every(reader => reader.end.events().length === 1)));
+  assert.equal(sizes.reduce((sum, size) => sum + size, 0), readers.length);
+  assert.ok(sizes.every(size => size <= 1024));
+});
+
 test("RT1: a synchronous burst checks each event, respects denials and stops at the next resource", async t => {
   const queries: string[] = [];
   let resume!: () => void, finish!: () => void;
@@ -900,6 +950,13 @@ test("RT1: a synchronous burst checks each event, respects denials and stops at 
   });
   t.after(() => { resume(); finish(); hub.close(); });
   const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  const bursts: string[][] = [];
+  const last = readers.at(-1)!.end;
+  Object.assign(last, { batch(write: () => void) {
+    const start = last.events().length;
+    write();
+    bursts.push(last.events().slice(start));
+  } });
   for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.*"] });
   await publish("ada", "notes.note.changed", "head", "n1");
   await t.waitFor(() => assert.equal(queries.length, 1));
@@ -915,6 +972,7 @@ test("RT1: a synchronous burst checks each event, respects denials and stops at 
   finish();
   await t.waitFor(() => assert.deepEqual(readers.at(-1)!.end.events(), ["head", "a", "c", "other"]));
   assert.deepEqual(readers[0].end.events(), ["head"]);
+  assert.deepEqual(bursts, [["a", "c"]]);
   assert.equal(queries.at(-1), "n2");
 });
 

@@ -610,11 +610,15 @@ export function createLiveHub(options: {
       // retains the same bounded queue and cannot hold another reader's grant.
       if (connection.peer.writable) {
         if (!canWrite(connection)) return;
-        const ready = connection.peer.writable();
-        if (ready) {
-          try { await ready; }
-          catch { if (!connection.closed) unconfirmed(connection); return; }
-          continue;
+        try {
+          const ready = connection.peer.writable();
+          if (ready) {
+            await ready;
+            continue;
+          }
+        } catch {
+          if (!connection.closed) unconfirmed(connection);
+          return;
         }
       }
       try {
@@ -643,9 +647,11 @@ export function createLiveHub(options: {
   // another room and point deliveries can run between pages.
   const broadcasts: { readers: Connection[]; offset: number }[] = [];
   function startBroadcasts() {
-    const page = broadcasts.shift()!;
+    // Keep the active page visible if a peer schedules more work inline.
+    const page = broadcasts[0];
     const end = Math.min(page.readers.length, page.offset + READ_BATCH);
     while (page.offset < end) void drain(page.readers[page.offset++]);
+    broadcasts.shift();
     if (page.offset < page.readers.length) broadcasts.push(page);
     if (broadcasts.length) setImmediate(startBroadcasts);
   }

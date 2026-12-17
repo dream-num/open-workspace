@@ -262,7 +262,6 @@ test("SAI-AT-05: Ada proofreads a document, reviews structured suggestions and a
               { category: "grammar", original: "box contain", replacement: "box contains", explanation: "Singular verb agreement." },
               { category: "spelling", original: "shiping", replacement: "shipping", explanation: "Double p in shipping." },
             ],
-            correctedText: "The box contains six bolts and shipping starts Monday.",
           }),
         }],
       },

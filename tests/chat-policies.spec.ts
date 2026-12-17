@@ -375,7 +375,8 @@ test("CHT-BP-AT-11 and CHT-BP-AT-12: work offline with local draft persistence a
         model: "gpt-4.1",
         responses: [{
           text: JSON.stringify({
-            points: [{ text: "Launch milestone confirmed for April 15 with budget 420k.", messages: [1] }],
+            // The first message was sent offline. Only the second carries the shared document.
+            points: [{ text: "Launch milestone confirmed for April 15 with budget 420k.", messages: [2] }],
           }),
         }],
       },

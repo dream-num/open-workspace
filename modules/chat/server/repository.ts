@@ -842,8 +842,11 @@ export interface ChatRepository {
   workspaces(): Promise<string[]>;
 
   member(workspace: string, conversation: string, user: string): Promise<StoredMember | undefined>;
-  /** The conversation and its member from the same read, including their current status. */
-  conversationMembership(workspace: string, conversation: string, user: string): Promise<{ conversation: StoredConversation; member: StoredMember } | undefined>;
+  /** The conversation and its member from the same read. A store may include the requested message from that room.
+   * The caller must still check membership, the history floor and expiry before reading the body. */
+  conversationMembership(workspace: string, conversation: string, user: string, message?: string): Promise<{
+    conversation: StoredConversation; member: StoredMember; message?: StoredMessage;
+  } | undefined>;
   /** Active shared rooms only, ordered by descending activity and ascending id. */
   commonConversations(workspace: string, user: string, other: string, guest: boolean, after: { lastActivityAt: number; id: string } | undefined, limit: number): Promise<Pick<StoredConversation, "id" | "name" | "avatarKey" | "lastActivityAt">[]>;
   /** Bounded slices in join order for the default avatars on one page of rooms. */

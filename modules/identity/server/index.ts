@@ -402,11 +402,11 @@ export function accountModule(installation?: InstallationSessions): ServerModule
             requestId: string;
           }) {
             const suites = services.find(FEATURE_SUITES);
-            if (suites && !(await suites.isEnabled(row.workspace, "decisions.governance"))) {
-              throw new WorkspaceError("not_enabled", suiteDisabledReason("decisions.governance"));
+            if (suites && !(await suites.isEnabled(row.workspace, "projects.governance"))) {
+              throw new WorkspaceError("not_enabled", suiteDisabledReason("projects.governance"));
             }
             const registry = services.find(CAPABILITIES);
-            if (!registry?.definitions().some((def) => def.id === "decisions.stance.set")) return;
+            if (!registry?.definitions().some((def) => def.id === "projects.stance.set")) return;
             const memberships = services.find(MEMBERSHIPS);
             let role: ExecutionContext["role"] = "member";
             if (memberships) {
@@ -415,7 +415,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
               if (!found || found.role === "guest") return;
               role = found.role;
             }
-            // Invoke via SYSTEM_ACTOR with verified human `onBehalfOfUserId` so `decisions.stance.set`
+            // Invoke via SYSTEM_ACTOR with verified human `onBehalfOfUserId` so `projects.stance.set`
             // trusts the verified external `sourcePlatform` (impossible to spoof over HTTP/MCP) while
             // still enforcing every live decision & proposal-source read check as `account`.
             const as: ExecutionContext = {
@@ -427,7 +427,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
               requestId,
             };
             await registry.execute(
-              "decisions.stance.set",
+              "projects.stance.set",
               {
                 decisionId: stance.decisionId,
                 optionId: stance.optionId,

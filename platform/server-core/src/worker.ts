@@ -7,7 +7,7 @@ import type { Tasks } from "./tasks/queue.ts";
  * The worker (decision 0021): hands published events to their subscribers and runs tasks, in the API's process
  * by default or in one of its own (WORKSPACE_WORKER). It looks for work every `intervalMs`, and at once when
  * something it can see was enqueued. Once an hour it forgets expired idempotency keys, tasks that ended a week ago and
- * events handed on a month ago; the audit log is kept.
+ * dispatched events outside each organization’s retention window. The audit log is kept.
  */
 export interface Worker {
   /** One round, as a pass of the loop does it: events handed on, tasks started. */

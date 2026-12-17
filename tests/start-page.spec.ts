@@ -9,6 +9,28 @@ import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/acc
  * - Opening `#/` resolves the effective start page, while deep links (`#/files`, `#/mail`) always win.
  */
 
+test("the launcher gives Workbench the entire footer for a member without Admin", async ({ browser }, info) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [, member] = pages;
+  try {
+    await visit(member, "?pack=google#/workbench");
+    await member.getByRole("button", { name: "Apps", exact: true }).click();
+    const card = member.locator(".apps-card");
+    const footer = card.locator('[data-variant="row"]:last-child');
+    const workbench = footer.getByRole("link", { name: "Workbench", exact: true });
+    await expect(workbench).toHaveAttribute("aria-current", "page");
+    await expect(card.getByRole("link", { name: "Admin", exact: true })).toHaveCount(0);
+    await expect(footer.getByRole("link")).toHaveCount(1);
+    await expect(workbench.locator(":scope > svg")).toHaveCount(0);
+    await expect(workbench).toHaveCSS("justify-content", "center");
+    await workbench.scrollIntoViewIfNeeded();
+    expect(await workbench.evaluate(link => link.clientWidth / link.parentElement!.clientWidth)).toBeGreaterThan(0.97);
+    await info.attach("launcher-member", { body: await footer.screenshot(), contentType: "image/png" });
+  } finally {
+    await closeAccounts(pages);
+  }
+});
+
 test("HP1 Admin Start page, Settings personal choice, root landing, and deep-link precedence", async ({ browser }) => {
   test.slow();
   const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
@@ -40,10 +62,32 @@ test("HP1 Admin Start page, Settings personal choice, root landing, and deep-lin
 
     const orgSelect = hedy.locator("#ad-startpage-org-select");
     await expect(orgSelect).toBeVisible();
-    // Manifest-driven options include Drive, Chat, Mail, Calendar, Meet, Sites.
-    for (const label of ["Drive", "Chat", "Mail", "Calendar", "Meet", "Sites"]) {
+    for (const label of ["Drive", "Chat", "Mail", "Calendar", "Meet", "Sites", "Workbench"]) {
       await expect(orgSelect.locator("option", { hasText: label }).first()).toBeAttached();
     }
+
+    await orgSelect.selectOption("workbench");
+    await hedy.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(hedy.getByText("Start page settings saved.")).toBeVisible();
+    const taskTitle = `Review member budget ${stamp}`;
+    const own = await call<{ id: string }>(ada, "todos.item.create", { title: taskTitle });
+    await call(ada, "todos.item.complete", { item: own.id });
+    await ada.goto("about:blank");
+    await ada.goto(`${PAGE}/#/`);
+    await expect(ada).toHaveURL(/#\/workbench$/);
+    await expect(ada.getByRole("heading", { name: "My work", level: 1 })).toBeVisible();
+    await expect(ada.getByRole("region", { name: "Work history" }).getByText(taskTitle)).toBeVisible();
+    await grace.goto("about:blank");
+    await grace.goto(`${PAGE}/#/`);
+    await expect(grace).toHaveURL(/#\/workbench$/);
+    const sales = grace.getByRole("region", { name: "My groups" }).getByRole("link", { name: groupName });
+    await expect(sales).toHaveAttribute("href", "#/groups/" + groupId);
+    await expect(grace.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+    await expect(grace.getByRole("region", { name: "Work history" })).not.toContainText(taskTitle);
+    const otherGroups = ada.getByRole("region", { name: "My groups" });
+    await expect(otherGroups).toBeVisible();
+    await expect(otherGroups.getByText("Loading…")).toHaveCount(0);
+    await expect(otherGroups).not.toContainText(groupName);
 
     await orgSelect.selectOption("chat");
     await hedy.getByRole("button", { name: "Save", exact: true }).click();

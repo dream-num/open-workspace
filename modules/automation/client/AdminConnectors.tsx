@@ -495,7 +495,14 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
   return <Dialog title={connector ? t("flows.connections.editTitle", { name: connector.name }) : t("flows.connectors.addConnector")} action={connector ? t("flows.connections.save") : t(authorize ? "flows.connectors.addAndSignIn" : "flows.connectors.add")}
     disabled={!address.trim() || ((protocol === "mcp" || protocol === "http") && (!name.trim() || (kind === "oauth" && !automatic && !clientId.trim()))) || (newlyAllowedFlagged.length > 0 && !ackRisk)} onClose={onClose} onSubmit={submit}>
     {!connector && <>
-      <label className="fl-conn-field">{t("flows.connectors.kind")}<SelectControl value={protocol} onChange={event => { if (provider) selectProvider("", ""); setProtocol(event.target.value as typeof protocol); }}>
+      <label className="fl-conn-field">{t("flows.connectors.kind")}<SelectControl value={protocol} onChange={event => {
+        const next = event.target.value as typeof protocol;
+        if (provider) selectProvider("", "");
+        if (preset?.restAddress && (address === preset.address || address === preset.restAddress)) {
+          setAddress(next === "http" ? preset.restAddress : preset.address);
+        }
+        setProtocol(next);
+      }}>
         <option value="mcp">{t("flows.connectors.mcp")}</option>
         <option value="http">{t("flows.connectors.http")}</option>
         <option value="agent">{t("flows.connectors.agent")}</option>

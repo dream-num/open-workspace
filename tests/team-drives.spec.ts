@@ -86,7 +86,7 @@ test("guests can filter shared drives and cannot create one (W15)", async () => 
   const member = { userId: principal.user.id };
   await call(hedy, "organization.member.update", { ...member, role: "guest" });
   try {
-    await visit(grace, "#/projects");
+    await visit(grace, "#/shared-drives");
     await expect(grace.getByRole("searchbox", { name: "Filter by name" })).toBeVisible();
     await expect(grace.getByRole("main").getByRole("button", { name: /create.*shared drive/i })).toHaveCount(0);
     await grace.getByRole("button", { name: "New", exact: true }).click();
@@ -106,7 +106,7 @@ test("a shared drive retains files when its last manager leaves and an administr
   const adaId: string = (await (await ada.request.get(api("session"))).json()).principal.user.id;
   const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
   const drive = await call<TeamDrive>(ada, "drive.drive.create", { name: projectName });
-  await visit(ada, "#/projects");
+  await visit(ada, "#/shared-drives");
   await ada.getByRole("radio", { name: "List layout" }).click();
   const driveRow = ada.getByRole("row").filter({ hasText: projectName });
   await expect(driveRow.getByText("1 person", { exact: true })).toBeVisible();
@@ -298,7 +298,7 @@ test("an administrator turns shared drive creation off and on while a member use
   await setting.getByRole("button", { name: "Save" }).click();
   try {
     await expect(setting.locator(".ad-value")).toHaveText("Off");
-    await visit(member, "#/projects");
+    await visit(member, "#/shared-drives");
     await member.getByRole("button", { name: "New", exact: true }).click();
     await menuItem(member, "New shared drive").click();
     const dialog = member.getByRole("dialog");

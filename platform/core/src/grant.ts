@@ -111,14 +111,14 @@ const resourceKindFlags = {
   "approvals.template": true, // An approval template with its versioned form, chain rules, and reporting binding.
   "approvals.request": true, // An approval request record with its form values, chain steps, and discussion.
   "approvals.delegate": true, // An approver's away delegation rule for routing approvals while away.
-  "decisions.decision": true, // A first-class working decision with versioned options, pinned materials, recommendations, rationale and linked actions (Part Z).
-  "decisions.proposal": true, // A proposed decision from minutes, chat, comments or assistant suggestions awaiting human confirmation (Z.2).
-  "decisions.type": true, // An organization decision type template defining required materials, rationale rules, review cadence, retention, and outcome steps (Z.10).
-  "decisions.review": true, // A scheduled or completed post-decision expected-vs-actual review record (Z.7).
-  "decisions.hold": true, // A decision or project legal hold preserving decisions, rationale, evidence, and pinned material versions past retention (Z.9).
-  "decisions.measures": true, // Aggregate S.1-protected decision value measures by type, department, and process (Z.11).
-  "decisions.policy": true, // Approved locked organization or department policy in force with effective dates (BP84-Lite).
-  "decisions.goal": true, // A first-class Decision Goal container with participants, resource bindings, advisor findings, watches, and flexible reports (ADR 0117).
+  "projects.decision": true, // A first-class working decision with versioned options, pinned materials, recommendations, rationale and linked actions (Part Z).
+  "projects.proposal": true, // A proposed decision from minutes, chat, comments or assistant suggestions awaiting human confirmation (Z.2).
+  "projects.type": true, // An organization decision type template defining required materials, rationale rules, review cadence, retention, and outcome steps (Z.10).
+  "projects.review": true, // A scheduled or completed post-decision expected-vs-actual review record (Z.7).
+  "projects.hold": true, // A decision or project legal hold preserving decisions, rationale, evidence, and pinned material versions past retention (Z.9).
+  "projects.measures": true, // Aggregate S.1-protected decision value measures by type, department, and process (Z.11).
+  "projects.policy": true, // Approved locked organization or department policy in force with effective dates (BP84-Lite).
+  "projects.project": true, // A first-class Project container with participants, resource bindings, advisor findings, watches, and flexible reports (ADR 0117).
   "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.part": true, // A protected part inside an Office document: a range, a sheet, a section, a slide or an element (decision 0095).
@@ -269,7 +269,7 @@ const resourceKindFlags = {
   "authorization.approval": true, // An approval request for access to protected content.
   "authorization.protection": true, // The protection rules attached to a workspace resource.
   "authorization.decision_rights": true, // Decision rights rules, delegation limits and daily usage counters in unified authorization (BP74).
-  "authorization.goal_initiation_policy": true, // Organization Decision Goal initiation scope policy (everyone vs scoped groups, departments, and users; ADR 0117).
+  "authorization.goal_initiation_policy": true, // Organization Project initiation scope policy (everyone vs scoped groups, departments, and users; ADR 0117).
   "localization.catalog": true, // A language catalog, its text overrides and publication history.
   "localization.glossary": true, // The organization's glossary for consistent terminology.
   "localization.preferences": true, // Language, region and time zone preferences and their resolution.

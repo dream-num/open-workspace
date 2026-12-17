@@ -24,7 +24,7 @@ import {
 } from "@open-workspace/core/trace-propagation";
 import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { DecisionsPort } from "@open-workspace/server-core/decisions";
+import type { ProjectRecordsPort } from "@open-workspace/server-core/projects";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
@@ -132,7 +132,7 @@ export interface ProcessDriversServiceOptions {
   events: Events;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
   memberships?: Pick<Memberships, "groupsOf">;
-  decisions?: () => DecisionsPort | undefined;
+  decisions?: () => ProjectRecordsPort | undefined;
   flowsVisible?: (context: ExecutionContext, flowId: string) => Promise<boolean>;
   flowsEditable?: (context: ExecutionContext, flowId: string) => Promise<boolean>;
   now?: () => number;
@@ -411,7 +411,7 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
         endedAt: at,
         durationMs: 0,
         ...(input.externalRecords?.[0] ? { externalRecord: input.externalRecords[0] } : {}),
-        sourceResourceType: outcome.driver.targetKind === "decision_action" ? "decisions.decision" : "automation.flow",
+        sourceResourceType: outcome.driver.targetKind === "decision_action" ? "projects.decision" : "automation.flow",
         sourceResourceId: outcome.driver.targetId,
         metadata: {
           driverId: outcome.driver.id,

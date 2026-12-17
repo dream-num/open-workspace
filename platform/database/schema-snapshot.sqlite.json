@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 862,
-  "migrationCount": 360,
+  "lastMigrationId": 865,
+  "migrationCount": 363,
   "migrations": {
     "1": {
       "name": "files",
@@ -1404,7 +1404,7 @@
       "sha256": "17db4fd369edb9244b9f91d9aeed145c3d04ad8ba6e95d06247f07a63527d11a"
     },
     "853": {
-      "name": "authorization: decision goal initiation policy (everyone or scoped groups, departments, and users)",
+      "name": "authorization: project initiation policy (everyone or scoped groups, departments, and users)",
       "sha256": "d119468aabe65e9e84b12021420dbddc6745df259659c8749c7be4d3123741dc"
     },
     "854": {
@@ -1440,11 +1440,23 @@
       "sha256": "fa9c90eec5c1a49b6cbf6dba2a37249563698c0f6f08e72fbc58d7d8eec6d4d1"
     },
     "862": {
+      "name": "projects: participant responsibilities and distinct native revision references",
+      "sha256": "006767f8ee599112074a774e534cbeac0ebde13e58935cb1ade499f11b904b1b"
+    },
+    "863": {
+      "name": "projects: preserve exact linked file revisions and their embedded parts",
+      "sha256": "3fd7aa5aca3f10feda1215e44eb4e31fb1eac746e477f1abc4b31881426c5967"
+    },
+    "864": {
+      "name": "projects: preserve feature suite overrides",
+      "sha256": "566c267e0634b2add99db31a111b1f978753aec03964ff42658e1b9cdacbe6a4"
+    },
+    "865": {
       "name": "group mail identities and verified reply references",
       "sha256": "cbeb50c31452a4d079e2de9e38286da799b5f6848d5e6602e6cfdf1fe0e1ee97"
     }
   },
-  "migrationsHash": "5310805705b2f223bac64896da0be44959f0ae7449b967670f0f0c3dcf085090",
+  "migrationsHash": "b8947a5f851af0f91f67ec9ff892e3fd98ab059f502f44930ee20ca6b8b670ca",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -19035,20 +19047,17 @@
         "decision_goal_bindings_resource": {
           "definition": "CREATE INDEX decision_goal_bindings_resource ON decision_goal_bindings (workspace_id, resource_type, resource_id)",
           "unique": false
+        },
+        "decision_goal_bindings_revision": {
+          "definition": "CREATE UNIQUE INDEX decision_goal_bindings_revision ON decision_goal_bindings (workspace_id, goal_id, resource_type, resource_id, (COALESCE(pinned_native_revision, 0)), (COALESCE(pinned_revision, '')))",
+          "unique": true
         }
       },
       "primaryKey": [
         "workspace_id",
         "id"
       ],
-      "uniqueConstraints": [
-        [
-          "workspace_id",
-          "goal_id",
-          "resource_type",
-          "resource_id"
-        ]
-      ]
+      "uniqueConstraints": []
     },
     "decision_goal_participants": {
       "columns": {
@@ -19071,6 +19080,13 @@
           "generated": false,
           "notNull": true,
           "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "responsibility": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
           "type": "TEXT"
         },
         "role": {
@@ -44134,6 +44150,93 @@
       "primaryKey": [
         "workspace_id",
         "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "project_material_versions": {
+      "columns": {
+        "binding_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "TEXT"
+        },
+        "digest": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "file_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "payload": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "project_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "revision": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_drive": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_owner": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "project_id",
+        "binding_id"
       ],
       "uniqueConstraints": []
     },

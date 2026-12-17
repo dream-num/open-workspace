@@ -159,6 +159,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
     const requests = await (await fetch(base + "/stub/requests")).json() as { path: string; tools: string[] }[];
     const turns = requests.filter(entry => entry.path === "/v1/chat/completions");
     assert.equal(turns.length, 1);
+    assert.ok(turns[0].tools.length <= 12 && turns[0].tools.includes("find_workspace_tools"));
     assert.ok(turns[0].tools.some(name => !name.includes("__")), "the person's workspace tools were offered");
   });
 

@@ -73,6 +73,18 @@ test.describe("BP66 MCP tool poisoning defense, verified presets, and audit acto
         await expect(page.getByText(presetName, { exact: true }).first()).toBeVisible();
       }
 
+      await page.getByRole("button", { name: "Connect Exa", exact: true }).click();
+      const preset = page.getByRole("dialog");
+      const protocol = preset.getByRole("combobox", { name: "Kind", exact: true });
+      await expect(preset.getByLabel("MCP server address")).toHaveValue("https://mcp.exa.ai/mcp");
+      await protocol.selectOption("http");
+      const address = preset.getByLabel("Address", { exact: true });
+      await expect(address).toHaveValue("https://api.exa.ai/search");
+      await address.fill("https://search.example.org/custom");
+      await protocol.selectOption("mcp");
+      await expect(preset.getByLabel("MCP server address")).toHaveValue("https://search.example.org/custom");
+      await preset.getByRole("button", { name: "Cancel" }).click();
+
       // Verify editing a custom-header API key connector (Brave Search API) preserves `signIn.header` and saved key!
       const brave = await capability<{ id: string; signIn: { kind: string; header?: string } }>(request, "automation.admin.connector.create", {
         presetId: "brave",

@@ -64,7 +64,7 @@ test("BP78: Unified Trace Timeline (traceparent + stage badges + outside driver 
   // 2. Create a decision owned by Ada (Grace is NOT a participant) and a correlated trace across
   //    separated Y.2 stages, an outside-system declared driver (SAP ERP), and an ExternalRecordReference!
   const correlationId = `corr-bp78-e2e-${stamp}`;
-  const decision = await call<{ id: string }>(ada, "decisions.decision.create", {
+  const decision = await call<{ id: string }>(ada, "projects.decision.create", {
     question: `Approve Q4 ERP purchase terms ${stamp}?`,
     ownerId: adaId,
     deciderIds: [adaId],

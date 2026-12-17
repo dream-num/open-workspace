@@ -101,7 +101,7 @@ export function outsideEntities(store: KnowledgeRepository, graph: ReturnType<ty
     const skip = skipOf(input.cursor), limit = Math.min(12, input.limit ?? 12);
     let position = 0;
     for (const [id, source] of decisions) {
-      const decision = await graph.get({ type: "Decision", resource: { workspace: context.workspace, type: "decisions.decision", id } }, context).catch(() => undefined);
+      const decision = await graph.get({ type: "Decision", resource: { workspace: context.workspace, type: "projects.decision", id } }, context).catch(() => undefined);
       if (!decision || position++ < skip) continue;
       if (result.relations.length === limit) { result.nextCursor = cursorOf(skip + limit); break; }
       result.entities.push(decision);

@@ -1,3 +1,4 @@
+import { agentRequest, agentTools } from "@open-workspace/server-core/agent-access";
 import type { IncomingMessage } from "node:http";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
@@ -91,7 +92,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
 
   const schema = {
     summary: "Model Context Protocol endpoint", tags: ["mcp"],
-    description: "Streamable HTTP without sessions: each POST carries one JSON-RPC request. `toolsets` chooses the tools listed: core when absent, others by module or purpose, or all.",
+    description: "Streamable HTTP without sessions: each POST carries one JSON-RPC request. `toolsets` chooses the tools listed: core when absent, agent for on-demand discovery and paged context, others by module or purpose, or all.",
     querystring: { type: "object", properties: { toolsets: { type: "string", description: "The toolsets to list, separated by commas, such as core,flows, or all." } } },
   };
   const address = page?.origin ?? new URL(config.url ?? `http://localhost:${config.port}`).origin;
@@ -144,18 +145,21 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
           -32000,
         ));
       }
+      const selection = [request.params.toolset, request.query.toolsets].filter(Boolean).join(",");
+      const compact = selection === "agent";
       let chosen: ReturnType<typeof chosenToolsets>;
       try {
-        chosen = chosenToolsets([request.params.toolset, request.query.toolsets].filter(Boolean).join(",") || undefined, modules());
+        chosen = compact ? "all" : chosenToolsets(selection || undefined, modules());
       } catch (error) {
         if (error instanceof UnknownToolset) return reply.code(400).send(failure(error.message, message.id ?? null, -32602));
         throw error;
       }
       const context = withInboundTrace(contextFor(principal, "mcp", request.id), request.headers);
       const baseSkillReader: SkillReader = { scopes: principal.scopes, role: principal.workspace.role, ...(principal.via ? { delegation: principal.via } : {}) };
-      const specialistAdmin = (!principal.via || principal.via.administer === true)
+      const needsSkills = ["skills/list", "skills/get", "resources/list", "resources/read"].includes(String(message.method));
+      const specialistAdmin = needsSkills && (!principal.via || principal.via.administer === true)
         && Boolean(options.hasAdminAccess && await options.hasAdminAccess(context).catch(() => false));
-      const skills = skillsFor(specialistAdmin ? { ...baseSkillReader, adminAccess: true } : baseSkillReader);
+      const skills = needsSkills ? skillsFor(specialistAdmin ? { ...baseSkillReader, adminAccess: true } : baseSkillReader) : [];
       // The skills extension's methods, which the SDK does not know: answered here, as the extension defines them.
       if (message.method === "skills/list") {
         return reply.send({ jsonrpc: "2.0", id: message.id ?? null, result: { skills: skills.map(({ entry }) => entry) } });
@@ -168,16 +172,20 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       const [{ Server }, { StreamableHTTPServerTransport }, { CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsRequestSchema, McpError, ReadResourceRequestSchema }] = await sdk().catch(() => []);
       if (!Server) return reply.code(503).send(failure("The MCP SDK is not installed. Run `pnpm install` and start the server again."));
 
-      const catalog = await registry.catalog(context);
-      const offered = toolsOf(catalog);
-      const listed = offered.filter((tool) => listedIn(catalog.find((entry) => entry.id === tool.id)!, chosen));
+      // A direct call only needs its own availability check. Compact discovery resolves the catalog inside the reader.
+      const listing = !compact && message.method === "tools/list";
+      const target = !compact && message.method === "tools/call"
+        ? registry.definitions().find(entry => toolName(entry.id) === message.params?.name) : undefined;
+      const catalog = listing ? await registry.catalog(context) : target ? await registry.catalog(context, [target.id]) : [];
+      const listed = listing ? toolsOf(catalog.filter(entry => listedIn(entry, chosen))) : [];
       const title = principal.workspace.name ? `Open Workspace — ${principal.workspace.name}` : "Open Workspace";
       const server = new Server({ name: "open-workspace", title, version: options.version }, {
         capabilities: { tools: {}, resources: {}, extensions: { [SKILLS_EXTENSION]: {} } },
-        instructions,
+        instructions: compact ? "Use find_workspace_tools, describe_workspace_tool and call_workspace_tool. List skills with read_workspace_context before selecting a skill. Follow next with offset. " + instructions : instructions,
       });
       server.setRequestHandler(ListToolsRequestSchema, ({ params }) => {
         try {
+          if (compact) return { tools: agentTools };
           const page = pageOf(listed, params?.cursor);
           return { tools: page.tools.map(({ id, ...tool }) => tool), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
         } catch (error) {
@@ -196,6 +204,19 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         return { contents: [{ uri: params.uri, mimeType: "text/markdown", text: found.text }] };
       });
       server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+        if (compact) {
+          try {
+            const caller = withInboundOtelGenAi(context, {
+              headers: request.headers as Record<string, unknown>, meta: (params as { _meta?: unknown })._meta,
+            });
+            const result = await agentRequest(registry, options.results, caller, params.name, params.arguments ?? {});
+            return { content: [text(textOf(result))] };
+          } catch (error) {
+            if (isWorkspaceError(error) && error.code !== "internal") return refusalOf(error);
+            app.log.error(error, "Unhandled agent tool error.");
+            return refusalOf({ code: "internal", message: "An internal error occurred." });
+          }
+        }
         const known = catalog.find(entry => toolName(entry.id) === params.name);
         if (known && !known.channels.includes("mcp")) {
           return refusalOf({ code: "unsupported", message: `${params.name} is not offered to MCP clients here.${known.leftOut?.mcp ? ` ${known.leftOut.mcp}` : ""}`, detail: { state: "left_out" } });

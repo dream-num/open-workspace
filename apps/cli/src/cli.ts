@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { CONTENT_KIND, routes, type Session as ApiSession } from "@open-workspace/core/api";
+import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import { hintFor, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { accountRoutes } from "@open-workspace/core/accounts";
 import { setupCapabilities, setupRoutes, type SetupView } from "@open-workspace/core/setup";
@@ -156,6 +157,7 @@ Workspace commands (HTTP API):
                                   that runs as a task, until it ends; then print it.
       --no-wait                   Do not wait for an approval: say where to give it and how to go on.
       --help, -h                  What the capability or module does and what it takes.
+  agent [<tool> [<json> | -]]     Discover tools and skills or read a bounded result page.
   capabilities [--json]           What you may call here, and whether each can run now.
   call <capability> [<input as JSON> | -] [--key <key>] [--wait [<seconds>] | --no-wait]
                                   Run one capability by its id, such as drive.file.list.
@@ -265,6 +267,13 @@ Options:
   --format-locale <loc>   Number/date format locale
   --time-zone <iana-tz>   Default IANA time zone (for example Asia/Tokyo)
   --json                  Print machine-readable JSON`,
+  agent: `Usage: ows agent [<tool> [<input-json> | -]] [--json]
+
+With no tool, print the agent interface. Read a selected schema before executing its API.
+  ows agent find_workspace_tools '{"query":"file search"}'
+  ows agent describe_workspace_tool '{"name":"drive_file_search"}'
+  ows agent read_workspace_context '{"source":"skills"}'
+Pass next as offset with the same source and filters. Changes use a caller-supplied idempotencyKey.`,
   capabilities: `Usage: ows capabilities [--json]
 
 List every capability available over HTTP for your current sign-in and whether each is ready.
@@ -843,9 +852,10 @@ async function perform(terminal: Terminal, session: Session, id: string, input: 
   }
 }
 
-async function catalogOf(terminal: Terminal, session: Session) {
+async function catalogOf(terminal: Terminal, session: Session, selection?: { ids: string } | { prefix: string }) {
+  const path = selection ? routes.capabilities + "?" + new URLSearchParams(selection) : routes.capabilities;
   // Node 24 can abort in Undici when a proxy closes while the large catalog is still inflating.
-  const answer = await call(terminal, session, routes.capabilities, undefined, { "Accept-Encoding": "identity" });
+  const answer = await call(terminal, session, path, undefined, { "Accept-Encoding": "identity" });
   if (!answer.ok) throw refused("The catalog", answer.status, answer.body);
   // Keep HTTP entries for explicit invocations. The server's channel check returns unsupported (exit 9).
   return (answer.body as CatalogEntry[]).filter((entry) => entry.channels.includes("http"));
@@ -1025,7 +1035,9 @@ async function follow(terminal: Terminal, session: Session, id: string) {
 
 /** A capability called by its command: `drive folder create --name Plans`. */
 async function generated(terminal: Terminal, session: Session, words: string[], args: string[], json: boolean) {
-  const catalog = await catalogOf(terminal, session);
+  // Later words may be positional data. Never put their values in a catalog URL.
+  const prefix = words.slice(0, 2).join(".");
+  const catalog = await catalogOf(terminal, session, { prefix });
   const ids = new Map(catalog.map((entry) => [entry.id, entry]));
   // The longest run of words that names a capability: ids have three parts or more.
   let entry: CatalogEntry | undefined;
@@ -1381,6 +1393,26 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
         if (wantsHelp(args)) { terminal.out(commandHelp[command]); return exitCodes.ok; }
         nothingElse(args, `Run ows ${command} --help for usage.`);
         return await status(terminal, await sessionOf(terminal, server), jsonErrors);
+      case "agent": {
+        if (wantsHelp(args)) { terminal.out(commandHelp.agent); return exitCodes.ok; }
+        const tool = args.shift();
+        const given = args.shift();
+        nothingElse(args, "Run ows agent --help for usage.");
+        let input: unknown = {};
+        if (given !== undefined) {
+          const text = given === "-" ? await terminal.stdin?.() ?? "" : given;
+          try {
+            input = JSON.parse(text);
+          } catch {
+            throw usageError("Provide a JSON object or - for standard input.");
+          }
+        }
+        const session = await sessionOf(terminal, server);
+        const answer = await call(terminal, session, routes.capabilities, tool ? { tool, arguments: input } : {});
+        if (!answer.ok) throw refused(tool ?? "Agent tools", answer.status, answer.body);
+        terminal.out(JSON.stringify(answer.body));
+        return exitCodes.ok;
+      }
       case "capabilities": {
         if (wantsHelp(args)) { terminal.out(commandHelp.capabilities); return exitCodes.ok; }
         nothingElse(args, "Run ows capabilities --help for usage.");
@@ -1414,7 +1446,7 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
         }
         const session = await sessionOf(terminal, server);
         // A change goes with a key of its own, as its command does, so that an approval it needs lets it run once.
-        const entry = named ? undefined : (await catalogOf(terminal, session)).find((candidate) => candidate.id === id);
+        const entry = named || !CAPABILITY_ID.test(id) ? undefined : (await catalogOf(terminal, session, { ids: id })).find((candidate) => candidate.id === id);
         const change = Boolean(named) || entry?.kind === "command";
         const key = named ?? (entry?.kind === "command" && !entry.oneTimeResult ? `cli-${randomUUID()}` : undefined);
         print(terminal, change ? await perform(terminal, session, id, input, key, approvalOf(terminal, waiting, jsonErrors)) : await run(terminal, session, id, input, key));

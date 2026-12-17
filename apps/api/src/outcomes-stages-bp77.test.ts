@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, test, type TestContext } from "node:test";
 import { API, type Session } from "@open-workspace/core/api";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
-import { DECISION_CAPABILITIES, type DecisionRecord, type EvidenceItem } from "@open-workspace/core/decisions";
+import { DECISION_CAPABILITIES, type DecisionRecord, type EvidenceItem } from "@open-workspace/core/project-records";
 import {
   AUTOMATION_OUTCOME_CAPABILITIES,
   AUTOMATION_STAGE_CAPABILITIES,
@@ -241,7 +241,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // 2. XSY-BP-AT-01 (stages) — 6 StageTimeClass, 6 FailureClass, Attribution & S.1
     // =========================================================================
     const stageCorr = `corr-stages-${randomUUID().slice(0, 8)}`;
-    const stageDecision = await okHttp<DecisionRecord>("decisions.decision.create", {
+    const stageDecision = await okHttp<DecisionRecord>("projects.decision.create", {
       question: "Approve Q3 enterprise discount quote?",
       typeId: "customer-discount",
     }, ada);
@@ -456,7 +456,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // =========================================================================
     // 4. DEC-AT-101 & DEC-AT-107 — Z.17 E.6 Bitemporal Decision Outcome Ladder
     // =========================================================================
-    const discountDecision = await okHttp<DecisionRecord>("decisions.decision.create", {
+    const discountDecision = await okHttp<DecisionRecord>("projects.decision.create", {
       question: "Approve 12% discount for Horizon Retail annual renewal?",
       typeId: "customer-discount",
     }, ada);
@@ -511,7 +511,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Record accepted_by_customer via HTTP REST route and contract_signed via MCP!
     const restRecRes = await harness.call(
       "POST",
-      `${API}/decisions/${encodeURIComponent(discountDecision.id)}/outcomes/steps`,
+      `${API}/projects/${encodeURIComponent(discountDecision.id)}/outcomes/steps`,
       {
         stepKey: "accepted_by_customer",
         gradedOutcome: "accepted",
@@ -585,7 +585,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // MUST STILL answer `"reached"` / `"accepted"`!
     const restHistoricalRes = await harness.call(
       "GET",
-      `${API}/decisions/${encodeURIComponent(discountDecision.id)}/outcomes?asOf=${encodeURIComponent(signingDay)}&knownAt=${encodeURIComponent(signingRecordedAt)}`,
+      `${API}/projects/${encodeURIComponent(discountDecision.id)}/outcomes?asOf=${encodeURIComponent(signingDay)}&knownAt=${encodeURIComponent(signingRecordedAt)}`,
       undefined,
       ada,
     );
@@ -810,8 +810,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const eventTypes = new Set(outboxEvents.map((e) => e.type));
     assert.ok(eventTypes.has(OUTCOMES_STAGES_EVENTS.stageRecorded), "automation.stage.recorded must be published");
     assert.ok(eventTypes.has(OUTCOMES_STAGES_EVENTS.outcomeGraded), "automation.outcome.graded must be published");
-    assert.ok(eventTypes.has(OUTCOMES_STAGES_EVENTS.outcomeStepRecorded), "decisions.outcome.stepRecorded must be published");
-    assert.ok(eventTypes.has(OUTCOMES_STAGES_EVENTS.outcomeStepWithdrawn), "decisions.outcome.stepWithdrawn must be published");
+    assert.ok(eventTypes.has(OUTCOMES_STAGES_EVENTS.outcomeStepRecorded), "projects.outcome.stepRecorded must be published");
+    assert.ok(eventTypes.has(OUTCOMES_STAGES_EVENTS.outcomeStepWithdrawn), "projects.outcome.stepWithdrawn must be published");
 
     // =========================================================================
     // 7. Adversarial Security, S.1 Privacy, Bitemporal Races & Hardening Regressions
@@ -853,7 +853,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // --- Finding #4: REST routes dispatch through CapabilityRegistry (AJV schema + audited: true) ---
     const restBadPayload = await harness.call(
       "POST",
-      `${API}/decisions/${encodeURIComponent(discountDecision.id)}/outcomes/steps`,
+      `${API}/projects/${encodeURIComponent(discountDecision.id)}/outcomes/steps`,
       { stepKey: "approved", unknownInjectedProp: true },
       ada,
     );
@@ -863,10 +863,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       capability: DECISION_OUTCOME_CAPABILITIES.recordStep,
       limit: 20,
     });
-    assert.ok(restAuditRecords.length >= 1, "REST decisions.outcome.recordStep must write audit records via CapabilityRegistry pipeline");
+    assert.ok(restAuditRecords.length >= 1, "REST projects.outcome.recordStep must write audit records via CapabilityRegistry pipeline");
 
     // --- Finding #1: No blanket admin bypass AND no stale `createdBy` bypass on Outcome Ladders ---
-    const bobPrivate = await okHttp<DecisionRecord>("decisions.decision.create", {
+    const bobPrivate = await okHttp<DecisionRecord>("projects.decision.create", {
       question: "Private team staffing decision (no admin participant)",
       typeId: "customer_discount",
       deciderIds: [bobId],
@@ -876,7 +876,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Org owner/admin `ada` is NOT a participant -> MUST get 404 on list, recordStep, withdrawStep, AND REST route!
     const adaReadPrivate = await callHttp(DECISION_OUTCOME_CAPABILITIES.list, { decisionId: bobPrivate.id }, ada);
     assert.equal(adaReadPrivate.status, 404, "Org admin who is not a participant must NOT read private outcome ladder");
-    const adaRestPrivate = await harness.call("GET", `${API}/decisions/${encodeURIComponent(bobPrivate.id)}/outcomes`, undefined, ada);
+    const adaRestPrivate = await harness.call("GET", `${API}/projects/${encodeURIComponent(bobPrivate.id)}/outcomes`, undefined, ada);
     assert.equal(adaRestPrivate.status, 404, "REST route must also refuse non-participant org admin");
     const adaRecordPrivate = await callHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
       decisionId: bobPrivate.id,
@@ -897,9 +897,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Transfer ownership away from creator `bob` to `grace`, removing `bob` from all live participant lists
     // while `bob` remains in `createdBy` -> stale `createdBy` MUST get 404!
-    const storedBobPrivate = await harness.database.decisions.getDecision("default", bobPrivate.id);
+    const storedBobPrivate = await harness.database.projectRecords.getDecision("default", bobPrivate.id);
     assert.ok(storedBobPrivate);
-    await harness.database.decisions.putDecision({
+    await harness.database.projectRecords.putDecision({
       ...storedBobPrivate,
       ownerId: graceId,
       deciderIds: [graceId],
@@ -917,7 +917,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       kind: "doc",
       name: "BP77 Private Pricing Doc",
     }, ada);
-    const sharedWithGrace = await okHttp<DecisionRecord>("decisions.decision.create", {
+    const sharedWithGrace = await okHttp<DecisionRecord>("projects.decision.create", {
       question: "Shared pricing review with private source doc",
       typeId: "customer_discount",
       deciderIds: [adaId],

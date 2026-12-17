@@ -1286,7 +1286,7 @@ dualDb("S.3 audit remediations: public bookings, Univer collab transport, OAuth 
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model: "gpt-4.1",
-      responses: [{ text: JSON.stringify({ overview: "Positive onboarding feedback.", themes: [{ theme: "Onboarding", count: 1, examples: ["Great product onboarding."] }] }) }],
+      responses: [{ text: JSON.stringify({ overview: "Positive onboarding feedback.", themes: [{ theme: "Feedback", answers: [1, 2] }] }) }],
     }),
   });
   assert.equal(scripted.status, 200);

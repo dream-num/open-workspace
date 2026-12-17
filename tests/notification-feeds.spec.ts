@@ -153,26 +153,34 @@ test("Calendar suggests only guests and saves a picked mention from the keyboard
 });
 
 test("An app feed explains a loading error and retries in the reader's language", async ({ browser }) => {
+  // Three people sign in and the page opens once for each language.
+  test.setTimeout(90_000);
   const pages = await prepareAccounts(browser, "Grace Hopper");
   const [, grace] = pages;
   const version = async () => (await call<{ preferences: { uiLocale: { version: number } } }>(grace,
     "localization.preferences.get")).preferences.uiLocale.version;
   const endpoint = api("capabilities/notifications.notification.list");
+  // The feed also reads again by itself when a live event arrives. Refusing until the click keeps the alert in place
+  // for it, so that the feed does not recover before the button is used.
+  const clicked = () => grace.evaluate(() => "clicked" in document.documentElement.dataset).catch(() => false);
   try {
+    await grace.route(endpoint, async route => route.request().postDataJSON()?.sources && !await clicked()
+      ? route.fulfill({ status: 503, json: { code: "unavailable" } }) : route.continue());
     for (const [locale, error, retry] of [["en-US", "Couldn’t load notifications.", "Retry"], ["zh-CN", "无法加载通知。", "重试"]]) {
       await call(grace, "localization.preferences.update", { changes: { uiLocale: { value: locale, expectedVersion: await version() } } });
-      await grace.route(endpoint, route => route.request().postDataJSON()?.sources
-        ? route.fulfill({ status: 503, json: { code: "unavailable" } }) : route.continue());
       await visit(grace, "#/chat/apps/drive");
       const alert = grace.getByRole("alert").filter({ hasText: error });
       await expect(alert).toBeVisible({ timeout: 15_000 });
-      await grace.unroute(endpoint);
+      await grace.evaluate(() => document.addEventListener("click", () => {
+        document.documentElement.dataset.clicked = "";
+      }, { capture: true, once: true }));
       const response = grace.waitForResponse(r => r.url() === endpoint && r.ok() && r.request().postDataJSON()?.sources);
       await alert.getByRole("button", { name: retry }).click();
       await response;
       await expect(alert).toHaveCount(0);
     }
   } finally {
+    await grace.unrouteAll({ behavior: "ignoreErrors" });
     await call(grace, "localization.preferences.reset", { expectedVersions: { uiLocale: await version() } });
     await closeAccounts(pages);
   }

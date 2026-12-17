@@ -13,7 +13,7 @@ import {
   decisionRightsConditionSchema,
   decisionRightsRuleSchema,
   decisionRightsSubjectSchema,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import {

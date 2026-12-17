@@ -1,6 +1,6 @@
 # 0117 Decision goals, shared decision identity, asynchronous advisor, and flexible goal reports
 
-Date: 2026-12-14. Status: accepted, by the owner. Extends [decision 0076](0076-roles-approvals-forms-learning-data.md), [decision 0081](0081-bitemporal-knowledge-access.md), [decision 0083](0083-positioning-system-of-record-for-decisions.md), [decision 0084](0084-phase-1-boundary.md), [decision 0086](0086-agents-decide-within-delegation.md), [decision 0088](0088-time-in-decisions.md), [decision 0089](0089-decision-evidence-anchors-provenance-stances.md), and [decision 0097](0097-the-call-stays-in-the-tab.md).
+Date: 2026-12-14. Status: superseded for module and interface ownership by [decision 0121](0122-projects.md). Extends [decision 0076](0076-roles-approvals-forms-learning-data.md), [decision 0081](0081-bitemporal-knowledge-access.md), [decision 0083](0083-positioning-system-of-record-for-decisions.md), [decision 0084](0084-phase-1-boundary.md), [decision 0086](0086-agents-decide-within-delegation.md), [decision 0088](0088-time-in-decisions.md), [decision 0089](0089-decision-evidence-anchors-provenance-stances.md), and [decision 0097](0097-the-call-stays-in-the-tab.md).
 
 ## Context
 

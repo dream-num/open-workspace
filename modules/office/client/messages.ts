@@ -1,6 +1,15 @@
 // The editors' messages in English whose source is not kept beside them in code.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.comparison.title": "Compare versions",
+  "office.comparison.loading": "Loading both versions…",
+  "office.comparison.unavailable": "One or both versions could not be opened. Check your access or try again.",
+  "office.comparison.cells": "Read-only comparison of cell values and formulas by address. Formatting is excluded.",
+  "office.comparison.paragraphs": "Read-only comparison of body text by paragraph. Formatting is excluded.",
+  "office.comparison.reference": "Referenced · Revision {revision}",
+  "office.comparison.latest": "Latest at opening · Revision {revision}",
+  "office.comparison.noChanges": "No changes found in the content compared.",
+  "office.comparison.limited": "Only the first {count, number} changes are shown.",
   "office.comments.previous": "Previous comment",
   "office.comments.next": "Next comment",
   "office.comments.copyText": "Copy text",
@@ -290,7 +299,7 @@ export default {
   "office.comment.proposeCancel": "Cancel",
   "office.comment.proposeLoading": "Loading decisions…",
   "office.comment.proposeEmpty": "No open decisions with options yet. Create a decision and add an option first.",
-  "office.comment.useAsEvidence": "Use as evidence…",
+  "office.comment.useAsEvidence": "Add to project…",
   "office.comments.title": "Comments",
   "office.comments.empty": "No comments yet",
   "office.comments.reset": "Clear filters",

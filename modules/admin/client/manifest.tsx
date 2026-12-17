@@ -17,6 +17,7 @@ export const admin: AppManifest = {
   name: "Admin",
   color: "#1a73e8",
   icon: ShieldCheck,
+  launcherGroup: "footer",
   scope: "admin",
   Page: lazy(() => import("./Admin")),
   // The organization's brand is kept as its settings (U4): everyone's page reads it, and again when it changes.

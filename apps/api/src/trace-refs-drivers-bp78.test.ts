@@ -302,7 +302,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Create a decision owned by Grace and record separated Y.2 stage times + ExternalRecordReference on the SAME correlationId!
     const graceDecision = await okHttp<{ id: string }>(
-      "decisions.decision.create",
+      "projects.decision.create",
       { question: "Approve OPP-9001 15% discount?", ownerId: graceId, deciderIds: [graceId] },
       grace,
     );
@@ -838,7 +838,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Finding #1 + #5 (CRITICAL/HIGH): Decision with informed (Carol) & consulted (Dave) participants
     const richDecision = await okHttp<{ id: string }>(
-      "decisions.decision.create",
+      "projects.decision.create",
       {
         question: "Approve Enterprise Tier Renewal?",
         ownerId: graceId,

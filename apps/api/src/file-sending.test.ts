@@ -67,12 +67,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       attachments: [{ type: "drive.file", id: plan.id }],
     }, ada);
     assert.equal(meeting.status, 200, JSON.stringify(meeting.body));
-    const decision = await capability("decisions.decision.create", { question: "Approve the roadmap?", ownerId: "ada", deciderIds: ["ada"] }, ada);
+    const decision = await capability("projects.decision.create", { question: "Approve the roadmap?", ownerId: "ada", deciderIds: ["ada"] }, ada);
     assert.equal(decision.status, 200, JSON.stringify(decision.body));
-    const material = await tool("decisions.material.attach", { decisionId: decision.body.id, kind: "document", title: "Roadmap", sourceResourceType: "drive.file", sourceResourceId: plan.id }, ada);
+    const material = await tool("projects.material.attach", { decisionId: decision.body.id, kind: "document", title: "Roadmap", sourceResourceType: "drive.file", sourceResourceId: plan.id }, ada);
     assert.equal(material.refused, false, JSON.stringify(material.body));
     const seen = await capability(fileSendingOperations.sentList, { id: plan.id }, ada);
-    assert.deepEqual(seen.body.map((row: { app: string }) => row.app).sort(), ["calendar", "decisions"]);
+    assert.deepEqual(seen.body.map((row: { app: string }) => row.app).sort(), ["calendar", "projects"]);
     const record = await documents().prepareSent!(as("ada"), [plan.id], { app: "meet", place: "call", resource: "meet.session" });
     await assert.rejects(meet().atomically(async () => {
       await record();

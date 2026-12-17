@@ -221,7 +221,11 @@ copilotScenario("the administrator fixes the organization at Suggest: Ada's choi
   // A change now waits for Bob, with the rule that asks.
   const explained = await ok<Explained>("copilot.policy.explain", { capability: "office.sheet.write" }, bob);
   assert.deepEqual([explained.decision, explained.rule.key, explained.rule.level], ["ask", "copilot.agentAutonomy", "organization"]);
-  await script([{ toolCalls: [{ name: "office_sheet_write", arguments: { id: sheet, cell: "A2", rows: [["Write the plan"]] } }] }, { text: "I proposed it." }]);
+  await script([
+    { toolCalls: [{ name: "find_workspace_tools", arguments: { query: "office.sheet.write" } }] },
+    { toolCalls: [{ name: "office_sheet_write", arguments: { id: sheet, cell: "A2", rows: [["Write the plan"]] } }] },
+    { text: "I proposed it." },
+  ]);
   const started = await ok<{ id: string }>("copilot.run.start", { prompt: "Add a task." }, bob);
   const waiting = await server.until(started.id, bob, view => view.state === "waiting" || server.ended(view));
   assert.ok((await asked()).some(request => request.tools.includes("office_sheet_write")), "the workspace catalog offered the spreadsheet write");

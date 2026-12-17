@@ -26,6 +26,8 @@ function registerRoutes(app: FastifyInstance, registry: CapabilityRegistry, pipe
 - Pagination examples show how to carry forward each operation's cursor. Event replay's cursor can advance even when no event in that page is visible. For bare lists, the next request takes a value from the last item, using the cursor field the operation defines.
 - Uploads and downloads of bytes stay routes of their own with the same pipeline in front.
 
+The CLI can narrow the catalog with `ids` or a dotted `prefix`. The CLI agent adapter posts an empty object to `/workspace-api/capabilities` for the compact interface or sends `tool` and `arguments` there. The server authenticates each request and checks the target's CLI and HTTP channels. Native calls still use the operation's own POST route and return whole answers.
+
 ## Open
 
 - Whether old route addresses are kept for good or for one release

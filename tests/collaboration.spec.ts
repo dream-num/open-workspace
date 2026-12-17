@@ -93,6 +93,8 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   const [, ada, grace] = accounts;
   const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
 
+  // The comment menu offers project links only to active collectors.
+  const project = await call<{ id: string }>(ada, "projects.project.create", { title: `Release ${stamp}` });
   const sheet = await make(ada, "sheet", `Plan ${stamp}`);
   await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: graceId }, role: "viewer" });
   // A first opening in a new browser loads the editor's code, which takes a while.
@@ -136,7 +138,7 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   const thread = ada.locator('[id^="PANEL-"]').filter({ hasText: "Ship it on Friday?" });
   await thread.getByText("Ship it on Friday?", { exact: true }).click();
   await expect(thread.getByText(/^\d{1,2}:\d{2}\s[AP]M Today$/)).toBeVisible();
-  await expect(thread.getByText("Use as evidence…")).toHaveCount(0);
+  await expect(thread.getByText("Add to project…")).toHaveCount(0);
   await thread.getByRole("button", { name: "More options" }).first().click();
   await expect(ada.getByTestId("office-comment-use-as-evidence").filter({ visible: true })).toHaveCount(1);
   await ada.keyboard.press("Escape");
@@ -157,6 +159,7 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await expect.poll(async () => (await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A2" })).values, { timeout: 10_000 })
     .toEqual([["Still here"]]);
 
+  await call(ada, "projects.project.archive", { projectId: project.id });
   await remove(ada, sheet);
 });
 

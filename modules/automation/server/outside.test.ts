@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { verify } from "@open-workspace/server-core/subscriptions/webhooks";
 import { RetryLater } from "@open-workspace/server-core/tasks";
+import { normalizeSearchItems } from "./outside-connections-port.ts";
 import { answerBody, createOutside, operationUrl, refusalOf, send, Unreachable, type OutsideAnswer, type OutsideRequest } from "./outside.ts";
 import type { Connection } from "./repository.ts";
 
@@ -128,4 +129,11 @@ test("a request goes only where deliveries may go: not over plain HTTP, not to t
   await assert.rejects(send(request("https://169.254.169.254/latest/meta-data")), (error: unknown) => error instanceof Unreachable && /link-local/.test(error.message));
   await assert.rejects(send(request("https://10.0.0.8/api")), (error: unknown) => error instanceof Unreachable && /private network/.test(error.message));
   await assert.rejects(send(request("https://[::ffff:169.254.169.254]/x", { privateNetworks: true, loopback: true })), (error: unknown) => error instanceof Unreachable);
+});
+
+test("a missing title stays missing when a provider supplies only a snippet or a URL", () => {
+  for (const payload of ["Summary", ["Summary"], { results: [{ hostname: "test.example", url: "https://test.example" }] }]) {
+    assert.equal(normalizeSearchItems(payload, 1)[0].title, "");
+  }
+  assert.equal(normalizeSearchItems({ results: [{ title: "Forecast" }] }, 1)[0].title, "Forecast");
 });

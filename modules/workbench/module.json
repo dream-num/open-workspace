@@ -1,0 +1,43 @@
+{
+  "name": "Workbench",
+  "description": "See your tasks, approvals, upcoming events and recent work across the workspace.",
+  "order": 24,
+  "translations": {
+    "zh-CN": {
+      "name": "工作台",
+      "description": "查看你的任务、审批、近期日程和最近的工作。"
+    },
+    "zh-TW": {
+      "name": "工作台",
+      "description": "查看工作區中的工作、簽核、近期行程與最近的工作內容。"
+    },
+    "ja-JP": {
+      "name": "ワークベンチ",
+      "description": "ワークスペースのタスク、承認、今後の予定、最近の作業を確認できます。"
+    },
+    "ko-KR": {
+      "name": "업무 홈",
+      "description": "워크스페이스의 할 일, 결재, 예정된 일정과 최근 업무를 확인하세요."
+    },
+    "de-DE": {
+      "name": "Arbeitsübersicht",
+      "description": "Aufgaben, Genehmigungen, bevorstehende Termine und letzte Aktivitäten im Arbeitsbereich anzeigen."
+    },
+    "fr-FR": {
+      "name": "Tableau de bord",
+      "description": "Consultez vos tâches, approbations, événements à venir et travaux récents dans votre espace de travail."
+    },
+    "es-ES": {
+      "name": "Panel de trabajo",
+      "description": "Consulta tus tareas, aprobaciones, próximos eventos y actividad reciente en el espacio de trabajo."
+    },
+    "pt-BR": {
+      "name": "Painel de trabalho",
+      "description": "Confira tarefas, aprovações, próximos eventos e atividades recentes no espaço de trabalho."
+    },
+    "ar-SA": {
+      "name": "لوحة العمل",
+      "description": "اطّلع على مهامك وموافقاتك ومواعيدك القادمة وأعمالك الأخيرة في مساحة العمل."
+    }
+  }
+}

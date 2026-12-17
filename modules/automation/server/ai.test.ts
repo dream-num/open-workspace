@@ -231,3 +231,15 @@ test("Ask applies the skills its owner turned on as the owner's words and names 
   assert.equal((await bare.verifyStep(ada, definition, "/do/0/weeklyStatus", task))[0].code, "skills_unavailable");
   assert.deepEqual(await bare.verifyStep(ada, definition, "/do/0/weeklyStatus", { call: `${aiSteps.ask.id}:1@default`, with: { prompt: "Summarize." } } as unknown as FlowTask), []);
 });
+
+test("a long Flow input carries forward bounded notes and validates the final structured answer", async () => {
+  const material = "a".repeat(18001) + "Last record";
+  const { asked, run } = setup([{ notes: "First record" }, { notes: "Updated notes" }, { text: "Complete" }]);
+  const result = await run(aiSteps.ask.id, { prompt: "Summarize.", material });
+  assert.deepEqual(result, { text: "Complete", items: [], sources: [] });
+  assert.equal(asked.length, 3);
+  assert.match(JSON.stringify(asked[1].messages), /First record/);
+  assert.match(JSON.stringify(asked[1].messages), /Last record/);
+  assert.match(JSON.stringify(asked[2].messages), /Updated notes/);
+  assert.ok(asked[2].output);
+});

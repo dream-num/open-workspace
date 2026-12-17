@@ -99,7 +99,7 @@ test("the launcher and product bar render the same app artwork in both themes", 
 });
 
 test("Decisions, Forms and Sites show their own product marks on their home pages", async ({ page }) => {
-  for (const [app, color] of [["decisions", "#3267da"], ["forms", "#7746c0"], ["sites", "#5069ca"]]) {
+  for (const [app, color] of [["projects", "#3267da"], ["forms", "#7746c0"], ["sites", "#5069ca"]]) {
     await page.goto(`/#/${app}`);
     const mark = page.locator(".ph-logo .product-icon");
     await expect(mark).toHaveCSS("--product", color);
@@ -163,7 +163,7 @@ test("My agents and the header's assistant button use the same star artwork", as
 
 test("narrow product bars keep the home link named and the account reachable", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
-  for (const [id, name] of [["decisions", "Decisions"], ["agents", "My agents"]]) {
+  for (const [id, name] of [["projects", "Projects"], ["agents", "My agents"]]) {
     await page.goto(`/#/${id}`);
     const bar = page.locator(".ph-bar");
     await expect(bar.getByRole("link", { name, exact: true })).toBeVisible();
@@ -190,7 +190,7 @@ test("the phone account drawer keeps its group typography and application colors
 
 test("the decision search can use the full filter width on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/#/decisions");
+  await page.goto("/#/projects/records");
   const filters = page.locator(".dc-list-filters");
   const search = filters.getByRole("searchbox", { name: "Search" });
   await expect(search).toBeVisible();

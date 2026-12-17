@@ -63,7 +63,7 @@ import { fingerprintOf } from "@open-workspace/server-core/capabilities";
 import type { DriveApprovalsPort } from "@open-workspace/server-core/drive-approvals";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
-import type { DecisionSourcePort } from "@open-workspace/server-core/decisions";
+import type { DecisionSourcePort } from "@open-workspace/server-core/projects";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";
@@ -2878,24 +2878,31 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       templateId?: string;
       dateFrom?: number;
       dateTo?: number;
+      completedFrom?: number;
+      completedBefore?: number;
       personId?: string;
       limit?: number;
     } = {},
-  ): Promise<ApprovalHubItem[]> {
+  ) {
     const view = filter.view ?? "all";
     const actorId = context.actor.id;
     const limit = Math.min(Math.max(filter.limit ?? 100, 1), 200);
+    const byCompletion = filter.completedFrom !== undefined || filter.completedBefore !== undefined;
     const t = await approvalMessages(context);
     const items: ApprovalHubItem[] = [];
 
     // 1. Native Template Approval Requests (strict B.4 record-level read visibility!)
     if (!filter.kind || filter.kind === "template") {
       const rawRequests = await repository.listRequests(context.workspace, {
+        ...(view === "sent" ? { requesterId: actorId } : {}),
         ...(filter.state ? { status: filter.state } : {}),
         ...(filter.templateId ? { templateId: filter.templateId } : {}),
         ...(filter.dateFrom !== undefined ? { dateFrom: filter.dateFrom } : {}),
         ...(filter.dateTo !== undefined ? { dateTo: filter.dateTo } : {}),
-        limit: 500,
+        completedFrom: filter.completedFrom,
+        completedBefore: filter.completedBefore,
+        // The requester sees their own requests. One extra matching row proves overflow.
+        limit: byCompletion && view === "sent" && !filter.personId ? limit + 1 : 500,
       });
       const reqIds = rawRequests.map((r) => r.id);
       const allSteps = await repository.listStepsByRequests(context.workspace, reqIds);
@@ -2970,6 +2977,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           link: `/#/approvals/${req.id}`,
           createdAt: req.createdAt,
           updatedAt: req.updatedAt,
+          ...(req.completedAt != null ? { completedAt: req.completedAt } : {}),
         });
       }
     }
@@ -3099,8 +3107,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     }
 
-    items.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-    return items.slice(0, limit);
+    if (!byCompletion) items.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+    return { items: items.slice(0, limit), ...(items.length > limit ? { hasMore: true } : {}) };
   }
 
   // ---------------------------------------------------------------------------

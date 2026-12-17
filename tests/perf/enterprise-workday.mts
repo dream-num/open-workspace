@@ -90,7 +90,7 @@ export function walDifference(start: WalSnapshot, end: WalSnapshot) {
 }
 
 const operations = ["calendar.event.list", "todos.item.list", "forms.response.mine", "sites.project.get",
-  "contacts.contact.list", "automation.decision.list", "decisions.decision.list", "contacts.contact.update"];
+  "contacts.contact.list", "automation.decision.list", "projects.decision.list", "contacts.contact.update"];
 
 function distribution() {
   const samples = createHistogram({ figures: 3 });

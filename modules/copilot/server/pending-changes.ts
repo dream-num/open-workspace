@@ -51,7 +51,7 @@ import {
 import { scanPromptInjection } from "@open-workspace/server-core/prompt-injection";
 import { contentDigest, type Requests } from "@open-workspace/server-core/requests";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
-import type { DecisionAgentReviewPort, DecisionSourcePort } from "@open-workspace/server-core/decisions";
+import type { DecisionAgentReviewPort, DecisionSourcePort } from "@open-workspace/server-core/projects";
 
 /*
  * Unified Pending Changes & Prompt-Injection Defense (BP60; Part N, N.1–N.8; revising AP5).
@@ -407,9 +407,9 @@ export function createPendingChangesService(options: PendingChangesServiceOption
   ): Promise<void> {
     if (!notifications) return;
     const isFile = record.targetKind === "drive.file";
-    const isDecision = record.targetKind === "decisions.decision";
+    const isDecision = record.targetKind === "projects.decision";
     const fileHref = isFile ? `/#/file/${encodeURIComponent(record.targetId)}` : undefined;
-    const decisionHref = isDecision ? `/#/decisions/${encodeURIComponent(record.targetId)}` : undefined;
+    const decisionHref = isDecision ? `/#/projects/${encodeURIComponent(record.targetId)}` : undefined;
     const secondLevelLinks = isFile
       ? [
         { kind: "diff" as const, label: "Compare changes", href: fileHref! },
@@ -770,7 +770,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         decisionLabelKind: decisionLabel.kind,
         decisionLabelWeight: decisionLabel.weight,
       }, { subject: confirmed.id }).catch(() => undefined);
-      if (confirmed.targetKind !== "decisions.decision") {
+      if (confirmed.targetKind !== "projects.decision") {
         await options.decisionSources?.()?.syncResolution(context, {
           sourceKind: "pending_change",
           sourceRef: { workspace: confirmed.workspaceId, type: PENDING_DECISION_REF_TYPE, id: confirmed.id },
@@ -814,7 +814,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         targetKind: discarded.targetKind,
         targetId: discarded.targetId,
       }, { subject: discarded.id }).catch(() => undefined);
-      if (discarded.targetKind !== "decisions.decision") {
+      if (discarded.targetKind !== "projects.decision") {
         await options.decisionSources?.()?.syncResolution(context, {
           sourceKind: "pending_change",
           sourceRef: { workspace: discarded.workspaceId, type: PENDING_DECISION_REF_TYPE, id: discarded.id },
@@ -1115,7 +1115,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       const requiresDetailReview = requireDetailReasons.length > 0;
       const facts: PendingChangeComputedFacts = {
         kind: "request",
-        capability: "decisions.agent.decide",
+        capability: "projects.agent.decide",
         ...(input.amount !== undefined ? { amounts: [`${input.amount}${input.currency ? ` ${input.currency}` : ""}`] } : {}),
         reachesExternal: false,
         irreversible: isIrreversible,
@@ -1129,7 +1129,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       };
       const provenance: PendingChangeProvenance = {
         triggerKind: "person",
-        sourceKind: "decisions.agent_decision",
+        sourceKind: "projects.agent_decision",
         sourceId: input.decisionId,
         sourceLabel: input.decisionQuestion,
         outsideOrg: false,
@@ -1137,7 +1137,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       };
       const priority: PendingChangePriority = input.priority ?? (isIrreversible ? "P0" : "P1");
       const summary = `Agent ${input.agentId} proposes deciding "${input.decisionQuestion}" -> "${input.optionTitle}"`;
-      // Decision confirmations do not carry a pending-change undo payload (reopening uses decisions.decision.reopen).
+      // Decision confirmations do not carry a pending-change undo payload (reopening uses projects.decision.reopen).
       const canUndo = false;
       const shownSnapshot: PendingChangeShownSnapshot = {
         summary,
@@ -1151,7 +1151,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         capturedAt: at,
       };
       const fingerprint = contentDigest({
-        targetKind: "decisions.decision",
+        targetKind: "projects.decision",
         targetId: input.decisionId,
         optionId: input.optionId,
         optionVersion: input.optionVersion,
@@ -1163,7 +1163,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         id: randomUUID(),
         workspaceId: context.workspace,
         ownerUserId: input.ownerUserId,
-        targetKind: "decisions.decision",
+        targetKind: "projects.decision",
         targetId: input.decisionId,
         targetLabel: input.decisionQuestion,
         summary,
@@ -1758,7 +1758,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         } finally {
           inFlightRequestDecisions.delete(record.requestId);
         }
-      } else if (record.targetKind === "decisions.decision") {
+      } else if (record.targetKind === "projects.decision") {
         const decisionReview = options.decisionAgentReview?.();
         if (!decisionReview) {
           throw new WorkspaceError("not_configured", "Decisions agent review service is not configured on this server.");
@@ -1798,7 +1798,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         decisionLabelKind: decisionLabel.kind,
         decisionLabelWeight: decisionLabel.weight,
       }, { subject: confirmed.id }).catch(() => undefined);
-      if (confirmed.targetKind !== "decisions.decision") {
+      if (confirmed.targetKind !== "projects.decision") {
         await options.decisionSources?.()?.syncResolution(context, {
           sourceKind: "pending_change",
           sourceRef: { workspace: confirmed.workspaceId, type: PENDING_DECISION_REF_TYPE, id: confirmed.id },
@@ -1917,7 +1917,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         } finally {
           inFlightRequestDecisions.delete(record.requestId);
         }
-      } else if (record.targetKind === "decisions.decision") {
+      } else if (record.targetKind === "projects.decision") {
         const decisionReview = options.decisionAgentReview?.();
         if (!decisionReview) {
           throw new WorkspaceError("not_configured", "Decisions agent review service is not configured on this server.");
@@ -1955,7 +1955,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         targetKind: discarded.targetKind,
         targetId: discarded.targetId,
       }, { subject: discarded.id }).catch(() => undefined);
-      if (discarded.targetKind !== "decisions.decision") {
+      if (discarded.targetKind !== "projects.decision") {
         await options.decisionSources?.()?.syncResolution(context, {
           sourceKind: "pending_change",
           sourceRef: { workspace: discarded.workspaceId, type: PENDING_DECISION_REF_TYPE, id: discarded.id },

@@ -14,10 +14,10 @@ Every Open Workspace app renders unmodified through `<PageSurface>` and shared `
 
 ## B-class apps (no Slack counterpart — native Slack design grammar)
 
-Mail, Calendar, Contacts, Admin, Decisions, Approvals, Flows, Forms Home, Company Home, Groups, Copilot Home, Requests, and Account pages map onto `S1`–`S3` using identical Slack styling rules so no screen feels like a reskinned Google holdover:
+Mail, Calendar, Contacts, Admin, Projects, Approvals, Flows, Forms Home, Company Home, Groups, Copilot Home, Requests, and Account pages map onto `S1`–`S3` using identical Slack styling rules so no screen feels like a reskinned Google holdover:
 - **`49px`** aligned sidebar & content headers with `1px` hairline dividers.
 - **`38px`** horizontal tabs with `2px` bottom active underline (`--ow-color-primary`).
 - **`6px`** radii on buttons, inputs, selects, menus, cards, and chips (`8px` on dialogs/popovers) instead of Google's `20px` pills.
 - **`1px`** crisp outlines on controls and cards with a `2px` blue focus halo.
 - **`28px`** compact sidebar navigation rows and **`36px`** standard toolbar/action buttons.
-- **Navigation rail ordering (`interfaces/slack/arrange/navigation.ts`):** Chat first (Home), followed by Drive, Mail, Calendar, Meet, Contacts, Notifications, and file-creating apps, with secondary apps neatly accessible via the rail's Apps launcher (`More`) without crowding the `70px` rail.
+- **Navigation rail ordering (`interfaces/slack/arrange/navigation.ts`):** Workbench when installed, then Chat, Drive, Mail, Calendar, Meet, Studio, Forms, Sites and Contacts, with secondary apps neatly accessible via the rail's Apps launcher (`More`) without crowding the `70px` rail.

@@ -25,7 +25,7 @@ import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/serv
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { DATA_NODES_PORT, FILE_LABELS } from "@open-workspace/server-core/data-sync";
 import { OUTSIDE_CONNECTIONS_PORT } from "@open-workspace/server-core/outside-connections";
-import { DECISION_AGENT_REVIEW_PORT, DECISION_RIGHTS_PORT, DECISION_SOURCE_PORT } from "@open-workspace/server-core/decisions";
+import { DECISION_AGENT_REVIEW_PORT, DECISION_RIGHTS_PORT, DECISION_SOURCE_PORT } from "@open-workspace/server-core/projects";
 import { PROCESS_CONTEXT_PORT } from "@open-workspace/server-core/process-standards";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";

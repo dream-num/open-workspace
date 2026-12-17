@@ -6,7 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
-import type { EvidenceItem } from "@open-workspace/core/decisions";
+import type { EvidenceItem } from "@open-workspace/core/project-records";
 import {
   EVIDENCE_EXTRACTION_CAPABILITIES,
   EVIDENCE_EXTRACTION_EVENTS,
@@ -41,16 +41,16 @@ import { accountsServer, type Headers } from "./testing.ts";
  *        `wasGeneratedBy: { kind: "extraction_run", useId: "knowledge.evidence_extract", modelId }`.
  *      - `independentConfirmations` stays `0`; inferred items count as NOBODY's position.
  *      - Decision owner (Ada) receives EXACTLY ONE batched Part K attention item
- *        (`decisions.extraction.batched`) even when 4 evidence items are extracted across
+ *        (`projects.extraction.batched`) even when 4 evidence items are extracted across
  *        multiple runs in the same batch window.
  *      - Bob (sales lead) sees it on the decision, in `"My inferred positions"`, and in
- *        `decisions.extraction.inbox` (HTTP + MCP); Ada CANNOT confirm/reject Bob's position
+ *        `projects.extraction.inbox` (HTTP + MCP); Ada CANNOT confirm/reject Bob's position
  *        (`403 forbidden`); Bob rejects it -> persisted as `assertion: "rejected"` with
  *        `rejectedBy` and `rejectedAt` while `independentConfirmations` stays `0`.
  *   4. Zero-leak live source-rights redaction:
  *      - Grace (informed on decision, NO access to private quote sheet) sees ONLY redacted stubs
- *        with ZERO secret text or basis leaked via BOTH `decisions.evidence.list` and
- *        `decisions.extraction.inbox`.
+ *        with ZERO secret text or basis leaked via BOTH `projects.evidence.list` and
+ *        `projects.extraction.inbox`.
  *   5. All 4 capabilities & 3 declared events verified over BOTH HTTP and MCP on BOTH DB engines.
  */
 
@@ -393,7 +393,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       id: string;
       options: Array<{ id: string; currentVersion: number }>;
     }>(
-      "decisions.decision.create",
+      "projects.decision.create",
       {
         question: "Approve Acme Q4 enterprise discount tier?",
         ownerId: "ada",
@@ -816,7 +816,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       items: Array<{ id: string; kind: string; level: string; resource?: { type: string; id: string } }>;
     }>("notifications.attention.list", { limit: 50 }, ada);
     const batchedForDecision = adaAttention.items.filter(
-      (item) => item.kind === "decisions.extraction.batched" && item.resource?.id === decision.id,
+      (item) => item.kind === "projects.extraction.batched" && item.resource?.id === decision.id,
     );
     assert.equal(batchedForDecision.length, 1, "Decision owner must receive EXACTLY ONE Part K attention item for all 4 proposals");
 
@@ -847,7 +847,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }>("notifications.attention.list", { limit: 50 }, ada);
     assert.equal(
       adaAttentionAfterSecond.items.filter(
-        (item) => item.kind === "decisions.extraction.batched" && item.resource?.id === decision.id,
+        (item) => item.kind === "projects.extraction.batched" && item.resource?.id === decision.id,
       ).length,
       1,
       "Re-running within the same batch window MUST keep EXACTLY ONE Part K attention item",
@@ -864,7 +864,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         inferredCount: number;
         rejectedCount: number;
       };
-    }>("decisions.evidence.list", { decisionId: decision.id }, ada);
+    }>("projects.evidence.list", { decisionId: decision.id }, ada);
     assert.equal(evidenceListAda.summary.independentConfirmations, 0, "Inferred items MUST NEVER increment independentConfirmations");
     assert.equal(evidenceListAda.summary.inferredCount, 5);
 
@@ -881,7 +881,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Unmatched new draft decision is pending human confirmation (`sourcePath: "model"`)
     const proposalList = await okHttp<{
       proposals: Array<{ id: string; status: string; sourcePath: string; question: string }>;
-    }>("decisions.proposal.list", { status: "pending" }, ada);
+    }>("projects.proposal.list", { status: "pending" }, ada);
     const extractedDraft = proposalList.proposals.find((p) => p.id === liveRun.proposedDecisionIds[0]);
     assert.ok(extractedDraft, "Unmatched extracted decision must appear in pending proposals");
     assert.equal(extractedDraft.status, "pending");
@@ -903,9 +903,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(!gracePayloadText.includes(causalSummary), "Zero secret summary leak for Grace");
     assert.ok(!gracePayloadText.includes(postSheetId), "Zero secret fileId leak for Grace");
 
-    // Sales lead (Bob) sees the inferred causal link in BOTH "My inferred positions" AND `decisions.extraction.inbox` (HTTP + MCP + REST!)
+    // Sales lead (Bob) sees the inferred causal link in BOTH "My inferred positions" AND `projects.extraction.inbox` (HTTP + MCP + REST!)
     const bobMine = await okHttp<{ items: Array<{ decisionId: string; item: EvidenceItem }> }>(
-      "decisions.evidence.mine",
+      "projects.evidence.mine",
       {},
       bob,
     );
@@ -916,7 +916,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     const bobInboxRest = await app.call(
       "GET",
-      `/workspace-api/decisions/${decision.id}/extraction-inbox`,
+      `/workspace-api/projects/${decision.id}/extraction-inbox`,
       undefined,
       bob,
     );
@@ -928,7 +928,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     assert.equal(bobRestBody.modelsConfigured, true);
     const bobRestCausal = bobRestBody.items.find((e) => e.item.id === causalItem.id);
-    assert.ok(bobRestCausal, "Sales lead sees the causal link in decisions.extraction.inbox over REST");
+    assert.ok(bobRestCausal, "Sales lead sees the causal link in projects.extraction.inbox over REST");
     assert.equal(bobRestCausal.canConfirm, true, "Signed-in sales lead can confirm directly over HTTP");
     assert.equal(bobRestCausal.canReject, true, "Signed-in sales lead can reject directly over HTTP");
     assert.equal(bobRestCausal.confidence, 0.84);
@@ -947,7 +947,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     assert.equal(bobInboxBody.modelsConfigured, true);
     const bobCausalEntry = bobInboxBody.items.find((e) => e.item.id === causalItem.id);
-    assert.ok(bobCausalEntry, "Sales lead sees the causal link in decisions.extraction.inbox over MCP");
+    assert.ok(bobCausalEntry, "Sales lead sees the causal link in projects.extraction.inbox over MCP");
     assert.equal(bobCausalEntry.canConfirm, false, "E.3: MCP channel cannot confirm inferred positions on a person's behalf");
     assert.equal(bobCausalEntry.canReject, false, "E.3: MCP channel cannot reject inferred positions on a person's behalf");
     assert.equal(bobCausalEntry.confidence, 0.84);
@@ -955,7 +955,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Ada (NOT the sales lead) CANNOT confirm or reject Bob's inferred position (E.3)!
     const adaRejectBob = await app.capability(
-      "decisions.evidence.confirm",
+      "projects.evidence.confirm",
       { evidenceId: causalItem.id, decision: "rejected" },
       ada,
     );
@@ -963,7 +963,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Sales lead (Bob) REJECTS the inferred causal link!
     const rejected = await okHttp<EvidenceItem>(
-      "decisions.evidence.confirm",
+      "projects.evidence.confirm",
       {
         evidenceId: causalItem.id,
         decision: "rejected",
@@ -979,7 +979,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const afterReject = await okHttp<{
       items: EvidenceItem[];
       summary: { independentConfirmations: number; rejectedCount: number; inferredCount: number };
-    }>("decisions.evidence.list", { decisionId: decision.id }, bob);
+    }>("projects.evidence.list", { decisionId: decision.id }, bob);
     assert.equal(afterReject.summary.independentConfirmations, 0);
     assert.equal(afterReject.summary.rejectedCount, 1);
     assert.ok(
@@ -1010,7 +1010,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const emittedTypes = new Set(outboxEvents.map((e) => e.type));
     assert.ok(emittedTypes.has(EVIDENCE_EXTRACTION_EVENTS.configured), "Missing knowledge.extraction.evidence.configured event");
     assert.ok(emittedTypes.has(EVIDENCE_EXTRACTION_EVENTS.completed), "Missing knowledge.extraction.evidence.completed event");
-    assert.ok(emittedTypes.has(EVIDENCE_EXTRACTION_EVENTS.batched), "Missing decisions.extraction.batched event");
+    assert.ok(emittedTypes.has(EVIDENCE_EXTRACTION_EVENTS.batched), "Missing projects.extraction.batched event");
 
     // -------------------------------------------------------------------------
     // 9. Adversarial Review Regressions (Findings #1–#10 on BOTH SQLite & PostgreSQL)
@@ -1113,7 +1113,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Finding #5: Non-admin caller (Grace) calling `status` sees ZERO unreadable private places, runs, or decision IDs!
     const adaOnlyDecision = await okHttp<{ id: string }>(
-      "decisions.decision.create",
+      "projects.decision.create",
       {
         question: "Confidential Ada-only board compensation plan",
         ownerId: "ada",
@@ -1187,7 +1187,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(mixedCaseMail.place.placeKey, "mailbox:alice@openworkspace.test", "Finding #6: mailbox placeKey must canonicalize to lowercase");
 
-    // Finding #8: Cross-decision `decisions.extraction.inbox` (no decisionId) MUST NOT expose Bob's
+    // Finding #8: Cross-decision `projects.extraction.inbox` (no decisionId) MUST NOT expose Bob's
     // unconfirmed inferred `position` to Ada (even though Ada owns `decision.id`!) — E.14!
     await scriptModel(model, {
       proposals: [
@@ -1394,7 +1394,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Finding #10: Withdrawn decisions are skipped cleanly (never throw 409) & exact + workspace:* configs merge!
     const withdrawnDec = await okHttp<{ id: string }>(
-      "decisions.decision.create",
+      "projects.decision.create",
       {
         question: "Withdrawn BP92 decision",
         ownerId: "ada",
@@ -1404,7 +1404,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       },
       ada,
     );
-    await okHttp("decisions.decision.withdraw", { id: withdrawnDec.id, reason: "No longer needed" }, ada);
+    await okHttp("projects.decision.withdraw", { id: withdrawnDec.id, reason: "No longer needed" }, ada);
     await resetStub();
     await scriptModel(model, { proposals: [], newDecisions: [] });
     const withdrawnRun = await okHttp<{ status: string; proposedEvidenceCount: number }>(

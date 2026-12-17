@@ -13,7 +13,7 @@ import {
   openDecisionEvidencePicker,
   subscribeDecisionEvidencePicker,
 } from "@open-workspace/client-core/decision-evidence-menu";
-import { useDecisionIdentity } from "@open-workspace/client-core/decision-identity";
+import { useProjectIdentity } from "@open-workspace/client-core/project-identity";
 import type { DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
@@ -59,7 +59,7 @@ import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, removedNoticeText, type DisplayMessage, type MessageActions, type Translation } from "./Message";
 import { buildChatMessageEvidenceTarget } from "./evidence-anchor";
 
-const STANCE_PROPOSED_EVENT = ["decisions", "stance", "proposed"].join(".");
+const STANCE_PROPOSED_EVENT = ["projects", "stance", "proposed"].join(".");
 const STANCE_PROPOSED_EVENTS = [STANCE_PROPOSED_EVENT];
 
 /*
@@ -254,21 +254,22 @@ export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, re
     subscribeDecisionEvidencePicker,
     hasDecisionEvidencePicker,
   );
-  const decisionIdentity = useDecisionIdentity({ type: ["chat", "conversation"].join("."), id });
-  const decisionsCoreEnabled = useFeatureSuite(FEATURE_SUITES.decisionsCore) && decisionIdentity.loaded && !!decisionIdentity.snapshot;
+  const projectIdentity = useProjectIdentity({ type: ["chat", "conversation"].join("."), id });
+  const projectsCoreEnabled = useFeatureSuite(FEATURE_SUITES.projectsCore) && projectIdentity.loaded && !!projectIdentity.snapshot;
   // An open workspace policy alone does not put decision actions on every message.
-  const canMarkDecision = decisionsCoreEnabled && (decisionIdentity.hasActiveDeciderIdentity
-    || (decisionIdentity.initiationPolicyMode === "scoped" && decisionIdentity.canInitiateGoal));
-  const decisionsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance) && decisionIdentity.mayShowDecisionButtons;
+  const canMarkDecision = projectsCoreEnabled && (projectIdentity.hasActiveDeciderIdentity
+    || (projectIdentity.initiationPolicyMode === "scoped" && projectIdentity.canInitiateGoal));
+  // Existing proposals are visible to authorized readers even when they collect no project materials.
+  const projectsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.projectsGovernance) && projectsCoreEnabled;
   const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
   const loadStanceProposals = useCallback(async () => {
-    if (!decisionsGovernanceEnabled) {
+    if (!projectsGovernanceEnabled) {
       setStanceTargets(new Map());
       return;
     }
     try {
       const res = await fetch(
-        `${API}/decisions/stance-proposals?sourceKind=chat_message&sourcePrefix=${encodeURIComponent(`${id}:`)}`,
+        `${API}/projects/stance-proposals?sourceKind=chat_message&sourcePrefix=${encodeURIComponent(`${id}:`)}`,
         { credentials: "include", cache: "no-store" },
       );
       if (!res.ok) return;
@@ -299,7 +300,7 @@ export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, re
     } catch {
       // Decisions module may be unavailable; ordinary messages show nothing new.
     }
-  }, [id, decisionsGovernanceEnabled]);
+  }, [id, projectsGovernanceEnabled]);
   useEffect(() => {
     setStanceTargets(new Map());
     void loadStanceProposals();
@@ -1225,11 +1226,11 @@ export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, re
               ...(entry.sender.kind === "person" ? [entry.sender.id] : []),
             ])].filter(Boolean);
             if (participantIds.length) params.set("participants", participantIds.join(","));
-            location.hash = `#/decisions?${params.toString()}`;
+            location.hash = `#/projects?${params.toString()}`;
           },
         }
       : {}),
-    ...(evidencePickerReady && decisionsCoreEnabled && decisionIdentity.hasActiveCollectorIdentity
+    ...(evidencePickerReady && projectsCoreEnabled && projectIdentity.hasActiveCollectorIdentity
       ? {
           useAsEvidence: (entry: ChatMessage) => {
             openDecisionEvidencePicker(

@@ -1,0 +1,25 @@
+.psect-month { overflow: auto; margin-block-start: 8px; }
+.psect-month table { width: 100%; min-width: 650px; table-layout: fixed; border-collapse: collapse; }
+.psect-month th {
+  height: 28px; text-align: center; text-transform: uppercase; color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium);
+}
+.psect-month td { vertical-align: top; padding: 0 3px 4px; border: 1px solid var(--ow-color-outline-variant); }
+.psect-month-date { text-align: center; }
+.psect-month-date time {
+  display: inline-block; min-width: 24px; margin-block: 4px; border-radius: var(--ow-radius-pill);
+  font-size: var(--ow-font-size-12); line-height: 24px; color: var(--ow-color-on-surface);
+}
+.psect-month .outside time { color: var(--ow-color-on-surface-muted); }
+.psect-month time[aria-current] { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.psect-month-date a:hover time:not([aria-current]) { background: var(--ow-color-state-hover); }
+.psect-month-items { min-height: 44px; max-height: 88px; overflow: auto; }
+.psect-month-items > * {
+  display: block; border-radius: var(--ow-radius-6); font-size: var(--ow-font-size-12); line-height: 22px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline: 5px;
+}
+.psect-month-items a { color: var(--ow-color-on-surface); }
+.psect-month-items a:hover { background: var(--ow-color-state-hover); }
+.psect-month-items a[data-kind="event"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.psect-month-items a.is-done { text-decoration: line-through; color: var(--ow-color-on-surface-variant); }
+.psect-month-deadline { color: var(--ow-color-error); font-weight: var(--ow-font-weight-medium); }

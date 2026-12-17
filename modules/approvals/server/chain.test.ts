@@ -11,10 +11,14 @@ import {
   type ApprovalSpecialCasesConfig,
   type DepartmentRouteOverride,
 } from "@open-workspace/core/approvals";
+import { createEvents } from "@open-workspace/server-core/events";
+import { memoryOutbox } from "@open-workspace/server-core/events/repository";
 import { productLocalization } from "@open-workspace/server-core/localization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";
 import type { CalendarOooPort } from "@open-workspace/server-core/approvals";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import { resolveApprovalChain, resolveEffectiveTemplateConfig, type EffectiveTemplateRules } from "./chain.ts";
 import { memoryApprovals } from "./memory.ts";
 import { createApprovalsService } from "./service.ts";
@@ -821,6 +825,37 @@ test("security regressions: no allSkipped auto-approval, DoA FX fail-closed, neg
   let deepExpr: import("@open-workspace/core/approvals").ApprovalConditionExpr = { kind: "leaf", field: "x", op: "eq", value: 1 };
   for (let i = 0; i < 24; i++) deepExpr = { kind: "and", conditions: [deepExpr] };
   assert.equal(evaluateCondition(deepExpr, { x: 1 }), false, "depth > 16 fails closed without stack overflow");
+});
+
+test("personal approved requests survive a page of newer submissions from other employees", async () => {
+  const { deps, repository } = makeFixture([{ id: "me", name: "Me" }, { id: "other", name: "Other" }]);
+  const events = createEvents({ outbox: memoryOutbox(), tasks: createTasks({ repository: memoryTasks() }) });
+  const service = createApprovalsService({ ...deps, events });
+  for (let i = 0; i <= 500; i++) {
+    await repository.putRequest({
+      workspaceId: WORKSPACE, id: "r" + i, templateId: null, templateVersion: null, subjectKind: "template",
+      subjectRefId: null, title: "Renewal", requesterId: i ? "other" : "me", requesterDepartmentId: null,
+      status: "approved", formValues: {}, attachments: [], copyToUserIds: [], currentStepIndex: 0,
+      resolvedChain: {}, resubmissionCount: 0, createdAt: i, completedAt: 501, updatedAt: 600,
+    });
+  }
+  const page = (completedFrom: number, completedBefore: number) => service.listHub({
+    workspace: WORKSPACE, actor: { id: "me", name: "Me", kind: "person" }, scopes: ["read"], channel: "http", requestId: "report",
+  }, { view: "sent", state: "approved", kind: "template", completedFrom, completedBefore, limit: 200 });
+  assert.deepEqual((await page(501, 502)).items.map(item => [item.id, item.completedAt]), [["r0", 501]]);
+  const source = await repository.getRequest(WORKSPACE, "r0");
+  assert.ok(source);
+  for (let i = 1; i <= 200; i++) {
+    await repository.putRequest({ ...source, id: "mine" + i, completedAt: 501 + i });
+  }
+  const exact = await page(501, 701);
+  assert.equal(exact.items.length, 200);
+  assert.ok(!exact.hasMore);
+  const overflow = await page(501, 702);
+  assert.equal(overflow.items.length, 200);
+  assert.equal(overflow.hasMore, true);
+  assert.equal(overflow.items[0].completedAt, 701);
+  assert.equal(overflow.items.at(-1)?.completedAt, 502);
 });
 
 test("sweepRetention fails closed with not_configured when BP21 retention port is unavailable (Finding #8)", async () => {

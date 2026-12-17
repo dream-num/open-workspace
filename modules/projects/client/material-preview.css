@@ -1,0 +1,50 @@
+.app-dialog.prj-preview {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  inline-size: min(1120px, calc(100vw - 32px));
+  max-block-size: calc(100dvh - 32px);
+}
+.prj-preview-panes {
+  display: grid;
+  gap: 12px;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  block-size: min(72dvh, 760px);
+  min-block-size: 0;
+}
+.prj-preview-panes > section { display: grid; grid-template-rows: auto minmax(0, 1fr); min-block-size: 0; }
+.prj-preview-panes h3 {
+  margin: 0 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: var(--ow-font-weight-medium);
+}
+.prj-preview-body {
+  display: grid;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  background: var(--ow-color-page);
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: 12px;
+}
+.prj-preview-body > * { grid-area: 1 / 1; }
+.prj-preview-body > p { place-self: center; z-index: 1; }
+.prj-preview-body > :is(img, iframe, .prj-preview-office), .prj-preview-office > .univer-mount {
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  object-fit: contain;
+  border: 0;
+}
+.prj-preview-body article { padding: 16px; }
+.prj-preview-body pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .app-dialog.prj-preview { inline-size: calc(100vw - 16px); padding: 16px; }
+  .prj-preview-panes.compare { grid-auto-flow: row; grid-template-rows: repeat(2, minmax(0, 1fr)); }
+}

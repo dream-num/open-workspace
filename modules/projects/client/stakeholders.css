@@ -1,0 +1,9 @@
+.prj-team .prj-info > strong > a { color: var(--ow-color-primary); text-decoration: none; }
+.prj-team .prj-info > strong > a:hover { text-decoration: underline; }
+.prj-team .prj-actions > a { max-inline-size: 100%; overflow-wrap: anywhere; }
+.prj-team .prj-list + .prj-bar { margin-block-start: 32px; }
+.prj-team-dialog label.prj-toggle { display: flex; align-items: center; }
+.prj-team-dialog .pp-field { margin-block-start: 16px; }
+.prj-team-dialog .dialog-actions { flex-wrap: wrap; }
+.prj-team-dialog input:not([type=checkbox]), .prj-team-dialog textarea { box-sizing: border-box; }
+.prj-team-dialog .ow-checkbox input { padding: 0; border: 0; }

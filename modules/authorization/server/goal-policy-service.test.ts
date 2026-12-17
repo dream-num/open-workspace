@@ -4,8 +4,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import { memoryGoalInitiationPolicyRepository } from "./goal-policy-repository.ts";
-import { createGoalInitiationPolicyService } from "./goal-policy-service.ts";
+import { memoryProjectInitiationPolicyRepository } from "./goal-policy-repository.ts";
+import { createProjectInitiationPolicyService } from "./goal-policy-service.ts";
 
 function ctx(
   userId: string,
@@ -21,12 +21,12 @@ function ctx(
   };
 }
 
-describe("GoalInitiationPolicyService (ADR 0117)", () => {
+describe("ProjectInitiationPolicyService (ADR 0117)", () => {
   it("allows every active member by default (mode = everyone) and refuses guests", async () => {
     const published: unknown[] = [];
     const events = { publish: async (_ctx: unknown, type: string, data: unknown) => { published.push({ type, data }); } } as unknown as Events;
-    const { port: service } = createGoalInitiationPolicyService({
-      repository: memoryGoalInitiationPolicyRepository(),
+    const { port: service } = createProjectInitiationPolicyService({
+      repository: memoryProjectInitiationPolicyRepository(),
       events,
       now: () => 1_700_000_000_000,
     });
@@ -55,8 +55,8 @@ describe("GoalInitiationPolicyService (ADR 0117)", () => {
           : undefined,
     } as unknown as Memberships;
 
-    const { port: service } = createGoalInitiationPolicyService({
-      repository: memoryGoalInitiationPolicyRepository(),
+    const { port: service } = createProjectInitiationPolicyService({
+      repository: memoryProjectInitiationPolicyRepository(),
       memberships,
       events,
       now: () => 1_700_000_000_000,
@@ -81,7 +81,7 @@ describe("GoalInitiationPolicyService (ADR 0117)", () => {
     assert.deepEqual(saved.userIds, ["ada"]);
     assert.equal(saved.version, 1);
     assert.equal(published.length, 1);
-    assert.equal(published[0]?.type, "authorization.goal.policy.updated");
+    assert.equal(published[0]?.type, "authorization.project.policy.updated");
 
     // ada (direct user), bob (group member), carol (in child department of dept-sales) are allowed.
     assert.equal((await service.canInitiateGoal(ctx("ada"))).allowed, true);

@@ -18,7 +18,7 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
-import type { DecisionSourcePort } from "@open-workspace/server-core/decisions";
+import type { DecisionSourcePort } from "@open-workspace/server-core/projects";
 import type { AutomationRepository, RunActor, RunWait } from "./repository.ts";
 import { matchesFilter, WAIT_EXPIRE, type EngineStep, type EngineStepResult, type startRunner } from "./runner.ts";
 

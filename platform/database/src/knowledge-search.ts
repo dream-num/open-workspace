@@ -31,7 +31,7 @@ export function searchStore(sql: IndexSql): SearchStore {
     const indexed = new Map<string, SearchEntities>();
     for (const resource of resources) {
       if (resource.workspace !== workspace) continue;
-      const entityTypes = resource.type === "decisions.policy" ? ["Policy"] : resource.type === "decisions.decision" ? ["Decision"] : [];
+      const entityTypes = resource.type === "projects.policy" ? ["Policy"] : resource.type === "projects.decision" ? ["Decision"] : [];
       indexed.set(resourceKey(resource), { resource, entityIds: [], entityTypes });
     }
     if (!indexed.size) return [];

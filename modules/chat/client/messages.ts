@@ -1199,7 +1199,7 @@ export default {
   "chat.policy.ephemeral.defaultUnread": "Default unread lifetime (seconds)",
   "chat.policy.ephemeral.maxUnread": "Maximum unread lifetime (seconds)",
   "chat.policy.ephemeral.note": "Ships off by default. Ephemeral sessions stay separate from ordinary direct messages, allow plain text only, and always honor active legal holds and keep retention rules.",
-  "chat.useAsEvidence": "Use as evidence…",
+  "chat.useAsEvidence": "Add to project…",
   "chat.removeLinkPreview": "Remove link preview",
   "chat.preview.card": "[{kind}] {title}",
   "chat.preview.sharedFile": "shared a file",

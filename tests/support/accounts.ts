@@ -16,7 +16,24 @@ export async function signInAs(page: Page, person: string) {
   await page.getByRole("link", { name: "Continue with Test directory" }).click();
   await expect(page.getByRole("heading", { name: "Who is signing in?" })).toBeVisible();
   await page.getByRole("link", { name: person, exact: true }).click();
+  await page.waitForURL((url) => url.origin === PAGE);
+  if (await restoreEnglish(page)) await page.reload();
   await expect(page.getByRole("button", { name: new RegExp(`^Account: ${person}`) })).toBeVisible();
+}
+
+/**
+ * Clears another language the person chose in the organization they work in, and says whether there was one. The
+ * cases find things by their English names, and one stopped by its time limit cannot put the language back itself:
+ * without this, every later case that signs the same person in here fails with it.
+ */
+async function restoreEnglish(page: Page): Promise<boolean> {
+  const response = await page.request.post(api("capabilities/localization.preferences.get"), { data: {} });
+  // Someone without an organization has no preferences to read.
+  if (!response.ok()) return false;
+  const { uiLocale } = (await response.json() as { preferences: { uiLocale: { own?: string; version: number } } }).preferences;
+  if (!uiLocale.own || uiLocale.own.startsWith("en")) return false;
+  await call(page, "localization.preferences.reset", { expectedVersions: { uiLocale: uiLocale.version } });
+  return true;
 }
 
 export async function call<T>(page: Page, id: string, input: object = {}): Promise<T> {
@@ -76,6 +93,7 @@ export async function prepareAccounts(browser: Browser, ...people: string[]): Pr
       pages.push(page);
       if (page !== ada) await signInAs(page, person);
       await workIn(page);
+      await restoreEnglish(page);
       await clearAttention(page.request, PAGE);
     }
     return pages;
@@ -94,6 +112,7 @@ export async function closeAccounts(pages: Page[]) {
 async function openTheOrganization(hedy: Page) {
   await signInAs(hedy, "Hedy Lamarr");
   await workIn(hedy);
+  await restoreEnglish(hedy);
   // The directory verifies addresses, but the test deployment has no verified organization domain.
   await call(hedy, "organization.organization.update", { joinPolicy: "anyone" });
 }

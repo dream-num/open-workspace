@@ -302,6 +302,10 @@ export interface DataSyncStepSummary {
   rowCount: number;
   columnNames: string[];
   sampleRows: Record<string, unknown>[];
+  offset?: number;
+  next?: number;
+  snapshot?: string;
+  aggregate?: { operation: string; column?: string; value: number | null; count: number };
   truncated?: boolean;
   targetFileId?: string;
   appliedLabelId?: string;
@@ -542,6 +546,16 @@ export const dataSyncStepSummarySchema: JsonSchema = {
     connectionName: { type: "string" },
     rowCount: { type: "integer", minimum: 0 },
     columnNames: { type: "array", items: { type: "string" } },
+    offset: { type: "integer", minimum: 0 },
+    next: { type: "integer", minimum: 0 },
+    snapshot: { type: "string" },
+    aggregate: {
+      type: "object", additionalProperties: false, required: ["operation", "value", "count"],
+      properties: {
+        operation: { type: "string" }, column: { type: "string" },
+        value: { type: ["number", "null"] }, count: { type: "integer", minimum: 0 },
+      },
+    },
     sampleRows: { type: "array", maxItems: MAX_RUN_SAMPLE_ROWS, items: { type: "object", additionalProperties: true } },
     truncated: { type: "boolean" },
     targetFileId: { type: "string" },

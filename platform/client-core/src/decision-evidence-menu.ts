@@ -1,15 +1,13 @@
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
-import type { EvidenceKind } from "@open-workspace/core/decisions";
-import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
+import type { EvidenceKind } from "@open-workspace/core/project-records";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
-import { isCurrentSuiteEnabled, subscribeSession } from "./account.ts";
-import { mayShowDecisionButtons, subscribeDecisionIdentity } from "./decision-identity.ts";
+import { mayShowDecisionButtons, subscribeProjectIdentity } from "./project-identity.ts";
 
 /*
  * Optional client-core contribution hook for "Use as evidence" (E.15, BP91).
  *
  * Chat, Office, Mail, Minutes, Calendar, and Tasks menus check `hasDecisionEvidencePicker()` and call
- * `openDecisionEvidencePicker(target)` without importing `modules/decisions/client` or adding picker UI
+ * `openDecisionEvidencePicker(target)` without importing `modules/projects/client` or adding picker UI
  * to the first-load entry script.
  */
 
@@ -25,56 +23,58 @@ export interface DecisionEvidenceMenuTarget {
 
 export type DecisionEvidencePickerHandler = (target: DecisionEvidenceMenuTarget) => void | Promise<void>;
 
-let pickerHandler: DecisionEvidencePickerHandler | undefined;
-const listeners = new Set<() => void>();
+export function createEvidencePicker(canCollect: () => boolean) {
+  let pickerHandler: DecisionEvidencePickerHandler | undefined;
+  const listeners = new Set<() => void>();
 
-function notify(): void {
-  for (const listener of listeners) listener();
-}
-
-/**
- * Registers the workspace's "Use as evidence" picker handler (called by `modules/decisions/client`).
- * Avoids spurious notifications when the handler is unchanged; returns a stale-safe disposer.
- */
-export function registerDecisionEvidencePicker(handler: DecisionEvidencePickerHandler | undefined): () => void {
-  if (pickerHandler !== handler) {
-    pickerHandler = handler;
-    notify();
+  function notify(): void {
+    for (const listener of listeners) listener();
   }
-  return () => {
-    if (pickerHandler === handler && handler !== undefined) {
-      pickerHandler = undefined;
+
+  /**
+   * Registers the workspace's "Use as evidence" picker handler (called by `modules/projects/client`).
+   * Avoids spurious notifications when the handler is unchanged; returns a stale-safe disposer.
+   */
+  function registerDecisionEvidencePicker(handler: DecisionEvidencePickerHandler | undefined): () => void {
+    if (pickerHandler !== handler) {
+      pickerHandler = handler;
       notify();
     }
-  };
-}
-
-export function hasDecisionEvidencePicker(): boolean {
-  return (
-    pickerHandler !== undefined
-    && isCurrentSuiteEnabled(FEATURE_SUITES.decisionsCore)
-    && mayShowDecisionButtons()
-  );
-}
-
-export function subscribeDecisionEvidencePicker(listener: () => void): () => void {
-  listeners.add(listener);
-  const unsubSession = subscribeSession(listener);
-  const unsubIdentity = subscribeDecisionIdentity(listener);
-  return () => {
-    listeners.delete(listener);
-    unsubSession();
-    unsubIdentity();
-  };
-}
-
-/** Opens the registered evidence picker for `target`. Safely guards async rejections and returns `false` when unregistered or disabled. */
-export function openDecisionEvidencePicker(target: DecisionEvidenceMenuTarget): boolean {
-  if (!hasDecisionEvidencePicker() || !pickerHandler) return false;
-  try {
-    void Promise.resolve(pickerHandler(target)).catch(() => undefined);
-  } catch {
-    return false;
+    return () => {
+      if (pickerHandler === handler && handler !== undefined) {
+        pickerHandler = undefined;
+        notify();
+      }
+    };
   }
-  return true;
+
+  function hasDecisionEvidencePicker(): boolean {
+    return pickerHandler !== undefined && canCollect();
+  }
+
+  function subscribeDecisionEvidencePicker(listener: () => void): () => void {
+    listeners.add(listener);
+    const unsubIdentity = subscribeProjectIdentity(listener);
+    return () => {
+      listeners.delete(listener);
+      unsubIdentity();
+    };
+  }
+
+  /** Opens the registered evidence picker for `target`. Safely guards async rejections and returns `false` when unregistered or disabled. */
+  function openDecisionEvidencePicker(target: DecisionEvidenceMenuTarget): boolean {
+    if (!hasDecisionEvidencePicker() || !pickerHandler) return false;
+    try {
+      void Promise.resolve(pickerHandler(target)).catch(() => undefined);
+    } catch {
+      return false;
+    }
+    return true;
+  }
+
+  return { registerDecisionEvidencePicker, hasDecisionEvidencePicker, subscribeDecisionEvidencePicker, openDecisionEvidencePicker };
 }
+
+export const {
+  registerDecisionEvidencePicker, hasDecisionEvidencePicker, subscribeDecisionEvidencePicker, openDecisionEvidencePicker,
+} = createEvidencePicker(mayShowDecisionButtons);

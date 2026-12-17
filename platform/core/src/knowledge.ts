@@ -1015,13 +1015,13 @@ export const EVIDENCE_EXTRACTION_CAPABILITIES = {
   configure: "knowledge.extraction.evidence.configure",
   status: "knowledge.extraction.evidence.status",
   run: "knowledge.extraction.evidence.run",
-  inbox: "decisions.extraction.inbox",
+  inbox: "projects.extraction.inbox",
 } as const;
 
 export const EVIDENCE_EXTRACTION_EVENTS = {
   configured: "knowledge.extraction.evidence.configured",
   completed: "knowledge.extraction.evidence.completed",
-  batched: "decisions.extraction.batched",
+  batched: "projects.extraction.batched",
 } as const;
 
 export interface GraphContextInput {

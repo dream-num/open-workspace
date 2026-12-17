@@ -43,13 +43,15 @@ const PRODUCT_ROUTES: Record<string, string> = {
   Drive: "#/", Docs: "#/doc", "Smart Docs": "#/smartdoc", Sheets: "#/sheet", Slides: "#/slide",
   "Smart Tables": "#/base", Whiteboard: "#/board", PDF: "#/pdf", Forms: "#/forms",
   Chat: "#/chat", Mail: "#/mail", Calendar: "#/calendar", Tasks: "#/tasks", Meet: "#/meet", Contacts: "#/contacts",
-  Groups: "#/groups", Studio: "#/flows", Decisions: "#/decisions", Sites: "#/sites", Admin: "#/admin",
+  Groups: "#/groups", Studio: "#/flows", Projects: "#/projects", Sites: "#/sites", Admin: "#/admin",
 };
 
 /** Goes from Drive to a product's home page through the active interface pack's workspace navigation. */
 export async function openProduct(page: Page, name: string) {
   await page.goto("/");
   const rail = page.getByTestId("slack-rail");
+  // The shell mounts asynchronously. A pinned app is absent from the overflow launcher.
+  await rail.or(page.getByLabel("Apps")).first().waitFor({ state: "visible" });
   if (await rail.count()) {
     if (name === "Admin") {
       const topAdmin = page.getByTestId("slack-topbar-admin");

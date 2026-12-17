@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
 import { test } from "node:test";
+import { selectCapabilityActs } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { FileVersionsAndApprovals } from "@open-workspace/core/drive-approvals";
 import type { WorkspaceFile } from "@open-workspace/core/files";
@@ -123,4 +126,51 @@ test("office.version.snapshot fails closed when caller loses live read permissio
   const tools = versionSnapshotTools({ documents });
   const snapshotCap = tools.find((t) => t.definition.id === "office.version.snapshot")!;
   await assert.rejects(async () => { await snapshotCap.run({ id: "quote-1", nativeRevision: 3 }, viewerContext); }, /access/i);
+});
+
+test("inline parts require export access and embed only verified source images in an independent copy", async () => {
+  const original = { resources: [{ name: "drawings", data: JSON.stringify({ source: "picture", imageSourceType: "UUID" }) }] };
+  const image = Buffer.from("red");
+  let allowExport = false;
+  let reads = 0;
+  let bytes = image;
+  let removed = false;
+  const documents: Pick<Documents, "find" | "allowed" | "part"> = {
+    async find() { return quoteFile; },
+    async allowed(_caller, _id, action) { return action === "read" || (action === "export" && allowExport); },
+    async part(caller, id, name, use) {
+      assert.equal(caller.user, viewerContext.actor.id);
+      assert.equal(id, quoteFile.id);
+      assert.equal(name, "picture");
+      assert.equal(use, "export");
+      if (removed) return;
+      return { name, key: "part-1", mediaType: "image/png", size: image.length, createdAt: quoteFile.createdAt,
+        sha256: createHash("sha256").update(image).digest("hex") };
+    },
+  };
+  const collaboration: Pick<Collaboration, "readAtRevision"> = {
+    async readAtRevision() { return { snapshot: original, revision: 3, currentRevision: 5, kind: "sheet" }; },
+  };
+  const tools = versionSnapshotTools({ documents: documents as Documents, collaboration: collaboration as Collaboration, blobs: {
+    async read(key) { assert.equal(key, "part-1"); reads++; return Readable.from([bytes]); },
+  } });
+  const cap = tools.find(tool => tool.definition.id === "office.version.snapshot")!;
+  const input = { id: quoteFile.id, nativeRevision: 3 };
+  const copy = { ...input, inlineParts: true };
+  assert.deepEqual(selectCapabilityActs(cap.definition.acts, input).map(a => a.act), ["read"]);
+  assert.deepEqual(selectCapabilityActs(cap.definition.acts, copy).map(a => a.act), ["read", "export"]);
+  const plain = await cap.run(input, viewerContext) as { snapshot: typeof original };
+  assert.deepEqual(plain.snapshot, original);
+  await assert.rejects(async () => { await cap.run(copy, viewerContext); }, { code: "forbidden" });
+  assert.equal(reads, 0);
+
+  allowExport = true;
+  const retained = await cap.run(copy, viewerContext) as { snapshot: typeof original };
+  assert.equal(reads, 1);
+  assert.deepEqual(JSON.parse(retained.snapshot.resources[0].data), { source: "data:image/png;base64,cmVk", imageSourceType: "BASE64" });
+  assert.equal(JSON.parse(original.resources[0].data).source, "picture");
+  bytes = Buffer.from("bad");
+  await assert.rejects(async () => { await cap.run(copy, viewerContext); }, { code: "unavailable" });
+  removed = true;
+  await assert.rejects(async () => { await cap.run(copy, viewerContext); }, { code: "invalid_input" });
 });

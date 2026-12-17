@@ -41,7 +41,7 @@ interface Offered { id: string; enabled: boolean; connection?: { id: string; acc
 interface ReadOperation { connector: string; connectorName: string; connection: string; authorization?: string; kind: "personal" | "organization"; reads: boolean }
 const workspaceLabels: Record<string, Record<string, string>> = {
   automation: { externalRef: "copilot.source.externalRecords" },
-  decisions: { decision: "copilot.source.decisions", goal: "copilot.source.goals", policy: "copilot.source.policies" },
+  projects: { decision: "copilot.source.decisions", project: "copilot.source.projects", policy: "copilot.source.policies" },
   minutes: { summary: "copilot.source.minutes" }, chat: { message: "copilot.source.chat" }, drive: { file: "copilot.source.files" },
   mail: { message: "copilot.source.mail" }, calendar: { event: "copilot.source.calendar" }, contacts: { contact: "copilot.source.contacts" },
   transcription: { transcript: "copilot.source.transcripts" }, todos: { item: "copilot.source.tasks" },

@@ -323,12 +323,12 @@ scenario("SAI-AT-01..07: all 7 S1 capabilities obey feature toggles, work over H
         { category: "grammar", original: "box contain", replacement: "box contains", explanation: "Singular verb agreement." },
         { category: "spelling", original: "shiping", replacement: "shipping", explanation: "Correct spelling of shipping." },
       ],
-      correctedText: "# Launch Notes\nThe box contains six bolts and shipping starts Monday.\nThis update covers all logistics details for the regional rollout across three warehouses.",
     }),
   }]);
   const proofPreview = await ok("office.doc.proofread", { id: docId, expectedRevision: docRev, apply: false });
   assert.equal(proofPreview.applied, false);
   assert.equal(proofPreview.changed, true);
+  assert.match(proofPreview.correctedText, /box contains six bolts and shipping/);
   assert.equal(proofPreview.suggestions.length, 2);
   // Apply only the first accepted suggestion via MCP!
   const proofApply = await tool("office.doc.proofread", {

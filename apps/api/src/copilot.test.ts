@@ -308,6 +308,26 @@ copilotScenario("a call that leaves the workspace waits for the person: declined
   assert.equal((await server.capability("copilot.run.read", { id: "not-a-run" })).status, 404);
 });
 
+copilotScenario("a spoken turn loads a missing tool on demand and records only the workspace action (COP-09, VAT-01)", async (context, db) => {
+  const server = await localServer(context, db);
+  await connect(server);
+  const id = await budget(server);
+  await script([
+    { toolCalls: [{ name: "find_workspace_tools", arguments: { query: "drive.file.search" } }] },
+    { toolCalls: [{ name: "drive_file_search", arguments: { query: "Budget" } }] },
+    { text: "Budget is available." },
+  ]);
+  const started = await server.capability("copilot.run.start", { prompt: "Where is Budget?", input: "voice", context: sheetContext(id) });
+  const run = await until(server, started.body.id, ended);
+  assert.equal(run.state, "done", JSON.stringify(run.steps));
+  const [initial, found, answered] = await asked();
+  assert.ok(initial.tools.length <= 12 && initial.tools.includes("find_workspace_tools"));
+  assert.ok(initial.tools.includes("office_sheet_read") && !initial.tools.includes("drive_file_search"));
+  assert.deepEqual(found.tools, ["drive_file_search", "find_workspace_tools", "read_workspace_context"], JSON.stringify(found.messages.at(-1)));
+  assert.ok(answered.messages.some(message => message.role === "tool" && String(message.content).includes(id)));
+  assert.deepEqual(run.steps.map((step: { capability: string }) => step.capability), ["drive.file.search"]);
+});
+
 copilotScenario("a spoken prompt runs with the open file's context as a typed one does and is kept as spoken, over HTTP and MCP; speaking during a run steers it (VAT-01, VOI-020, VOI-021)", async (context, db) => {
   const server = await localServer(context, db);
   await connect(server);
@@ -838,20 +858,35 @@ copilotScenario("a flow's step that starts an administrator's own agent gets no 
   };
   const flow = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition });
   await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+  const runFlow = async (id: string) => {
+    const { run } = await ok<{ run: string }>("automation.flow.run", { id, mode: "live" });
+    let view: { state: string; answer?: { id?: string }; error?: unknown } = { state: "queued" };
+    for (let tries = 0; tries < 400 && !ended(view); tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      view = await ok("automation.run.get", { id: run });
+    }
+    assert.equal(view.state, "done", JSON.stringify(view));
+    return await until(server, view.answer!.id!, ended);
+  };
+  const before = (await asked()).length;
+  const denied = await runFlow(flow.id);
+  assert.equal(denied.state, "done");
+  assert.match(denied.answer ?? "", /No audit records were read/);
+  assert.equal(denied.steps.length, 0);
+  assert.equal((await asked()).length, before);
+
+  const other = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition: {
+    document: { ...definition.document, name: "review" },
+    do: [{ ask: { call: start, with: { prompt: "Recommend a review schedule." } } }],
+  } });
+  await ok("automation.flow.turnon", { id: other.id, revision: other.draftRevision });
   // The model tries an administration read and a plan: neither is a tool of a run a flow's step started.
   await script([
     { toolCalls: [{ name: "admin_audit_list", arguments: {} }] },
     { toolCalls: [{ name: "ask_for_plan", arguments: { title: "Slow down", acts: [{ tool: "admin_setting_change", input: { key: "copilot.agentWakeMinutes", value: 120, expectedVersion: 0 } }] } }] },
     { text: "Nothing I may do." },
   ]);
-  const { run: flowRun } = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live" });
-  let flowView: { state: string; answer?: { id?: string }; error?: unknown } = { state: "queued" };
-  for (let tries = 0; tries < 400 && !ended(flowView); tries++) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    flowView = await ok("automation.run.get", { id: flowRun });
-  }
-  assert.equal(flowView.state, "done", JSON.stringify(flowView));
-  const finished = await until(server, flowView.answer!.id!, ended) as unknown as { state: string; steps: { capability: string; outcome: string }[] };
+  const finished = await runFlow(other.id) as unknown as { state: string; steps: { capability: string; outcome: string }[] };
   assert.equal(finished.state, "done", JSON.stringify(finished));
   const requests = await asked();
   assert.ok(requests.length >= 1);
@@ -951,8 +986,9 @@ copilotScenario("SUT-07: setup proposes each group and invitation separately und
   assert.ok(changes.every(entry => entry.actor.id === changes[0].actor.id && entry.actor.agent));
   const requests = await asked();
   const system = String(requests[0].messages[0].content);
-  assert.match(system, /copilot.agentWakeMinutes/);
-  assert.match(system, /"source": "default"/);
+  assert.doesNotMatch(system, /copilot.agentWakeMinutes/);
+  assert.ok(system.length < 16000);
+  assert.ok(requests[0].tools.includes("read_workspace_context"));
   assert.doesNotMatch(JSON.stringify(requests), new RegExp(marker + "|stub-key-for-tests"));
   assert.ok(!requests[0].tools.includes("ask_for_plan"));
   assert.ok(!requests[0].tools.includes("workspace_request_decide"));
@@ -977,7 +1013,8 @@ copilotScenario("SUT-07: setup reads the organization's safe settings and a decl
     { name: "admin_setting_change", arguments: { key: fields[1], value: "replacement", expectedVersion: 1 } },
     { name: "admin_setting_change", arguments: { key, value: 14, expectedVersion: 1 } },
   ];
-  await script([{ toolCalls: tools }, { text: "Kept the current setting." }]);
+  await script([{ toolCalls: [key, ...fields].map(query => ({ name: "read_workspace_context", arguments: { source: "settings", query } })) },
+    { toolCalls: tools }, { text: "Kept the current setting." }]);
   const run = (await server.capability("copilot.run.start", { prompt: "Review our notification policy.", context: surface })).body;
   const question = await until(server, run.id, view => ended(view) || view.state === "waiting");
   assert.equal(question.state, "waiting", JSON.stringify(question));
@@ -992,7 +1029,9 @@ copilotScenario("SUT-07: setup reads the organization's safe settings and a decl
   const system = String(requests[0].messages[0].content);
   const contextMatch = /<context-([0-9a-f]+)>([\s\S]*?)<\/context-\1>/.exec(system);
   assert.ok(contextMatch, "expected randomized context boundary block");
-  const snapshot = JSON.parse(contextMatch[2]).view.settings as { key: string; value?: unknown; set?: boolean; source: string; label: string; description: string }[];
+  assert.doesNotMatch(system, /notifications.retentionDays/);
+  const data = requests[1].messages.filter(message => message.role === "tool");
+  const snapshot = data.flatMap(message => JSON.parse(String(message.content)).items.map((item: string) => JSON.parse(item))) as { key: string; value?: unknown; set?: boolean; source: string; label: string; description: string }[];
   const policy = snapshot.find(setting => setting.key === key)!;
   assert.deepEqual([policy.label, Boolean(policy.description), policy.value, policy.source], ["Days notifications are kept", true, 19, "organization"]);
   for (const field of fields) {
@@ -1802,7 +1841,7 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
   assert.equal((await cap("automation.flow.list", { format: "document" })).body.length, 1);
   assert.ok((await cap("automation.flow.turnon", revision)).body.enabled);
   const traffic = await asked(stub.port);
-  assert.ok(requests[0].tools.length >= 128, "the ordinary tool catalog reached the model limit");
+  assert.ok(requests[0].tools.length <= 12 && requests[0].tools.includes("find_workspace_tools"));
   assert.deepEqual(traffic[1].tools.filter(tool => tool.startsWith("automation_")).sort(), ["automation_flow_create", "automation_flow_draft"]);
   assert.ok(JSON.stringify(traffic.find(request => !request.tools.length)?.messages).includes(prompt));
 
@@ -1816,20 +1855,18 @@ copilotScenario("a spoken meeting task belongs to the connected employee and sur
     { name: "chat_message_search", arguments: { query: "Marzipan" }, result: "Marzipan planning moved to Thursday." },
     { name: "knowledge_search", arguments: { query: "Marzipan" }, result: "Marzipan requires blue granite." },
   ];
-  await script([{ toolCalls: search.map(({ name, arguments: input }) => ({ name, arguments: input })) }, { text: "找到了相关资料。" }]);
+  await script([{ toolCalls: [{ name: "search_workspace_sources", arguments: { query: "Marzipan", sources: search.map(hit => hit.name) } }] }]);
   const lookup = await ok("copilot.meeting.ask", { ...task, prompt: "请查找我的文件、邮件、聊天记录和知识中与 Marzipan 有关的资料。", utterance: randomUUID() });
   assert.equal(lookup.session, session);
   const result = await until({ capability: cap }, lookup.id, ended);
   assert.equal(result.state, "done");
   const [offered, answered] = (await asked()).slice(traffic.length);
-  assert.equal(offered.tools.length, 128);
-  assert.deepEqual(search.filter(({ name }) => !offered.tools.includes(name)).map(({ name }) => name), []);
+  assert.equal(answered, undefined, "A plain lookup can quote the authorized reads directly");
+  assert.deepEqual(offered.tools, ["search_workspace_sources"]);
   assert.deepEqual(result.steps.map((step: { capability: string; outcome: string }) => [step.capability, step.outcome]),
     search.map(({ name }) => [name.replaceAll("_", "."), "done"]), JSON.stringify(result.steps));
-  const evidence = answered.messages.filter(message => message.role === "tool").map(message => String(message.content));
-  assert.equal(evidence.length, search.length);
-  search.forEach(({ result }, index) => assert.ok(evidence[index].includes(result), evidence[index]));
-  assert.doesNotMatch(evidence.join(" "), /unshared forecast|unshared patent rights/);
+  for (const hit of search) assert.ok(result.answer.includes(hit.result), result.answer);
+  assert.doesNotMatch(result.answer, /unshared forecast|unshared patent rights/);
   assert.equal((await cap("copilot.run.read", { id: lookup.id }, member)).status, 404);
   for (const huddle of [false, true]) {
     const { call } = await ok("chat.call.start", { conversation: direct.id, huddle });

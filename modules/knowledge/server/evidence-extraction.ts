@@ -1,3 +1,4 @@
+import { modelBatches } from "@open-workspace/server-core/models";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { API } from "@open-workspace/core/api";
@@ -13,7 +14,7 @@ import {
   type EvidenceKind,
   type GradedOutcomeState,
   type StanceKind,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { suiteDisabledReason } from "@open-workspace/core/feature-suites";
 import type { FeatureSuitesService } from "@open-workspace/server-core/feature-suites";
@@ -37,8 +38,8 @@ import type {
   DecisionEvidencePort,
   DecisionSourceKind,
   DecisionSourcePort,
-  DecisionsPort,
-} from "@open-workspace/server-core/decisions";
+  ProjectRecordsPort,
+} from "@open-workspace/server-core/projects";
 import { callerOf, type Documents, type EditorSnapshots } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type {
@@ -142,7 +143,7 @@ export interface EvidenceExtractionServiceOptions {
   models?: ModelService;
   modelRoles?: () => ModelRolesPort | undefined;
   events: Events;
-  decisions?: () => DecisionsPort | undefined;
+  decisions?: () => ProjectRecordsPort | undefined;
   decisionSources?: () => DecisionSourcePort | undefined;
   decisionEvidence?: () => DecisionEvidencePort | undefined;
   extractionIntake?: () => DecisionExtractionIntakePort | undefined;
@@ -450,7 +451,7 @@ function extractCommentMetadataFromSnapshot(snapshot: unknown): Map<string, Pars
 }
 
 function parseDecisionIdFromBatchAttentionId(attentionItemId: string): string | undefined {
-  const prefix = "decisions.extraction.batch:";
+  const prefix = "projects.extraction.batch:";
   if (!attentionItemId.startsWith(prefix)) return undefined;
   const rest = attentionItemId.slice(prefix.length);
   const firstSep = rest.indexOf(":");
@@ -741,7 +742,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
       try {
         await authorization.check(
           context,
-          { workspace: context.workspace, type: "decisions.decision", id: decision.id },
+          { workspace: context.workspace, type: "projects.decision", id: decision.id },
           "edit",
         );
         return true;
@@ -1419,7 +1420,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
     let runs = rawRuns;
     if (!isAdmin) {
       const registry = options.capabilities?.();
-      const decisionsPort = options.decisions?.();
+      const projectRecordsPort = options.decisions?.();
       const placeAccessCache = new Map<string, boolean>();
       const decisionAccessCache = new Map<string, boolean>();
       let readableMailboxesPromise: Promise<Set<string>> | undefined;
@@ -1498,11 +1499,11 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
       const canReadDecisionId = async (decisionId: string): Promise<boolean> => {
         const cached = decisionAccessCache.get(decisionId);
         if (cached !== undefined) return cached;
-        if (!decisionsPort) {
+        if (!projectRecordsPort) {
           decisionAccessCache.set(decisionId, false);
           return false;
         }
-        const allowed = await decisionsPort
+        const allowed = await projectRecordsPort
           .getDecision(context, decisionId)
           .then((d) => Boolean(d))
           .catch(() => false);
@@ -2269,11 +2270,11 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
 
     // 3. Load editable open/recent decisions for the caller (enforces LIVE edit permission — read-only
     //    `informed` viewers can NEVER escalate via extractionSysCtx; `withdrawn` decisions are skipped cleanly!).
-    const decisionsPort = options.decisions?.();
+    const projectRecordsPort = options.decisions?.();
     const openDecisions: DecisionRecord[] = [];
-    if (decisionsPort) {
+    if (projectRecordsPort) {
       if (input.decisionId) {
-        const single = await decisionsPort.getDecision(context, input.decisionId).catch(() => undefined);
+        const single = await projectRecordsPort.getDecision(context, input.decisionId).catch(() => undefined);
         if (single && single.state !== "withdrawn") {
           if (!(await canEditDecision(context, single))) {
             throw new WorkspaceError(
@@ -2284,7 +2285,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
           openDecisions.push(single);
         }
       } else {
-        const listed = await decisionsPort
+        const listed = await projectRecordsPort
           .listDecisions(context, {
             state: ["open", "preparing", "ready", "decided", "carrying_out"],
             limit: 50,
@@ -2535,11 +2536,14 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
         }
       }
 
+      const decisionPages = modelBatches(decisionSummaries, 3000);
+      if (!decisionPages.length) decisionPages.push([]);
       for (const bucket of aclBuckets.values()) {
-        for (let offset = 0; offset < bucket.length; offset += MAX_CANDIDATES_PER_MODEL_CALL) {
-          const batch = bucket.slice(offset, offset + MAX_CANDIDATES_PER_MODEL_CALL);
-          const promptPayload = {
-            decisions: decisionSummaries,
+        for (let offset = 0; offset < bucket.length;) {
+          const [batch] = modelBatches(bucket.slice(offset, offset + MAX_CANDIDATES_PER_MODEL_CALL), 5000,
+            item => JSON.stringify([item.sourceKind, item.placeKey, item.basisLabel, item.text]));
+          offset += batch.length;
+          const candidates = {
             candidates: batch.map((c, idx) => ({
               candidateIndex: idx + 1,
               sourceKind: c.sourceKind,
@@ -2551,24 +2555,37 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
             })),
           };
 
-          const generated = await models.generate(
-            {
-              use: knowledgeEvidenceExtractUse,
-              output: MODEL_EXTRACTION_OUTPUT_SCHEMA,
-              priority: "batch",
-              signal,
-              messages: [
-                { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
-                { role: "user", content: JSON.stringify(promptPayload) },
-              ],
-            },
-            context,
-          );
+          const parsed: ModelExtractionOutput = { proposals: [], newDecisions: [] };
+          for (const [index, decisions] of decisionPages.entries()) {
+            const generated = await models.generate(
+              {
+                use: knowledgeEvidenceExtractUse,
+                output: MODEL_EXTRACTION_OUTPUT_SCHEMA,
+                priority: "batch",
+                signal,
+                messages: [
+                  { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
+                  { role: "user", content: JSON.stringify({ decisions, ...candidates }) },
+                ],
+              },
+              context,
+            );
 
-          const actualModelId = generated.source?.model ?? runRow.modelId;
-          if (actualModelId) runRow.modelId = actualModelId;
+            const actualModelId = generated.source?.model ?? runRow.modelId;
+            if (actualModelId) runRow.modelId = actualModelId;
 
-          const parsed = (generated.output ?? { proposals: [], newDecisions: [] }) as ModelExtractionOutput;
+            const part = (generated.output ?? { proposals: [], newDecisions: [] }) as ModelExtractionOutput;
+            const offered = new Set(decisions.map(decision => decision.id));
+            parsed.proposals.push(...(part.proposals ?? []).filter(proposal => offered.has(proposal.decisionId)));
+            // Each candidate may suggest a new decision only once, even across several decision pages.
+            if (!index) parsed.newDecisions = part.newDecisions ?? [];
+          }
+
+          // A match may only become visible on a later page of this ACL bucket.
+          if (decisionPages.length > 1) {
+            const matched = new Set(parsed.proposals.map(item => item.candidateIndex));
+            parsed.newDecisions = parsed.newDecisions.filter(item => !matched.has(item.candidateIndex));
+          }
 
           // Persist inferred evidence items strictly through `DECISION_EVIDENCE_PORT.addEvidence` (BP89).
           if (evidencePort && Array.isArray(parsed.proposals)) {

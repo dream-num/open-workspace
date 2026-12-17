@@ -202,6 +202,11 @@ export default {
     label: "嵌入到门户的来源",
     description: "允许嵌入本组织的文件选择器和编辑器的 HTTPS 来源。仅在本机开发时可使用环回地址的 HTTP 来源。",
   },
+  "workspace.events.storageDays": {
+    label: "工作活动保留天数",
+    description: "控制工作台可回顾的时段和已分发事件的保存时间。缩短后，下次清理会永久删除超期事件，延长后无法恢复已清理的记录。审计日志和订阅回读遵循各自的规则。",
+    options: { "30": "30 天", "90": "90 天", "180": "180 天", "365": "365 天" },
+  },
   "workspace.events.retentionDays": {
     label: "可回读事件的天数",
     description: "应用或管理员可以从游标回读组织事件的天数，用于补读订阅错过的内容。",

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { rowSelection, selectRows, type RowSelection } from "./data-node-page.ts";
 import {
   DATA_ADHOC_SQL_STEP, DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP,
   DEFAULT_MAX_CONCURRENT_QUERIES, DEFAULT_ROW_LIMIT, DEFAULT_RUN_DETAILS_RETENTION_DAYS, MAX_ROW_LIMIT, MAX_RUN_SAMPLE_ROWS,
@@ -3712,7 +3713,7 @@ export function startDataSync(options: DataSyncOptions) {
       http?: DataNodeHttpSpec;
       parameters?: Record<string, unknown>;
       rowLimit?: number;
-    }>({
+    } & RowSelection>({
       ...stepBase,
       id: DATA_NODE_READ_STEP,
       kind: "query",
@@ -3720,11 +3721,12 @@ export function startDataSync(options: DataSyncOptions) {
       idempotent: true,
       requires: { scopes: ["read"] },
       acts: [{ act: "read", resource: "automation.datanode" }],
-      description: "Reads rows from a permitted published data node (at its pinned version, strictly applying server-side caller-bound parameters) or from the caller's own personal read-only database/API connection. Returns counts, column names, and at most 20 sample rows.",
+      description: "Reads rows from a permitted published data node (at its pinned version, strictly applying server-side caller-bound parameters) or from the caller's own personal read-only database/API connection. Returns up to 20 rows. Pass next as the zero-based offset with the same snapshot. Use aggregate to compute across all result pages.",
       input: {
         type: "object",
         additionalProperties: false,
         properties: {
+          ...rowSelection,
           nodeId: { type: "string", minLength: 1, description: "Published data node id." },
           nodeVersion: { type: "integer", minimum: 1, description: "Pinned immutable version of the published node (defaults to currentVersion)." },
           connectionId: { type: "string", minLength: 1, description: "Caller's own personal connection id when reading without a published node." },
@@ -3743,14 +3745,14 @@ export function startDataSync(options: DataSyncOptions) {
           parameters: input.parameters,
           expectedMode: "read",
         });
-        return summarizeRows(executed.rows, executed.columnNames, {
+        return selectRows(executed.rows, summarizeRows(executed.rows, executed.columnNames, {
           nodeId: executed.node.id,
           nodeName: executed.node.name,
           nodeVersion: executed.version.version,
           connectionId: executed.connection.id,
           connectionName: executed.connection.name,
           truncated: executed.truncated,
-        });
+        }), input);
       }
       if (input.connectionId) {
         const executed = await executePersonalConnection(context, {
@@ -3761,11 +3763,11 @@ export function startDataSync(options: DataSyncOptions) {
           parameters: input.parameters,
           rowLimit: input.rowLimit,
         });
-        return summarizeRows(executed.rows, executed.columnNames, {
+        return selectRows(executed.rows, summarizeRows(executed.rows, executed.columnNames, {
           connectionId: executed.connection.id,
           connectionName: executed.connection.name,
           truncated: executed.truncated,
-        });
+        }), input);
       }
       throw new WorkspaceError("invalid_input", "Specify either nodeId or connectionId.");
     }),

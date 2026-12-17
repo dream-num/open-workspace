@@ -98,9 +98,10 @@ test.describe("U9: Slack interface pack", () => {
     await expect(page).toHaveURL(/#\/chat$/);
     const chatSheetBg = await page.locator(".ow-slack-sheet").evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(chatSheetBg).toBe("rgb(255, 255, 255)");
-    // 2. Scrollable 70px rail leads with Chat, Drive, Mail, Calendar, Meet, Flows, Forms, Sites, Contacts;
+    // 2. Scrollable 70px rail leads with Workbench, Chat, Drive, Mail, Calendar, Meet, Flows, Forms, Sites, Contacts;
     //    Admin sits in the top-right utility bar when permitted; `+` Create and `··· More` open cleanly right of the rail.
     const rail = page.getByTestId("slack-rail");
+    await expect(rail.getByRole("link", { name: "Workbench", exact: true })).toBeVisible();
     await expect(rail.getByRole("link", { name: "Chat", exact: true })).toBeVisible();
     await expect(rail.locator('a[href="#/copilot"], a[href="#/media"], a[href="#/groups"]')).toHaveCount(0);
     await expect(rail.getByRole("link", { name: "Drive", exact: true })).toBeVisible();
@@ -135,34 +136,34 @@ test.describe("U9: Slack interface pack", () => {
     expect(moreBox!.x).toBeGreaterThanOrEqual(70);
     expect(moreBox!.width).toBeLessThanOrEqual(290);
     await expect(morePopup.getByRole("link", { name: "Groups", exact: true })).toBeVisible();
-    await expect(morePopup.getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
+    await expect(morePopup.getByRole("link", { name: "Projects", exact: true })).toBeVisible();
     await expect(morePopup.getByRole("link", { name: "Admin", exact: true })).toBeVisible();
     await expect(morePopup.getByRole("link", { name: "Drive", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Docs", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Sheets", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Slides", exact: true })).toHaveCount(0);
 
-    // Pin Admin and Decisions from `··· More`, verify it appears on the rail and persists across reload, then unpin via hover flyout.
+    // Pin Admin and Projects from `··· More`, verify it appears on the rail and persists across reload, then unpin via hover flyout.
     const layoutSaved = () => page.waitForResponse(response => response.url().endsWith("/capabilities/admin.appearance.update") && response.ok());
     await Promise.all([layoutSaved(), morePopup.locator('[data-rail-pin="admin"]').click()]);
     await expect(rail.getByRole("link", { name: "Admin", exact: true })).toBeVisible();
-    await Promise.all([layoutSaved(), morePopup.locator('[data-rail-pin="decisions"]').click()]);
-    await expect(rail.getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
+    await Promise.all([layoutSaved(), morePopup.locator('[data-rail-pin="projects"]').click()]);
+    await expect(rail.getByRole("link", { name: "Projects", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.reload();
-    await expect(page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
+    await expect(page.getByTestId("slack-rail").getByRole("link", { name: "Projects", exact: true })).toBeVisible();
     const adminLink = rail.getByRole("link", { name: "Admin", exact: true });
     await expect(adminLink).toBeVisible();
     await adminLink.hover();
     await Promise.all([layoutSaved(), page.getByTestId("rail-flyout-unpin-admin").click()]);
     await expect(adminLink).toHaveCount(0);
     await expect(page.getByTestId("slack-topbar-admin")).toBeVisible();
-    await page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true }).hover();
-    await expect(page.getByTestId("rail-flyout-unpin-decisions")).toBeVisible();
-    await Promise.all([layoutSaved(), page.getByTestId("rail-flyout-unpin-decisions").click()]);
+    await page.getByTestId("slack-rail").getByRole("link", { name: "Projects", exact: true }).hover();
+    await expect(page.getByTestId("rail-flyout-unpin-projects")).toBeVisible();
+    await Promise.all([layoutSaved(), page.getByTestId("rail-flyout-unpin-projects").click()]);
     await page.reload();
     await expect(page.getByTestId("slack-rail")).toBeVisible();
-    await expect(page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("slack-rail").getByRole("link", { name: "Projects", exact: true })).toHaveCount(0);
 
     // S1 Chat + flat message presentation (`chat.message: "flat"`)
     await page.goto("/?pack=slack#/chat");

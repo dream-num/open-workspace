@@ -150,7 +150,7 @@ test("Shared Drive governance UI, controlled publishing N=2 quorum, clickable Pe
     });
 
     // 1. Admin creates Shared Drive "Finance Templates" and configures Governance in TeamDriveDialog.
-    await page.goto(`${server.origin}/#/projects`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${server.origin}/#/shared-drives`, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "New", exact: true }).click();
     await page.getByRole("menuitem", { name: "New shared drive", exact: true }).click();
     const createDialog = page.getByRole("dialog", { name: "New shared drive" });
@@ -328,7 +328,7 @@ test("Shared Drive governance UI, controlled publishing N=2 quorum, clickable Pe
     await expect(nadia.page.locator(".rq-quorum .pc-chip", { hasText: "Nadia Park" })).toBeVisible();
 
     // Verify published document appears locked read-only inside "Finance Templates" Shared Drive!
-    await clara.page.goto(`${server.origin}/#/projects`, { waitUntil: "domcontentloaded" });
+    await clara.page.goto(`${server.origin}/#/shared-drives`, { waitUntil: "domcontentloaded" });
     const sharedDriveItem = clara.page.locator('.dr-item[aria-label="Finance Templates"]');
     await expect(sharedDriveItem).toBeVisible({ timeout: 20_000 });
     await sharedDriveItem.dblclick();

@@ -1,6 +1,15 @@
 // The editors' messages in Simplified Chinese: app, file and template names, template content, and what the editors say.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.comparison.title": "对比版本",
+  "office.comparison.loading": "正在加载两个版本…",
+  "office.comparison.unavailable": "无法打开其中一个或两个版本。请检查访问权限或重试。",
+  "office.comparison.cells": "按单元格地址只读对比值和公式，不含格式。",
+  "office.comparison.paragraphs": "按段落只读对比正文，不含格式。",
+  "office.comparison.reference": "关联版 · 第 {revision} 版",
+  "office.comparison.latest": "最新版 · 第 {revision} 版",
+  "office.comparison.noChanges": "在本次对比范围内未发现变化。",
+  "office.comparison.limited": "仅显示前 {count, number} 处变化。",
   "office.comments.previous": "上一条评论",
   "office.comments.next": "下一条评论",
   "office.comments.copyText": "复制文本",
@@ -518,7 +527,7 @@ export default {
   "office.comment.proposeCancel": "取消",
   "office.comment.proposeLoading": "正在加载决策…",
   "office.comment.proposeEmpty": "暂无包含选项的待定决策。请先创建决策并添加选项。",
-  "office.comment.useAsEvidence": "用作决策证据…",
+  "office.comment.useAsEvidence": "添加到项目…",
   "office.comments.title": "评论",
   "office.comments.empty": "暂无评论",
   "office.comments.reset": "清除筛选",

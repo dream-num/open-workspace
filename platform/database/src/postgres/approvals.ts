@@ -97,8 +97,11 @@ export function postgresApprovals(database: PostgresDatabase): ApprovalsReposito
       if (filter.requesterId) { params.push(filter.requesterId); where.push(`requester_id = $${params.length}`); }
       if (filter.dateFrom !== undefined) { params.push(filter.dateFrom); where.push(`created_at >= $${params.length}`); }
       if (filter.dateTo !== undefined) { params.push(filter.dateTo); where.push(`created_at <= $${params.length}`); }
+      if (filter.completedFrom !== undefined) { params.push(filter.completedFrom); where.push(`completed_at >= $${params.length}`); }
+      if (filter.completedBefore !== undefined) { params.push(filter.completedBefore); where.push(`completed_at < $${params.length}`); }
+      const order = filter.completedFrom !== undefined || filter.completedBefore !== undefined ? "completed_at" : "created_at";
       params.push(filter.limit ?? 200);
-      return (await on.query<ApprovalRequestRow>(`SELECT * FROM approvals_requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id COLLATE "C" ASC LIMIT $${params.length}`, params)).rows.map(approvalRequestFromRow);
+      return (await on.query<ApprovalRequestRow>(`SELECT * FROM approvals_requests WHERE ${where.join(" AND ")} ORDER BY ${order} DESC, id COLLATE "C" ASC LIMIT $${params.length}`, params)).rows.map(approvalRequestFromRow);
     },
     listRequestsSyncedToBase: async (on, workspaceId, baseFileId) =>
       (await on.query<ApprovalRequestRow>("SELECT * FROM approvals_requests WHERE workspace_id = $1 AND position($2 in resolved_chain_json) > 0", [workspaceId, baseFileId])).rows

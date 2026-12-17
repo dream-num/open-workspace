@@ -185,9 +185,9 @@ export const ANCHOR_REGISTRY = {
   },
   // Wave 2 kind verified by BP89 (`decision`).
   decision: {
-    producer: { file: "modules/decisions/server/knowledge-decision-anchor.ts", symbols: ["createDecisionPassageSource", 'kind: "decision"'] },
-    navigation: { file: "modules/decisions/client/knowledge-navigation.ts", symbols: ["decisionAnchorHref", "parseDecisionAnchorRoute"] },
-    navigationTest: { file: "tests/decisions-evidence-bp89.spec.ts", symbols: ["decisionAnchorHref", "data-anchor-focused"] },
+    producer: { file: "modules/projects/server/knowledge-decision-anchor.ts", symbols: ["createDecisionPassageSource", 'kind: "decision"'] },
+    navigation: { file: "modules/projects/client/knowledge-navigation.ts", symbols: ["decisionAnchorHref", "parseDecisionAnchorRoute"] },
+    navigationTest: { file: "tests/project-evidence-bp89.spec.ts", symbols: ["decisionAnchorHref", "data-anchor-focused"] },
     sampleAnchor: { kind: "decision", decisionId: "dec-1", optionId: "opt-2", version: 2 },
   },
 };
@@ -423,7 +423,7 @@ function verifyLegacyCitationShapes(root, coreSrcDir, legacyShapes, problems) {
 
   for (const name of readdirSync(coreSrcDir)) {
     if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
-    if (name === "decisions.ts" || name === "anchors.ts") continue;
+    if (name === "projects.ts" || name === "anchors.ts") continue;
     const abs = join(coreSrcDir, name);
     if (!statSync(abs).isFile()) continue;
     const relPath = posix.join("platform/core/src", name);

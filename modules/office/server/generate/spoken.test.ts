@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  detectAudioMediaType, extensionForAudio, fallbackSlideScript, joinAudio, MAX_SPOKEN_AUDIO_BYTES, parsedSlideNarrations,
+  detectAudioMediaType, extensionForAudio, fallbackSlideScript, joinAudio, MAX_SPOKEN_AUDIO_BYTES, narrationBatches, parsedSlideNarrations,
   slideNarrationMessages, splitDocumentSections, splitIntoChunks,
 } from "./spoken.ts";
 import type { SlideView } from "../tools/slides.ts";
@@ -110,6 +110,15 @@ test("slide narration prompts isolate slide content and parsedSlideNarrations fa
 
   const parsed = parsedSlideNarrations({ scripts: [{ slideId: "s-2", script: "Revenue grew 12 percent while costs held flat." }] }, [slide]);
   assert.equal(parsed.get("s-2"), "Revenue grew 12 percent while costs held flat.");
+
+  const invented = parsedSlideNarrations({ scripts: [{ slideId: slide.id, script: "Sales doubled to 24%." }] }, [slide]);
+  assert.equal(invented.get(slide.id), fallbackSlideScript(slide));
+  const copies = [0, 1, 2].map(index => ({
+    ...slide, id: String(index), elements: [{ ...slide.elements[0], text: "Slide " + index }, { ...slide.elements[1], text: "Sales rose. ".repeat(20) + "Sales rose." }],
+  }));
+  assert.deepEqual(narrationBatches("Report", [...copies, slide])[0].map(group => group.length), [3, 1]);
+  const repeated = parsedSlideNarrations({ scripts: [{ slideId: "0", script: "The team hired new staff." }] }, copies);
+  assert.equal(repeated.get("0"), "Sales rose.");
 
   const fallback = parsedSlideNarrations({ scripts: [] }, [slide]);
   assert.equal(fallback.get("s-2"), fallbackSlideScript(slide));

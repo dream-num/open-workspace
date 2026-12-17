@@ -178,7 +178,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         category: "usability",
         summary: "Tighten spacing on decision list filter",
         description: "The filter pills wrap onto two lines on 1280px displays.",
-        pagePath: "https://workspace.example/#/decisions?token=secret123&email=grace@example.com#extra",
+        pagePath: "https://workspace.example/#/projects?token=secret123&email=grace@example.com#extra",
         screenshotDataUrl: VALID_PNG_DATA_URL,
         screenshotEdited: true,
         clientInfo: {
@@ -192,7 +192,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     assert.equal(anonIssue.category, "usability");
     assert.deepEqual(anonIssue.labels, ["feedback", "usability"]);
-    assert.equal(anonIssue.pagePath, "#/decisions", "query params, tokens, and email must be stripped from pagePath");
+    assert.equal(anonIssue.pagePath, "#/projects", "query params, tokens, and email must be stripped from pagePath");
     assert.equal(anonIssue.hasScreenshot, true);
     assert.equal(anonIssue.screenshotMime, "image/png");
     assert.equal(anonIssue.screenshotEdited, true);
@@ -204,7 +204,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(anonIssue.externalIssueUrl, "https://tracker.example.test/issues/1");
     assert.equal(mirroredPayloads.length, 1);
     assert.equal(mirroredPayloads[0]!.auth, "Bearer fixture-feedback-webhook-token");
-    assert.equal(mirroredPayloads[0]!.body.pagePath, "#/decisions");
+    assert.equal(mirroredPayloads[0]!.body.pagePath, "#/projects");
     assert.equal("reporterUserId" in mirroredPayloads[0]!.body, false, "webhook mirror must not send reporterUserId");
 
     // Verify declared event carries ZERO PII (poll briefly for async PostgreSQL outbox confirmation)
@@ -229,7 +229,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       "screenshotEdited",
     ]);
     assert.equal(evData.reporterIncluded, false);
-    assert.equal(evData.pagePath, "#/decisions");
+    assert.equal(evData.pagePath, "#/projects");
 
     // 3. Opt-in reporter submission via MCP + JPEG and WebP acceptance
     const graceMcp = (await ws.app("Grace Feedback MCP", grace, "read write")).headers;

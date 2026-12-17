@@ -8,20 +8,21 @@ import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlit
 /*
  * BP93: Workspace Feature Suites (migration 801).
  *
- * Strictly additive paired SQLite & PostgreSQL migration and repository implementation:
+ * Paired SQLite & PostgreSQL migration and repository implementation:
  *   - 801: `workspace_feature_suites` storing per-workspace Feature Suite ON/OFF overrides.
+ *   - 864: migrate existing overrides and the suite constraint together on both engines.
  *
  * Carries `ON DELETE CASCADE` from `workspaces (id)`.
  */
 
-const migration801 = (big: string) => `
+const migration801 = (big: string, app: "decisions" | "projects" = "decisions") => `
   CREATE TABLE workspace_feature_suites (
     workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     suite_id TEXT NOT NULL CHECK (suite_id IN (
       'workspace.core',
       'automation.flows',
-      'decisions.core',
-      'decisions.governance',
+      '${app}.core',
+      '${app}.governance',
       'policies',
       'ai.assistant',
       'ai.operations',
@@ -36,12 +37,36 @@ const migration801 = (big: string) => `
     ON workspace_feature_suites (workspace_id, updated_at DESC);
 `;
 
+const migration864 = (big: string) => `
+  CREATE TEMP TABLE previous_feature_suites AS SELECT * FROM workspace_feature_suites;
+  DROP TABLE workspace_feature_suites;
+  ${migration801(big, "projects")}
+  INSERT INTO workspace_feature_suites (workspace_id, suite_id, enabled, updated_by, updated_at)
+    SELECT workspace_id, CASE suite_id
+      WHEN 'decisions.core' THEN 'projects.core'
+      WHEN 'decisions.governance' THEN 'projects.governance'
+      ELSE suite_id END, enabled, updated_by, updated_at
+    FROM previous_feature_suites;
+  DROP TABLE previous_feature_suites;
+`;
+
 export const featureSuitesMigrations: Migration[] = [
   {
     id: 801,
     name: "workspace_feature_suites",
     sqlite: migration801("INTEGER"),
     postgres: migration801("BIGINT"),
+  },
+  {
+    id: 864,
+    name: "projects: preserve feature suite overrides",
+    removes: { since: "0.1.0" },
+    dataMigration: {
+      strategy: "copy-table",
+      description: "Rebuild the suite constraint and copy every override, translating both legacy suite identifiers.",
+    },
+    sqlite: migration864("INTEGER"),
+    postgres: migration864("BIGINT"),
   },
 ];
 

@@ -49,7 +49,7 @@ register("file", "id", [
 register("file", "fileId", ["drive.approval.request", "drive.approval.list", "models.disclosure.inspect"]);
 register("file", "sourceFileId", ["drive.publish.request"]);
 register("file", "supersedesFileId", ["drive.publish.request"]);
-register("file", "driveFileId", ["decisions.policy.createDraft", "decisions.policy.updateDraft"]);
+register("file", "driveFileId", ["projects.policy.createDraft", "projects.policy.updateDraft"]);
 register("file", "fileIds", ["drive.ai.organize.preview"]);
 register("file", "selectedFileIds", ["drive.ai.organize.apply"]);
 register("file", "file", ["chat.file.grant", "mail.card.check"]);
@@ -77,7 +77,7 @@ register("data", "targetFileId", ["automation.datasync.sync"]);
 /** Approval attachments can pin a version. Reusing the original object keeps that pin when another file is added. */
 export function driveAttachments(action: string, value: unknown) {
   const calendar = action === "calendar.event.create" || action === "calendar.event.update";
-  const approval = ["approvals.request.create", "approvals.request.resubmit", "decisions.goal.approval.start"].includes(action);
+  const approval = ["approvals.request.create", "approvals.request.resubmit", "projects.project.approval.start"].includes(action);
   if (!calendar && !approval) return;
   const key = calendar ? "id" : "fileId";
   const items = value === undefined ? [] : value;

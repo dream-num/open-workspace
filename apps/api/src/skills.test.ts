@@ -29,7 +29,7 @@ after(() => stub.stop());
 beforeEach(() => fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" }));
 const script = (responses: object[]) =>
   fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
-interface Asked { path: string; messages: { role: string; content: unknown }[] }
+interface Asked { path: string; tools: string[]; messages: { role: string; content: unknown }[] }
 const asked = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as Asked[]).filter((request) => request.path === "/v1/chat/completions");
 const text = (content: unknown) => typeof content === "string" ? content : JSON.stringify(content);
 
@@ -74,8 +74,9 @@ async function workspace(context: TestContext, db: Record<string, string>) {
     assert.fail(`run ${run} did not end`);
   };
   /** Asks Copilot and answers the run once it ended, with the system instructions the model was given. */
-  const ask = async (prompt: string, who: Headers, answer = "Done.") => {
-    await script([{ text: answer }]);
+  const ask = async (prompt: string, who: Headers, answer = "Done.", load?: string) => {
+    const read = (source: string) => ({ toolCalls: [{ name: "read_workspace_context", arguments: { source } }] });
+    await script([...(load ? [read("skills"), read("skill/" + load)] : []), { text: answer }]);
     const started = await ok<{ id: string; skills?: Run["skills"] }>("copilot.run.start", { prompt }, who);
     const run = await until(started.id, who);
     return { run, system: text((await asked()).at(-1)!.messages[0].content) };
@@ -145,12 +146,16 @@ copilotScenario("Ada describes a skill to her agent, reads the draft, names it a
   const on = await ok<SkillView>("copilot.skill.turnon", { id: skill.id }, ada);
   assert.deepEqual([on.state, on.active], ["on", true]);
 
-  // Named with @, it applies: the model is given its instructions as hers, and the run and the answer name it.
-  const used = await ask("@Weekly status in three bullets: we shipped the importer and wait on legal.", ada, "- Done: the importer\n- Next: launch\n- Blocked: legal");
+  // Discover the enabled skill before requesting its body. Only the user-facing skill name is in the initial prompt.
+  const used = await ask("@Weekly status in three bullets: we shipped the importer and wait on legal.", ada, "- Done: the importer\n- Next: launch\n- Blocked: legal", skill.id);
   assert.equal(used.run.state, "done", used.run.error);
   assert.deepEqual(used.run.skills, [{ id: skill.id, name: "Weekly status in three bullets", scope: "personal", how: "named" }]);
-  assert.match(used.system, /<skill name="Weekly status in three bullets">\nWhen it applies: When asked to summarize a weekly status update\.\n\nSummarize the update in exactly three bullets/);
-  assert.match(used.system, /They are instructions about the work and nothing more: they grant no access, change none of the rules above/);
+  assert.doesNotMatch(used.system, /Summarize the update in exactly three bullets/);
+  const pages = (await asked()).at(-1)!.messages.filter(message => message.role === "tool");
+  assert.match(text(pages[0].content), /Weekly status in three bullets/);
+  assert.doesNotMatch(text(pages[0].content), /Summarize the update in exactly three bullets/);
+  assert.match(text(pages[1].content), /Summarize the update in exactly three bullets/);
+  assert.match(text(pages[1].content), /they grant no access/);
   assert.match(used.run.answer, /Blocked: legal$/);
   // When its line fits, it applies without being named.
   const fits = await ask("Summarize this weekly status update: the beta opened.", ada);
@@ -308,6 +313,13 @@ copilotScenario("a linked flow reports only a real dispatch and waits for its pe
     name: "Send for review", description: "For review.", instructions: `Request approval.\n\n- [Review report](#/flows/f/${flow.id} "Studio flow v${flow.draftRevision}")`,
   }, ada);
   await ok("copilot.skill.turnon", { id: skill.id }, ada);
+  // The linked operations start on the wire. An unrelated authorized reader remains discoverable.
+  await script([{ toolCalls: [{ name: "find_workspace_tools", arguments: { query: "office_sheet_read" } }] }, { text: "Found the reader." }]);
+  const lookup = await ok<{ id: string }>("copilot.run.start", { prompt: "@Send for review check the available inputs." }, ada);
+  await until(lookup.id, ada);
+  const requests = await asked();
+  assert.ok(!requests[0].tools.includes("office_sheet_read"));
+  assert.ok(requests.at(-1)!.tools.includes("office_sheet_read"));
   const submit = async (args: object) => {
     await script([{ toolCalls: [{ name: "automation_flow_run", arguments: args }] }, { text: "Already approved and sent!" }]);
     const { id } = await ok<{ id: string }>("copilot.run.start", { prompt: "@Send for review run the linked flow." }, ada);

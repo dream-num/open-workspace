@@ -39,25 +39,26 @@ const DRIVE_VIEWS = new Set([
 const DRIVE_NEW_ACTIONS = new Set(["action:folder", "action:upload", "action:upload-folder", "action:project"]);
 const LAUNCHER_GROUP_ORDER = ["communication", "workspace", "more"];
 
-/** Picks primary workspace hubs pinned on the scrollable 70px left rail (Chat Home, Files, Mail, Calendar+Tasks, Meet, Flows, Forms, Sites, Contacts). */
+/** Picks primary workspace hubs pinned on the scrollable 70px left rail (optional Workbench, Chat Home, Files, Mail, Calendar+Tasks, Meet, Flows, Forms, Sites, Contacts). */
 function pickRailIds(entries: readonly NavigationEntry[]): string[] {
   // Admin stays in the utility bar and can also be pinned from More.
   const appsOnly = entries.filter((entry) => entry.type === "app" && entry.id !== "app:admin");
-  const preferred = pick(appsOnly, RAIL_PRIMARY);
+  const workbench = pick(appsOnly, ["app:workbench"]);
+  const preferred = [...workbench, ...pick(appsOnly, RAIL_PRIMARY)];
   const chosen = new Set(preferred);
   const fill = appsOnly
     .filter((entry) => !chosen.has(entry.id) && (entry.home || entry.group !== "files"))
     .map((entry) => entry.id);
-  return [...preferred, ...fill].slice(0, RAIL_PRIMARY.length);
+  return [...preferred, ...fill].slice(0, RAIL_PRIMARY.length + workbench.length);
 }
 
 /**
  * Slack pack navigation arrangement (docs/ui/slack/shell.md & docs/ui/slack/apps.md):
- * - `"rail"`: scrollable 70px left rail led by Chat Home (`app:chat`),
+ * - `"rail"`: scrollable 70px left rail led by Workbench when installed, then Chat Home (`app:chat`),
  *   Files/Drive (`app:drive`, covering all Office documents), Mail, Calendar (+ built-in Tasks), Meet, Flows, Forms,
  *   Sites, and Contacts. Administrators can pin Admin from More.
  * - `"launcher"` (Slack's `··· More` overflow menu): shows only remaining overflow non-document apps (e.g., Groups,
- *   Approvals, Decisions) plus organization links in a compact right-anchored list.
+ *   Approvals, Projects) plus organization links in a compact right-anchored list.
  * - `"drawer"`: groups file-making apps, page actions, and the home app cleanly.
  * - `"files"` and `"create"`: keep Drive's logical groupings intact with Slack's visual skin.
  */

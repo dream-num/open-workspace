@@ -28,7 +28,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { DRIVE_APPROVALS_PORT } from "@open-workspace/server-core/drive-approvals";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LEARNING_CAPTURE } from "@open-workspace/server-core/learning";
-import { DECISION_SOURCE_PORT } from "@open-workspace/server-core/decisions";
+import { DECISION_SOURCE_PORT } from "@open-workspace/server-core/projects";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
@@ -358,7 +358,7 @@ export const approvals: ServerModule = {
             properties: { items: { type: "array", items: anyObjectSchema } },
           },
         },
-        async (input, context) => ({ items: await service.listHub(context, input) }),
+        async (input, context) => ({ items: (await service.listHub(context, input)).items }),
       ),
 
       cap<{
@@ -367,6 +367,8 @@ export const approvals: ServerModule = {
         templateId?: string;
         dateFrom?: number;
         dateTo?: number;
+        completedFrom?: number;
+        completedBefore?: number;
         personId?: string;
         limit?: number;
       }>(
@@ -389,6 +391,8 @@ export const approvals: ServerModule = {
               templateId: { ...idProp, description: "Optional template id filter." },
               dateFrom: { type: "integer", minimum: 0, description: "Optional start timestamp in milliseconds." },
               dateTo: { type: "integer", minimum: 0, description: "Optional end timestamp in milliseconds." },
+              completedFrom: { type: "integer", minimum: 0, description: "Inclusive final resolution time in milliseconds. Orders by most recent resolution." },
+              completedBefore: { type: "integer", minimum: 0, description: "Exclusive final resolution time in milliseconds. Orders by most recent resolution." },
               personId: { ...idProp, description: "Optional requester or approver user id filter." },
               limit: { type: "integer", minimum: 1, maximum: 200, description: "Maximum number of items returned." },
             },
@@ -397,10 +401,13 @@ export const approvals: ServerModule = {
             type: "object",
             additionalProperties: false,
             required: ["items"],
-            properties: { items: { type: "array", items: anyObjectSchema } },
+            properties: {
+              items: { type: "array", items: anyObjectSchema },
+              hasMore: { type: "boolean", description: "True when another visible matching request was found beyond the limit." },
+            },
           },
         },
-        async (input, context) => ({ items: await service.listHub(context, { ...input, kind: "template" }) }),
+        async (input, context) => service.listHub(context, { ...input, kind: "template" }),
       ),
 
       cap<{ id: string }>(

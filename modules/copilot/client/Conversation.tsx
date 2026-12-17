@@ -166,7 +166,7 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
     : resolved.providerId === providerId("drive", "file") ? (fileName ? t("copilot.sight.driveDocument", { name: fileName }) : fallbackSight())
     : resolved.providerId === providerId("chat", "unread") && resolved.sight === "content" ? t("copilot.sight.unreadChat")
     : resolved.providerId === providerId("chat", "conversation") && resolved.sight === "content" ? t("copilot.sight.chat")
-    : resolved.providerId === providerId("decisions", "detail") && resolved.sight === "content" ? t("copilot.sight.decision")
+    : resolved.providerId === providerId("projects", "detail") && resolved.sight === "content" ? t("copilot.sight.decision")
     : resolved.providerId === providerId("mail", "thread") && resolved.sight === "content" ? t("copilot.sight.mail")
     : resolved.sight === "content"
       ? (name ? (selection ? t("copilot.sight.selection", { name, range: selection }) : t("copilot.sight.content", { name })) : fallbackSight())
@@ -193,8 +193,8 @@ function stepTitle(capability: string, scoped: boolean, t: ReturnType<typeof use
   if (capability === "office.slide.add") return t("copilot.step.addSlides");
   if (capability === "workspace.task.get") return t("copilot.step.checkTask");
   if (capability === "sites.part.read") return t("copilot.sitePart.read");
-  if (capability === "decisions.decision.get") return t("copilot.step.readDecision");
-  if (capability === "decisions.policy.listPins") return t("copilot.step.readPinnedPolicies");
+  if (capability === "projects.decision.get") return t("copilot.step.readDecision");
+  if (capability === "projects.policy.listPins") return t("copilot.step.readPinnedPolicies");
   if (capability === "sites.part.replace") return t("copilot.sitePart.replace");
   if (scoped && capability === "automation.connection.read") return t("copilot.source.read");
   if (scoped && capability === knowledgeCapabilities.search.id) return t("copilot.source.search");

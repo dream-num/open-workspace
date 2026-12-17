@@ -26,7 +26,7 @@ import {
 import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AiopsSignalIngestionPort } from "@open-workspace/server-core/aiops";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { DecisionsPort } from "@open-workspace/server-core/decisions";
+import type { ProjectRecordsPort } from "@open-workspace/server-core/projects";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
@@ -139,7 +139,7 @@ export interface StageMetricsServiceOptions {
   events: Events;
   aiopsSignals?: () => AiopsSignalIngestionPort | undefined;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
-  decisions?: () => DecisionsPort | undefined;
+  decisions?: () => ProjectRecordsPort | undefined;
   minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   memberships?: Memberships;
   now?: () => number;

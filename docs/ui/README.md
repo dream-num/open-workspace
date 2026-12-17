@@ -4,7 +4,8 @@ What the default suite does for a person and how its interface is built: Drive, 
 
 | Reference | Covers |
 | --- | --- |
-| [drive.md](drive.md) | Drive: layout, behavior, uploads, Office files, projects |
+| [drive.md](drive.md) | Drive layout, uploads, Office files and shared drives |
+| [Workbench and Projects](workbench.md) | The configurable start page, project overview and navigation |
 | [home.md](home.md) | The home page each product has |
 | [Google icon palette](google-icon-palette.md) | Action marks, native apps, uploaded file families and their light and dark colors in the Google skin |
 | [editor.md](editor.md) | The editor shell: title bar, menus, toolbar |
@@ -27,7 +28,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 
 | Part | Follows |
 | --- | --- |
-| Drive: files, previews of uploads, projects | Google Drive. A project corresponds to a shared drive |
+| Drive files, previews of uploads and shared drives | Google Drive |
 | Docs, Sheets, Slides | Google Docs, Sheets, Slides |
 | Smart Docs | The pageless format of Google Docs, as a product of its own: the SDK's modern document, one continuous page written in blocks |
 | Smart Tables (the SDK's Base), Whiteboard (Board), PDF | Nothing at Google. They follow the common layout of such products and the SDK's own interface |
@@ -38,9 +39,11 @@ Out of scope for the default client: Apps Script and add-ons, editing on phones 
 
 | Address | Page | Holds |
 | --- | --- | --- |
-| `#/` | Drive home | Search, the New menu, suggested files |
+| `#/` | Configured start page | Personal, group or organization preference and the interface pack fallback |
+| `#/workbench` | Workbench | The viewer’s work across enabled apps |
 | `#/files`, `#/folder/:id` | My files, a folder | The files and folders at this level, a breadcrumb, file actions, list or grid |
-| `#/projects`, `#/project/:id` | Projects, a project | Top-level containers next to My files, holding folders and any file |
+| `#/shared-drives`, `#/project/:id` | Shared drives, a shared drive | Team containers in Drive |
+| `#/projects`, `#/projects/p/:id` | Projects, a project | Project list and overview with linked work, people and approvals |
 | `#/recent`, `#/starred`, `#/trash`, `#/storage` | Recent, Starred, Trash, Storage | Visits grouped by date; starred files; restoring and deleting for good; uploads by size |
 | `#/doc`, `#/smartdoc`, `#/sheet`, `#/slide`, `#/base`, `#/board`, `#/pdf` | A product's home | Search, a drawer, the template strip, recent files as grid or list, owner filter, sort, file picker |
 | `#/file/:id` | An editor, or Drive's viewer | An editor's file loads its editor. An upload opens in the viewer. A link to nothing says so and offers a way back |

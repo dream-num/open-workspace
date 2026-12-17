@@ -56,6 +56,14 @@ export default function GroupsApp({ app, route }: AppPageProps) {
     if (session?.principal?.workspace?.role === "guest") return;
     void callCapability<{ allowed: boolean }>("organization.group.creation", {}).then(result => setCanCreate(result.allowed), () => setCanCreate(false));
   }, [session?.principal?.workspace?.id]);
+  useEffect(() => {
+    const [path, query] = route.split("?");
+    const params = new URLSearchParams(query);
+    if (params.get("browse") === "1") setView("all");
+    else if (canCreate && params.get("create") === "group") setCreating(true);
+    else return;
+    window.history.replaceState(null, "", "#" + path);
+  }, [route, canCreate]);
   useEffect(() => { setSearch(""); }, [id]);
   const icons = [Users, Clock3, Building, Folder, Star];
   const selectView = (next: View) => { setView(next); setSearch(""); setDrawer(false); };

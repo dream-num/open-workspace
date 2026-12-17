@@ -391,6 +391,8 @@ pnpm cli call workspace.subscription.create '{"address":"https://hooks.example.c
 
 **Reading what was missed.** `workspace.event.list` with `subscription` and `after`, the id of the last event the program has, answers what came since, oldest first, each once, with `cursor` to read on from while `more` is true; for 7 days, or what the organization's administrators set up to 15 (`workspace.events.retentionDays`).
 
+**Stored events.** Admin → Server → Work activity retention sets `workspace.events.storageDays` for the organization. The deployment default is 90 days and can be set with `WORKSPACE_EVENTS_STORAGE_DAYS`. Accepted values are 30, 90, 180 and 365. The hourly worker removes dispatched events past that period. Workbench uses the same window for personal history. Shortening the window can permanently remove older events. Increasing it cannot restore them. This setting leaves subscription replay, audit and the original records unchanged.
+
 **Callbacks.** A capability that runs as a task takes `callback`, an https address: the answer is the task with `callback.subscription` and `callback.secret`, and when the task ends one signed delivery of `workspace.task.completed`, `failed` or `cancelled` goes there.
 
 **Where deliveries go.** Only to https addresses on the public internet, checked again as each attempt connects: a subscriber must not be able to make the server reach what only it can reach. `WORKSPACE_WEBHOOKS_PRIVATE_ADDRESSES=true` lets a deployment deliver to its private networks; with `WORKSPACE_TESTING`, plain HTTP to this machine is allowed, for the tests' receiver.

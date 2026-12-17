@@ -113,7 +113,7 @@ export function parseSlackStanceAction(payload: unknown, botUserId?: string): Pl
 
   // Optional inline condition/question text supplied from Slack modal/state input when present.
   // When a person clicks the one-action button directly without a modal input, attach a clean default note
-  // so `decisions.stance.set` records the stance rather than dropping the click with 400.
+  // so `projects.stance.set` records the stance rather than dropping the click with 400.
   let conditionText = decoded.conditionText;
   let questionText = decoded.questionText;
   if (isRecord(payload.state) && isRecord(payload.state.values)) {

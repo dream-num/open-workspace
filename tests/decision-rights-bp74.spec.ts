@@ -18,7 +18,7 @@ test.beforeAll(async ({ browser }) => {
 });
 test.afterAll(async () => {
   if (accounts?.[0]) {
-    await call(accounts[0], "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: false }).catch(() => {});
+    await call(accounts[0], "admin.featureSuites.set", { suiteId: "projects.governance", enabled: false }).catch(() => {});
   }
   await closeAccounts(accounts ?? []);
 });
@@ -56,8 +56,8 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   const [hedy] = accounts;
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
-  // BP93: Enable `decisions.governance` (default OFF) before testing BP74 decision rights matrix & without_review.
-  await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
+  // BP93: Enable `projects.governance` (default OFF) before testing BP74 decision rights matrix & without_review.
+  await call(hedy, "admin.featureSuites.set", { suiteId: "projects.governance", enabled: true });
   const hedyId = await sessionUserId(hedy);
   const ruleType = `expense-exception-${stamp}`;
   const csvRuleType = `travel-policy-${stamp}`;
@@ -128,7 +128,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   });
 
   // 5a. Pending with_review agent decision -> open in Decisions UI -> Confirm in one click!
-  const pendingDec = await call<{ id: string; options: { id: string }[] }>(hedy, "decisions.decision.create", {
+  const pendingDec = await call<{ id: string; options: { id: string }[] }>(hedy, "projects.decision.create", {
     question: `Approve airport hotel exception ($300) ${stamp}?`,
     typeId: ruleType,
     state: "ready",
@@ -136,7 +136,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
     options: [{ title: "Approve $300 reimbursement", summary: "Within $500 policy limit" }],
   });
 
-  const proposeRes = await hedy.request.post(api("capabilities/decisions.agent.decide"), {
+  const proposeRes = await hedy.request.post(api("capabilities/projects.agent.decide"), {
     headers: { Authorization: `Bearer ${outsideAgent.token}` },
     data: {
       decisionId: pendingDec.id,
@@ -147,7 +147,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   });
   expect(proposeRes.ok(), await proposeRes.text()).toBe(true);
 
-  await visit(hedy, `#/decisions/${encodeURIComponent(pendingDec.id)}`);
+  await visit(hedy, `#/projects/${encodeURIComponent(pendingDec.id)}`);
   await expect(hedy.getByTestId("who-decides-badge")).toBeVisible();
   await expect(hedy.getByTestId("who-decides-chip")).toContainText("You may decide this yourself");
   await expect(hedy.getByTestId("agent-pending-review-card")).toBeVisible();
@@ -175,7 +175,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
     agentWithoutReviewLimits: { maxAmount: 500, currency: "USD", dailyCap: 5, reopenWindowDays: 14 },
   });
 
-  const autoDec = await call<{ id: string; options: { id: string }[] }>(hedy, "decisions.decision.create", {
+  const autoDec = await call<{ id: string; options: { id: string }[] }>(hedy, "projects.decision.create", {
     question: `Approve taxi receipt ($120) ${stamp}?`,
     typeId: ruleType,
     state: "ready",
@@ -183,7 +183,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
     options: [{ title: "Approve $120 taxi", summary: "Airport transfer" }],
   });
 
-  const autoRes = await hedy.request.post(api("capabilities/decisions.agent.decide"), {
+  const autoRes = await hedy.request.post(api("capabilities/projects.agent.decide"), {
     headers: { Authorization: `Bearer ${outsideAgent.token}` },
     data: {
       decisionId: autoDec.id,
@@ -203,7 +203,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
       kind: "admin.incident.open", title: "Delivery incident", level: "P0", levelReason: "Delivery is blocked", decision: false,
     });
     ids = notice.ids;
-    await visit(hedy, `#/decisions/${encodeURIComponent(autoDec.id)}`);
+    await visit(hedy, `#/projects/${encodeURIComponent(autoDec.id)}`);
     await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Decided");
     await expect(hedy.getByTestId("agent-without-review-pill")).toContainText("Decided by an agent without review");
     await expect(hedy.getByTestId("attention-card")).toHaveCSS("position", "fixed");

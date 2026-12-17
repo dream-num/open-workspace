@@ -1,0 +1,43 @@
+{
+  "name": "Projects",
+  "description": "Organize projects and reference specific file versions.",
+  "order": 64,
+  "translations": {
+    "zh-CN": {
+      "name": "项目",
+      "description": "管理项目，关联文件并核对版本。"
+    },
+    "zh-TW": {
+      "name": "專案",
+      "description": "管理專案並參照特定的檔案版本。"
+    },
+    "ja-JP": {
+      "name": "プロジェクト",
+      "description": "プロジェクトを管理し、特定のファイル バージョンを参照できます。"
+    },
+    "ko-KR": {
+      "name": "프로젝트",
+      "description": "프로젝트를 관리하고 특정 파일 버전을 참조하세요."
+    },
+    "de-DE": {
+      "name": "Projekte",
+      "description": "Projekte organisieren und auf bestimmte Dateiversionen verweisen."
+    },
+    "fr-FR": {
+      "name": "Projets",
+      "description": "Organisez vos projets et référencez des versions précises de vos fichiers."
+    },
+    "es-ES": {
+      "name": "Proyectos",
+      "description": "Organiza proyectos y vincula versiones concretas de los archivos."
+    },
+    "pt-BR": {
+      "name": "Projetos",
+      "description": "Organize projetos e faça referência a versões específicas dos arquivos."
+    },
+    "ar-SA": {
+      "name": "المشاريع",
+      "description": "نظّم المشاريع وأشِر إلى إصدارات محددة من الملفات."
+    }
+  }
+}

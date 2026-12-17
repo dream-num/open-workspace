@@ -27,7 +27,7 @@ Use this pattern when an organizational decision or workspace event owns the end
 - **Responsibility:** Open Workspace owns waiting, retrying, timing out, compensating, and closing the run.
 - **Mechanism:** Flows (`modules/automation`) call registered outside connections (`automation.connection.call`, `automation.connection.wait`) carrying `Idempotency-Key` (`X6`), W3C `traceparent`, and `X-Open-Workspace-Correlation` (`Y.1`).
 - **Handover:**
-  - *Start:* Workspace capability, decision event (`decisions.decision.decided`), or schedule.
+  - *Start:* Workspace capability, decision event (`projects.decision.decided`), or schedule.
   - *Outbound call:* Sends correlation headers and optional single-use callback URL (`POST /workspace-api/automation/callbacks/<token>`).
   - *Completion:* Outside system returns a receipt or posts a signed CloudEvents/Standard Webhooks callback confirming the business outcome (`Y.3`).
 

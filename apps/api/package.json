@@ -26,7 +26,7 @@
     "@open-workspace/copilot-server": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/database": "workspace:*",
-    "@open-workspace/decisions-server": "workspace:*",
+    "@open-workspace/projects-server": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/forms-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
@@ -51,6 +51,7 @@
     "@open-workspace/sites-server": "workspace:*",
     "@open-workspace/todos-server": "workspace:*",
     "@open-workspace/transcription-server": "workspace:*",
-    "@open-workspace/translation-server": "workspace:*"
+    "@open-workspace/translation-server": "workspace:*",
+    "@open-workspace/workbench-server": "workspace:*"
   }
 }

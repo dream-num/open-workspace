@@ -4,7 +4,7 @@ export default {
   "notifications.allApps": "所有应用",
   "notifications.feedError": "无法加载通知。",
   "notifications.title": "通知",
-  "notifications.decisions": "决策",
+  "notifications.projectRecords": "项目记录",
   "notifications.settings": "通知设置",
   "notifications.bellUnread": "{count, plural, other {通知：# 条未读}}",
   "notifications.admin.retry": "重试",

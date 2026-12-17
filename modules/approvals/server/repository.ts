@@ -177,6 +177,8 @@ export interface ApprovalRequestFilter {
   requesterId?: string;
   dateFrom?: number;
   dateTo?: number;
+  completedFrom?: number;
+  completedBefore?: number;
   limit?: number;
 }
 

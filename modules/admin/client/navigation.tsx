@@ -15,7 +15,7 @@ const appGroups = {
   documents: ["drive", "files", "office", "exchange", "features", "sites", "forms", "nextcloud"],
   meetings: ["rtc", "meet", "minutes", "recording", "transcription", "translation"],
   intelligence: ["models", "copilot", "knowledge"],
-  automation: ["automation", "decisions"],
+  automation: ["automation", "projects"],
   services: ["identity", "admin", "organization", "authorization"],
 };
 function navigationGroup(entry: Entry) {

@@ -17,14 +17,14 @@ import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
-import type { DecisionRecord } from "@open-workspace/core/decisions";
+import type { DecisionRecord } from "@open-workspace/core/project-records";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { buildOfficeCommentEvidenceTarget } from "./evidence-anchor";
 import { resolvePinnedFileRevision } from "./historical-snapshot";
 import type { EditorSession } from "./session";
 
-const STANCE_PROPOSED_EVENT = [["decisions", "stance", "proposed"].join(".")];
+const STANCE_PROPOSED_EVENT = [["projects", "stance", "proposed"].join(".")];
 
 export interface ActiveOfficeComment {
   unitId: string;
@@ -100,7 +100,7 @@ export function OfficeCommentStanceOverlay({
 }) {
   const t = useT();
   const session = useSession();
-  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.projectsGovernance);
   const workspace = session?.principal?.workspace?.id ?? "default";
   const evidencePickerReady = useSyncExternalStore(
     subscribeDecisionEvidencePicker,
@@ -123,7 +123,7 @@ export function OfficeCommentStanceOverlay({
     }
     try {
       const res = await fetch(
-        `${API}/decisions/stance-proposals?sourceKind=office_comment&sourcePrefix=${encodeURIComponent(`${fileId}:`)}`,
+        `${API}/projects/stance-proposals?sourceKind=office_comment&sourcePrefix=${encodeURIComponent(`${fileId}:`)}`,
         { credentials: "include", cache: "no-store" },
       );
       if (!res.ok) return;
@@ -190,7 +190,7 @@ export function OfficeCommentStanceOverlay({
   async function loadDecisions() {
     setLoadingDecisions(true);
     try {
-      const res = await callCapability<{ decisions: DecisionRecord[] }>("decisions.decision.list", {
+      const res = await callCapability<{ decisions: DecisionRecord[] }>("projects.decision.list", {
         states: ["open", "preparing", "ready"],
         limit: 50,
       });
@@ -240,7 +240,7 @@ export function OfficeCommentStanceOverlay({
           optionVersion: number;
           anchor: PinnedAnchor;
         };
-      }>("decisions.stance.propose", {
+      }>("projects.stance.propose", {
         decisionId: selectedDecision.id,
         optionId: selectedOption.id,
         optionVersion: selectedOption.currentVersion,

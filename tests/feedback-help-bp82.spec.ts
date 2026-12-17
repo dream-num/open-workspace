@@ -18,10 +18,10 @@ test("BP82: Send feedback redacts screenshot with zero personal data, persists f
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // -------------------------------------------------------------------------
-  // 1. Navigate to Decisions with query params in hash (must be sanitized!)
+  // 1. Navigate to Projects with query params in hash (must be sanitized!)
   // -------------------------------------------------------------------------
-  await page.goto("/#/decisions?token=secret-query-token&email=test@example.com");
-  await expect(page.getByRole("heading", { name: "All decisions" })).toBeVisible({ timeout: 30_000 });
+  await page.goto("/#/projects?token=secret-query-token&email=test@example.com");
+  await expect(page.getByRole("heading", { name: "My projects" })).toBeVisible({ timeout: 30_000 });
 
   // Open Account Menu -> click "Send feedback"
   await page.locator(".popover.account > .popover-trigger").click();
@@ -52,7 +52,7 @@ test("BP82: Send feedback redacts screenshot with zero personal data, persists f
   const privacyDetails = dialog.getByTestId("feedback-privacy-summary");
   await privacyDetails.locator("summary").click();
   await expect(dialog.getByTestId("feedback-privacy-personal-value")).toContainText("None — anonymous");
-  await expect(privacyDetails).toContainText("#/decisions");
+  await expect(privacyDetails).toContainText("#/projects");
   await expect(privacyDetails).not.toContainText("secret-query-token");
   await expect(privacyDetails).not.toContainText("test@example.com");
 
@@ -83,7 +83,7 @@ test("BP82: Send feedback redacts screenshot with zero personal data, persists f
   expect(stored.id).toBe(createdId);
   expect(stored.labels).toContain("feedback");
   expect(stored.labels).toContain("usability");
-  expect(stored.pagePath).toBe("#/decisions");
+  expect(stored.pagePath).toBe("#/projects");
   expect(stored.hasScreenshot).toBe(true);
   expect(stored.screenshotMime).toBe("image/png");
   expect(stored.screenshotEdited).toBe(true);
@@ -107,14 +107,14 @@ test("BP82: Send feedback redacts screenshot with zero personal data, persists f
   await expect(helpPage.getByRole("heading", { name: "How Open Workspace works" })).toBeVisible();
 
   // All 6 core Open Workspace concepts visible
-  for (const id of ["decisions", "secretary", "pendingChanges", "attention", "flows", "featureSuites"]) {
+  for (const id of ["projects", "secretary", "pendingChanges", "attention", "flows", "featureSuites"]) {
     await expect(helpPage.getByTestId(`help-concept-${id}`)).toBeVisible();
   }
 
   // Instant search filtering
   await helpPage.getByTestId("help-search-input").fill("OCEL");
   await expect(helpPage.getByTestId("help-concept-flows")).toBeVisible();
-  await expect(helpPage.getByTestId("help-concept-decisions")).toHaveCount(0);
+  await expect(helpPage.getByTestId("help-concept-projects")).toHaveCount(0);
   await helpPage.getByTestId("help-search-input").fill("");
 
   // Toggle Member First Sign-In checklist step & verify progress updates and persists across reload
@@ -138,7 +138,7 @@ test("BP82: Send feedback redacts screenshot with zero personal data, persists f
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
   await expect(helpPage.getByRole("heading", { name: "了解 Open Workspace" })).toBeVisible({ timeout: 20_000 });
-  await expect(helpPage.getByTestId("help-concept-decisions")).toContainText("决策与简报");
+  await expect(helpPage.getByTestId("help-concept-projects")).toContainText("项目");
   await expect(helpPage.getByTestId("help-concept-featureSuites")).toContainText("功能套件与生效政策");
   await expect(helpPage.getByTestId("help-member-guide")).toContainText("首次登录指南（成员）");
   await expect(helpPage.getByTestId("help-admin-guide")).toContainText("首次配置指南（管理员）");

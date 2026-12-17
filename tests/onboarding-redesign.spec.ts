@@ -341,7 +341,7 @@ test("Track A setup visual stage, dual-theme & reduced motion, DeepSeek tiers, i
       text: "Important real workspace data.",
     });
 
-    await page.goto(`${server.origin}/#/projects`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${server.origin}/#/shared-drives`, { waitUntil: "domcontentloaded" });
     await expect(page.getByText("Policies", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
 
     await page.goto(`${server.origin}/#/admin/p/organization.starterPacks`, { waitUntil: "domcontentloaded" });

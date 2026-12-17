@@ -200,7 +200,7 @@ async function checkColdReplay(site: ReturnType<typeof setup>, input: Parameters
   assert.deepEqual(cold.service.calls, []);
 }
 
-test("a completed mention reports each source actually used, including an outside service's error data", async () => {
+test("a completed mention reports each source actually used across accounts", async () => {
   const site = setup();
   site.operations.push(
     { ...site.operations[0], operation: "forecast", reads: true },
@@ -208,7 +208,6 @@ test("a completed mention reports each source actually used, including an outsid
   );
   // The personal link changed after discovery. The call receipt names the link that served the data.
   site.service.personal = "replacement-sales";
-  site.service.replies.set("quota", "tool error");
   site.model.calls = ["sales__forecast", "sales__quota"];
   const task = { ...request, operations: ["write", "forecast", "quota"] };
   await site.start(task);
@@ -253,8 +252,27 @@ test("a completed run saved without a source report stays private on replay", as
   assert.deepEqual(cold.service.calls, []);
 });
 
+test("a failed outside read withholds partial data and diagnostics even when the provider returns a draft", async () => {
+  for (const reply of ["tool error", "unavailable"] as const) {
+    const site = setup();
+    site.operations.push(
+      { ...site.operations[0], operation: "forecast", reads: true },
+      { ...site.operations[0], operation: "quota", connection: "team-sales", kind: "organization", reads: true },
+    );
+    site.service.replies.set("forecast", reply);
+    site.model.calls = ["sales__quota", "sales__forecast"];
+    const task = { ...request, operations: ["quota", "forecast"] };
+    await site.start(task);
+    const update = site.updates.at(-1);
+    assert.equal(update?.state, "failed");
+    assert.doesNotMatch(JSON.stringify(site.updates), /team-sales quota|ada-sales forecast|lost its response/);
+    assert.deepEqual(site.service.calls, task.operations);
+    await checkColdReplay(site, task);
+  }
+});
+
 test("one unknown source withholds the entire read list on completion and cold replay", async () => {
-  for (const reply of ["no receipt", "other call", "malformed", "unavailable"] as const) {
+  for (const reply of ["no receipt", "other call", "malformed"] as const) {
     const site = setup();
     site.operations.push(
       { ...site.operations[0], operation: "quota", connection: "team-sales", kind: "organization", reads: true },
@@ -268,7 +286,7 @@ test("one unknown source withholds the entire read list on completion and cold r
     const completed = site.updates.at(-1);
     assert.ok(completed?.state === "completed");
     assert.match(completed.answer, /team-sales quota/);
-    assert.match(completed.answer, reply === "unavailable" ? /lost its response/ : /ada-sales forecast/);
+    assert.match(completed.answer, /ada-sales forecast/);
     assert.equal("read" in completed, false, reply);
     assert.deepEqual(site.service.calls, operations);
     await checkColdReplay(site, task);

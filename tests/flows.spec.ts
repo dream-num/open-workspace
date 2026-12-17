@@ -465,7 +465,7 @@ test.describe("Flows in a workspace of one's own", () => {
       document: { ...head("review-register", title), metadata: { agentStarter: { condition: "Review a changed decision." } } },
       schedule: { on: { any: [{ with: { type: "files.file.changed" } }] } },
       do: [
-        { review: { call: "decisions.decision.list:1@default", with: {} } },
+        { review: { call: "projects.decision.list:1@default", with: {} } },
         { zones: { call: "calendar.timezone.list:1@default", with: {} } },
         { register: { call: "office.document.create:1@default", with: { kind: "sheet", name: "Register" } } },
         { sites: { call: "sites.project.list:1@default", with: {} } },
@@ -475,10 +475,10 @@ test.describe("Flows in a workspace of one's own", () => {
     await page.goto("/#/flows/mine");
     const row = page.getByRole("row", { name: new RegExp(title) });
     const tile = row.getByRole("img");
-    await expect(tile).toHaveAccessibleName("When my agent decides · Decisions · Calendar · Sheets · 1 more step");
+    await expect(tile).toHaveAccessibleName("When my agent decides · Projects · Calendar · Sheets · 1 more step");
     await expect(row.locator(".fl-flow-starter")).toContainText("When my agent decides");
     await expect(tile.locator("img")).toHaveAttribute("src", (await page.locator('button[data-panel="copilot"] img').getAttribute("src"))!);
-    await expect(tile.locator("use").first()).toHaveAttribute("href", /#app-decisions$/);
+    await expect(tile.locator("use").first()).toHaveAttribute("href", /#app-projects$/);
     await expect(row.getByRole("link", { name: title }).locator("span").last()).toBeInViewport({ ratio: 1 });
     const starterFits = await row.evaluate(element => {
       const starter = element.querySelector(".fl-flow-starter")!;
@@ -491,7 +491,7 @@ test.describe("Flows in a workspace of one's own", () => {
     await calendar.click();
     await calendar.locator("..").getByRole("button", { name: "Manage step" }).click();
     await editor.getByRole("dialog", { name: "Manage step" }).getByRole("button", { name: "Remove step" }).click();
-    await expect(tile).toHaveAccessibleName("When my agent decides · Decisions · Sheets · Sites");
+    await expect(tile).toHaveAccessibleName("When my agent decides · Projects · Sheets · Sites");
     await expect(tile.locator("use").last()).toHaveAttribute("href", /#app-sites$/);
   });
 

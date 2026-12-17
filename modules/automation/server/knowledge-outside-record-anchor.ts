@@ -14,7 +14,7 @@ import {
 } from "@open-workspace/core/trace-propagation";
 import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { DecisionsPort } from "@open-workspace/server-core/decisions";
+import type { ProjectRecordsPort } from "@open-workspace/server-core/projects";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
 import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -38,7 +38,7 @@ export interface OutsideRecordAccessDeps {
   automationRepository?: AutomationRepository;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
   memberships?: Pick<Memberships, "groupsOf">;
-  decisions?: () => DecisionsPort | undefined;
+  decisions?: () => ProjectRecordsPort | undefined;
 }
 
 export interface OutsideRecordPassageSourceOptions extends OutsideRecordAccessDeps {
@@ -153,7 +153,7 @@ export async function isExternalReferenceReadableLive(
   if (!(await canAccessConnectionLive(context, ref.connectionId, deps))) return false;
   if (ref.decisionId) {
     const decisionPort = deps.decisions?.();
-    // Fail closed when DecisionsPort is unavailable; never allow automation/connection admins to bypass private decision ACLs.
+    // Fail closed when ProjectRecordsPort is unavailable; never allow automation/connection admins to bypass private decision ACLs.
     if (!decisionPort) return false;
     const decision = await decisionPort.getDecision(context, ref.decisionId).catch(() => undefined);
     if (!decision) return false;

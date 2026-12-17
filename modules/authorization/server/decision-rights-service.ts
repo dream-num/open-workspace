@@ -10,7 +10,7 @@ import {
   type DecisionRightsRule,
   type DecisionRightsSubject,
   type DecisionType,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import type { AdminScopeTarget } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
@@ -29,7 +29,7 @@ import type {
   DecisionRightsQuery,
   ResolvedDecisionRights,
   ResolvedDecisionRightsPerson,
-} from "@open-workspace/server-core/decisions";
+} from "@open-workspace/server-core/projects";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";

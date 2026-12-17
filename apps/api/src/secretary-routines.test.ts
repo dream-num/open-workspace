@@ -74,6 +74,9 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   await ok("todos.item.create", { title: "Review rollout checklist" });
   const finished = await ok("todos.item.create", { title: "Prepare estimates" });
   await ok("todos.item.complete", { item: finished.id });
+  const reopened = await ok("todos.item.create", { title: "Recheck the order" });
+  await ok("todos.item.complete", { item: reopened.id });
+  await ok("todos.item.reopen", { item: reopened.id });
   await ok("todos.item.create", { title: "Alice private budget" }, alice);
   await ok("office.document.create", { kind: "doc", name: "Release evidence", text: "Reviewed" });
   // A seven-day interval after completion runs immediately when armed, then waits seven days.
@@ -85,6 +88,12 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   const report = (await notices()).find(note => note.report)!.report!;
   const reportText = await ok("office.doc.read", { id: report.id });
   for (const text of ["Review rollout checklist", "Prepare estimates", "Release evidence"]) assert.ok(reportText.includes(text), reportText);
+  assert.ok(reportText.includes("Prepare estimates · #/tasks/item/" + finished.id), reportText);
+  assert.ok(reportText.indexOf("Prepare estimates") < reportText.indexOf("Open tasks"), reportText);
+  assert.ok(reportText.indexOf("Recheck the order") > reportText.indexOf("Open tasks"), reportText);
+  assert.equal(reportText.match(/Recheck the order/g)?.length, 1);
+  assert.ok(reportText.indexOf("Supporting context") > reportText.indexOf("Open tasks"), reportText);
+  assert.ok(reportText.indexOf("Release evidence") > reportText.indexOf("Supporting context"), reportText);
   assert.ok(!reportText.includes("Alice private budget"));
   assert.notEqual((await app.capability("office.doc.read", { id: report.id }, alice)).status, 200);
   const read = await app.mcp("tools/call", { name: "office_doc_read", arguments: { id: report.id } }, bob);

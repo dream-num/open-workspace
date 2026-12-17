@@ -7,7 +7,7 @@
 export const adminPrivilegeIds = {
   adminAccessRead: "admin.access.read",
   adminBrandManage: "admin.brand.manage",
-  adminDecisionsManage: "admin.decisions.manage",
+  adminProjectsManage: "admin.projects.manage",
   adminEmergencyStopManage: "admin.emergencystop.manage",
   adminEventsRead: "admin.events.read",
   adminExportManage: "admin.export.manage",

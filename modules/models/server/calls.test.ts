@@ -311,6 +311,14 @@ test("a use takes the model confirmed for it and never its kind's default; one t
   assert.deepEqual(await service.available("knowledge.embedding", context), { state: "ready" });
   const vectors = await service.embed({ use: "knowledge.embedding", values: ["agenda", "minutes"] }, context);
   assert.deepEqual(vectors.embeddings, [[6, 3, 1], [7, 3, 1]]);
+  let checks = 0;
+  const paged = await service.embed({
+    use: "knowledge.embedding", values: ["a".repeat(12000), "b".repeat(11000)], includeSource: true,
+    authorize: async () => { checks++; },
+  }, context);
+  assert.deepEqual(paged.embeddings.map(row => row[0]), [12000, 11000]);
+  assert.equal(paged.source?.model, "text-embedding-3-small");
+  assert.equal(checks, 2);
 
   await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 2, changedAt: 2, changedBy: "ada" });
   const off = await service.available("minutes.summary", context);
@@ -1384,4 +1392,16 @@ test("reasoningEffort threads from role binding, per-use setting, and per-call G
   await service.generate({ ...ask("From caller"), reasoningEffort: "high" }, context);
 
   assert.deepEqual(seenEfforts, ["medium", "low", "high"]);
+});
+
+test("context admission counts schemas and reserved output before dispatch and tries a fitting fallback", async () => {
+  const { service, repository } = await setUp();
+  const [primary] = await repository.models("c1");
+  await repository.putModel({ ...primary, contextLength: 1024 });
+  const request = { ...ask(), output: { type: "object", description: "schema ".repeat(300) }, maxOutputTokens: 512 };
+  await control("script", { model: "gpt-4.1-mini", responses: [{ text: "{}" }] });
+  assert.deepEqual((await service.generate(request, context)).output, {});
+  await assert.rejects(service.generate(ask("\u6587".repeat(10000)), context), { code: "invalid_input" });
+  assert.equal((await asked("gpt-4.1")).length, 0);
+  assert.equal((await asked("gpt-4.1-mini")).length, 1);
 });

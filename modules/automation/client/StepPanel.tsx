@@ -265,6 +265,7 @@ function ConnectorChoice({ input, reads, onChange, variables, problem }: {
   const accounts = new Map(operations.map(item => [item.connection, item]));
   const selected = operations.find(item => item.connector === input.connector &&
     (input.connection === undefined ? item.kind === "personal" : item.connection === input.connection));
+  const accessOnly = catalog.value?.connectors.find(entry => entry.id === selected?.connector)?.kind !== "mcp";
   const choices = operations.filter(item => item.connection === selected?.connection);
   const action = choices.find(item => item.operation === input.operation);
   const label = (item: typeof operations[number]) => {
@@ -318,7 +319,11 @@ function ConnectorChoice({ input, reads, onChange, variables, problem }: {
       </SelectControl>
       <div className="fl-drive-actions">
         <button type="button" className="fl-text-button" onClick={() => setManaging(true)}>{t("flows.hub.manage")}</button>
-        {selected && <ConnectionTest key={selected.connection} accessOnly={catalog.value?.connectors.find(entry => entry.id === selected.connector)?.kind !== "mcp"} check={async () => {
+        {selected && <ConnectionTest key={selected.connection} accessOnly={accessOnly} check={async () => {
+          if (accessOnly) {
+            const fresh = await callCapability<typeof operations>("automation.connection.operations", {});
+            return fresh.some(item => item.reads === reads && item.connector === selected.connector && item.connection === selected.connection);
+          }
           await callCapability("automation.connector.check", { connector: selected.connector, connection: selected.connection });
           return true;
         }}/>}

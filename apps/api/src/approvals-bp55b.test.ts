@@ -505,6 +505,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const finalReq = await ok<ApprovalRequestDetail>("approvals.request.get", { id: req.id }, grace.headers);
     assert.equal(finalReq.status, "approved");
     assert.ok(finalReq.completedAt !== null);
+    const byResolution = (completedBefore: number) => ok<{ items: ApprovalHubItem[] }>("approvals.request.list", {
+      view: "sent", state: "approved", completedFrom: finalReq.completedAt, completedBefore,
+    }, grace.headers);
+    const resolved = await byResolution(finalReq.completedAt + 1);
+    assert.equal(resolved.items.find(item => item.id === req.id)?.completedAt, finalReq.completedAt);
+    assert.equal((await byResolution(finalReq.completedAt)).items.length, 0);
 
     // 12. Unified Approvals Hub + MCP parity: combine Template request + Drive file approval (BP55a)!
     const doc = await ok<{ id: string }>("office.document.create", { name: "Board Deck", kind: "doc" }, grace.headers);

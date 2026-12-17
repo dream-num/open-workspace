@@ -1,11 +1,11 @@
-import { DECISION_GOAL_CAPABILITIES } from "@open-workspace/core/decision-goals";
+import { PROJECT_CAPABILITIES } from "@open-workspace/core/projects";
 import {
   AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES,
   DECISION_CAPABILITIES,
-} from "@open-workspace/core/decisions";
+} from "@open-workspace/core/project-records";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { DecisionRightsQuery } from "@open-workspace/server-core/decisions";
+import type { DecisionRightsQuery } from "@open-workspace/server-core/projects";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type {
@@ -183,11 +183,11 @@ export function registerDecisionRightsRoutes(
       preHandler: allow("read", { pipeline: true }),
       schema: {
         tags: ["authorization"],
-        summary: "Read the organization Decision Goal initiation policy",
+        summary: "Read the organization Project initiation policy",
       },
     },
     async (request, reply) =>
-      handle(reply, () => run(request, DECISION_GOAL_CAPABILITIES.policyGet, {})),
+      handle(reply, () => run(request, PROJECT_CAPABILITIES.policyGet, {})),
   );
 
   app.put<{ Body: Record<string, unknown> }>(
@@ -196,11 +196,11 @@ export function registerDecisionRightsRoutes(
       preHandler: allow("write", { pipeline: true }),
       schema: {
         tags: ["authorization"],
-        summary: "Update the organization Decision Goal initiation policy",
+        summary: "Update the organization Project initiation policy",
       },
     },
     async (request, reply) =>
-      handle(reply, () => run(request, DECISION_GOAL_CAPABILITIES.policySet, request.body ?? {})),
+      handle(reply, () => run(request, PROJECT_CAPABILITIES.policySet, request.body ?? {})),
   );
 
   app.delete<{ Params: { id: string } }>(

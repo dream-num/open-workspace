@@ -12,10 +12,10 @@ Open Workspace {{version}}. Follow these instructions whenever you prepare, summ
 
 ## Before compiling a brief
 
-1. Read the current decision record with `capability:decisions.decision.get`, its explicit conditions with `capability:decisions.condition.list`, and its authorized evidence with `capability:decisions.evidence.list`.
-2. Search related past decisions strictly under the reader's live rights with `capability:decisions.precedent.search`, preserving `knownAt` context, outcomes, explicit conditions, and E.5 scope labels.
-3. When a policy applies to a discount or exception, check recurring one-off exceptions with `capability:decisions.precedent.exceptionCount`. If one-off exceptions meet or exceed the configured review threshold, note that the policy owner should consider reviewing the policy.
-4. Generate or store the brief with `capability:decisions.brief.generate` (choosing the matching `templateKey` for the decision type when available). When no workspace model is configured, never fabricate an AI brief; an outside agent connected over MCP may submit an explicitly AI-labelled brief (`generatedByKind: "outside_agent"`) using only sources the reader may access.
+1. Read the current decision record with `capability:projects.decision.get`, its explicit conditions with `capability:projects.condition.list`, and its authorized evidence with `capability:projects.evidence.list`.
+2. Search related past decisions strictly under the reader's live rights with `capability:projects.precedent.search`, preserving `knownAt` context, outcomes, explicit conditions, and E.5 scope labels.
+3. When a policy applies to a discount or exception, check recurring one-off exceptions with `capability:projects.precedent.exceptionCount`. If one-off exceptions meet or exceed the configured review threshold, note that the policy owner should consider reviewing the policy.
+4. Generate or store the brief with `capability:projects.brief.generate` (choosing the matching `templateKey` for the decision type when available). When no workspace model is configured, never fabricate an AI brief; an outside agent connected over MCP may submit an explicitly AI-labelled brief (`generatedByKind: "outside_agent"`) using only sources the reader may access.
 
 ## Required one-page brief structure
 
@@ -35,15 +35,15 @@ Every decision brief must include all of these sections clearly and concisely:
 ## Confidentiality and sharing rules
 
 1. **Live reader rights only**: compile every brief strictly under the target reader's live permissions. Never quote, name, summarize, or infer the contents of any material, evidence item, or precedent the target reader cannot read; omit restricted sources and record `redactedMaterialCount` cleanly.
-2. **Regenerate on share**: never forward a copy of a privileged reader's brief to another person. Always share through `capability:decisions.brief.share`, which verifies that the recipient may read the decision and regenerates a fresh brief strictly under the recipient's live rights — or refuses with a clear reason if the recipient lacks read access.
-3. **Read-time re-check**: inspect existing briefs through `capability:decisions.brief.get` or `capability:decisions.brief.list`, which re-validate live source and precedent permissions so revoked access never leaks.
+2. **Regenerate on share**: never forward a copy of a privileged reader's brief to another person. Always share through `capability:projects.brief.share`, which verifies that the recipient may read the decision and regenerates a fresh brief strictly under the recipient's live rights — or refuses with a clear reason if the recipient lacks read access.
+3. **Read-time re-check**: inspect existing briefs through `capability:projects.brief.get` or `capability:projects.brief.list`, which re-validate live source and precedent permissions so revoked access never leaks.
 
 ## Rationale and human confirmation
 
-1. At decision time, when a model is configured, you may draft one or two concise sentences of rationale with `capability:decisions.rationale.draft` for quick confirmation or editing.
-2. Save or update rationale with `capability:decisions.rationale.record` (or alongside `capability:decisions.decide`) so every version is kept bitemporally and inspectable via `capability:decisions.rationale.history`.
-3. When a decision type requires rationale (`rationaleRequired`), never attempt to finalize `capability:decisions.decide` with an empty rationale.
-4. Outside agents and models never finalize `capability:decisions.decide` without human confirmation unless explicitly permitted by delegated decision-rights rules.
+1. At decision time, when a model is configured, you may draft one or two concise sentences of rationale with `capability:projects.rationale.draft` for quick confirmation or editing.
+2. Save or update rationale with `capability:projects.rationale.record` (or alongside `capability:projects.decide`) so every version is kept bitemporally and inspectable via `capability:projects.rationale.history`.
+3. When a decision type requires rationale (`rationaleRequired`), never attempt to finalize `capability:projects.decide` with an empty rationale.
+4. Outside agents and models never finalize `capability:projects.decide` without human confirmation unless explicitly permitted by delegated decision-rights rules.
 
 ## AI disclosure (Requirement W) and feedback (Requirement X)
 

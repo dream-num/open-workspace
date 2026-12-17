@@ -232,6 +232,11 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
   }
 
   function renderFormValue(field: ApprovalFormField, val: unknown) {
+    // An internal request link carries no title or copied content. Opening it checks the reader again.
+    if (typeof val === "string" && /^#\/approvals\/[a-f0-9-]{36}$/i.test(val)
+      && ["short_answer", "short_text", "paragraph"].includes(field.type)) {
+      return <a href={val}>{t("approvals.detail.openReference")}</a>;
+    }
     if (typeof val === "string" && detail?.templateSlug && field.type === "single_select") {
       return starterChoice(detail.templateSlug, field, val, locale);
     }
@@ -581,6 +586,22 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                   </div>
                 ))}
               </dl>
+            )}
+
+            {detail.attachments.length > 0 && (
+              <div>
+                <h4>{t("approvals.detail.files")}</h4>
+                <ul>{detail.attachments.map((file, index) => {
+                  const name = file.name || t("approvals.detail.file");
+                  const version = file.versionNumber;
+                  const href = "#/file/" + encodeURIComponent(file.fileId);
+                  return <li key={index}>
+                    {version ? <a href={href + "?viewSnapshot=1&docVersion=" + version}>
+                      {name} · {t("approvals.versionBadge", { version })}
+                    </a> : <a href={href}>{name}</a>}
+                  </li>;
+                })}</ul>
+              </div>
             )}
 
             {detail.copyTo.length > 0 && (

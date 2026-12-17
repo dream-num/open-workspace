@@ -9,7 +9,7 @@ import { token } from "./module.ts";
  * Forward-Only Evidence Extraction Across Sources (BP92; Z.17 E.7, E.16; DEC-BP-107, DEC-BP-116).
  *
  * Shared repository contract (`EVIDENCE_EXTRACTION_REPOSITORY`) and cross-module intake port
- * (`DECISION_EXTRACTION_INTAKE_PORT`) keeping `modules/knowledge`, `modules/decisions`, and
+ * (`DECISION_EXTRACTION_INTAKE_PORT`) keeping `modules/knowledge`, `modules/projects`, and
  * `platform/database` strictly decoupled with zero module-to-module imports.
  */
 
@@ -125,7 +125,7 @@ export interface RecordBatchedExtractionProposalsResult {
 }
 
 /**
- * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by `modules/knowledge/server`
+ * Provided by `modules/projects/server`; consumed optionally (`on-use`) by `modules/knowledge/server`
  * so forward-only extraction runs deliver ONE batched Part K attention item per decision owner per window.
  */
 export interface DecisionExtractionIntakePort {
@@ -136,7 +136,7 @@ export interface DecisionExtractionIntakePort {
 }
 
 export const DECISION_EXTRACTION_INTAKE_PORT = token<DecisionExtractionIntakePort>(
-  "decisions.extraction-intake",
+  "projects.extraction-intake",
   "batches inferred evidence extraction proposals into one Part K attention item per decision owner per window",
   "on-use",
 );

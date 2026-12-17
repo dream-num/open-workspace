@@ -1,31 +1,31 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import {
-  DECISION_GOAL_CAPABILITIES,
-  DECISION_GOAL_EVENTS,
+  PROJECT_CAPABILITIES,
+  PROJECT_EVENTS,
   GOAL_INITIATION_MODES,
   GOAL_INITIATION_POLICY_RESOURCE_TYPE,
-  goalInitiationPolicySchema,
+  projectInitiationPolicySchema,
   type GoalInitiationMode,
-  type GoalInitiationPolicy,
-} from "@open-workspace/core/decision-goals";
+  type ProjectInitiationPolicy,
+} from "@open-workspace/core/projects";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { GoalInitiationPolicyPort } from "@open-workspace/server-core/decisions";
+import type { ProjectInitiationPolicyPort } from "@open-workspace/server-core/projects";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { DECISION_RIGHTS_MANAGE_PRIVILEGE } from "./decision-rights-service.ts";
 import {
-  materializeGoalInitiationPolicy,
-  type GoalInitiationPolicyRepository,
+  materializeProjectInitiationPolicy,
+  type ProjectInitiationPolicyRepository,
 } from "./goal-policy-repository.ts";
 
 /*
- * Decision Goal Initiation Policy Service (ADR 0117, ADR 0076).
+ * Project Initiation Policy Service (ADR 0117, ADR 0076).
  *
- * Lets organization administrators configure who may initiate Decision Goals:
+ * Lets organization administrators configure who may initiate Projects:
  *   - `everyone`: all active organization members (never guests);
  *   - `scoped`: any combination of groups, departments, and individual members
  *     (organization owners/administrators holding the manage privilege may always initiate).
@@ -33,9 +33,9 @@ import {
 
 export const goalPolicyEvents: EventDefinition[] = [
   {
-    type: DECISION_GOAL_EVENTS.policyUpdated,
+    type: PROJECT_EVENTS.policyUpdated,
     version: 1,
-    description: "An organization's Decision Goal initiation policy changed (everyone vs scoped groups, departments, and users).",
+    description: "An organization's Project initiation policy changed (everyone vs scoped groups, departments, and users).",
     resource: GOAL_INITIATION_POLICY_RESOURCE_TYPE,
     data: {
       type: "object",
@@ -65,14 +65,14 @@ function dedupeIds(ids: readonly string[] | undefined): string[] {
   return out;
 }
 
-export function createGoalInitiationPolicyService(deps: {
-  repository: GoalInitiationPolicyRepository;
+export function createProjectInitiationPolicyService(deps: {
+  repository: ProjectInitiationPolicyRepository;
   memberships?: Memberships;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
   events?: Events;
   now?: () => number;
 }): {
-  port: GoalInitiationPolicyPort;
+  port: ProjectInitiationPolicyPort;
   capabilities: Capability[];
 } {
   const { repository, memberships, adminPrivileges, events } = deps;
@@ -80,7 +80,7 @@ export function createGoalInitiationPolicyService(deps: {
 
   async function requireAdminManage(context: ExecutionContext): Promise<void> {
     if (context.actor.kind !== "person" && context.actor.kind !== "service") {
-      throw new WorkspaceError("forbidden", "Only organization administrators can update Decision Goal initiation policies.");
+      throw new WorkspaceError("forbidden", "Only organization administrators can update Project initiation policies.");
     }
     if (context.role === "owner" || context.role === "admin" || isUnrestrictedOrgAdmin(context)) return;
     const priv = adminPrivileges?.();
@@ -91,16 +91,16 @@ export function createGoalInitiationPolicyService(deps: {
       );
       if (hasOrgPrivilege) return;
     }
-    throw new WorkspaceError("forbidden", "Updating the Decision Goal initiation policy requires decision-rights administration permission.");
+    throw new WorkspaceError("forbidden", "Updating the Project initiation policy requires decision-rights administration permission.");
   }
 
-  const port: GoalInitiationPolicyPort = {
+  const port: ProjectInitiationPolicyPort = {
     async getPolicy(context) {
       if (context.role === "guest") {
-        throw new WorkspaceError("forbidden", "Guests cannot read organization Decision Goal policies.");
+        throw new WorkspaceError("forbidden", "Guests cannot read organization Project policies.");
       }
       const stored = await repository.get(context.workspace);
-      return materializeGoalInitiationPolicy(context.workspace, stored);
+      return materializeProjectInitiationPolicy(context.workspace, stored);
     },
 
     async setPolicy(context, input) {
@@ -145,13 +145,13 @@ export function createGoalInitiationPolicyService(deps: {
         }, input.expectedVersion);
       } catch (error) {
         if (error instanceof Error && error.message.startsWith("GOAL_POLICY_VERSION_CONFLICT")) {
-          throw new WorkspaceError("conflict", "The Decision Goal initiation policy changed since you loaded it. Refresh and try again.");
+          throw new WorkspaceError("conflict", "The Project initiation policy changed since you loaded it. Refresh and try again.");
         }
         throw error;
       }
 
-      const policy = materializeGoalInitiationPolicy(context.workspace, saved);
-      await events?.publish(context, DECISION_GOAL_EVENTS.policyUpdated, {
+      const policy = materializeProjectInitiationPolicy(context.workspace, saved);
+      await events?.publish(context, PROJECT_EVENTS.policyUpdated, {
         mode: policy.mode,
         version: policy.version,
         groupCount: policy.groupIds.length,
@@ -163,12 +163,12 @@ export function createGoalInitiationPolicyService(deps: {
 
     async canInitiateGoal(context) {
       if (context.actor.kind === "service") {
-        return { allowed: false, mode: "scoped", reason: "Only signed-in organization members may initiate a Decision Goal." };
+        return { allowed: false, mode: "scoped", reason: "Only signed-in organization members may initiate a Project." };
       }
       if (context.role === "guest") {
-        return { allowed: false, mode: "scoped", reason: "Guests cannot initiate Decision Goals." };
+        return { allowed: false, mode: "scoped", reason: "Guests cannot initiate Projects." };
       }
-      const policy = materializeGoalInitiationPolicy(context.workspace, await repository.get(context.workspace));
+      const policy = materializeProjectInitiationPolicy(context.workspace, await repository.get(context.workspace));
       if (policy.mode === "everyone") {
         return { allowed: true, mode: "everyone" };
       }
@@ -195,7 +195,7 @@ export function createGoalInitiationPolicyService(deps: {
       return {
         allowed: false,
         mode: "scoped",
-        reason: "Initiating Decision Goals is restricted by your organization administrator to selected groups, departments, or members.",
+        reason: "Initiating Projects is restricted by your organization administrator to selected groups, departments, or members.",
       };
     },
   };
@@ -205,7 +205,7 @@ export function createGoalInitiationPolicyService(deps: {
   const capabilities: Capability[] = [
     {
       definition: {
-        id: DECISION_GOAL_CAPABILITIES.policyGet,
+        id: PROJECT_CAPABILITIES.policyGet,
         module: "authorization",
         version: 1,
         kind: "query",
@@ -216,26 +216,26 @@ export function createGoalInitiationPolicyService(deps: {
         channels: allChannels,
         requires: { scopes: ["read"] },
         acts: [{ act: "read", resource: GOAL_INITIATION_POLICY_RESOURCE_TYPE }],
-        description: "Reads who may initiate Decision Goals in this organization (everyone or specific groups, departments, and individual users).",
+        description: "Reads who may initiate Projects in this organization (everyone or specific groups, departments, and individual users).",
         input: { type: "object", additionalProperties: false, properties: {} },
         output: {
           type: "object",
           required: ["policy", "canInitiateGoal"],
           properties: {
-            policy: goalInitiationPolicySchema,
+            policy: projectInitiationPolicySchema,
             canInitiateGoal: { type: "boolean" },
             reason: { type: "string" },
           },
         },
       } satisfies CapabilityDefinition,
-      async run(_input, context): Promise<{ policy: GoalInitiationPolicy; canInitiateGoal: boolean; reason?: string }> {
+      async run(_input, context): Promise<{ policy: ProjectInitiationPolicy; canInitiateGoal: boolean; reason?: string }> {
         const [policy, check] = await Promise.all([port.getPolicy(context), port.canInitiateGoal(context)]);
         return { policy, canInitiateGoal: check.allowed, ...(check.reason ? { reason: check.reason } : {}) };
       },
     },
     {
       definition: {
-        id: DECISION_GOAL_CAPABILITIES.policySet,
+        id: PROJECT_CAPABILITIES.policySet,
         module: "authorization",
         version: 1,
         kind: "command",
@@ -248,7 +248,7 @@ export function createGoalInitiationPolicyService(deps: {
         channels: allChannels,
         requires: { scopes: ["write"] },
         acts: [{ act: "edit", resource: GOAL_INITIATION_POLICY_RESOURCE_TYPE }],
-        description: "Configures who may initiate Decision Goals in this organization: either `everyone` (all members) or `scoped` (selected groups, departments, and individual users).",
+        description: "Configures who may initiate Projects in this organization: either `everyone` (all members) or `scoped` (selected groups, departments, and individual users).",
         input: {
           type: "object",
           additionalProperties: false,
@@ -264,7 +264,7 @@ export function createGoalInitiationPolicyService(deps: {
         output: {
           type: "object",
           required: ["policy"],
-          properties: { policy: goalInitiationPolicySchema },
+          properties: { policy: projectInitiationPolicySchema },
         },
       } satisfies CapabilityDefinition,
       async run(input: { mode: GoalInitiationMode; groupIds?: string[]; departmentIds?: string[]; userIds?: string[]; expectedVersion?: number }, context) {

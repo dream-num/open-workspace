@@ -40,7 +40,7 @@ import { dataKinds, notAllowed } from "./kinds.ts";
 import { agentCardRules, fetchAgentCard } from "./agent-card.ts";
 import { createMcpClient, fingerprint, oauthSdk, SignInNeeded, type ListedTool, type Presented } from "./mcp-client.ts";
 import { enforceOutboundDlp } from "./outbound-dlp.ts";
-import type { OutsideTransport } from "./outside.ts";
+import { failedResponse, type OutsideTransport } from "./outside.ts";
 import { createOutsideConnectionsPort } from "./outside-connections-port.ts";
 import type { AutomationRepository, Connector, ConnectorLink, DocumentRun } from "./repository.ts";
 import type { EngineStep, EngineStepInput, EngineStepResult } from "./runner.ts";
@@ -764,7 +764,7 @@ export function startConnectors(options: ConnectorsOptions) {
   }
 
   /** Keeps what was read of a connector's tools, and says which wait for an administrator. */
-  async function keepTools(connector: Connector, listed: ListedTool[], context: ExecutionContext): Promise<Connector> {
+  async function keepTools(connector: Connector, listed: ListedTool[], context: ExecutionContext, refresh = false): Promise<Connector> {
     let current = connector;
     for (let attempt = 0; attempt < 3; attempt++) {
       const initial = current.firstTools;
@@ -772,10 +772,11 @@ export function startConnectors(options: ConnectorsOptions) {
         ? listed.filter((tool) => tool.reads && !scanToolDescription({ name: tool.name, title: tool.title, description: tool.description, inputSchema: tool.input }).flagged).map((tool) => tool.name)
         : initial;
       const { operations, held, poisoned } = merged(current.operations, listed, initial !== undefined, allow);
-      const next: Connector = { ...current, operations, health: { at: now(), ok: true, tools: listed.length } };
+      const next: Connector = { ...current, operations };
+      if (!current.presetId) next.health = { at: now(), ok: true, tools: listed.length };
       delete next.firstTools;
       const changed = JSON.stringify(operations.map(({ seenAt: _seen, ...rest }) => rest)) !== JSON.stringify(current.operations.map(({ seenAt: _seen, ...rest }) => rest));
-      if (!changed && initial === undefined) return current;
+      if (!changed && initial === undefined && (!refresh || current.presetId)) return current;
       next.version = current.version + 1;
       if (await repository.atomically(async (store) => {
         if (!await store.putConnector(next, current.version)) return false;
@@ -966,6 +967,7 @@ export function startConnectors(options: ConnectorsOptions) {
           fileLabels: options.fileLabels,
         });
         const answer = await options.questions.read(context, input.connection, input.operation, sentArguments, target => sending(target, context, kinds, sentArguments!));
+        if (failedResponse(answer.data)) throw new WorkspaceError("unavailable", "The outside service reported a failure.");
         const records = outsideRecords(answer.data);
         const scan = scanOutsideContent(typeof answer.data === "string" ? answer.data : JSON.stringify(answer.data ?? ""));
         await record(context, capability, "done", { connector: input.connector, connectorName: answer.name, link: input.connection, operation: input.operation, maker, ending: scan.flagged ? "injection_flagged" : "answered", sentArguments });
@@ -1138,14 +1140,18 @@ export function startConnectors(options: ConnectorsOptions) {
       }
       if (selected) await recheckSelection();
       if (link) await used(link, maker);
+      // A failed tool has no usable records. Do not forward its body into a flow, a citation or a model.
+      if (answer.isError || failedResponse(answer.data)) {
+        throw new WorkspaceError("unavailable", "The outside tool reported a failure.");
+      }
       const outsideScan = scanOutsideContent(typeof answer.data === "string" ? answer.data : JSON.stringify(answer.data ?? ""));
       await record(context, capability, "done", {
         connector: connector.id, connectorName: connector.name, ...(link ? { link: link.id } : {}), operation: operation.name, maker,
-        ending: answer.isError ? "tool_error" : outsideScan.flagged ? "injection_flagged" : "answered",
+        ending: outsideScan.flagged ? "injection_flagged" : "answered",
         sentArguments,
       });
       return {
-        connector: connector.name, operation: operation.name, data: answer.data, ...(kind === "read" && answer.records?.length ? { records: answer.records } : {}), ...(answer.isError ? { failed: true } : {}),
+        connector: connector.name, operation: operation.name, data: answer.data, ...(kind === "read" && answer.records?.length ? { records: answer.records } : {}),
         sentArguments,
         outsideOrg: true as const,
         ...(outsideScan.flagged ? { injectionFlagged: true, matchedInjectionRules: outsideScan.matchedRules, requiresDetailReview: true } : {}),
@@ -1207,7 +1213,7 @@ export function startConnectors(options: ConnectorsOptions) {
       if (connector) {
         await options.outsideHealth?.()?.recordInternalObservation(context, {
           connectionId: connector.id,
-          ok: !(output as { failed?: boolean })?.failed,
+          ok: true,
           latencyMs: Math.max(0, now() - callStarted),
           ...(breakerGate?.isProbe ? { isProbe: true } : {}),
         }).catch(() => undefined);
@@ -1443,7 +1449,7 @@ export function startConnectors(options: ConnectorsOptions) {
         initialOps = [{
           name: "query",
           title: "Code search",
-          description: "Searches code in the connected repository.",
+          description: "Searches code in the connected GitHub repository. Use path for a file relative to the repository root, e.g. README for the repository overview.",
           input: { type: "object", properties: { query: { type: "string" }, path: { type: "string" } } },
           reads: true,
           state: "allowed",
@@ -1520,7 +1526,8 @@ export function startConnectors(options: ConnectorsOptions) {
       operations, data: { kinds: input.data?.kinds ? unique(input.data.kinds) : ["*"], private: input.data?.private ?? (kind === "code"), ...(region ? { region } : {}) },
       enabled: input.enabled ?? true, ...(own ? { addedBy: { id: context.actor.id, name: context.actor.name } } : {}),
       ...(own && kind === "mcp" && !listed ? { firstTools: input.allow ?? "reads" as const } : {}),
-      health: { at, ok: true, ...(card || !listed ? {} : { tools: listed.length }) }, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
+      ...(card || (listed && !preset) ? { health: { at, ok: true, ...(listed ? { tools: listed.length } : {}) } } : {}),
+      version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
     };
     try {
       await repository.atomically(async (store) => {
@@ -2124,7 +2131,7 @@ export function startConnectors(options: ConnectorsOptions) {
     capability<{ id: string }>({
       ...manage, effect: "external", openWorld: true, id: ops.adminRefresh.id, input: ops.adminRefresh.input, output: ops.adminRefresh.output,
       acts: [{ act: "use_connection", resource: "automation.connector", target: "id", reaches: ["outside"] }],
-      description: "Reads an agent's public card again, or an MCP server's tools through an available connection. A change to the card or a new or changed tool is held until an administrator approves it. Agent discovery sends no credentials or workspace data.",
+      description: "Checks an HTTP service with a fixed read, checks uploaded files or reads an agent card or MCP catalog. Search checks consume one query. A change to the card or a new or changed tool is held until an administrator approves it. Agent discovery sends no credentials or workspace data.",
     }, async ({ id }, context) => {
       administering(context);
       let connector = await found(context.workspace, id);
@@ -2134,17 +2141,24 @@ export function startConnectors(options: ConnectorsOptions) {
         await saveUpdate(connector, next, context, held ? "held" : "refreshed", ["card", "review"]);
         return { ok: true, connector: await connectorView(next) };
       }
-      if (connector.kind === "http" || connector.kind === "code") {
-        const next: Connector = { ...connector, health: { at: now(), ok: true, tools: connector.operations.length }, version: connector.version + 1, changedAt: now(), changedBy: context.actor.id };
-        await saveUpdate(connector, next, context, "refreshed", ["health"]);
-        return { ok: true, connector: await connectorView(next) };
-      }
       const links = await repository.connectorLinks(context.workspace, { connector: id });
       const through = links.find((link) => link.kind === "organization" && link.state === "connected") ?? links.find((link) => link.person?.id === context.actor.id && link.state === "connected");
       try {
+        if (connector.kind === "http" || connector.kind === "code") {
+          await outsideConnectionsPort.probe(context, connector, through);
+          const next: Connector = { ...connector, health: { at: now(), ok: true, tools: connector.operations.length }, version: connector.version + 1, changedAt: now(), changedBy: context.actor.id };
+          await saveUpdate(connector, next, context, "refreshed", ["health"]);
+          return { ok: true, connector: await connectorView(next) };
+        }
         const agentHeaders = outboundAgentHeaders(context);
         const listed = await mcp.tools(connector.address, await presented(connector, through, context), Object.keys(agentHeaders).length ? { headers: agentHeaders } : undefined);
-        connector = await keepTools(connector, listed, context);
+        connector = await keepTools(connector, listed, context, true);
+        if (connector.presetId) {
+          await outsideConnectionsPort.probe(context, connector, through);
+          const next = { ...connector, health: { at: now(), ok: true, tools: listed.length }, version: connector.version + 1 };
+          await saveUpdate(connector, next, context, "refreshed", ["health"]);
+          connector = next;
+        }
         await events.publish(context, connectorEvents.changed.type, { connector: id, change: "refreshed", fields: ["operations"], by: context.actor.id }, { subject: id });
         return { ok: true, connector: await connectorView(connector) };
       } catch (error) {
@@ -2248,7 +2262,7 @@ export function startConnectors(options: ConnectorsOptions) {
       ...personal, kind: "command", effect: "write", openWorld: true, idempotent: true, requires: { scopes: ["write"] },
       id: ops.check.id, input: ops.check.input, output: ops.check.output,
       acts: [{ act: "use_connection", resource: "automation.connection", target: "connection", reaches: ["outside"] }],
-      description: "Tests the caller's selected MCP connection by reading its tool catalog with its current credentials. Returns the number of tools and allowed read operations. No tool is invoked.",
+      description: "Tests the selected account with an MCP catalog read, a fixed HTTP read or an uploaded repository check. Search probes use one query and count toward usage.",
     }, async (input, context) => {
       const connector = await found(context.workspace, input.connector);
       if (!connector.enabled) throw new WorkspaceError("not_enabled", "This connector has been turned off.", { hint: ADMIN_HINT });
@@ -2270,11 +2284,13 @@ export function startConnectors(options: ConnectorsOptions) {
         link = await route(connector, context, selectedConnection);
         await sending(connector, context, [], {});
         if (connector.kind === "http" || connector.kind === "code") {
+          await outsideConnectionsPort.probe(context, connector, link);
           return { checkedAt: now(), tools: connector.operations.length, reads: connector.operations.filter(operation => operation.reads && operation.state === "allowed").length };
         }
         const agentHeaders = outboundAgentHeaders(context);
         const listed = await mcp.tools(connector.address, await presented(connector, link, context), Object.keys(agentHeaders).length ? { headers: agentHeaders } : undefined);
         const latest = await keepTools(connector, listed, context);
+        if (connector.presetId) await outsideConnectionsPort.probe(context, latest, link);
         return { checkedAt: now(), tools: listed.length, reads: latest.operations.filter(operation => operation.reads && operation.state === "allowed").length };
       } catch (error) {
         if (error instanceof Lapsed || error instanceof SignInNeeded) {
@@ -2437,6 +2453,23 @@ export function startConnectors(options: ConnectorsOptions) {
   return {
     capabilities,
     outsideConnectionsPort, usable,
+    async probe(context: ExecutionContext, id: string) {
+      const connector = await repository.connector(context.workspace, id);
+      if (!connector || !connector.enabled || connector.kind === "agent") return;
+      const links = await repository.connectorLinks(context.workspace, { connector: id });
+      const through = links.find(link => link.kind === "organization" && link.state === "connected");
+      try {
+        if (connector.kind === "mcp" && !connector.presetId) {
+          await sending(connector, context, [], {});
+          await mcp.tools(connector.address, await presented(connector, through, context));
+        } else {
+          await outsideConnectionsPort.probe(context, connector, through);
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "The outside service check failed." };
+      }
+    },
     checkSending: sending,
     steps: { [connectorCalls.read.id]: step("read"), [connectorCalls.write.id]: step("write") } as Readonly<Record<string, EngineStep>>,
     verifyStep,

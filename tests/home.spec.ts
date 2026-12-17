@@ -178,7 +178,7 @@ test("opening and closing an untouched spreadsheet template does not save duplic
   await expect(page.getByRole("menuitemcheckbox", { name: "Available offline" })).toHaveAttribute("aria-checked", "false");
 });
 
-test("the launcher groups Communication, Files & creation, Workflows, and full-width Admin row in English and Chinese without a Tasks side panel", async ({ page, request }) => {
+test("the launcher ends with Workbench and Admin side by side in English and Chinese", async ({ page, request }, info) => {
   await page.goto("/?pack=google#/files");
   await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
   await page.getByRole("button", { name: "Apps", exact: true }).click();
@@ -194,12 +194,34 @@ test("the launcher groups Communication, Files & creation, Workflows, and full-w
     "Drive", "Docs", "Smart Docs", "Sheets", "Slides", "Smart Tables", "Whiteboard", "PDF",
   ]);
   await expect(card.getByRole("region", { name: "Workflows" }).locator("a > span:nth-child(2)")).toHaveText([
-    "Studio", "Approval Center", "Decisions", "Forms", "Sites",
+    "Studio", "Approval Center", "Projects", "Forms", "Sites",
   ]);
-  const adminRow = card.locator('.apps-group[data-variant="row"]').getByRole("link", { name: "Admin", exact: true });
-  await expect(adminRow).toBeVisible();
-  const [cardBox, adminBox] = await Promise.all([card.boundingBox(), adminRow.boundingBox()]);
-  expect(cardBox && adminBox && adminBox.width).toBeGreaterThan((cardBox?.width ?? 0) * 0.85);
+  const footer = card.locator('[data-variant="row"]:last-child');
+  async function checkFooter(workbench: string, admin: string) {
+    const links = footer.getByRole("link");
+    await expect(links).toHaveText([workbench, admin]);
+    await expect(card.getByRole("link", { name: workbench, exact: true })).toHaveCount(1);
+    await expect(links.first()).toHaveAttribute("href", "#/workbench");
+    await expect(links.last()).toHaveAttribute("href", "#/admin");
+    await expect(links.locator(":scope > svg")).toHaveCount(0);
+    await links.first().scrollIntoViewIfNeeded();
+    await expect(footer).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const [left, right] = await links.evaluateAll(rows => rows.map(row => {
+      const { top, left, right, width, height } = row.getBoundingClientRect();
+      const label = row.children[1];
+      const style = getComputedStyle(row);
+      const pill = parseFloat(style.borderRadius) >= height / 2 && style.backgroundColor !== "rgba(0, 0, 0, 0)";
+      const offset = row.children[0].getBoundingClientRect().left - left - (right - label.getBoundingClientRect().right);
+      return { top, left, right, width, pill, offset, clipped: label.scrollWidth > label.clientWidth };
+    }));
+    expect(left.top).toBe(right.top);
+    expect(left.right).toBeLessThan(right.left);
+    expect(left.width).toBeCloseTo(right.width, 0);
+    expect(left.pill && right.pill).toBe(true);
+    expect(Math.max(Math.abs(left.offset), Math.abs(right.offset))).toBeLessThan(1);
+    expect(left.clipped || right.clipped).toBe(false);
+  }
+  await checkFooter("Workbench", "Admin");
   await page.keyboard.press("Escape");
 
   // Opening Tasks directly via `#/tasks` renders the full-screen Tasks view.
@@ -220,10 +242,23 @@ test("the launcher groups Communication, Files & creation, Workflows, and full-w
       "云端硬盘", "文档", "智能文档", "表格", "幻灯片", "智能表格", "白板", "PDF",
     ]);
     await expect(card.getByRole("region", { name: "工作流" }).locator("a > span:nth-child(2)")).toHaveText([
-      "自动化", "审批中心", "决策", "表单", "网站",
+      "自动化", "审批中心", "项目", "表单", "网站",
     ]);
-    await expect(card.locator('.apps-group[data-variant="row"]').getByRole("link", { name: "管理控制台", exact: true })).toBeVisible();
+    await checkFooter("工作台", "管理控制台");
+    await info.attach("launcher-admin", { body: await footer.screenshot(), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await checkFooter("工作台", "管理控制台");
   } finally {
     await resetPreferences({ request });
   }
+});
+
+test("Slack keeps Workbench on the rail and offers Admin in More", async ({ page }) => {
+  await page.goto("/?pack=slack#/files");
+  const rail = page.getByTestId("slack-rail");
+  await expect(rail.getByRole("link", { name: "Workbench", exact: true })).toHaveAttribute("href", "#/workbench");
+  await page.getByLabel("Apps").click();
+  const more = page.locator(".popover.apps .popover-items");
+  await expect(more.getByRole("link", { name: "Admin", exact: true })).toBeVisible();
+  await expect(more.getByRole("link", { name: "Workbench", exact: true })).toHaveCount(0);
 });

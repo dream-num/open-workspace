@@ -1,6 +1,42 @@
 import type { LocaleTag } from "@open-workspace/core/localization";
+import { preservesFigures } from "@open-workspace/server-core/models";
 import { intlTextProvider } from "@open-workspace/intl/text";
 import { MAIL_PROOFREAD_BODY_LIMIT, type MailCorrection } from "@open-workspace/mail-contracts";
+
+export const correctionSchema = {
+  type: "object", required: ["changes"], additionalProperties: false,
+  properties: {
+    changes: {
+      type: "array", items: {
+        type: "object", required: ["original", "replacement"], additionalProperties: false,
+        properties: { original: { type: "string", minLength: 1 }, replacement: { type: "string" } },
+      },
+    },
+  },
+};
+
+// Resolve all positions against the same source. A replacement must never
+// become the input of a later edit or silently change the writer's figures.
+export function applyCorrections(source: string, output: unknown): string | undefined {
+  if (!output || typeof output !== "object" || !("changes" in output) || !Array.isArray(output.changes)) return;
+  const edits: MailCorrection[] = [];
+  for (const change of output.changes) {
+    const original = change?.original, replacement = change?.replacement;
+    if (typeof original !== "string" || !original.trim() || typeof replacement !== "string") return;
+    if (original === replacement) continue;
+    const start = source.indexOf(original);
+    if (start < 0 || source.lastIndexOf(original) !== start || !preservesFigures(original, replacement)) return;
+    edits.push({ start, end: start + original.length, replacement });
+  }
+  let text = "", end = 0;
+  for (const edit of edits.sort((a, b) => a.start - b.start)) {
+    if (edit.start < end) return;
+    text += source.slice(end, edit.start) + edit.replacement;
+    end = edit.end;
+  }
+  text += source.slice(end);
+  return preservesFigures(source, text) ? text : undefined;
+}
 
 /** Align words and punctuation, preserving the exact spaces and UTF-16 offsets of the supplied draft. */
 export function proofreadingChanges(original: string, corrected: string, locale?: LocaleTag): MailCorrection[] {

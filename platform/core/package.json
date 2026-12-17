@@ -45,7 +45,7 @@
     "./csv-import": "./src/csv-import.ts",
     "./data-export": "./src/data-export.ts",
     "./data-sync": "./src/data-sync.ts",
-    "./decision-goals": "./src/decision-goals.ts",
+    "./projects": "./src/projects.ts",
     "./export-import": "./src/export-import.ts",
     "./departments": "./src/departments.ts",
     "./directory-admin": "./src/directory-admin.ts",
@@ -144,7 +144,7 @@
     "./outcomes-stages": "./src/outcomes-stages.ts",
     "./trace-propagation": "./src/trace-propagation.ts",
     "./anchors": "./src/anchors.ts",
-    "./decisions": "./src/decisions.ts",
+    "./project-records": "./src/project-records.ts",
     "./resource-links": "./src/resource-links.ts"
   }
 }

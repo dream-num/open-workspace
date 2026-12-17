@@ -1,0 +1,259 @@
+import { useEffect, useState } from "react";
+import { useFeatureSuite } from "@open-workspace/client-core/account";
+import { useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+import { Check, RotateCw, X } from "@open-workspace/client-core/ui/icons";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import type { DecisionRecord } from "@open-workspace/core/project-records";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
+import { recordsApi, type ResolvedDecisionRightsView } from "./api";
+
+/*
+ * Live "Who decides this?" chip + delegated agent decision review/reopen cards (BP74; Z.3, Z.3a, ADR 0086).
+ * Mounted cleanly inside `Decisions.tsx` detail view.
+ */
+
+interface PendingAgentDecisionView {
+  pendingChangeId: string;
+  status: "pending" | "confirmed" | "declined";
+  optionId: string;
+  optionTitle?: string;
+  optionVersion?: number | null;
+  agentId: string;
+  delegationId: string;
+  delegatingUserId: string;
+  effectiveRightsSummary?: string;
+  briefSummary?: string;
+  rationale?: string;
+  proposedAt?: string;
+}
+
+export function WhoDecidesBadge({
+  decision,
+  onUpdated,
+}: {
+  decision: DecisionRecord;
+  onUpdated: (next: DecisionRecord) => void;
+}) {
+  const t = useT();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.projectsGovernance);
+  const [rights, setRights] = useState<ResolvedDecisionRightsView | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const amount = typeof decision.fields?.amount === "number" ? decision.fields.amount : undefined;
+  const currency = typeof decision.fields?.currency === "string" ? decision.fields.currency : undefined;
+
+  useEffect(() => {
+    let active = true;
+    void recordsApi
+      .whoDecides({
+        decisionTypeId: decision.typeId ?? "default",
+        ...(decision.departmentId ? { departmentId: decision.departmentId } : {}),
+        ...(amount !== undefined ? { amount } : {}),
+        ...(currency ? { currency } : {}),
+        ...(decision.sensitivityLabelId ? { sensitivityLabelId: decision.sensitivityLabelId } : {}),
+        reversibility: decision.reversibility,
+        ...(decision.fields ? { fields: decision.fields } : {}),
+      })
+      .then((res) => {
+        if (active) setRights(res.matchedRuleIds.length > 0 || decision.typeId ? res : undefined);
+      })
+      .catch(() => {
+        if (active) setRights(undefined);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    decision.id,
+    decision.typeId,
+    decision.departmentId,
+    decision.sensitivityLabelId,
+    decision.reversibility,
+    decision.version,
+    amount,
+    currency,
+    decision.fields,
+  ]);
+
+  const pendingAgent = (decision.fields?.pendingAgentDecision ?? undefined) as PendingAgentDecisionView | undefined;
+  const hasPendingReview =
+    pendingAgent?.status === "pending" &&
+    (decision.state === "open" || decision.state === "preparing" || decision.state === "ready");
+  const isWithoutReviewDecided =
+    governanceEnabled &&
+    decision.state === "decided" &&
+    decision.choice?.decidedByKind === "agent" &&
+    decision.choice?.agentDecision?.mode === "without_review";
+  const isWithReviewDecided =
+    decision.state === "decided" &&
+    decision.choice?.decidedByKind === "agent" &&
+    decision.choice?.agentDecision?.mode === "with_review";
+
+  if (!rights && !hasPendingReview && !isWithoutReviewDecided && !isWithReviewDecided) {
+    return null;
+  }
+
+  async function handleReview(action: "confirm" | "decline") {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await recordsApi.reviewAgentDecision({
+        decisionId: decision.id,
+        action,
+      });
+      setNotice(
+        action === "confirm"
+          ? t("projects.agent.confirmedNotice")
+          : t("projects.agent.declinedNotice"),
+      );
+      onUpdated(updated);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReopen() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await recordsApi.reopenAgentDecision({
+        decisionId: decision.id,
+      });
+      setNotice(t("projects.agent.reopenedNotice"));
+      onUpdated(updated);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const deciderNames = rights?.deciders
+    .map((d) =>
+      d.delegatedFromUserId
+        ? t("projects.rights.oooPerson", { name: d.name ?? d.userId })
+        : d.name ?? d.userId,
+    )
+    .join(", ");
+
+  return (
+    <div className="dc-rights-stack" data-testid="who-decides-section">
+      {notice && (
+        <p className="dc-status" role="status" data-testid="agent-decision-notice">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p className="dc-error" role="alert" data-testid="agent-decision-error">
+          {error}
+        </p>
+      )}
+
+      {rights && (
+        <div className="dc-rights-bar" data-testid="who-decides-badge">
+          <span
+            className={`dc-pill ${rights.callerMayDecide ? "dc-rights-self" : "dc-rights-other"}`}
+            data-testid="who-decides-chip"
+          >
+            {rights.callerMayDecide
+              ? t("projects.rights.youMayDecide")
+              : deciderNames
+                ? t("projects.rights.needsDecider", { deciders: deciderNames })
+                : t("projects.rights.noRule")}
+          </span>
+          {(governanceEnabled || rights.agentDecision !== "without_review") && (
+            <span className="dc-pill" data-testid="who-decides-agent-mode">
+              {t(`projects.rights.agentMode.${rights.agentDecision}`)}
+            </span>
+          )}
+          <span className="dc-muted" data-testid="who-decides-explanation">
+            {rights.explanation}
+          </span>
+        </div>
+      )}
+
+      {hasPendingReview && pendingAgent && (
+        <section className="dc-agent-card dc-agent-pending" data-testid="agent-pending-review-card">
+          <div className="dc-card-top">
+            <strong>{t("projects.agent.pendingTitle")}</strong>
+            <span className="dc-pill dc-state-ready">{t("projects.agent.withReviewBadge")}</span>
+          </div>
+          <p className="dc-muted">
+            {t("projects.agent.pendingMeta", {
+              agent: pendingAgent.agentId,
+              option: pendingAgent.optionTitle ?? pendingAgent.optionId,
+              delegation: pendingAgent.delegationId,
+            })}
+          </p>
+          {pendingAgent.rationale && <p>{pendingAgent.rationale}</p>}
+          <div className="dc-card-actions">
+            <Button
+              variant="filled"
+              icon={Check}
+              disabled={busy}
+              data-testid="agent-review-confirm-btn"
+              onClick={() => void handleReview("confirm")}
+            >
+              {t("projects.agent.confirm")}
+            </Button>
+            <Button
+              variant="outlined"
+              icon={X}
+              disabled={busy}
+              data-testid="agent-review-decline-btn"
+              onClick={() => void handleReview("decline")}
+            >
+              {t("projects.agent.decline")}
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {isWithoutReviewDecided && decision.choice?.agentDecision && (
+        <section className="dc-agent-card dc-agent-without-review" data-testid="agent-without-review-banner">
+          <div className="dc-card-top">
+            <span className="dc-pill dc-agent-pill-warn" data-testid="agent-without-review-pill">
+              {t("projects.agent.withoutReviewBadge")}
+            </span>
+            <Button
+              variant="outlined"
+              icon={RotateCw}
+              disabled={busy}
+              data-testid="agent-reopen-btn"
+              onClick={() => void handleReopen()}
+            >
+              {t("projects.agent.reopen")}
+            </Button>
+          </div>
+          <p className="dc-muted">
+            {t("projects.agent.withoutReviewMeta", {
+              agent: decision.choice.agentDecision.agentId,
+              delegation: decision.choice.agentDecision.delegationId,
+            })}
+          </p>
+        </section>
+      )}
+
+      {isWithReviewDecided && decision.choice?.agentDecision && (
+        <div className="dc-rights-bar" data-testid="agent-reviewed-banner">
+          <span className="dc-pill dc-rights-self" data-testid="agent-reviewed-pill">
+            {t("projects.agent.reviewedBadge")}
+          </span>
+          <span className="dc-muted">
+            {t("projects.agent.reviewedMeta", {
+              agent: decision.choice.agentDecision.agentId,
+              reviewer: decision.choice.agentDecision.reviewerId ?? "",
+            })}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -34,7 +34,7 @@ import {
 } from "@open-workspace/server-core/trace-propagation";
 import type { Presented } from "./mcp-client.ts";
 import { enforceOutboundDlp } from "./outbound-dlp.ts";
-import type { OutsideTransport } from "./outside.ts";
+import { failedResponse, send, type OutsideTransport } from "./outside.ts";
 import type { AutomationRepository, Connector, ConnectorLink } from "./repository.ts";
 
 /*
@@ -54,7 +54,7 @@ import type { AutomationRepository, Connector, ConnectorLink } from "./repositor
  */
 
 const HTTP_TIMEOUT_MS = 15_000;
-const MAX_RESPONSE_BYTES = 1_500_000;
+
 
 export interface OutsideConnectionsPortDeps {
   repository: AutomationRepository;
@@ -132,7 +132,29 @@ function buildCitation(
   };
 }
 
-function normalizeSearchItems(presetId: string | undefined, payload: unknown, limit: number): OutsideSearchItem[] {
+/** MCP also lists resources and extraction tools. Never guess from catalog order. */
+function searchOperation(connector: Connector) {
+  const configured = connector.presetId && findSearchPreset(connector.presetId);
+  const names = [
+    ...(connector.presetId === "exa" ? ["web_search_exa"] : []),
+    ...(connector.presetId === "parallel" ? ["web_search"] : []),
+    ...(configured ? [configured.operations[0].name] : ["web_search", "search", "query"]),
+  ];
+  for (const name of names) {
+    const op = connector.operations.find(item => item.name === name && item.reads && item.state === "allowed");
+    if (op) return op;
+  }
+  throw new WorkspaceError("forbidden", "The connector has no approved search operation.");
+}
+
+function searchArguments(preset: string | undefined, operation: string, query: string, limit: number) {
+  if (preset === "parallel" && operation === "web_search") return { objective: query, search_queries: [query] };
+  if (preset === "exa" && operation === "web_search_exa") return { query, numResults: limit };
+  if (preset === "tavily") return { query, max_results: limit };
+  return { query, limit };
+}
+
+export function normalizeSearchItems(payload: unknown, limit: number): OutsideSearchItem[] {
   const rec = asRecord(payload);
   let candidates: unknown[] = [];
   if (Array.isArray(payload)) {
@@ -152,10 +174,10 @@ function normalizeSearchItems(presetId: string | undefined, payload: unknown, li
       ?? (Array.isArray(rec.data) ? rec.data : undefined),
     );
     if (!candidates.length && typeof rec.text === "string") {
-      candidates = [{ title: presetId ?? "Result", snippet: rec.text }];
+      candidates = [{ snippet: rec.text }];
     }
   } else if (typeof payload === "string" && payload.trim()) {
-    candidates = [{ title: presetId ?? "Result", snippet: payload.trim() }];
+    candidates = [{ snippet: payload.trim() }];
   }
 
   const items: OutsideSearchItem[] = [];
@@ -166,14 +188,15 @@ function normalizeSearchItems(presetId: string | undefined, payload: unknown, li
       if (typeof rawItem === "string" && rawItem.trim()) {
         const scan = scanOutsideContent(rawItem);
         items.push({
-          title: "Search result",
+          title: "",
           snippet: rawItem.trim().slice(0, 1200),
           ...(scan.flagged ? { injectionFlagged: true, matchedInjectionRules: scan.matchedRules } : {}),
         });
       }
       continue;
     }
-    const title = str(item.title) ?? str(item.name) ?? str(item.hostname) ?? str(item.url) ?? "Untitled result";
+    // A URL, hostname or UI placeholder is never a title supplied by the provider.
+    const title = str(item.title) ?? str(item.name) ?? "";
     const url = str(item.url) ?? str(item.link) ?? str(item.displayUrl);
     const snippet = str(item.mainText)
       ?? str(item.content)
@@ -181,7 +204,7 @@ function normalizeSearchItems(presetId: string | undefined, payload: unknown, li
       ?? str(item.description)
       ?? str(item.summary)
       ?? str(item.text)
-      ?? title;
+      ?? (title || url || str(item.hostname) || "");
     const publishedAt = str(item.publishedDate) ?? str(item.publishedTime) ?? str(item.dateLastCrawled) ?? str(item.age);
     const scan = scanOutsideContent(`${title}\n${snippet}`);
     items.push({
@@ -367,30 +390,27 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
       let status: number;
       let text: string;
       try {
-        if (deps.transport) {
-          const answer = await deps.transport({
-            method: init.method,
-            url: safeUrl,
-            headers,
-            ...(init.body !== undefined ? { body: init.body } : {}),
-            timeoutMs: HTTP_TIMEOUT_MS,
-            rules,
-            signal: controller.signal,
-          });
-          status = answer.status;
-          text = answer.text.slice(0, MAX_RESPONSE_BYTES);
-        } else {
-          const response = await globalThis.fetch(safeUrl, {
-            method: init.method,
-            headers,
-            ...(init.body !== undefined ? { body: init.body } : {}),
-            redirect: "error",
-            signal: controller.signal,
-          });
-          status = response.status;
-          text = (await response.text()).slice(0, MAX_RESPONSE_BYTES);
+        // A retry shares the original deadline. Never replay POSTs or retry a rejected credential.
+        const transport = deps.transport ?? send;
+        const request = {
+          method: init.method, url: safeUrl, headers, rules, signal: controller.signal,
+          ...(init.body !== undefined ? { body: init.body } : {}),
+          timeoutMs: HTTP_TIMEOUT_MS,
+        };
+        const retryable = init.method === "GET";
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const answer = await transport(request);
+            if (retryable && !attempt && [502, 503, 504].includes(answer.status)) continue;
+            if (answer.truncated) throw new WorkspaceError("unavailable", "The outside response exceeded the size limit.");
+            status = answer.status;
+            text = answer.text;
+            break;
+          } catch (error) {
+            if (!retryable || attempt || controller.signal.aborted || isWorkspaceError(error)) throw error;
+          }
         }
-      } catch (err) {
+      } catch {
         const callEnd = now();
         await recordCrossSystemSpan(deps.traces, undefined, context, {
           traceId: outboundTrace.traceId,
@@ -417,10 +437,17 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
             ...(link ? { linkKind: link.kind } : {}),
           },
         }).catch(() => undefined);
-        throw err;
+        throw new WorkspaceError("unavailable", controller.signal.aborted ? "The outside request timed out." : "The outside request failed.");
       }
       const callEnd = now();
-      const ok = status >= 200 && status < 300;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        // HTML sign-in pages and malformed bodies are not successful JSON reads.
+        payload = undefined;
+      }
+      const ok = status >= 200 && status < 300 && payload != null && !failedResponse(payload);
       await recordCrossSystemSpan(deps.traces, undefined, context, {
         traceId: outboundTrace.traceId,
         spanId: outboundTrace.spanId,
@@ -448,13 +475,10 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
         },
       }).catch(() => undefined);
       if (!ok) {
-        throw new WorkspaceError("unavailable", `${connector.name} returned HTTP ${status}: ${text.slice(0, 200)}`);
+        if (status === 429) throw new WorkspaceError("rate_limited", "The outside service rate limited this request.");
+        throw new WorkspaceError("unavailable", "The outside service did not return a valid result (HTTP " + status + ").");
       }
-      try {
-        return JSON.parse(text);
-      } catch {
-        return { text };
-      }
+      return payload;
     } finally {
       clearTimeout(timer);
     }
@@ -467,20 +491,17 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
     input: OutsideSearchRequest,
   ): Promise<OutsideSearchResult> {
     const limit = Math.max(1, Math.min(20, input.limit ?? 8));
-    const readOp = connector.operations.find((op) => op.reads && op.state === "allowed");
-    if (!readOp) {
-      throw new WorkspaceError("forbidden", `${connector.name} has no allowed read-only search operation.`);
-    }
+    const readOp = searchOperation(connector);
     const preset = connector.presetId ? findSearchPreset(connector.presetId) : undefined;
     const rawArgs: Record<string, unknown> = { query: input.query.trim(), limit };
     if (connector.kind === "mcp") {
       const res = await deps.callMcpRead(context, {
         connector: connector.id,
         operation: readOp.name,
-        arguments: rawArgs,
+        arguments: searchArguments(connector.presetId, readOp.name, input.query.trim(), limit),
         ...(link ? { connection: link.id } : {}),
       }, input);
-      const items = normalizeSearchItems(connector.presetId, res.data, limit);
+      const items = normalizeSearchItems(res.data, limit);
       const citation = buildCitation(connector, readOp.name, res.sentArguments, res.data);
       return { citation, items, raw: res.data };
     }
@@ -550,13 +571,18 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
           body: JSON.stringify(body),
         });
       }
+      const record = asRecord(payload);
+      if (connector.presetId && !Array.isArray(payload) && !Array.isArray(record?.results) && !Array.isArray(record?.pageItems)
+        && !Array.isArray(asRecord(record?.web)?.results) && !Array.isArray(asRecord(asRecord(record?.data)?.webPages)?.value)) {
+        throw new WorkspaceError("unavailable", "The search provider did not return a result list.");
+      }
     } catch (error) {
       const code = isWorkspaceError(error) && (error.code === "forbidden" || error.code === "rate_limited") ? error.code : "unavailable";
       await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, code);
       throw error;
     }
 
-    const items = normalizeSearchItems(connector.presetId, payload, limit);
+    const items = normalizeSearchItems(payload, limit);
     const citation = buildCitation(connector, readOp.name, sentArguments, payload);
     await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, "done", citation.injectionFlagged);
     return { citation, items, raw: payload };
@@ -568,8 +594,8 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
     link: ConnectorLink | undefined,
     input: OutsideCrmLookupRequest,
   ): Promise<CrmContextResult> {
-    const readOp = connector.operations.find((op) => op.reads && op.state === "allowed")
-      ?? { name: "lookup", reads: true, state: "allowed" as const };
+    const readOp = connector.operations.find(op => op.reads && op.state === "allowed" && !op.name.startsWith("mcp:"));
+    if (!readOp) throw new WorkspaceError("forbidden", "The connector has no approved lookup operation.");
     const rawArgs: Record<string, unknown> = {
       ...(input.email ? { email: input.email } : {}),
       ...(input.domain ? { domain: input.domain } : {}),
@@ -623,6 +649,10 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
           body: JSON.stringify(sentArguments),
           ...(authHeaderOverride ? { authHeaderOverride } : {}),
         });
+      }
+      const records = asRecord(payload);
+      if (!records || ![records.contacts, records.accounts, records.opportunities, records.deals, records.activities].some(Array.isArray)) {
+        throw new WorkspaceError("unavailable", "The CRM service returned an unrecognized result.");
       }
     } catch (error) {
       const code = isWorkspaceError(error) && (error.code === "forbidden" || error.code === "rate_limited") ? error.code : "unavailable";
@@ -735,7 +765,11 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
         }
         const encodedRepo = repoSegments.map(encodeURIComponent).join("/");
         const encodedPath = safePath.split("/").map(encodeURIComponent).join("/");
-        const url = `${apiBase}/repos/${encodedRepo}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
+        // The repository overview may be README, README.md or another supported format.
+        // Preserve exact paths for direct API requests and explicit filenames.
+        const overview = /^readme(?:\.md)?$/i.test(safePath) && /\breadme\b(?!\.[a-z])/i.test(input.userPrompt ?? "");
+        const resource = overview ? "readme" : "contents/" + encodedPath;
+        const url = apiBase + "/repos/" + encodedRepo + "/" + resource + "?ref=" + encodeURIComponent(branch);
         payload = await httpJsonRequest(context, connector, link, url, { method: "GET" });
         const rec = asRecord(payload);
         if (rec) {
@@ -788,6 +822,35 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
   }
 
   return {
+    async probe(context: ExecutionContext, connector: Connector, link: ConnectorLink | undefined) {
+      if (connector.kind === "code") {
+        if (!connector.codeFiles?.length) throw new WorkspaceError("not_configured", "No uploaded files are available.");
+        return;
+      }
+      if (connector.signIn.kind !== "none" && !link) throw new WorkspaceError("not_configured", "Connect an account before testing.");
+      const query = "example.org";
+      const category = inferCategory(connector);
+      // Probe with fixed public values, through the same policy, credentials and limits as a read.
+      if (category === "search") {
+        await executeSearchOnConnector(context, connector, link, { query, userPrompt: query, limit: 1 });
+      } else if (category === "crm") {
+        await executeCrmOnConnector(context, connector, link, { query, userPrompt: query, limit: 1 });
+      } else {
+        await deps.checkSending(connector, context, [], {});
+        await deps.checkAndRecordUsage(connector, context);
+        if (category === "general") {
+          await httpJsonRequest(context, connector, link, connector.address, { method: "GET" });
+          return;
+        }
+        const repo = connector.code?.repository;
+        const base = (connector.code?.baseUrl || connector.address).replace(/\/+$/, "");
+        const url = repo ? base + "/repos/" + repo.split("/").map(encodeURIComponent).join("/") : base;
+        const metadata = asRecord(await httpJsonRequest(context, connector, link, url, { method: "GET" }));
+        if (repo ? str(metadata?.full_name)?.toLowerCase() !== repo.toLowerCase() : !str(metadata?.repository_url)) {
+          throw new WorkspaceError("unavailable", "The repository service returned unexpected metadata.");
+        }
+      }
+    },
     async list(context, filter = {}) {
       const items = await accessibleConnectors(context, filter.category);
       return items.map(({ connector }): OutsideConnectionSummary => ({
@@ -910,5 +973,5 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
       await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, "done", citation.injectionFlagged);
       return { data, citation };
     },
-  } satisfies OutsideConnectionsService;
+  } satisfies OutsideConnectionsService & { probe(context: ExecutionContext, connector: Connector, link?: ConnectorLink): Promise<void> };
 }

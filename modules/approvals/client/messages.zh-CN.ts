@@ -1,4 +1,7 @@
 export default {
+  "approvals.detail.openReference": "打开引用的审批单",
+  "approvals.detail.files": "随单提交的文件引用",
+  "approvals.detail.file": "打开文件",
   "approvals.target.group": "群组审批人",
   "approvals.draft.title": "标题",
   "approvals.draft.amount": "金额",

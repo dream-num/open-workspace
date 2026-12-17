@@ -38,8 +38,8 @@ import {
 import { draftedSlide, draftMessages, draftSchema } from "./slide-draft.ts";
 import {
   detectAudioMediaType, extensionForAudio, fallbackSlideScript, joinAudio, MAX_NARRATION_SLIDES, MAX_SLIDE_SCRIPT_CHARS,
-  MAX_SPOKEN_AUDIO_BYTES, MAX_SPOKEN_CHARACTERS, MAX_SPOKEN_SECTIONS, MAX_TTS_CHUNK_CHARS, parsedSlideNarrations,
-  slideNarrationMessages, slideNarrationSchema, slideTitleOf, SPEECH_USE, splitDocumentSections, splitIntoChunks, SPOKEN_FEATURE,
+  MAX_SPOKEN_AUDIO_BYTES, MAX_SPOKEN_CHARACTERS, MAX_SPOKEN_SECTIONS, MAX_TTS_CHUNK_CHARS,
+  narrationBatches, parsedSlideNarrations, slideNarrationMessages, slideNarrationSchema, slideTitleOf, SPEECH_USE, splitDocumentSections, splitIntoChunks, SPOKEN_FEATURE,
 } from "./spoken.ts";
 
 /*
@@ -785,15 +785,22 @@ export function generationTools(options: GenerationOptions): Capability[] {
     if (missingNotes.length) {
       const draftReady = await models.available(DRAFT_USE, context);
       if (draftReady.state === "ready") {
-        const answer = await models.generate({
-          use: DRAFT_USE,
-          output: slideNarrationSchema,
-          maxOutputTokens: Math.min(8_000, 300 * missingNotes.length + 256),
-          authorize,
-          messages: slideNarrationMessages({ deckName: file.name, slides: missingNotes, language }),
-        }, context);
-        generatedScripts = parsedSlideNarrations(answer.output, missingNotes);
-        modelNotices = answer.notices;
+        for (const groups of narrationBatches(file.name, missingNotes, language)) {
+          const slides = groups.map(([slide]) => slide);
+          const answer = await models.generate({
+            use: DRAFT_USE,
+            output: slideNarrationSchema,
+            maxOutputTokens: Math.min(8_000, 300 * slides.length + 256),
+            authorize,
+            messages: slideNarrationMessages({ deckName: file.name, slides, language }),
+          }, context);
+          const scripts = parsedSlideNarrations(answer.output, slides, language);
+          for (const group of groups) {
+            const script = scripts.get(group[0].id)!;
+            for (const slide of group) generatedScripts.set(slide.id, script);
+          }
+          modelNotices = answer.notices;
+        }
       } else {
         for (const slide of missingNotes) generatedScripts.set(slide.id, fallbackSlideScript(slide));
         extraNotices.push("Slides without speaker notes were narrated directly from slide text because Generated presentations is not enabled.");

@@ -9,9 +9,19 @@ import { menu, saved } from "./support/workspace";
  */
 
 let accounts: Page[];
-test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
+let projectId: string | undefined;
+test.beforeAll(async ({ browser }) => {
+  accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  for (const page of accounts) await workIn(page, "default");
+  const [, ada, grace] = accounts;
+  const project = await call<{ id: string }>(ada, "projects.project.create", {
+    title: "Plan the release", participants: [{ userId: await sessionUserId(grace), role: "contributor" }],
+  });
+  projectId = project.id;
+});
 test.afterAll(async () => {
-  if (accounts?.[0]) await call(accounts[0], "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: false }).catch(() => {});
+  if (projectId && accounts?.[1]) await call(accounts[1], "projects.project.archive", { projectId });
+  if (accounts?.[0]) await call(accounts[0], "admin.featureSuites.set", { suiteId: "projects.governance", enabled: false }).catch(() => {});
   await closeAccounts(accounts ?? []);
 });
 
@@ -23,12 +33,12 @@ test("a comment's More menu holds what decisions need, in the panel and beside t
   test.setTimeout(180_000);
   const [hedy, ada, grace] = accounts;
   const stamp = Date.now();
-  for (const page of accounts) { await page.setViewportSize({ width: 1440, height: 900 }); await workIn(page, "default"); }
-  await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
+  for (const page of accounts) await page.setViewportSize({ width: 1440, height: 900 });
+  await call(hedy, "admin.featureSuites.set", { suiteId: "projects.governance", enabled: true });
   const question = `Which week do we launch ${stamp}, given that marketing needs three weeks of notice before it?`;
-  const decision = await call<{ id: string }>(hedy, "decisions.decision.create", { question, deciderIds: [await sessionUserId(ada), await sessionUserId(grace)] });
-  await call(hedy, "decisions.option.add", { decisionId: decision.id, title: "The second week of March", summary: "With marketing" });
-  await call(hedy, "decisions.decision.update", { id: decision.id, state: "ready" });
+  const decision = await call<{ id: string }>(hedy, "projects.decision.create", { question, deciderIds: [await sessionUserId(ada), await sessionUserId(grace)] });
+  await call(hedy, "projects.option.add", { decisionId: decision.id, title: "The second week of March", summary: "With marketing" });
+  await call(hedy, "projects.decision.update", { id: decision.id, state: "ready" });
 
   const sheet = await make(ada, "sheet", `Comment menu ${stamp}`);
   await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: await sessionUserId(grace) }, role: "editor" });
@@ -49,7 +59,7 @@ test("a comment's More menu holds what decisions need, in the panel and beside t
     for (const place of ["PANEL", "CELL"]) {
       const card = page.locator(`[id^="${place}-"]`).filter({ hasText: text });
       await expect(card).toBeVisible({ timeout: 20_000 });
-      await expect(card.getByText("Use as evidence…")).toHaveCount(0);
+      await expect(card.getByText("Add to project…")).toHaveCount(0);
       await card.getByRole("button", { name: "More options" }).first().click();
       await expect(evidence(page)).toHaveCount(1);
       await page.keyboard.press("Escape");
@@ -73,8 +83,8 @@ test("a comment's More menu holds what decisions need, in the panel and beside t
   const pointed = ada.locator('[id^="CELL-"]').filter({ hasText: other });
   await pointed.getByRole("button", { name: "More options" }).first().click();
   await evidence(ada).click();
-  await expect(ada.getByTestId("use-as-evidence-quote")).toContainText(other);
-  await ada.getByTestId("use-as-evidence-cancel").click();
+  await expect(ada.getByRole("dialog", { name: "Add to project" }).locator("blockquote")).toContainText(other);
+  await ada.getByRole("dialog", { name: "Add to project" }).getByRole("button", { name: "Close", exact: true }).click();
 
   // So has a resolved one, which cannot be opened.
   const done = ada.locator('[id^="PANEL-"]').filter({ hasText: other });
@@ -83,8 +93,8 @@ test("a comment's More menu holds what decisions need, in the panel and beside t
   await expect(done.getByRole("button", { name: "Re-open" })).toBeVisible();
   await done.getByRole("button", { name: "More options" }).click();
   await evidence(ada).click();
-  await expect(ada.getByTestId("use-as-evidence-quote")).toContainText(other);
-  await ada.getByTestId("use-as-evidence-cancel").click();
+  await expect(ada.getByRole("dialog", { name: "Add to project" }).locator("blockquote")).toContainText(other);
+  await ada.getByRole("dialog", { name: "Add to project" }).getByRole("button", { name: "Close", exact: true }).click();
 
   // Proposed there, it says so there, and reading another comment leaves its form.
   const proposeDone = async () => {
@@ -155,7 +165,7 @@ test("a phone's comment menu holds the entry too", async ({ browser }) => {
   await card.getByText("Is this right?", { exact: true }).click();
   await card.getByRole("button", { name: "More options" }).first().click();
   await evidence(phone).click();
-  await expect(phone.getByTestId("use-as-evidence-quote")).toContainText("Is this right?");
+  await expect(phone.getByRole("dialog", { name: "Add to project" }).locator("blockquote")).toContainText("Is this right?");
   await context.close();
   await remove(ada, board);
 });

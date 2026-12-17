@@ -1,7 +1,7 @@
 import { Suspense, useMemo, useState } from "react";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
-import { Popover } from "@open-workspace/client-core/shell";
+import { Modal, Popover } from "@open-workspace/client-core/shell";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { currentPack, useSidebarHeaderAction } from "@open-workspace/client-core/interface";
@@ -36,6 +36,11 @@ export default function Flows({ app, route }: AppPageProps) {
   const [problem, setProblem] = useState("");
   const { creating, create } = useCreateFlow(setProblem);
   const [rawPath, rawQuery = ""] = route.split("?", 2);
+  const [confirmNew, setConfirmNew] = useState(() => new URLSearchParams(rawQuery).get("create") === "flow");
+  const closeNew = () => {
+    setConfirmNew(false);
+    window.history.replaceState(null, "", "#" + rawPath);
+  };
   const [, , place = "", id = "", digest = ""] = rawPath.split("/");
   if (place === "external-ref") {
     return <PageSurface mode="workspace" app={app} className="ph fl-shell"><main className="fl-main"><ExternalReferenceView route={route}/></main></PageSurface>;
@@ -85,6 +90,14 @@ export default function Flows({ app, route }: AppPageProps) {
     label={t(collapsed ? "flows.nav.expand" : "flows.nav.collapse")} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}/>;
   return <PageSurface mode="workspace" app={app} className={docked ? "ph fl-shell fl-inset" : "ph fl-shell"} sidebar={sidebar} sidebarAction={sidebarAction}
     barNavigation={toggle} chrome={{ bodyClassName: "fl-body" }}>
+    {confirmNew && <Modal className="fl-io-modal" labelledBy="fl-create-title" onClose={closeNew}>
+      <h2 id="fl-create-title">{t("flows.nav.create")}</h2>
+      <p className="fl-panel-lead">{t("flows.nav.flowHint")}</p>
+      <div className="fl-actions">
+        <button type="button" className="fl-button" onClick={closeNew}>{t("flows.add.close")}</button>
+        <button type="button" className="fl-button primary" disabled={creating} onClick={() => { closeNew(); void create(); }}>{t("flows.nav.create")}</button>
+      </div>
+    </Modal>}
     {editor ? <div className="fl-editor-page">{problem && <p role="alert" className="fl-error">{problem}</p>}
       <FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div> :
     <div key={library ? "library" : place} className={`fl-main ${library || contributed || place === "catalog" ? "fl-library" : ""} ${place === "skills" ? "fl-skills" : ""}`}>

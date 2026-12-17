@@ -25,7 +25,7 @@ test("keeps the workspace viewport steady while the file list scrolls", async ({
 
 test("keeps shared drive creation unavailable when the connected server cannot confirm the session", async ({ page }) => {
   await page.route("**/workspace-api/session", route => route.fulfill({ status: 503 }));
-  await page.goto("/#/projects");
+  await page.goto("/#/shared-drives");
   await page.getByRole("button", { name: "New", exact: true }).click();
   await expect(menuItem(page, "New folder")).toBeVisible();
   await expect(menuItem(page, "New shared drive")).toHaveCount(0);
@@ -208,7 +208,7 @@ test("previews uploaded files and groups files in shared drives", async ({ page 
   // Shared drives are top-level containers next to My files.
   await expect(side(page, "Shared with me")).toBeVisible();
   await side(page, "Shared drives").click();
-  await expect(page).toHaveURL(/#\/projects$/);
+  await expect(page).toHaveURL(/#\/shared-drives$/);
   await expect(page.getByText("No shared drives yet")).toBeVisible();
   const empty = page.locator(".dr-empty-drives");
   await expect(empty.locator("svg")).toHaveCSS("width", "200px");

@@ -28,7 +28,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { suiteDisabledReason, type FeatureSuitesService } from "@open-workspace/server-core/feature-suites";
 import type { KnowledgeErasurePort } from "@open-workspace/server-core/knowledge";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
-import type { DecisionTraceExportPort } from "@open-workspace/server-core/decisions";
+import type { DecisionTraceExportPort } from "@open-workspace/server-core/projects";
 import type {
   LearningCapturePort, LearningGovernancePort, LearningS3Uploader, OntologyInfoPort,
   RecordAiOutcomeInput, RecordCaptureResult, RecordTrajectoryInput,

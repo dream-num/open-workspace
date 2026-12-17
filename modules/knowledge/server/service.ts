@@ -299,7 +299,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     const type = term?.source ?? requested;
     async function matches(refs: readonly ResourceRef[]): Promise<(ref: ResourceRef, passage?: string) => boolean> {
       // Only the policy source can attest that a policy is in force. An incidental graph mention cannot.
-      if (type === "Policy") return ref => ref.type === "decisions.policy";
+      if (type === "Policy") return ref => ref.type === "projects.policy";
       if (!type) return () => true;
       const links = await store.searchEntities(context.workspace, refs);
       const ids = [...new Set(links.flatMap(link => link.entityIds))];
@@ -316,7 +316,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
         }
       }
       const byResource = new Map(links.map(link => [placeKey(link.resource), link.entityIds]));
-      return (ref, passage) => type === "Decision" && ref.type === "decisions.decision" ||
+      return (ref, passage) => type === "Decision" && ref.type === "projects.decision" ||
         Boolean(byResource.get(placeKey(ref))?.some(id => admitted.has(id) && (!admitted.get(id) || admitted.get(id) === passage)));
     }
     return { type, version: published?.version, matches };
@@ -343,8 +343,8 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     const limit = input.limit ?? 20;
     const filter = await entityFilter(input.entityType, context);
     const entityType = filter.type;
-    if (entityType === "Policy" && input.type && input.type !== "decisions.policy") return { passages: [] };
-    const resourceType = entityType === "Policy" ? "decisions.policy" : input.type;
+    if (entityType === "Policy" && input.type && input.type !== "projects.policy") return { passages: [] };
+    const resourceType = entityType === "Policy" ? "projects.policy" : input.type;
     // An entity the caller may not see is refused before anything is looked for, as one that does not exist is.
     if (input.entity !== undefined) {
       if (!entityVisible) throw new WorkspaceError("not_found", "This entity is unavailable.");

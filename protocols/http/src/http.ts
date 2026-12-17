@@ -1,3 +1,4 @@
+import { agentRequest, agentTools, type createResultStore } from "@open-workspace/server-core/agent-access";
 import { MAX_AVAILABILITY_IDS, routes } from "@open-workspace/core/api";
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import { promisify } from "node:util";
@@ -40,10 +41,38 @@ function acceptsGzip(header: string | undefined) {
   });
 }
 
-export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" | "identify">, registry: CapabilityRegistry, taskBearer?: AuthenticateTaskBearer) {
+export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" | "identify">, registry: CapabilityRegistry, taskBearer?: AuthenticateTaskBearer, results?: ReturnType<typeof createResultStore>) {
   const catalog = catalogDocumentation(errorResponses(statusOf, false));
   const errors = errorResponses(statusOf, true);
-  app.get<{ Querystring: { availability?: string } }>(routes.capabilities, {
+  // The CLI's compact protocol retains the CLI channel for every underlying operation.
+  if (results) app.post<{ Body: { tool?: string; arguments?: unknown } }>(routes.capabilities, {
+    bodyLimit: WHOLE_FILE,
+    schema: {
+      operationId: "workspace.agent.request", summary: "List the agent tools or run one with CLI permissions", tags: ["capabilities"],
+      body: { type: "object", additionalProperties: false, properties: {
+        tool: { type: "string", enum: agentTools.map(tool => tool.name) }, arguments: { type: "object" },
+      } },
+    },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const principal = await identify(request.raw) ?? await taskBearer?.(request.raw);
+      if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
+      request.principal = principal;
+      if (request.headers["x-workspace-client"] !== "cli") return reply.code(400).send(refusal("invalid_input", "Use the CLI channel."));
+      const context = withInboundOtelGenAi(withInboundTrace(contextFor(principal, "cli", request.id), request.headers), { headers: request.headers });
+      const { tool, arguments: args } = request.body;
+      if (!tool) return reply.send(agentTools);
+      const value = await agentRequest(registry, results, context, tool, args ?? {});
+      return reply.type("application/json").send(JSON.stringify(value));
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      if (error.code === "internal") return reply.code(500).send(refusal("internal", "An internal error occurred."));
+      return reply.code(statusOf[error.code]).send(errorForChannel(error, "http"));
+    }
+  });
+
+  app.get<{ Querystring: { availability?: string; ids?: string; prefix?: string } }>(routes.capabilities, {
     schema: { summary: "The capabilities the caller may use", description: "Each with its schemas, the channels it is served over, and whether it can run now.", tags: ["capabilities"] },
     config: { swaggerTransform: ({ schema, url }) => ({ schema: { ...schema, ...catalog }, url }) },
   }, async (request, reply) => {
@@ -53,16 +82,21 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
       request.principal = principal;
       reply.header("Cache-Control", "no-store");
       const context = withInboundTrace(contextFor(principal, "http", request.id), request.headers);
-      const selection = request.query.availability;
+      const selection = request.query.availability ?? request.query.ids;
       if (selection !== undefined) {
         const ids = typeof selection === "string" ? selection.split(",") : [];
         if (!ids.length || ids.length > MAX_AVAILABILITY_IDS || ids.some(id => !CAPABILITY_ID.test(id))) {
           return reply.code(400).send(refusal("invalid_input", "Choose 1 to 50 comma-separated capability IDs."));
         }
         const entries = await registry.catalog(context, ids);
-        return reply.send(entries.map(({ id, availability }) => ({ id, availability })));
+        return reply.send(request.query.availability === undefined ? entries : entries.map(({ id, availability }) => ({ id, availability })));
       }
-      const entries = await registry.catalog(context);
+      const prefix = request.query.prefix;
+      if (prefix !== undefined && (typeof prefix !== "string" || !prefix)) {
+        return reply.code(400).send(refusal("invalid_input", "Choose a capability prefix."));
+      }
+      const ids = prefix ? registry.definitions().map(entry => entry.id).filter(id => id === prefix || id.startsWith(prefix + ".")) : undefined;
+      const entries = await registry.catalog(context, ids);
       const vary = reply.getHeader("Vary");
       reply.header("Vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
       if (!acceptsGzip(request.headers["accept-encoding"])) return reply.send(entries);

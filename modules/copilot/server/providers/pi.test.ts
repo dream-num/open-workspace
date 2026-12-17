@@ -49,6 +49,15 @@ function recorder(gate: (tool: AgentTool, input: unknown) => GateAnswer = () => 
   return { hooks, events, after };
 }
 
+test("a direct lookup without a successful read cannot publish a guessed answer, even while streaming", async () => {
+  const { models } = scriptedModels([{ text: "Invented cell contents." }]);
+  const { hooks, events } = recorder();
+  const result = await piProvider(models).start({ system: "S", history: [], prompt: "Read cell A2", use: "copilot.chat", maxTurns: 3, context, requireReadback: true }, [sheetRead], hooks).done;
+  assert.equal(result.state, "failed");
+  assert.equal(result.answer, "");
+  assert.equal(events.some(event => event.type.startsWith("text.")), false);
+});
+
 test("a linked manual run accepts a complete input without the outer brace, checks the gate and never guesses a field", async () => {
   const given = { id: "report", mode: "live", manualRevision: 17, input: { update: "Five done" } };
   const invoked: unknown[] = [];
@@ -68,6 +77,34 @@ test("a linked manual run accepts a complete input without the outer brace, chec
     await piProvider(models).start({ system: "S", history: [], prompt: "Run", use: "copilot.chat", maxTurns: 3, context }, [tool], hooks).done;
   }
   assert.deepEqual(invoked, [given]);
+});
+
+test("a verified cell ends the read without asking a model to reconstruct an unseen value", async () => {
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "read", name: sheetRead.name, input: { id: "book" } }] },
+    { text: "Invented value." },
+  ]);
+  const tool: AgentTool = { ...sheetRead, execute: async () => ({ text: "page", readback: "actual value", isError: false }) };
+  const result = await piProvider(models).start({ system: "S", history: [], prompt: "Read A2", use: "copilot.chat", maxTurns: 3, context, contextSources: {} }, [tool], recorder().hooks).done;
+  assert.equal(result.answer, "actual value");
+  assert.equal(asked.length, 1);
+});
+
+test("a sheet page is read before model completion and a short run fails closed", async () => {
+  for (const maxTurns of [1, 4]) {
+    const { models, asked } = scriptedModels([
+      { toolCalls: [{ id: "read", name: sheetRead.name, input: { id: "book" } }] },
+      { text: "Verified." },
+    ]);
+    const source = "result/authorized";
+    const contextSources = { [source]: async () => [{ text: "start" }, { text: "end-of-page" }] };
+    const tool: AgentTool = { ...sheetRead, execute: async () => ({ text: "start", pending: { source, offset: 1 }, isError: false }) };
+    const result = await piProvider(models).start({ system: "S", history: [], prompt: "Analyze", use: "copilot.chat", maxTurns, context, contextSources }, [tool], recorder().hooks).done;
+    assert.equal(result.state, maxTurns === 1 ? "failed" : "done");
+    assert.equal(result.answer, maxTurns === 1 ? "" : "Verified.");
+    assert.equal(asked.length, maxTurns === 1 ? 1 : 2);
+    if (asked[1]) assert.match(JSON.stringify(asked[1].messages), /end-of-page/);
+  }
 });
 
 test("a guessed Office link is withheld and the model gets one chance to use a tool before any write", async () => {
@@ -493,4 +530,201 @@ test("what the person says during a run reaches the model at the next turn", asy
   run = piProvider(models).start({ system: "S", history: [], prompt: "Sum column B", use: "copilot.chat", maxTurns: 5, context }, [slowRead], recorder().hooks);
   await run.done;
   assert.deepEqual(asked[1].messages.slice(-1), [{ role: "user", content: "Use column C instead." }]);
+});
+
+test("a lookup discloses matching schemas on the next call only and keeps the execution gate", async () => {
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "find", name: "find_workspace_tools", input: { query: "office.sheet.read" } }] },
+    { toolCalls: [{ id: "read", name: sheetRead.name, input: { id: "budget" } }] },
+    { text: "The budget is available." },
+  ]);
+  const { hooks, after } = recorder();
+  const other = { ...sheetRead, name: "mail_draft_save", capability: "mail.draft.save", description: "Save a private draft." };
+  const task = { system: "S", history: [], prompt: "Read my cells", use: "copilot.chat", maxTurns: 3, context, initialTools: [], contextSources: {} };
+  const provider = piProvider(models);
+  const run = await provider.start(task, [other, sheetRead], hooks).done;
+  assert.equal(run.state, "done");
+  assert.deepEqual(asked[0].tools?.map(tool => tool.name), ["find_workspace_tools"]);
+  assert.deepEqual(asked[1].tools?.map(tool => tool.name), ["office_sheet_read", "find_workspace_tools"]);
+  assert.deepEqual(asked[1].tools?.[0].input, sheetRead.input);
+  assert.deepEqual(asked[1].messages.at(-1), { role: "tool", content: [
+    { type: "tool-result", id: "find", name: "find_workspace_tools", output: JSON.stringify({ available: ["office_sheet_read"] }) },
+  ] });
+  assert.doesNotMatch(JSON.stringify(asked), /mail_draft_save|private draft/);
+  assert.deepEqual(after, ["office.sheet.read:ok"]);
+  await provider.start(task, [other, sheetRead], hooks).done;
+  assert.deepEqual(asked[3].tools?.map(tool => tool.name), ["find_workspace_tools"]);
+});
+
+test("tool discovery cannot add a capability or turn a denied write into an allowed one", async () => {
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "missing", name: "find_workspace_tools", input: { query: "admin.setting.change" } }] },
+    { toolCalls: [{ id: "find", name: "find_workspace_tools", input: { query: "office_sheet_write" } }] },
+    { toolCalls: [{ id: "write", name: "office_sheet_write", input: { id: "file" } }] },
+    { text: "Access refused." },
+  ]);
+  const checked: string[] = [];
+  const { hooks } = recorder(tool => {
+    checked.push(tool.capability);
+    return { allow: false, outcome: "refused", reason: "Access refused." };
+  });
+  const write: AgentTool = {
+    ...sheetRead, name: "office_sheet_write", capability: "office.sheet.write", effect: "write", description: "Changes spreadsheet cells.",
+    async execute() { assert.fail("A refused tool must not execute"); },
+  };
+  await piProvider(models).start({ system: "S", history: [], prompt: "Update", use: "copilot.chat", maxTurns: 4, context, initialTools: [] }, [write], hooks).done;
+  assert.deepEqual(asked[1].tools?.map(tool => tool.name), ["find_workspace_tools"]);
+  assert.deepEqual(checked, ["office.sheet.write"]);
+  assert.match(JSON.stringify(asked[3].messages.at(-1)), /Access refused/);
+});
+
+test("a large catalog stays local across keyword searches and an exact lookup past tool 128", async () => {
+  const tools = Array.from({ length: 150 }, (_, i) => ({
+    ...sheetRead, name: "stock_item_" + i, capability: "stock.item." + i, description: "Inventory quantities",
+  }));
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "all", name: "find_workspace_tools", input: { query: "inventory" } }] },
+    { toolCalls: [{ id: "last", name: "find_workspace_tools", input: { query: "stock.item.149" } }] },
+    { text: "Ready." },
+  ]);
+  const { hooks, after } = recorder();
+  const run = await piProvider(models).start({
+    system: "S", history: [], prompt: "Check stock", use: "copilot.chat", maxTurns: 3, context, initialTools: [],
+  }, tools, hooks).done;
+  assert.equal(run.state, "done");
+  assert.deepEqual(asked.map(request => request.tools?.length), [1, 12, 2]);
+  assert.deepEqual(asked[2].tools?.map(tool => tool.name), ["stock_item_149", "find_workspace_tools"]);
+  assert.deepEqual(after, []);
+});
+
+test("a local lookup alongside one verified read preserves its value without hiding a second operation", async () => {
+  const search: AgentTool = {
+    ...sheetRead, name: "drive_file_search", capability: "drive.file.search",
+    execute: async () => ({ text: "record", isError: false, readback: "Contract-42" }),
+  };
+  for (const single of [true, false]) {
+    const { models, asked } = scriptedModels([
+      { toolCalls: [
+        { id: "lookup", name: "find_workspace_tools", input: { query: "drive_file_search" } },
+        { id: "first", name: search.name, input: { id: "a" } },
+        ...(single ? [] : [{ id: "second", name: search.name, input: { id: "b" } }]),
+      ] },
+      { text: "Two records." },
+    ]);
+    const { hooks, after } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Read the filename", use: "copilot.chat", maxTurns: 3, context, initialTools: [],
+    }, [search], hooks).done;
+    assert.equal(result.state, "done");
+    assert.equal(result.answer, single ? "Contract-42" : "Two records.");
+    assert.equal(after.length, single ? 1 : 2);
+    assert.equal(asked.length, single ? 1 : 2);
+  }
+});
+
+test("file searches in Chinese and English load only the eligible Drive operation", async () => {
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "lookup", name: "find_workspace_tools", input: { query: "文件搜索" } }] },
+    { toolCalls: [{ id: "again", name: "find_workspace_tools", input: { query: "file search" } }] },
+    { text: "Ready." },
+  ]);
+  const tools = [
+    { ...sheetRead, name: "drive_file_search", capability: "drive.file.search" },
+    { ...sheetRead, name: "chat_message_search", capability: "chat.message.search" },
+  ];
+  await piProvider(models).start({
+    system: "S", history: [], prompt: "Locate my contract", use: "copilot.chat", maxTurns: 3, context, initialTools: [],
+  }, tools, recorder().hooks).done;
+  assert.deepEqual(asked[1].tools?.map(tool => tool.name), ["drive_file_search", "find_workspace_tools"]);
+  assert.deepEqual(asked[2].tools, asked[1].tools);
+});
+
+test("outside failures cannot publish a guess or turn the upstream diagnostic into model evidence", async () => {
+  for (const name of ["inventory", "call_workspace_tool"]) {
+    const { models, asked } = scriptedModels([
+      { text: "The value is 99.", toolCalls: [{ id: "c1", name, input: { id: "f1" } }] },
+      { text: "The value is 123." },
+    ]);
+    const { hooks, events } = recorder();
+    const tool: AgentTool = {
+      ...sheetRead, name, capability: "automation.connection.read",
+      execute: async () => ({ text: "Unavailable", isError: true, ...(name === "inventory" && { incompleteSource: true as const }) }),
+    };
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Check inventory", use: "copilot.chat", maxTurns: 3, context,
+    }, [tool], hooks).done;
+    assert.equal(result.state, "failed");
+    assert.equal(result.answer, "");
+    assert.equal(events.some(event => event.type.startsWith("text.")), false);
+    assert.equal(asked.length, 1);
+  }
+});
+
+test("a search readback with newly acquired evidence reauthorizes before publication", async () => {
+  for (const revoked of [false, true]) {
+    const { models } = scriptedModels([{ toolCalls: [{ id: "lookup", name: sheetRead.name, input: { id: "book" } }] }]);
+    let ready = false;
+    let checked = false;
+    const tool: AgentTool = { ...sheetRead, execute: async () => {
+      ready = true;
+      return { text: "data", isError: false };
+    } };
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Find notes", use: "copilot.chat", maxTurns: 3, context,
+      searchReadback: () => ready ? "verified" : undefined,
+      get authorizeSources() {
+        return ready ? async () => {
+          checked = true;
+          if (revoked) throw new Error("revoked");
+        } : undefined;
+      },
+    }, [tool], recorder().hooks).done;
+    assert.ok(checked);
+    assert.equal(result.state, revoked ? "failed" : "done");
+    assert.equal(result.answer, revoked ? "" : "verified");
+  }
+});
+
+test("schema paging skips a tool that cannot fit and keeps the next scoped operation reachable", async () => {
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "find", name: "find_workspace_tools", input: { query: "*" } }] },
+    { toolCalls: [{ id: "continue", name: "find_workspace_tools", input: { query: "*", offset: 1 } }] },
+    { text: "Done" },
+  ]);
+  const tools = Array.from({ length: 70 }, (_, index) => ({
+    ...sheetRead, name: "scoped_" + index, capability: "automation.connection.read",
+    description: "A".repeat(index ? 10500 : 21000),
+  }));
+  await piProvider(models).start({ system: "S", history: [], prompt: "Search the selected account", use: "copilot.chat",
+    maxTurns: 3, context, initialTools: [] }, tools, recorder().hooks).done;
+  for (const [index, expected] of ["scoped_1", "scoped_2"].entries()) {
+    assert.deepEqual(asked[index + 1].tools?.map(tool => tool.name), [expected, "find_workspace_tools"]);
+    assert.doesNotMatch(JSON.stringify(asked[index + 1].messages), /scoped_0"/);
+  }
+});
+
+test("only an authorized link from the result reaches an exact URL answer", async () => {
+  const url = "https://example.org/article";
+  for (const allowed of [true, false]) {
+    const { models } = scriptedModels([{ text: "The matching article is " + url }]);
+    const { hooks } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Give only the URL.", use: "copilot.chat", maxTurns: 2, context,
+      linkEvidence: new Set([allowed ? url : "https://example.org/other"]),
+    }, [], hooks).done;
+    assert.equal(result.state, allowed ? "done" : "failed");
+    assert.equal(result.answer, allowed ? url : "");
+  }
+});
+
+test("an exact outside URL without a read has no speculative text events", async () => {
+  const { models } = scriptedModels([{ text: "https://example.org/guess" }]);
+  const { hooks, events } = recorder();
+  const result = await piProvider(models).start({
+    system: "S", history: [], prompt: "Find an article. Return only its exact URL.", use: "copilot.chat", maxTurns: 2, context,
+    linkEvidence: new Set<string>(),
+  }, [], hooks).done;
+  assert.equal(result.state, "failed");
+  assert.equal(result.answer, "");
+  assert.equal(events.some(event => event.type === "text.delta" || event.type === "text.done"), false);
 });

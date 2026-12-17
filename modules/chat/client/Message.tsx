@@ -924,7 +924,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   if (actions.makeDecision && !message.unavailable) {
     group2.push({ key: "makeDecision", label: t("chat.makeDecision"), icon: <ListChecks size={18}/>, testId: "chat-make-decision", onSelect: () => actions.makeDecision!(message) });
   }
-  if (actions.useAsEvidence && !message.unavailable) {
+  if (actions.useAsEvidence && !message.unavailable && !message.removed && !message.ephemeral && message.expiresAt === undefined && message.text.trim()) {
     group2.push({ key: "useAsEvidence", label: t("chat.useAsEvidence"), icon: <Bookmark size={18}/>, testId: "chat-use-as-evidence", onSelect: () => actions.useAsEvidence!(message) });
   }
 

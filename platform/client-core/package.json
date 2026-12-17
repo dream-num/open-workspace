@@ -116,7 +116,7 @@
     "./workspace": "./src/workspace.tsx",
     "./decision-stance-slot": "./src/decision-stance-slot.tsx",
     "./decision-evidence-menu": "./src/decision-evidence-menu.ts",
-    "./decision-identity": "./src/decision-identity.ts",
+    "./project-identity": "./src/project-identity.ts",
     "./resource-links": "./src/resource-links.ts",
     "./resource-card-slot": "./src/ResourceCardSlot.tsx",
     "./ResourceCard": "./src/ResourceCard.tsx",

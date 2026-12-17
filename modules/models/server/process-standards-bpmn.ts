@@ -445,7 +445,7 @@ export function exportProcessCatalogToBpmn2(process: ProcessCatalogEntry): Bpmn2
   process.steps.forEach((step, idx) => {
     const id = `Task_${idx + 1}_${slugifyProcessName(step.id).replaceAll("-", "_")}`;
     stepNodeIds.set(step.id, id);
-    const kind: Bpmn2NodeKind = step.app === "human" || step.app === "approvals" || step.app === "decisions"
+    const kind: Bpmn2NodeKind = step.app === "human" || step.app === "approvals" || step.app === "projects"
       ? "userTask"
       : step.app === "gateway"
         ? "exclusiveGateway"

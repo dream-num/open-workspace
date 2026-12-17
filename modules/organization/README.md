@@ -22,7 +22,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-For mail distribution the directory returns active recipients, subscriptions and manager standing through the memberships port. It also owns discussion moderation and thread continuity for accepted mail. See [decision 0122](../../docs/decisions/0122-group-mail.md).
+For mail distribution the directory returns active recipients, subscriptions and manager standing through the memberships port. It also owns discussion moderation and thread continuity for accepted mail. See [decision 0124](../../docs/decisions/0124-group-mail.md).
 
 - `MEMBERSHIPS` (platform/server-core): which organizations a person belongs to, admitting them at sign-in, invitations; `membersByAddress`, which mail addresses belong to an active member and with which role, from the accounts module's `ACCOUNT_ADDRESSES`, for a grant limited to the organization
 - `organization.organization.*`, `organization.member.*`, `organization.invitation.*`, `organization.domain.*`, `organization.trusteddomain.*`, `organization.group.*`, `organization.starterpack.{list,preview,apply,remove}` capabilities; the directory ones over MCP too

@@ -308,6 +308,7 @@ export function bitemporalRepository(
       const clauses = ["workspace_id=$1"];
 
       if (filter.factKey) clauses.push(`fact_key=${bind(filter.factKey)}`);
+      else clauses.push("fact_key NOT LIKE 'source-history:%'");
       if (filter.subjectId) clauses.push(`subject_id=${bind(filter.subjectId)}`);
       if (filter.subjectType) clauses.push(`subject_type=${bind(filter.subjectType)}`);
       if (filter.predicate) clauses.push(`predicate=${bind(filter.predicate)}`);

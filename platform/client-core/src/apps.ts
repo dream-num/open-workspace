@@ -4,6 +4,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
+import type { ApprovalFormSchema, ApprovalTemplateView } from "@open-workspace/core/approvals";
 import type { FeatureSuiteId } from "@open-workspace/core/feature-suites";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
@@ -44,6 +45,20 @@ export interface AppPageProps { app: AppManifest; route: string; files: Workspac
 
 /** A page hosted inside another app's surface. Internal links stay under base, without the leading hash. */
 export interface EmbeddedPageProps { base: string; route: string }
+
+/** The host supplies its own submission action while Approvals owns the form and route preview. */
+export interface ApprovalFormProps {
+  templates: ApprovalTemplateView[];
+  initialTitle?: string;
+  onClose(): void;
+  onSubmit(input: {
+    templateId: string; title?: string; formValues: Record<string, unknown>; copyToUserIds: string[];
+  }): Promise<void>;
+  supplement?(input: {
+    schema: ApprovalFormSchema; values: Record<string, unknown>; onChange(values: Record<string, unknown>): void; disabled: boolean;
+  }): ReactNode;
+  testIds?: { dialog: string; template: string; submit: string };
+}
 
 /** Props passed to a module's lazy-loaded step inside Track B Personal Onboarding (`#/onboarding`, `#/welcome/:id`). */
 export interface PersonalOnboardingStepProps {
@@ -91,6 +106,21 @@ export interface KindTemplate { id: string; name: string; subtitle: string }
 /** What a list knows about a file when it draws a small picture of it without opening it. */
 export interface MiniatureProps { kind: Kind; templateId?: string; preview?: string }
 
+/** Loaded by the file provider when a caller needs a specific revision, without opening an editor. */
+export interface FileRevisions {
+  current(fileId: string, signal: AbortSignal): Promise<number | undefined>;
+  history(fileId: string, signal: AbortSignal): Promise<number[]>;
+  href(fileId: string, revision: number): string;
+  Comparison?: ComponentType<{
+    fileId: string;
+    kind: string;
+    left: number;
+    right: number;
+    leftSnapshot?: { fileId: string; kind: string; nativeRevision: number; snapshot: unknown };
+    onClose(): void;
+  }>;
+}
+
 export interface FileKind {
   /** Stored with every file of the kind, so it never changes once files exist. */
   id: Kind;
@@ -122,6 +152,7 @@ export interface FileKind {
   frame?: "page" | "sheet" | "slide";
   /** Whether a picture sits inside margins like a printed sheet, rather than filling its frame. */
   margins?: boolean;
+  revisions?: () => Promise<FileRevisions>;
   /** Draws a file or a template small, from what the catalog knows. Lists show the icon for a kind without one. */
   Miniature?: ComponentType<MiniatureProps>;
   /** A thumbnail supplied by the owner of a versioned file, with its kind miniature as fallback. */
@@ -229,6 +260,8 @@ export interface AppManifest {
   Page: ComponentType<AppPageProps>;
   /** Lazy content views offered without the app's own product bar or navigation. */
   embeddedPages?: Readonly<Record<string, ComponentType<EmbeddedPageProps>>>;
+  /** The same lazy request form used by the approval center, including its validation and route preview. */
+  approvalForm?: ComponentType<ApprovalFormProps>;
   /** A lazy navigation rail a pack may keep beside a related app's own sidebar. */
   companionRail?: ComponentType;
   /** App-owned recent entries for a navigation flyout, loaded only while open. */
@@ -260,6 +293,8 @@ export interface AppManifest {
    * manifest stays small.
    */
   count?: () => Promise<number>;
+  /** Preferred group for an offered app. Each interface pack controls placement. */
+  launcherGroup?: "communication" | "files" | "workspace" | "more" | "footer";
   /** Opened from the account menu when available, in place of a tile in the launcher. */
   account?: (workspace?: { role?: string }) => boolean;
   /** Hidden from the account menu and launcher when the organization has no configured AI model (BP70 / Part P.3). */

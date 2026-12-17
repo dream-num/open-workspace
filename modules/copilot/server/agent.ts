@@ -1,3 +1,4 @@
+import type { ContextSources } from "@open-workspace/server-core/agent-access";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentSupports, StepOutcome } from "@open-workspace/copilot-contracts";
@@ -29,7 +30,7 @@ export interface AgentTool {
   /** How a proposal or a question names the call, where the capability's own description would not say which. */
   title?: string;
   /** Runs the capability as the run's person; the text is what the model reads of the answer. */
-  execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; incompleteSource?: true }>;
+  execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; readback?: string; pending?: { source: string; offset: number }; incompleteSource?: true }>;
 }
 
 export type GateAnswer = { allow: true } | { allow: false; outcome: Exclude<StepOutcome, "running" | "waiting" | "done" | "failed">; reason: string };
@@ -57,12 +58,21 @@ export interface AgentTask {
   prompt: string;
   /** Saved Drive files by ID. A null name marks an existing reference, never a new deliverable. */
   officeFiles?: ReadonlyMap<string, string | null>;
+  /** Initial schemas for a large interactive catalog. The rest stay available to the run by lookup. */
+  initialTools?: string[];
+  contextSources?: ContextSources;
   /** Optional inline raster images attached to this turn for vision-capable chat models. */
   images?: { type: "image"; data: string; mimeType: string }[];
   /** The use of a model the run asks for. */
   use: string;
   /** Reopen the sources of earlier tool results before the model receives them again. */
   authorizeSources?(): Promise<void>;
+  /** A direct spreadsheet lookup can only publish values from the authorized tool. */
+  requireReadback?: boolean;
+  /** Available only after an outside read for a single verbatim link. */
+  linkEvidence?: ReadonlySet<string>;
+  /** A plain multi-source lookup can publish quotes once every requested search succeeded. */
+  searchReadback?(): string | undefined;
   /** An explicit app shortcut needs this authorized read before publishing an answer. */
   sourceRead?: {
     name: string;
@@ -105,5 +115,7 @@ export interface AgentRun {
 export interface AgentProvider {
   id: string;
   supports: AgentSupports;
+  /** Can keep the authorized catalog local and offer matching schemas across model calls. */
+  toolDiscovery?: boolean;
   start(task: AgentTask, tools: AgentTool[], hooks: AgentHooks): AgentRun;
 }

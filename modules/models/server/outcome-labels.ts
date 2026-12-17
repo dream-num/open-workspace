@@ -314,7 +314,7 @@ export function createOutcomeLabelsService(options: OutcomeLabelsServiceOptions)
             durationMs: Math.max(0, confirmationTimeMs - (targets.earliestLeadingMs ?? outcome.validFrom)),
           },
           audience: "org_wide",
-          sourceResourceType: targets.decisionId ? "decisions.decision" : "automation.outcome",
+          sourceResourceType: targets.decisionId ? "projects.decision" : "automation.outcome",
           sourceResourceId: targets.decisionId ?? outcome.id,
           sensitivityLabels: [],
           deletedSinceCapture: false,

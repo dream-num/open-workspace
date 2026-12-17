@@ -102,3 +102,23 @@ test("checkedDocBlocks rejects empty or malformed blocks", () => {
     { kind: "paragraph", text: "Hello." },
   ]);
 });
+
+test("a thematic summary reads distinct facts without synthetic repetition markers", () => {
+  const prompt = (instructions: string) => docDraftMessages({ instructions, sources: [
+    { id: "doc", name: "Report", kind: "doc", text: "Sales rose. ".repeat(50) + "Forecast ID FY42." },
+  ] })[1].content as string;
+  const digest = prompt("Summarize these reports.");
+  assert.match(digest, /Sales rose/);
+  assert.match(digest, /FY42/);
+  assert.doesNotMatch(digest, /identical occurrences/);
+  assert.match(prompt("Summarize the frequency of each observation."), /50 identical occurrences/);
+});
+
+test("ordinary short repetitions in a summary stay source text", () => {
+  const line = "Margin improvement is still below the target. ";
+  const digest = docDraftMessages({ instructions: "Summarize this document.", sources: [
+    { id: "doc", name: "Report", kind: "doc", text: line.repeat(2) + "Delta estimate." },
+  ] })[1].content as string;
+  assert.ok(digest.includes(line.repeat(2)));
+  assert.doesNotMatch(digest, /identical occurrences/);
+});

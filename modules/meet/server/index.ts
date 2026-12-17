@@ -24,7 +24,7 @@ import { MEETING_SERIES_MEMORY_POLICY } from "@open-workspace/server-core/place-
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { TEXT_TRANSLATOR } from "@open-workspace/server-core/translation";
 import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
-import { DECISION_IDENTITY_PORT } from "@open-workspace/server-core/decisions";
+import { PROJECT_IDENTITY_PORT } from "@open-workspace/server-core/projects";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createMeetAfterMeeting, FOLLOWUP_CHECK_TASK, meetAfterMeetingNotificationTexts, meetAfterMeetingSettings } from "./after-meeting.ts";
 import { meetAgent } from "./agent.ts";
@@ -138,7 +138,7 @@ export const meet: ServerModule = {
       { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...MEETING_TODOS, lookup: "on-use" }, { ...MEETING_CONVERSATION_POSTS, lookup: "on-use" },
       { ...TRUSTED_DOMAINS, lookup: "on-use" },
       { ...AI_DISCLOSURE_PORT, lookup: "on-use" },
-      { ...DECISION_IDENTITY_PORT, lookup: "on-use" },
+      { ...PROJECT_IDENTITY_PORT, lookup: "on-use" },
     ],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events,
     resourceLinks: [meetResourceLinks],
@@ -585,7 +585,7 @@ export const meet: ServerModule = {
       registry: () => services.find(CAPABILITIES), requests: () => services.find(REQUESTS), delegationPolicy: () => services.find(DELEGATION_POLICY), notifications,
       calendarEvents: () => services.find(CALL_EVENTS),
       notesDelivery: () => services.find(ATTENDEE_NOTES_DELIVERY),
-      decisionIdentity: () => services.find(DECISION_IDENTITY_PORT),
+      projectIdentity: () => services.find(PROJECT_IDENTITY_PORT),
       guestsAllowed: async (workspace) => (await configuration.value<boolean>("meet.guests", placesOf(workspace))) ?? true,
       onRevoked: (workspace, meeting, call, host, reason) => afterMeeting.markRevoked(workspace, meeting, call, host, reason),
       onAppointed: (workspace, call) => afterMeeting.clearRevoked(workspace, call),

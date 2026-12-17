@@ -209,6 +209,16 @@ export type MailAction = typeof mailActions[number];
 export const chatActions = ["summarizeChat", "summarizeUnreadChat", "summarizeChatWithDocuments", "draftChatReply"] as const;
 export type ChatAction = typeof chatActions[number];
 
+const pinnedIdentifiers = ["id", "conversation", "thread", "mailbox", "message", "sheetId", "slideId", "path", "decision"];
+
+/** A single resource can contain several messages, threads, sheets or slides. */
+export function samePinnedContent(pinned: ContentRef[] = [], current: ContentRef[] = []) {
+  return pinned.length === current.length && pinned.every((ref, index) => {
+    const other = current[index];
+    return ref.capability === other.capability && pinnedIdentifiers.every(key => ref.input[key] === other.input[key]);
+  });
+}
+
 /** Only keep identifiers for future reads. A selection, a draft or a revision belongs to one visit. */
 export function pinnedContext(context: ResolvedContext, action?: ChatAction) {
   const main = context.resources[0];
@@ -222,7 +232,7 @@ export function pinnedContext(context: ResolvedContext, action?: ChatAction) {
   const name = typeof chatName === "string" && chatName.trim() ? chatName : main.name || main.ref.id;
   const contentRefs = context.contentRefs.map(({ resource, capability, description, input }) => {
     const ids: Record<string, unknown> = {};
-    for (const key of ["id", "conversation", "thread", "mailbox", "message", "sheetId", "slideId", "path", "decision"]) {
+    for (const key of pinnedIdentifiers) {
       if (typeof input[key] === "string") ids[key] = input[key];
     }
     if (capability === "chat.message.list") {

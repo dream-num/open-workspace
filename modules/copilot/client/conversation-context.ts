@@ -3,7 +3,7 @@ import { sha256Of } from "@open-workspace/client-core/sha256";
 import { providerId, type SurfaceDescription } from "@open-workspace/client-core/surface";
 import { attachmentReadCapability } from "@open-workspace/core/drive-ai";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
-import { pinnedContext, type ChatAction, type ResolvedContext, type RunAttachment, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { pinnedContext, samePinnedContent, type ChatAction, type ResolvedContext, type RunAttachment, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 
 type Checked = NonNullable<RunView["context"]>;
 type ChatSummary = Exclude<ChatAction, "draftChatReply">;
@@ -15,7 +15,7 @@ export interface Binding {
   file?: RunAttachment;
 }
 
-/** A reply belongs to one timeline, even when several threads share the same conversation resource. */
+/** Page actions may share a pinned history only when they address the same source. */
 export function matchesPage(binding: Binding, page: SurfaceDescription | ResolvedContext) {
   const pinned = binding.surface;
   if (pinned.providerId !== page.providerId || pinned.surfaceId !== page.surfaceId || page.resources.length !== 1) return false;
@@ -23,7 +23,7 @@ export function matchesPage(binding: Binding, page: SurfaceDescription | Resolve
   const current = page.resources[0];
   const ref = "ref" in current ? current.ref : current;
   if (!source || source.workspace !== ref.workspace || source.type !== ref.type || source.id !== ref.id) return false;
-  return pinned.moduleId !== "chat" || pinned.contentRefs?.[0]?.input.thread === page.contentRefs?.[0]?.input.thread;
+  return samePinnedContent(pinned.contentRefs, page.contentRefs);
 }
 
 function pageBinding(context: Checked): Binding | undefined {

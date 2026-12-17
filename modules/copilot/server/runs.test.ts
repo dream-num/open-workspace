@@ -6,7 +6,7 @@ import type { TaskView } from "@open-workspace/core/task";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { pinnedContext, type ProfileInEffect, type RunEvent } from "@open-workspace/copilot-contracts";
+import { pinnedContext, samePinnedContent, type ProfileInEffect, type RunEvent } from "@open-workspace/copilot-contracts";
 import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
@@ -376,6 +376,16 @@ test("a page that stops following stops nothing; cancelling does, and takes back
   assert.equal(state.request?.state, "cancelled", "what nothing will run is taken back");
   assert.equal((await repository.run("default", started.id))?.steps[0].outcome, "declined");
   assert.equal(state.ran, 0);
+});
+
+test("a pin distinguishes sources within the same resource and ignores pagination", () => {
+  for (const [capability, key] of [["mail.thread.get", "message"], ["chat.message.list", "thread"], ["office.sheet.read", "sheetId"], ["office.slide.read", "slideId"]]) {
+    const ref = { resource: { workspace: ada.workspace, type: "drive.file", id: "item" }, capability, description: "Source" };
+    const pinned = [{ ...ref, input: { [key]: "first" } }];
+    assert.equal(samePinnedContent(pinned, [{ ...ref, input: { [key]: "first", cursor: "next" } }]), true);
+    assert.equal(samePinnedContent(pinned, [{ ...ref, input: { [key]: "second" } }]), false);
+    assert.equal(samePinnedContent(pinned, [{ ...ref, input: {} }]), false);
+  }
 });
 
 test("a Sites element selected at a draft offset cannot be pinned across revisions", () => {

@@ -12,7 +12,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { ArrowDown, ArrowUp, AtSign, BellOff, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, Headphones, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Settings, Star, Trash2, PictureInPicture, X, MailOpen } from "@open-workspace/client-core/ui/icons";
+import { ArrowDown, ArrowUp, AtSign, BellOff, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, Headphones, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Settings, Star, Trash2, PictureInPicture, X, MarkChatRead, MarkChatUnread } from "@open-workspace/client-core/ui/icons";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
@@ -526,6 +526,41 @@ export default function Chat({ app, route, files }: AppPageProps) {
         : showDot && threads > 0 && <span className="ch-dot" data-tooltip={t("chat.unreadThreads", { count: threads })} aria-label={t("chat.unreadThreads", { count: threads })}/>}
     </>;
   };
+  function conversationOptions(view: ConversationView, home: boolean) {
+    const assignedSectionId = sectionByConversation.get(view.id);
+    const section = assignedSectionId ?? "default:" + groupOf(view);
+    return <>
+      {home && !narrow && <Button icon={PictureInPicture} onClick={() => openPopup(view.id)}>{t("chat.popup.open")}</Button>}
+      {!home && view.kind !== "self" && <button type="button" onClick={() => saveRow(chatApi.preference({ conversation: view.id, pinned: !view.pinned }))}>
+        <Pin size={20} filled={view.pinned}/>{t(view.pinned ? "chat.unpinConversation" : "chat.pin")}</button>}
+      <ConversationNotifications conversation={view} menu durations={status && "configured" in status ? status.notificationPauseMinutes : undefined} onSaved={changes => {
+        setConversations(rows => rows?.map(row => row.id === view.id ? { ...row, ...changes } : row));
+        load();
+      }}/>
+      <details>
+        <summary><FolderInput size={20}/>{t("chat.sections.moveTo")}</summary>
+        {sections.map((sec) => {
+          const active = assignedSectionId === sec.id;
+          return <button key={sec.id} type="button" disabled={active} onClick={() => assignConversation(view.id, sec.id)}>
+            {active ? <Check size={16}/> : <FolderInput size={16}/>}<span>{sec.name}</span>
+          </button>;
+        })}
+        {(["direct", "spaces"] as const).map(group => section !== "default:" + group && (
+          <button key={group} type="button" onClick={() => assignConversation(view.id, null, group)}>
+            <FolderInput size={16}/><span>{t(group === "direct" ? "chat.directMessages" : "chat.spaces")}</span>
+          </button>
+        ))}
+        <button type="button" onClick={() => setSectionDialog({ assignConversation: view.id })}>
+          <Plus size={16}/><span>{t("chat.sections.moveToNew")}</span>
+        </button>
+      </details>
+      {!home && <>
+        <hr/>
+        <button type="button" onClick={() => saveRow(chatApi.preference({ conversation: view.id, starred: !view.starred }))}>
+          <Star size={20} filled={view.starred}/>{t(view.starred ? "chat.unstar" : "chat.star")}</button>
+      </>}
+    </>;
+  }
   const conversationLink = (view: ConversationView) => {
     const name = nameOf(view, me, t);
     const unread = !view.muted && (view.unread > 0 || view.threadUnread > 0);
@@ -533,8 +568,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     const other = view.people.find((person) => person.id !== me) ?? view.people[0];
     const peerDeparted = view.kind === "direct" && Boolean(view.peerDeparted || other?.state === "departed" || other?.state === "erased");
     const peerErased = view.peerState === "erased" || other?.state === "erased";
-    const assignedSectionId = sectionByConversation.get(view.id) ?? null;
-    const section = assignedSectionId ?? "default:" + groupOf(view);
+    const section = sectionByConversation.get(view.id) ?? "default:" + groupOf(view);
     const row = <div
       key={view.id}
       className="ch-nav-row"
@@ -573,34 +607,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
         onClick={() => { closeNarrowDrawer(); calls.open(view.huddle!); }}/>}
       {!narrow && <button type="button" className="ch-row-popup" title={t("chat.popup.open")} aria-label={t("chat.popup.open")} onClick={() => openPopup(view.id)}><PictureInPicture size={18}/></button>}
       <Popover className="ch-nav-more" label={t("chat.sections.conversationActions", { name })} icon={<EllipsisVertical size={16}/>}>
-        {!!(view.unread || view.threadUnread || view.mentions) && <button type="button" onClick={() => saveRow(chatApi.readAll(view.id))}>
-          <Check size={18}/>{t("chat.markAllAsRead")}</button>}
-        {view.last && <button type="button" onClick={() => markUnread(view.id, view.last!.id)}>
-          <MailOpen size={18}/>{t("chat.markAsUnread")}</button>}
-        {view.kind !== "self" && <button type="button" onClick={() => saveRow(chatApi.preference({ conversation: view.id, pinned: !view.pinned }))}>
-          <Pin size={18} filled={view.pinned}/>{t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation")}</button>}
-        <button type="button" onClick={() => saveRow(chatApi.preference({ conversation: view.id, starred: !view.starred }))}>
-          <Star size={18} filled={view.starred}/>{t(view.starred ? "chat.unstar" : "chat.star")}</button>
-        <ConversationNotifications conversation={view} onSaved={changes => {
-          setConversations(rows => rows?.map(row => row.id === view.id ? { ...row, ...changes } : row));
-          load();
-        }}/>
-        <hr/>
-        <p className="ch-menu-label">{t("chat.sections.moveTo")}</p>
-        {sections.map((sec) => {
-          const active = assignedSectionId === sec.id;
-          return <button key={sec.id} type="button" disabled={active} onClick={() => assignConversation(view.id, sec.id)}>
-            {active ? <Check size={16}/> : <FolderInput size={16}/>}<span>{sec.name}</span>
-          </button>;
-        })}
-        {(["direct", "spaces"] as const).map(group => section !== "default:" + group && (
-          <button key={group} type="button" onClick={() => assignConversation(view.id, null, group)}>
-            <FolderInput size={16}/><span>{t(group === "direct" ? "chat.directMessages" : "chat.spaces")}</span>
-          </button>
-        ))}
-        <button type="button" onClick={() => setSectionDialog({ assignConversation: view.id })}>
-          <Plus size={16}/><span>{t("chat.sections.moveToNew")}</span>
-        </button>
+        {view.unread || view.threadUnread || view.mentions ? <button type="button" onClick={() => saveRow(chatApi.readAll(view.id))}>
+          <MarkChatRead size={20}/>{t("chat.markAllAsRead")}</button>
+          : view.last && <button type="button" onClick={() => markUnread(view.id, view.last!.id)}>
+            <MarkChatUnread size={20}/>{t("chat.markAsUnread")}</button>}
+        {conversationOptions(view, false)}
       </Popover>
     </div>;
     if (!view.hasThreads || (view.kind !== "space" && view.kind !== "group")) return row;
@@ -771,7 +782,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {showHome && <HomeColumn key={storage.scope} storage={storage} split={split}>
           <HomeList conversations={conversations} me={me} current={place.view === "search" ? place.conversation : current}
             currentThread={place.view === "conversation" ? place.thread : undefined} split={split}
-            actions={{ save: saveRow, markUnread }}/>
+            actions={{ save: saveRow, markUnread, options: view => conversationOptions(view, true) }}/>
         </HomeColumn>}
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>

@@ -20,7 +20,7 @@ import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Headphones, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, RefreshCw, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
+import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Headphones, Link as LinkIcon, ListChecks, MarkChatUnread, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, RefreshCw, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -884,7 +884,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     group2.push({ key: "readers", label: t("chat.receipts.show"), icon: <Users size={18}/>, onSelect: () => setReadersOpen(true) });
   }
   if (actions.markUnread) {
-    group2.push({ key: "markUnread", label: t("chat.markAsUnread"), icon: <Mail size={18}/>, onSelect: () => actions.markUnread!(message) });
+    group2.push({ key: "markUnread", label: t("chat.markAsUnread"), icon: <MarkChatUnread size={18}/>, onSelect: () => actions.markUnread!(message) });
   }
   if (actions.toggleStar) {
     group2.push({

@@ -918,6 +918,8 @@ test("CHAT-031: the drawer and Home mark a direct conversation or one Home threa
   const dot = row.getByRole("button", { name: "1 thread with unread replies" });
   await expect(dot).toBeVisible();
   await dot.click({ button: "right" });
+  await expect(row.getByRole("button", { name: "Pin", exact: true })).toBeVisible();
+  await info.attach("Home drawer menu", { body: await row.locator(".popover-items").screenshot({ animations: "disabled" }), contentType: "image/png" });
   await row.getByRole("button", { name: "Mark all as read" }).click();
   await expect(dot).toHaveCount(0);
   await send("Another reply", topic.id);
@@ -952,7 +954,15 @@ test("CHAT-031: the drawer and Home mark a direct conversation or one Home threa
   await expect(reply).toHaveClass(/unread/);
   await mainRow.getByRole("button", { name: /Conversation options/ }).click();
   await expect(home.getByRole("button", { name: "Mark all as read" })).toBeVisible();
-  await info.attach("Home conversation menu", { body: await home.screenshot(), contentType: "image/png" });
+  await expect(mainRow.getByRole("button", { name: "Open chat in a pop-up" })).toBeVisible();
+  await expect(mainRow.getByText("Move conversation", { exact: true })).toBeVisible();
+  await info.attach("Home conversation menu", { body: await mainRow.locator(".popover-items").screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await mainRow.locator("summary").filter({ hasText: /^Mute/ }).click();
+  await mainRow.getByRole("button", { name: "30 minutes" }).click();
+  const resume = mainRow.getByRole("button", { name: /Resume notifications/ });
+  await expect(resume).toBeVisible();
+  await resume.click();
+  await expect(mainRow.locator("summary").filter({ hasText: /^Mute/ })).toBeVisible();
   await home.getByRole("button", { name: "Mark all as read" }).click();
   await expect(row.locator(".ch-badge, .ch-dot")).toHaveCount(0);
   await expect(reply).toContainText("Latest reply");
@@ -987,6 +997,7 @@ test("CHAT-032: direct notifications offer On and Off, and ignoring preserves th
     expect((await call<{ message: string }[]>(page, "chat.notification.list")).some(entry => entry.message === silent.id)).toBe(false);
     await expect(row.getByRole("link")).toHaveClass(/unread/);
     await row.click({ button: "right" });
+    await row.locator("summary").filter({ hasText: /^Notifications/ }).click();
     await expect(row.getByRole("radio")).toHaveCount(2);
     const off = row.getByRole("radio", { name: "Off", exact: true });
     await expect(off).toBeChecked();
@@ -996,6 +1007,7 @@ test("CHAT-032: direct notifications offer On and Off, and ignoring preserves th
     await page.reload();
     await expect(row.getByRole("link")).not.toHaveClass(/unread/);
     await row.click({ button: "right" });
+    await row.locator("summary").filter({ hasText: /^Notifications/ }).click();
     await expect(off).toBeDisabled();
     await row.getByRole("button", { name: "Stop ignoring" }).click();
     await expect(home).toContainText("Still in Home");
@@ -1025,6 +1037,7 @@ test("CHAT-031: ignored spaces stay quiet in the drawer and only followed topics
     await expect(home).toContainText("Initial agenda");
     await expect(rows.first()).toContainText(room.name);
     await link.click({ button: "right" });
+    await spaces.locator("summary").filter({ hasText: /^Notifications/ }).click();
     await spaces.getByRole("button", { name: "Ignore conversation" }).click();
     await expect(link).toHaveAttribute("data-ignored", "true");
     await ada.keyboard.press("Escape");
@@ -1059,6 +1072,7 @@ test("CHAT-031: ignored spaces stay quiet in the drawer and only followed topics
     await call(ada, "chat.thread.follow", { conversation: room.id, thread: root.id, following: false });
     await expect(home).toHaveCount(0);
     await link.click({ button: "right" });
+    await spaces.locator("summary").filter({ hasText: /^Notifications/ }).click();
     await spaces.getByRole("button", { name: "Stop ignoring" }).click();
     await expect(home).toHaveCount(3);
     await expect(home.filter({ hasText: "please confirm" })).toHaveCount(1);

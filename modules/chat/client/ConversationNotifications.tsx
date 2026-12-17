@@ -1,6 +1,7 @@
-import { notifyLevels, type ConversationView } from "@open-workspace/chat-contracts";
+import { DEFAULT_NOTIFICATION_PAUSE_MINUTES, notifyLevels, type ConversationView } from "@open-workspace/chat-contracts";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { Bell, BellOff, Clock3 } from "@open-workspace/client-core/ui/icons";
 import { useId, useState } from "react";
 import { chatApi } from "./api";
@@ -8,8 +9,10 @@ import { notificationResumeTime, useNotificationPause } from "./useNotificationP
 
 type Changes = Partial<Pick<ConversationView, "notify" | "muted" | "conversationPausedUntil">>;
 
-/** Ignoring preserves the delivery level. A pause set by an older client or through the API can still be ended here. */
-export function ConversationNotifications({ conversation, onSaved }: {
+/** Pausing and ignoring both preserve the delivery level. Only the conversation menus offer timed pauses. */
+export function ConversationNotifications({ conversation, onSaved, menu, durations = DEFAULT_NOTIFICATION_PAUSE_MINUTES }: {
+  menu?: boolean;
+  durations?: readonly number[];
   conversation: ConversationView;
   onSaved(changes: Changes): void;
 }) {
@@ -45,10 +48,9 @@ export function ConversationNotifications({ conversation, onSaved }: {
     }
   }
 
-  return <div className="ch-notify" role="group" aria-label={t("chat.notifications")} aria-busy={!!pending}>
+  const settings = <div className="ch-notify" role="group" aria-label={t("chat.notifications")} aria-busy={!!pending}>
     <div className="ch-notify-line">
-      <Bell size={18}/>
-      <span>{t("chat.notificationsShortcut")}</span>
+      {!menu && <><Bell size={18}/><span>{t("chat.notificationsShortcut")}</span></>}
       <div className="ch-notify-levels" role="radiogroup" aria-label={t("chat.notificationsShortcut")}>
         {levels.map(value =>
           <label key={value} title={t(`chat.notify.${value}Means`)}>
@@ -59,7 +61,7 @@ export function ConversationNotifications({ conversation, onSaved }: {
       </div>
     </div>
     <small aria-live="polite">{muted ? t("chat.notify.ignoredHint") : t(`chat.notify.${selected}Means`)}</small>
-    {resumeTime ? <div className="ch-notify-line ch-notify-pause">
+    {resumeTime && !menu ? <div className="ch-notify-line ch-notify-pause">
       <Clock3 size={18}/>
       <span role="status">{t("chat.pausedThrough", { time: resumeTime })}</span>
       <button type="button" disabled={!!pending} onClick={event => {
@@ -75,6 +77,26 @@ export function ConversationNotifications({ conversation, onSaved }: {
         {!muted && <small>{t("chat.notify.ignoreHint")}</small>}
       </span>
     </button>}
-    {error && <p className="ch-error" role="alert">{error}</p>}
+    {!menu && error && <p className="ch-error" role="alert">{error}</p>}
   </div>;
+  if (!menu) return settings;
+  return <>
+    {resumeTime ? <Button icon={Bell} disabled={!!pending} onClick={event => {
+      event.stopPropagation();
+      void save({ conversationPausedUntil: undefined });
+    }}><span>{t("chat.resumeNotifications")}<small>{t("chat.pausedThrough", { time: resumeTime })}</small></span></Button>
+      : !muted && durations.length > 0 && <details>
+        <summary><BellOff size={20}/><span>{t("chat.mute")}<small>{t("chat.pauseNotifications")}</small></span></summary>
+        {durations.map(minutes => <Button key={minutes} disabled={!!pending} onClick={event => {
+          event.stopPropagation();
+          void save({ conversationPausedUntil: Date.now() + minutes * 60_000 });
+        }}>{minutes % 60 === 0 ? t("chat.pauseDurationHours", { count: minutes / 60 }) : t("chat.pauseMinutes", { count: minutes })}</Button>)}
+      </details>}
+    <details>
+      <summary><Bell size={20}/><span>{t("chat.notificationsShortcut")}
+        <small>{muted ? t("chat.notify.ignored") : t(`chat.notify.${selected}`)}</small></span></summary>
+      {settings}
+    </details>
+    {error && <p className="ch-error" role="alert">{error}</p>}
+  </>;
 }

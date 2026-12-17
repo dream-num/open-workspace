@@ -71,6 +71,7 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
   const spaceRow = nav.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${spaceHref}"]`) }).first();
   await spaceRow.hover();
   await spaceRow.getByRole("button", { name: `Conversation options for ${spaceName}` }).click();
+  await ada.getByText("Move conversation", { exact: true }).click();
   await ada.locator(".popover-items").getByRole("button", { name: secOne, exact: true }).click();
   await expect(projectSection.locator(`a[href="${spaceHref}"]`)).toBeVisible();
   await expect(nav.getByRole("region", { name: "Spaces" }).locator(`a[href="${spaceHref}"]`)).toHaveCount(0);
@@ -78,6 +79,7 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
   const dmRow = nav.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${dmHref}"]`) }).first();
   await dmRow.hover();
   await dmRow.getByRole("button", { name: "Conversation options for Grace Hopper" }).click();
+  await ada.getByText("Move conversation", { exact: true }).click();
   await ada.locator(".popover-items").getByRole("button", { name: secOne, exact: true }).click();
   await expect(projectSection.locator(`a[href="${dmHref}"]`)).toBeVisible();
   await expect(nav.getByRole("region", { name: "Direct messages" }).locator(`a[href="${dmHref}"]`)).toHaveCount(0);
@@ -886,6 +888,7 @@ test("drawer groups resize, float, reorder and accept conversations without chan
     const href = await spaces.locator(".ch-nav-row").first().getByRole("link").getAttribute("href");
     const row = spaces.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${href}"]`) });
     await row.click({ button: "right" });
+    await row.locator("summary").filter({ hasText: /^Notifications/ }).click();
     const notifications = row.getByRole("group", { name: "Conversation notifications" });
     await expect(notifications.getByRole("radio", { name: "Default" })).toBeVisible();
     await expect(notifications.getByRole("button", { name: /minute|hour|Pause/ })).toHaveCount(0);
@@ -894,6 +897,7 @@ test("drawer groups resize, float, reorder and accept conversations without chan
     await spaces.getByRole("button", { name: /Show more/ }).click();
     await expect(row.getByRole("link")).toHaveAttribute("data-ignored", "true");
     await row.click({ button: "right" });
+    await row.locator("summary").filter({ hasText: /^Notifications/ }).click();
     await notifications.getByRole("button", { name: "Stop ignoring" }).click();
     await expect(row.getByRole("link")).not.toHaveAttribute("data-ignored", "true");
     await ada.keyboard.press("Escape");

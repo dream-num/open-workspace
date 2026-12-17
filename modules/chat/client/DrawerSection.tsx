@@ -1,7 +1,7 @@
 import type { ConversationView } from "@open-workspace/chat-contracts";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
-import { Check, ChevronDown, ChevronRight, EllipsisVertical, MessageSquare, Minus } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronDown, ChevronRight, EllipsisVertical, MarkChatUnread, Minus } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { nameOf } from "./conversation-name";
 import type { ChatStorage, SectionDisplay } from "./local";
@@ -116,7 +116,7 @@ export function DrawerSection({ id, name, storage, me, current, items, collapsed
         </h2>
         <button type="button" className="ch-section-unread" role="switch" aria-label={t("chat.sections.onlyUnread", { name })}
           title={t("chat.unreadOnly")} aria-checked={!!display.unread} onClick={() => update({ unread: !display.unread })}>
-          {display.unread ? <Check size={14}/> : <MessageSquare size={14}/>}
+          {display.unread ? <Check size={14}/> : <MarkChatUnread size={14}/>}
         </button>
         <Popover className="ch-section-menu" label={t("chat.sections.options", { name })} icon={<EllipsisVertical size={16}/>}>
           <button type="button" onClick={() => update({ alpha: !display.alpha })}>{t(display.alpha ? "chat.sections.recent" : "chat.sections.alpha")}</button>

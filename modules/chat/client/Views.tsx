@@ -11,9 +11,9 @@ import { displayTimeZone } from "@open-workspace/client-core/localization";
 import { formatActivity, formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { AtSign, Check, Clock3, EllipsisVertical, Mail, MailOpen, MessageCircleReply, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
+import { AtSign, Clock3, EllipsisVertical, MarkChatRead, MarkChatUnread, MessageCircleReply, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ChatLoading } from "./ChatLoading";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
@@ -62,6 +62,7 @@ function ThreadPreview({ thread, me }: { thread: ChatMessage; me: string }) {
 }
 
 interface HomeActions {
+  options(view: ConversationView): ReactNode;
   save(work: Promise<unknown>): void;
   markUnread(conversation: string, message: string, thread?: string): void;
 }
@@ -84,7 +85,7 @@ export function ConversationRow({ view, thread, me, split, active, onUnread, hom
   const toggle = unread ? () => home?.save(chatApi.read(view.id, thread?.id))
     : target ? () => home?.markUnread(view.id, target, thread?.id) : undefined;
   const label = t(unread ? "chat.markAsRead" : "chat.markAsUnread");
-  const Icon = unread ? MailOpen : Mail;
+  const Icon = unread ? MarkChatRead : MarkChatUnread;
   return <li data-pinned={view.pinned ? "true" : undefined}>
     <a className={`ch-row ${unread ? "unread" : ""}`} data-kind={view.kind} aria-current={active || undefined} href={conversationHref({ conversation: view.id, thread: thread?.id, message }, split)}>
       <span className="ch-row-avatar">
@@ -117,15 +118,19 @@ export function ConversationRow({ view, thread, me, split, active, onUnread, hom
         </span>
       </span>
     </a>
-    {home && (toggle || canReadAll || onUnread) && <div className="ch-home-actions">
+    {home && (!thread || toggle) && <div className="ch-home-actions">
       {onUnread && <button type="button" className="ch-icon-button" aria-label={t("chat.askUnread", { name })} title={t("chat.askUnread", { name })}
         onClick={onUnread}><AgentEntryMark size={20}/></button>}
       {toggle && <IconButton size="sm" icon={Icon} label={label} data-tooltip={label} onClick={toggle}/>}
-      {(toggle || canReadAll) && <Popover className="ch-nav-more" label={t("chat.sections.conversationActions", { name })} icon={<EllipsisVertical size={16}/>}>
-        {toggle && <button type="button" onClick={toggle}><Icon size={18}/>{label}</button>}
-        {canReadAll && <button type="button" onClick={() => home.save(chatApi.readAll(view.id))}>
-          <Check size={18}/>{t("chat.markAllAsRead")}</button>}
-      </Popover>}
+      <Popover className="ch-nav-more" label={t("chat.sections.conversationActions", { name })} icon={<EllipsisVertical size={16}/>}>
+        {toggle && <button type="button" onClick={toggle}><Icon size={20}/>{label}</button>}
+        {!thread && home.options(view)}
+        {canReadAll && <>
+          <hr/>
+          <button type="button" onClick={() => home.save(chatApi.readAll(view.id))}>
+            <MarkChatRead size={20}/>{t("chat.markAllAsRead")}</button>
+        </>}
+      </Popover>
     </div>}
   </li>;
 }

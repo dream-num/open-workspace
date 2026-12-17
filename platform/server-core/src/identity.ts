@@ -5,7 +5,7 @@ import type { WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
 
 /** Independent live credentials are being checked together. Stores may combine simultaneous primary reads. */
-export const checkingLiveCredentials = new AsyncLocalStorage<true | "delivery" | "refresh">();
+export const checkingLiveCredentials = new AsyncLocalStorage<true | "delivery" | "refresh" | "audience">();
 
 /*
  * Who is asking. Every way into the server asks here: its HTTP routes, the collaboration transport and the

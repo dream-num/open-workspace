@@ -116,7 +116,7 @@ function observe(step: string, connection: Connection, event?: EventEnvelope, va
 }
 
 // CHAT-121 bounds how long an earlier identity can authorize delivery, including while a recheck is waiting.
-const MAX_IDENTITY_AGE_MS = 5_000;
+export const MAX_IDENTITY_AGE_MS = 5_000;
 // At 10,000 readers even 64 undelivered events represent 640,000 pending writes.
 const MAX_PENDING_DELIVERIES = 64;
 // One missing reader can cover the recovery headroom of one stalled peer.
@@ -173,6 +173,8 @@ export function createLiveHub(options: {
   definitions(): EventDefinition[];
   /** Asked where it is: the authorization module provides it after the hub is made. */
   authorization?(): Authorization | undefined;
+  /** A trusted peer can resolve a whole audience using its own recent identities. */
+  remoteReads?(resource: ResourceRef, readers: Principal[]): Promise<boolean[] | undefined>;
   /** The modules an organization turned off: their events go to nobody there (EXT-11). */
   modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
   /** Path to the optional portable subscription index. */
@@ -532,7 +534,9 @@ export function createLiveHub(options: {
     const ref: ResourceRef = { workspace: event.workspace, type: resource, id: event.subject };
     const groups = [...principals.entries()];
     const contexts = groups.map(([, group]) => group[0].connection.context);
-    const batch = authorization.readBatch?.(ref, contexts);
+    const remote = options.remoteReads ? await options.remoteReads(ref, groups.map(([, group]) => group[0].connection.principal)) : undefined;
+    if (remote && remote.length !== groups.length) throw new Error("Incomplete Live decisions.");
+    const batch = remote ?? authorization.readBatch?.(ref, contexts);
     const checks = batch ? await batch : authorization.readChecks?.(ref, contexts);
     for (const [index, [key, group]] of groups.entries()) {
       const check = checks ? checks[index] : authorization.check(contexts[index], ref, "read").then(() => true);
@@ -571,7 +575,8 @@ export function createLiveHub(options: {
       collecting = undefined;
       const ready = pending.splice(0, READ_BATCH);
       if (delivery.hasSubscribers) delivery.publish({ step: "page", event: event.id, value: ready.length });
-      void decide(event, ready).catch(error => {
+      const decision = pages > 1 ? checkingLiveCredentials.run("audience", () => decide(event, ready)) : decide(event, ready);
+      void decision.catch(error => {
         for (const request of ready) request.answer(false);
         log(error);
       });

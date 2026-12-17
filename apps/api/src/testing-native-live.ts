@@ -137,13 +137,26 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   }
   const lines = createInterface({ input: child.stdout });
   lines.on("line", line => {
-    const [kind, id, data] = JSON.parse(line);
-    if (kind === "ready") ready.resolve("http://127.0.0.1:" + id);
+    const [kind, id, data, micros] = JSON.parse(line);
+    if (kind === "ready") {
+      if (data === "pulse") {
+        pulses = setInterval(pulse, 250);
+        pulses.unref();
+        pulse();
+      }
+      ready.resolve("http://127.0.0.1:" + id);
+    }
     if (kind === "receipts") {
       for (const device of id) confirm(device, "written");
       for (const device of data) confirm(device, "expired");
     }
     if (kind === "open") open(id, data);
+    if (kind === "probe") {
+      const delivery = channel("open-workspace.live.delivery");
+      if (delivery.hasSubscribers) void devices.get(id)?.connection.then(connection => {
+        if (connection) delivery.publish({ step: "probe", connection: connection.id, value: data, nativeWriteMicros: micros });
+      });
+    }
     if (kind === "text") void devices.get(id)?.connection.then(c => c?.receive(data));
     if (kind === "end") {
       channel("open-workspace.live.native-end").publish({ id, reason: data });
@@ -152,7 +165,14 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   });
   child.stderr.resume();
   pipe.on("error", () => child.kill());
+  // A socket must not mask a stalled parent. A queued pulse expires at
+  // its original deadline even when the command pipe has fallen behind.
+  function pulse() {
+    if (!capacity) write({ op: "pulse", until: Date.now() + 1_000 });
+  }
+  let pulses: NodeJS.Timeout | undefined;
   function disconnected() {
+    clearInterval(pulses);
     pipe.destroy();
     for (const id of devices.keys()) end(id);
     drain();
@@ -167,6 +187,7 @@ export async function nativeLive(executable: string, attach: AttachLive) {
       return result;
     },
     async close() {
+      clearInterval(pulses);
       flush();
       pipe.end();
       const timer = setTimeout(() => child.kill(), 5000);

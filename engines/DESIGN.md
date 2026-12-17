@@ -40,3 +40,5 @@ connection limit, its drain deadline and any upgraded sockets. A transport chang
 second source of identity, authorization or history. See [the evaluation](../docs/decisions/0119-native-live-transport.md).
 
 The qualification gateway gives a probe bounded time to enter the shared parent pipe. It flushes consecutive control records together without crossing a receipt boundary. A full per-device queue still evicts only that device. Every end record reports which side closed or which deadline expired.
+
+After the hub has sent the first application pong, the qualification gateway echoes canonical safe-integer probes at the socket. The initial round trip still passes through the parent. The fast path requires a parent pulse less than one second old. After another control request or a missed pulse the next probe goes through the hub again. All noncanonical requests, events, subscription state and policy stay with the parent. A diagnostic record follows the local write and reports elapsed microseconds, without a second response.

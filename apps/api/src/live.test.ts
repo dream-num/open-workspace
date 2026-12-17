@@ -165,6 +165,30 @@ test("RT1: a full room shares pipe capacity and sustained pressure still stops n
   assert.equal(ended, true);
 });
 
+test("RT1: a native probe waits for the hub barrier and never echoes invalid input", {
+  skip: !process.env.CHAT_LOAD_NATIVE, timeout: 30_000,
+}, async context => {
+  const forwarded: number[] = [];
+  const { url, person } = await listening(context, {}, open => async (...args) => {
+    const connection = await open(...args);
+    if (!connection) return;
+    return { ...connection, receive(text) {
+      const message = JSON.parse(text);
+      if (message.type === "ping") forwarded.push(message.sequence);
+      connection.receive(text);
+    } };
+  });
+  const live = await client(context, url, await person("ada", "member"));
+  for (const sequence of [0, 1]) {
+    live.say({ type: "ping", sequence });
+    await live.until(messages => messages.some(message => message.type === "pong" && message.sequence === sequence));
+  }
+  live.say({ type: "ping", sequence: -1 });
+  await live.until(messages => messages.some(message => message.type === "error"));
+  assert.deepEqual(forwarded, [0, -1]);
+  assert.deepEqual(live.received.filter(message => message.type === "pong").map(message => message.sequence), [0, 1]);
+});
+
 test("RT1: a native socket refuses a stale frame before the first byte and accepts a fresh retry", {
   skip: !process.env.CHAT_LOAD_NATIVE, timeout: 30_000,
 }, async context => {

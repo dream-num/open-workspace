@@ -6,6 +6,8 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 The Live endpoint authenticates the request and reserves the user's bus subscription before the handshake. Both the normal endpoint and the [transport experiment](../../docs/decisions/0119-native-live-transport.md) bind the peer to this same hub. An abort releases the reservation even when the remote peer leaves during authentication. Only the test host starts the native child. It passes the request headers on a private pipe and receives no permission database or credentials for a service. A unique local socket ID and expiry accompany each approved event. No event is retried on another socket.
 
+The experimental Live adapter uses a bounded 256 KiB command stream so one large room can finish writing without repeatedly interrupting other readers at the host pipe's smaller threshold. Commands waiting behind an OS write are combined in order. The hub reserves 250 ms for transit within the original approval deadline. Exhausting capacity still forces another access check. The socket starts its pong window when the ping has been written.
+
 `apps/api`: `server.ts` lists the installed modules, opens the database, binds the repositories and, without accounts, who is asking, has the host start the modules by their manifests, registers their capabilities and serves the routes, the catalog and MCP. `main.ts` reads the environment, calls `compose`, listens, prints the notes and closes on a signal. A setting, a manifest or a capability that is wrong stops it with one line.
 
 ## Contracts

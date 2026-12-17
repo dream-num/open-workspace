@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { IncomingMessage, type IncomingHttpHeaders } from "node:http";
 import { Socket } from "node:net";
 import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import type { AttachLive } from "./live.ts";
 import { LIVE_LIMITS, LIVE_PING_SECONDS, LIVE_PROTOCOL, LIVE_ROUTE } from "@open-workspace/core/live";
 
@@ -15,11 +16,30 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+// One room of 10,000 [device, expiry] pairs occupies about 220 KiB. A single
+// platform pipe write can report pressure at just 16 KiB, invalidating the
+// in-flight reads of every other device. Bound admission to a room of work
+// and serialize the actual writes. This queue never extends a frame's expiry.
+export function nativeCommands(target: {
+  write(chunk: Buffer, done: (error?: Error | null) => void): void;
+  end(done: () => void): void;
+}) {
+  return new Writable({
+    highWaterMark: 256 * 1024,
+    write(chunk, _encoding, done) { target.write(chunk, done); },
+    // Submit the commands that accumulated during the last OS write in one
+    // turn. A callback per command otherwise consumes the approval window.
+    writev(chunks, done) { target.write(Buffer.concat(chunks.map(entry => entry.chunk)), done); },
+    final(done) { target.end(done); },
+  });
+}
+
 export async function nativeLive(executable: string, attach: AttachLive) {
   const child = spawn(executable, [LIVE_ROUTE, LIVE_PROTOCOL, String(LIVE_LIMITS.bytes), String(LIVE_PING_SECONDS)], {
     windowsHide: true, stdio: "pipe", env: { SystemRoot: process.env.SystemRoot },
   });
-  const pipe = child.stdin;
+  const pipe = nativeCommands(child.stdin);
+  child.stdin.on("error", () => child.kill());
   const exited = once(child, "close");
   const ready = deferred<string>();
   type Device = { closed: AbortController; connection: ReturnType<AttachLive> };
@@ -76,7 +96,8 @@ export async function nativeLive(executable: string, attach: AttachLive) {
     (batch ??= { op: "send", text, to: [] }).to.push([id, until]);
     if (!scheduled) {
       scheduled = true;
-      setImmediate(() => { scheduled = false; flush(); });
+      // Submit before the next I/O turn can run another round of authorization.
+      queueMicrotask(() => { scheduled = false; flush(); });
     }
   }
   function open(id: number, headers: IncomingHttpHeaders) {
@@ -90,7 +111,8 @@ export async function nativeLive(executable: string, attach: AttachLive) {
       send: text => send(id, text, 0),
       buffered: () => 0, // Per-socket capacity belongs to the bounded Rust queue.
       queued: {
-        transitMs: 10,
+        // Leave time for the shared pipe and the socket even on a busy turn.
+        transitMs: 250,
         writable: () => capacity?.promise,
         sendApproved(text, expires) {
           if (closed.signal.aborted || pipe.destroyed || pipe.writableEnded) return Promise.resolve("closed" as const);
@@ -127,6 +149,7 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   child.stderr.resume();
   pipe.on("error", () => child.kill());
   function disconnected() {
+    pipe.destroy();
     for (const id of devices.keys()) end(id);
     drain();
     ready.reject(new Error("Live gateway failed before listening"));

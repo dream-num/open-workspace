@@ -236,11 +236,17 @@ async fn run(
             }
         };
         let close = message.is_close();
+        let sent_ping = message.is_ping();
         if queue.is_closed()
             || !matches!(timeout(limit, ws.send(message)).await, Ok(Ok(())))
             || close
         {
             break;
+        }
+        // A blocked receipt pipe can delay a scheduled ping. Start the pong
+        // window at the actual write, never at a missed interval tick.
+        if sent_ping {
+            ping.reset();
         }
         if approved && state.parent.send(Output::Written(id)).await.is_err() {
             break;

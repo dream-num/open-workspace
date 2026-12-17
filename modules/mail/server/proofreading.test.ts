@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { proofreadingChanges } from "./proofreading.ts";
+import { applyCorrections, proofreadingChanges } from "./proofreading.ts";
+
+test("long draft corrections preserve unedited bytes and reject ambiguous, overlapping or invented edits", () => {
+  const source = "A box contain 15 units.\nThe shiping date is Tuesday.\n";
+  const grammar = { original: "box contain", replacement: "box contains" };
+  const spelling = { original: "shiping", replacement: "shipping" };
+  assert.equal(applyCorrections(source, { changes: [spelling, grammar] }), "A box contains 15 units.\nThe shipping date is Tuesday.\n");
+  assert.equal(applyCorrections(source, { changes: [] }), source);
+  assert.equal(applyCorrections(source + source, { changes: [spelling] }), undefined);
+  assert.equal(applyCorrections(source, { changes: [grammar, { original: "contain", replacement: "contains" }] }), undefined);
+  assert.equal(applyCorrections(source, { changes: [{ original: "missing", replacement: "other" }] }), undefined);
+  assert.equal(applyCorrections(source, { changes: [{ original: "15", replacement: "150" }] }), undefined);
+  assert.equal(applyCorrections(source, { changes: [{ original: " units", replacement: "0 units" }] }), undefined);
+});
 
 test("proofreading keeps repeated words, punctuation, paragraphs and multilingual graphemes at their original offsets", () => {
   const original = "We recieved it.\nWe recieved this   mornng.";

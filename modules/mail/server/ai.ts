@@ -103,15 +103,27 @@ function threadParticipants(messages: MailMessage[], excludeMailbox?: string): {
   return { emails: [...emails].slice(0, 6), domains: [...domains].slice(0, 4) };
 }
 
-function formatThreadDigest(thread: MailThread): string {
+export function formatThreadDigest(thread: MailThread): string {
   const recent = thread.messages.slice(-MAX_THREAD_MESSAGES);
-  const bodies = excerpts(recent.map(msg => compactEvidence(clip(msg.text || "(empty message)", MAX_MESSAGE_CHARS))), "", 4500);
-  return recent.map((msg, index) => {
-    const header = `[#${index + 1}] From: ${msg.from} | To: ${msg.to.join(", ") || "(none)"} | Subject: ${msg.subject}`;
+  const runs: { start: number; end: number; key: string; header: string; cards: string[]; text: string }[] = [];
+  for (const [index, msg] of recent.entries()) {
+    // Compare the full source before abbreviating it. Keep different recipients and non-adjacent replies separate.
+    const key = JSON.stringify([msg.from, msg.to, msg.cc, msg.replyTo, msg.subject, msg.cards, msg.text]);
+    const previous = runs.at(-1);
+    if (previous?.key === key) {
+      previous.end = index + 1;
+      continue;
+    }
+    const header = `From: ${msg.from} | To: ${msg.to.join(", ") || "(none)"} | Subject: ${msg.subject}`;
     const cards = (msg.cards ?? []).filter((card) => card.access === "open" && card.name).map((card) => `Linked Drive file: ${card.name}`);
+    runs.push({ start: index + 1, end: index + 1, key, header, cards, text: msg.text || "(empty message)" });
+  }
+  const bodies = excerpts(runs.map(run => compactEvidence(clip(run.text, MAX_MESSAGE_CHARS))), "", 4500);
+  return runs.map(({ start, end, header, cards }, index) => {
+    const range = start === end ? "#" + start : "#" + start + "-#" + end;
     const first = bodies.indexOf(bodies[index]);
-    const body = first === index ? bodies[index] : "[Same excerpt as #" + (first + 1) + "]";
-    return [header, ...cards, body].join("\n");
+    const body = first === index ? bodies[index] : "[Same excerpt as #" + runs[first].start + "]";
+    return ["[" + range + "] " + header, ...cards, body].join("\n");
   }).join("\n\n---\n\n");
 }
 

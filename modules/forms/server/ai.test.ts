@@ -264,3 +264,18 @@ test("response pages preserve question identity and all answers across a multili
   assert.equal(seen.length, 600);
   assert.equal(new Set(seen).size, 600);
 });
+
+test("repetition inside a response never increases weight or changes its quote", async () => {
+  const form = { title: "Survey", questions: [{ id: "q", title: "Feedback", type: "paragraph" }] } as unknown as FormDefinition;
+  const q = "Allow offline use. ".repeat(10) + "Ticket 19";
+  const responses = [{ answers: { q } }] as unknown as FormResponseView[];
+  const models = {
+    async generate(input: { messages: { content: string }[] }) {
+      const text = input.messages[1].content;
+      assert.ok(text.includes("10 identical occurrences") && text.includes("Ticket 19"));
+      return { output: { overview: "Offline", themes: [{ theme: "Offline", answers: [1] }] } };
+    },
+  } as unknown as ModelService;
+  const { themes } = await summarizeResponsesWithModel(models, ctx, form, responses);
+  assert.deepEqual(themes, [{ theme: "Offline", count: 1, examples: [q] }]);
+});

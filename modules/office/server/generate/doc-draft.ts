@@ -133,6 +133,7 @@ export function docDraftMessages(input: {
         ].filter(Boolean).join("\n\n")
       : "",
     input.sources.length ? sourceBlocks(input.sources, boundary) : "",
+    !input.sample && input.sources.length ? "For summaries, omit repetition markers and counts. Combine shared facts in one paragraph, listing each source with its own identifiers and distinct facts inline. Follow any requested structure or detail." : "",
   ].filter(Boolean);
 
   return [

@@ -93,6 +93,8 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   const [, ada, grace] = accounts;
   const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
 
+  // The comment menu offers project links only to active collectors.
+  const project = await call<{ id: string }>(ada, "projects.project.create", { title: `Release ${stamp}` });
   const sheet = await make(ada, "sheet", `Plan ${stamp}`);
   await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: graceId }, role: "viewer" });
   // A first opening in a new browser loads the editor's code, which takes a while.
@@ -157,6 +159,7 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await expect.poll(async () => (await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A2" })).values, { timeout: 10_000 })
     .toEqual([["Still here"]]);
 
+  await call(ada, "projects.project.archive", { projectId: project.id });
   await remove(ada, sheet);
 });
 

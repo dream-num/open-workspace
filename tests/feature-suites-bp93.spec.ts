@@ -27,7 +27,7 @@ import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support
  *      - Decisions disappears from the App Launcher, and Chat hides `"Use as evidence…"` & `"Mark as a decision"`.
  */
 
-test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Governance unlock, and Projects cascade OFF", async ({ page }) => {
+test("BP93: Default Projects interface, Admin Feature Suites toggles, Governance unlock, and Projects cascade OFF", async ({ page }) => {
   test.setTimeout(150_000);
   const server = await freshServer(
     `${CORE},files,drive,chat,projects,notifications`,
@@ -182,10 +182,10 @@ test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Gov
     await expect(adminNav.locator('a[href="#/admin/p/authorization.decisionRights"]')).toBeVisible({ timeout: 15_000 });
     await expandAdmin(page, "Apps", "Automation & decisions");
     await expect(adminNav.locator('a[href="#/admin/p/projects.apps"]')).toBeVisible();
-    await expect(adminNav.locator('a[href="#/admin/p/projects.apps"]')).toHaveAccessibleName("Projects");
+    await expect(adminNav.locator('a[href="#/admin/p/projects.apps"]')).toHaveAccessibleName("Project governance");
     await expandAdmin(page, "Reporting");
     await expect(adminNav.locator('a[href="#/admin/p/projects.reporting"]')).toBeVisible();
-    await expect(adminNav.locator('a[href="#/admin/p/projects.reporting"]')).toHaveAccessibleName("Projects");
+    await expect(adminNav.locator('a[href="#/admin/p/projects.reporting"]')).toHaveAccessibleName("Project reports");
 
     // Decision detail now shows My inferred positions, Explain lineage, As known at, and Context completeness
     await page.goto(`${server.origin}/#/projects/${encodeURIComponent(decision.id)}`);

@@ -9,8 +9,18 @@ import { menu, saved } from "./support/workspace";
  */
 
 let accounts: Page[];
-test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
+let projectId: string | undefined;
+test.beforeAll(async ({ browser }) => {
+  accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  for (const page of accounts) await workIn(page, "default");
+  const [, ada, grace] = accounts;
+  const project = await call<{ id: string }>(ada, "projects.project.create", {
+    title: "Plan the release", participants: [{ userId: await sessionUserId(grace), role: "contributor" }],
+  });
+  projectId = project.id;
+});
 test.afterAll(async () => {
+  if (projectId && accounts?.[1]) await call(accounts[1], "projects.project.archive", { projectId });
   if (accounts?.[0]) await call(accounts[0], "admin.featureSuites.set", { suiteId: "projects.governance", enabled: false }).catch(() => {});
   await closeAccounts(accounts ?? []);
 });
@@ -23,7 +33,7 @@ test("a comment's More menu holds what decisions need, in the panel and beside t
   test.setTimeout(180_000);
   const [hedy, ada, grace] = accounts;
   const stamp = Date.now();
-  for (const page of accounts) { await page.setViewportSize({ width: 1440, height: 900 }); await workIn(page, "default"); }
+  for (const page of accounts) await page.setViewportSize({ width: 1440, height: 900 });
   await call(hedy, "admin.featureSuites.set", { suiteId: "projects.governance", enabled: true });
   const question = `Which week do we launch ${stamp}, given that marketing needs three weeks of notice before it?`;
   const decision = await call<{ id: string }>(hedy, "projects.decision.create", { question, deciderIds: [await sessionUserId(ada), await sessionUserId(grace)] });

@@ -315,16 +315,11 @@ test("ADR 0122: Scoped project policy, shared Project access, advisor mismatch, 
     expect(triggered?.linkedReviewId).toBeTruthy();
 
     // -----------------------------------------------------------------------
-    // 7. Archive Goal & generate Smart Doc, Slides, and Briefing Site on Dashboard
+    // 7. Generate Smart Doc, Slides and a Briefing Site before archiving the project
     // -----------------------------------------------------------------------
     await visit(ada, `#/projects/p/${goal.id}`);
     await expect(ada.getByTestId("goal-dashboard")).toBeVisible();
     await expect(ada.getByTestId("goal-advisor-section")).toContainText(/terms mismatch|discussion terms differ/i);
-
-    await call(ada, "projects.project.archive", {
-      projectId: goal.id,
-      note: "Q4 Acme Quote cycle completed with post-approval review tracked.",
-    });
 
     const docReport = await call<GoalReportArtifact>(ada, "projects.project.report.generate", {
       projectId: goal.id,
@@ -346,6 +341,11 @@ test("ADR 0122: Scoped project policy, shared Project access, advisor mismatch, 
 
     expect(docReport.evidenceRefs.length).toBeGreaterThanOrEqual(1);
     expect(siteReport.companionReportIds).toEqual(expect.arrayContaining([docReport.id, slideReport.id]));
+
+    await call(ada, "projects.project.archive", {
+      projectId: goal.id,
+      note: "Q4 Acme Quote cycle completed with post-approval review tracked.",
+    });
 
     // Share generated Smart Doc with Katherine (read-only viewer!) so she can verify the Decision Chain & historical Quote v2 snapshot.
     await call(ada, "drive.access.grant", {

@@ -275,11 +275,17 @@ async function summaryTitle(context: ExecutionContext, file: string | undefined,
   return t("copilot.history.chatSummary", { name });
 }
 
-function linkedFlows(choice?: Awaited<ReturnType<Skills["forRun"]>>) {
+type Choice = Awaited<ReturnType<Skills["forRun"]>> | undefined;
+
+function namedSkill(choice: Choice, id: string) {
+  return choice?.used.some(skill => skill.id === id && skill.how === "named") ?? false;
+}
+
+function linkedFlows(choice: Choice) {
   const linked = choice?.applied.filter(skill => skill.flows?.length) ?? [];
   return {
     skillFlows: linked.flatMap(skill => skill.flows ?? []),
-    namedFlow: linked.some(skill => choice?.used.some(used => used.how === "named" && used.id === skill.id)),
+    namedFlow: linked.some(skill => namedSkill(choice, skill.id)),
   };
 }
 
@@ -869,16 +875,18 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return { task: id, state: task.state };
   }
 
-  type Choice = Awaited<ReturnType<Skills["forRun"]>> | undefined;
-
   function skillSources(context: ExecutionContext, choice: Choice, server: ReturnType<typeof serverSkillsForRun>) {
     const pages: ContextSources = {};
     const studio = choice?.directory ?? choice?.applied ?? [];
     let listed = false;
     if (studio.length || server.length) pages.skills = async () => {
       listed = true;
+      // A selected flow skill must be visible even if its name sorts past the first page.
+      const linked = new Set(choice?.applied.filter(skill => skill.flows?.length && namedSkill(choice, skill.id)).map(skill => skill.id));
       return skillRecords([
-        ...studio.map(({ id, name, description }) => ({ name, description, source: "skill/" + id })),
+        ...studio.slice().sort((a, b) => Number(linked.has(b.id)) - Number(linked.has(a.id))).map(({ id, name, description }) => ({
+          name, description, source: "skill/" + id, ...(linked.has(id) && { linkedFlow: true }),
+        })),
         ...server.map(({ name, description }) => ({ name, description, tool: "workspace_skills_get" })),
       ]);
     };
@@ -2359,6 +2367,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",
           pages ? "" : serverSkillsBlock(serverSkills, discover),
           lookup ? "Select the sources and query in a single tool call without any accompanying text. The application displays the verified results." : "",
+          linkedDiscovery ? "The person selected a Studio skill with a linked flow. Read the skills directory, then read the matching linkedFlow entry by its exact source for the flow ID and revision. Inspect the linked flow for its input fields. For a requested dispatch use the linked flow with the supplied values. Never substitute another operation. Ask for missing inputs." :
           discover ? `Answer self-contained questions directly. Skip preambles before calls. Ask for missing details in one short question. The open app is background context only. Use tools only when the request needs workspace data or actions. If the required tool is missing, call ${FIND_TOOLS} with its exact name or English keywords to load matching tools for the next step.` : "",
         ].filter(Boolean).join("\n\n");
         const exists = await repository.run(record.workspace, record.id);

@@ -420,7 +420,11 @@ test("Studio links an enabled manual flow to a skill and Copilot runs it with na
     expect([...turn.tools].sort()).toEqual(["automation_flow_get", "automation_flow_run", "find_workspace_tools", "read_workspace_context"]);
   }
   expect(JSON.stringify(turns[0].messages)).not.toContain(instructions);
-  expect(JSON.stringify(turns[1].messages?.at(-1)?.content)).toContain("skill/" + skill.id);
+  const directory = JSON.stringify(turns[1].messages?.at(-1)?.content);
+  expect(directory).toContain("skill/" + skill.id);
+  expect(directory).toContain("linkedFlow");
+  expect(directory).not.toContain(instructions);
+  expect(directory).not.toContain(flow.id);
   const body = JSON.stringify(turns[2].messages?.at(-1)?.content);
   expect(body).toContain(instructions);
   expect(body).toContain(flow.id);

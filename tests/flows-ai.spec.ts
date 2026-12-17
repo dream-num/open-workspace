@@ -414,8 +414,11 @@ test("Studio links an enabled manual flow to a skill and Copilot runs it with na
   await composer.press("Enter");
   await expect(page.getByRole("note").filter({ hasText: `Skill used: ${name}` })).toBeVisible();
   await expect.poll(() => chatTexts(request, "team"), { timeout: 20_000 }).toEqual([...previous, "Budget"]);
-  const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: { role: string; content: unknown }[] }[];
+  const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { tools: string[]; messages?: { role: string; content: unknown }[] }[];
   const turns = requests.filter(r => r.messages?.some(m => m.role === "user" && JSON.stringify(m.content).includes(name)));
+  for (const turn of turns) {
+    expect([...turn.tools].sort()).toEqual(["automation_flow_get", "automation_flow_run", "find_workspace_tools", "read_workspace_context"]);
+  }
   expect(JSON.stringify(turns[0].messages)).not.toContain(instructions);
   expect(JSON.stringify(turns[1].messages?.at(-1)?.content)).toContain("skill/" + skill.id);
   const body = JSON.stringify(turns[2].messages?.at(-1)?.content);

@@ -140,6 +140,8 @@ export { Minimize } from "./Minimize";
 export { Menu } from "./Menu";
 export { Monitor } from "./Monitor";
 export { Smartphone } from "./Smartphone";
+export { MarkChatRead } from "./MarkChatRead";
+export { MarkChatUnread } from "./MarkChatUnread";
 export { Merge } from "./Merge";
 export { MessageSquare } from "./MessageSquare";
 export { MessageSquareDiff } from "./MessageSquareDiff";

@@ -1,5 +1,5 @@
 import {
-  BooleanNumber, DocumentFlavor, getDocsEmptySnapshot, IPermissionService, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
+  BooleanNumber, DataStreamTreeTokenType, DocumentFlavor, DrawingTypeEnum, getDocsEmptySnapshot, IPermissionService, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
 } from "@univerjs/core";
 import { DocSelectionManagerService, DocStateChangeManagerService, setDocumentPermissionValue } from "@univerjs/docs";
 import { UnitAction } from "@univerjs/protocol";
@@ -107,6 +107,13 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         if (anchor.kind !== "paragraph") return false;
         const snapshot = document.save();
         const body = anchor.segmentId ? (snapshot.headers?.[anchor.segmentId] ?? snapshot.footers?.[anchor.segmentId])?.body : snapshot.body;
+        if (file.id.startsWith("preview:") && body?.dataStream[anchor.start] === DataStreamTreeTokenType.CUSTOM_BLOCK) {
+          const block = body.customBlocks?.find(item => item.startIndex === anchor.start);
+          if (block && snapshot.drawings?.[block.blockId]?.drawingType === DrawingTypeEnum.DRAWING_IMAGE) {
+            document.setSelection(anchor.start, anchor.start + 1);
+            return true;
+          }
+        }
         const line = body?.dataStream.slice(anchor.start).split(/[\r\n]/u, 1)[0];
         if (!line || line.replace(/[\u0000-\u0008\u000b-\u001f]/gu, " ").trim() !== text) return false;
         const end = anchor.start + line.length;

@@ -1,4 +1,3 @@
-import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { FUniver } from "@univerjs/core/facade";
 import type { IUniverCollaborationClientConfig } from "@univerjs-pro/collaboration-client";
 import type { DocumentReviewSetting } from "@open-workspace/core/office-review";
@@ -37,7 +36,6 @@ export interface CommandBridge {
 export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
   api: FUniver;
   commands: CommandBridge;
-  focusPassage?(passage: KnowledgePassage): boolean | Promise<boolean>;
   /** Restores a Part T task selection anchor (`doc:<start>-<end>`, `slide:<id>[:<element>]`, or `[<sheet>!]<A1>`). */
   focusSelectionAnchor?(anchor: string): boolean | Promise<boolean>;
   focusMentionShape?(elementId: string, sheetId?: string): boolean;

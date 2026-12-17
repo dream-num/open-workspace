@@ -994,6 +994,21 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     return read;
   }
 
+  async function grantCandidates(context: ExecutionContext, type: string) {
+    if ((await agentLine(context, type))?.access === "off") return [];
+    // A personal calendar or list can have no sharing at all. Only ask providers named by live grants.
+    let kinds: Set<Subject["kind"]> | undefined;
+    if (context.actor.kind === "person" && !transactionReads.getStore()) {
+      kinds = new Set(await repository.grantedKinds(context.workspace, type, [
+        "user", "members", "group", ...[...subjectProviders.values()].map(provider => provider.kind),
+      ]));
+      if (!kinds.size) return [];
+    }
+    const { subjects } = await subjectsWithCeilings(context, kinds);
+    if (!subjects.length) return [];
+    return repository.granted(context.workspace, type, subjects);
+  }
+
   return {
     withTransactionReads: readInTransaction && ((work) => readInTransaction(() => transactionReads.run(true, work))),
     withGrantChanges: readInTransaction && (work => repository.atomically(store =>
@@ -1271,19 +1286,9 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       return (await repository.grantsOf(context.workspace, subject)).filter((grant) => !grant.type.includes("/"))
         .map((grant) => ({ type: grant.type, id: grant.resource, role: grant.role }));
     },
+    grantCandidates,
     async sharedWith(context, type) {
-      if ((await agentLine(context, type))?.access === "off") return [];
-      // A personal calendar or list can have no sharing at all. Only ask providers named by live grants.
-      let kinds: Set<Subject["kind"]> | undefined;
-      if (context.actor.kind === "person" && !transactionReads.getStore()) {
-        kinds = new Set(await repository.grantedKinds(context.workspace, type, [
-          "user", "members", "group", ...[...subjectProviders.values()].map(provider => provider.kind),
-        ]));
-        if (!kinds.size) return [];
-      }
-      const { subjects } = await subjectsWithCeilings(context, kinds);
-      if (!subjects.length) return [];
-      const ids = await repository.granted(context.workspace, type, subjects);
+      const ids = await grantCandidates(context, type);
       if (!ids.length) return [];
       const placements = await resolver(type).resolve(context.workspace, ids, context);
       return ids.filter((id) => placements.has(id) && !placements.get(id)!.boundary?.hidden);

@@ -332,6 +332,7 @@ section:first-child > .dr-group { margin-top: 8px; }
 
 /* Markdown, set like a document page. */
 .dv-prose { font-size: var(--ow-font-size-15); line-height: var(--ow-font-line-prose); overflow-wrap: anywhere; }
+.dv-prose [data-passage="focused"] { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .dv-prose > :first-child { margin-top: 0; }
 .dv-prose h1, .dv-prose h2, .dv-prose h3, .dv-prose h4 { margin: 1.6em 0 .5em; font-family: var(--ow-font-family-display); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-prose-heading); letter-spacing: 0; color: var(--ow-color-preview-document-text); }
 .dv-prose h1 { font-size: var(--ow-font-size-30); } .dv-prose h2 { font-size: var(--ow-font-size-23); } .dv-prose h3 { font-size: var(--ow-font-size-18); } .dv-prose h4 { font-size: var(--ow-font-size-15); }

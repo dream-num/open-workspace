@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { PresentationViewOperation } from "@open-workspace/core/call-presentation";
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { EmbedMutation } from "@open-workspace/core/embedding";
 import type { FormFactor } from "../formFactor";
 import type { Locale } from "../i18n";
@@ -52,6 +53,8 @@ export interface EditorEvents {
 export interface EditorSession {
   /** The content to store. What it is made of is the editor's business; the shell only keeps it. */
   save: () => unknown;
+  /** Select a source location in the mounted editor, including a read-only preview. */
+  focusPassage?(passage: KnowledgePassage): boolean | Promise<boolean>;
   watch: (events: EditorEvents) => () => void;
   preview: () => string;
   dispose: () => void;

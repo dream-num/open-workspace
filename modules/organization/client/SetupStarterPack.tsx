@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import type { SetupStepProps } from "@open-workspace/client-core/setup";
 import {
@@ -131,7 +132,7 @@ export function StarterPackManager({ onApplied, later, inSetup = false }: Starte
   const locale = useLocale();
   const date = useDate();
   const id = useId();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationDirectoryManage);
   const refusal = useRefusal();
 
   const [packs, setPacks] = useState<StarterPackSummaryRow[]>([]);

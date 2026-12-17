@@ -278,7 +278,7 @@ export function createTasks(options: TaskOptions): Tasks {
   const inFlight = new Set<Promise<void>>();
   /** How to stop each attempt running here, as if its lease were lost: a draining worker gave it back. */
   const handBack = new Set<() => void>();
-  let draining = false;
+  let draining: "waiting" | "releasing" | undefined;
   let timer: NodeJS.Timeout | undefined;
   let passing: Promise<void> | undefined;
   let pending = new Set<string>();
@@ -358,6 +358,8 @@ export function createTasks(options: TaskOptions): Tasks {
     if (await settledByRequest(task)) return;
     // A context that cannot be made says why, as a refusal: the grant of the app that asked was taken back, say.
     const context = await contextOf(task).catch((error: unknown) => isWorkspaceError(error) ? error : undefined);
+    // Access checks can outlast the grace period. The replacement may already own this attempt's work.
+    if (draining === "releasing") return;
     if (isWorkspaceError(context)) {
       const body = context.toBody();
       if (task.grantId && body.code === "forbidden" && !body.detail) body.detail = { resolution: task.actor.kind === "service" ? "ask_admin" : "approve_yourself" };
@@ -857,7 +859,7 @@ export function createTasks(options: TaskOptions): Tasks {
       await Promise.all([...inFlight]);
     },
     async drain(graceMs) {
-      draining = true;
+      draining ??= "waiting";
       if (timer) clearInterval(timer);
       timer = undefined;
       await passing?.catch(() => undefined);
@@ -869,6 +871,7 @@ export function createTasks(options: TaskOptions): Tasks {
       clearTimeout(wait);
       if (finished) return 0;
       // The leases first, so that another worker may take them now; then the attempts here stop as if they lost them.
+      draining = "releasing";
       const released = await repository.releaseHeld(worker, now());
       for (const stop of handBack) stop();
       await Promise.all([...inFlight]);

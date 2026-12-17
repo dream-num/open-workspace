@@ -500,13 +500,16 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       // Both calls receive the acting person's original agent restrictions.
       const shared = purpose === "listing" && repository.catalogForReader && authorization && context
         && context.actor.kind === "person" && context.actor.id === caller.user
-        ? await authorization.sharedWith(context, FILE) : undefined;
+        ? await (authorization.grantCandidates?.(context, FILE) ?? authorization.sharedWith(context, FILE)) : undefined;
       const catalog = shared && repository.catalogForReader
         ? await repository.catalogForReader(caller.workspace, caller.user, shared)
         : await repository.catalog(caller.workspace);
-      const situated = await placements(caller, catalog, repository, !shared);
+      // Personal stars and first-day markers do not participate in access decisions.
+      const [situated, listingMarks] = shared
+        ? await Promise.all([placements(caller, catalog), personalMarks(caller, catalog)])
+        : [await placements(caller, catalog, repository, true)];
       const reached = await reach(caller, catalog, situated);
-      const marks = await personalMarks(caller, catalog);
+      const marks = listingMarks ?? await personalMarks(caller, catalog);
       const byId = new Map(catalog.map((file) => [file.id, file]));
       const shielded = await shieldedAmong(caller, situated);
       const views = catalog.filter((file) => reached.has(file.id)).map((file) => viewOf(caller, file, reached, marks, situated, byId, shielded));

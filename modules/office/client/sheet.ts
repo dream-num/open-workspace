@@ -25,6 +25,14 @@ export { menus, toolbar } from "./sheet.menus";
 
 type Workbook = ReturnType<ReturnType<typeof createUniver>["univerAPI"]["createWorkbook"]>;
 
+function scrollToCell(sheet: ReturnType<Workbook["getActiveSheet"]>, row: number, column: number) {
+  try {
+    sheet.scrollToCell(row, column, 0);
+  } catch {
+    // The selection can already be active while the scroll controller is still mounting.
+  }
+}
+
 export interface SheetSession extends EditorSession {
   workbook: Workbook;
 }
@@ -110,8 +118,16 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         const target = workbook.getSheetBySheetId(anchor.sheetId);
         if (!target || target.isSheetHidden()) return false;
         if (anchor.kind === "chart") {
-          if (!target.getChart(anchor.chartId)) return false;
+          const chart = target.getChart(anchor.chartId);
+          if (!chart) return false;
           workbook.setActiveSheet(target);
+          const position = chart.getInfo().anchor;
+          if (typeof position === "string") {
+            const cell = target.getRange(position);
+            scrollToCell(target, cell.getRow(), cell.getColumn());
+          } else if (position) {
+            scrollToCell(target, position.row, position.column);
+          }
           univer.__getInjector().get(IDrawingManagerService).focusDrawing([{ unitId: file.id, subUnitId: anchor.sheetId, drawingId: anchor.chartId }]);
           return true;
         }
@@ -120,7 +136,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         if (lastRow >= target.getMaxRows() || lastColumn >= target.getMaxColumns()) return false;
         workbook.setActiveSheet(target);
         target.getRange(row, column, lastRow - row + 1, lastColumn - column + 1).activate();
-        target.scrollToCell(row, column, 0);
+        scrollToCell(target, row, column);
         return true;
       },
       focusMentionShape(elementId, sheetId) {
@@ -138,11 +154,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         try {
           const range = target.getRange(parsed.range);
           range.activate();
-          try {
-            target.scrollToCell(range.getRow(), range.getColumn(), 0);
-          } catch {
-            // Render/scroll service may still be initializing right after mount; selection is already active.
-          }
+          scrollToCell(target, range.getRow(), range.getColumn());
           return true;
         } catch {
           return false;
@@ -158,11 +170,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         try {
           const range = targetSheet.getRange(parsed.range);
           range.activate();
-          try {
-            targetSheet.scrollToCell(range.getRow(), range.getColumn(), 0);
-          } catch {
-            // Render/scroll service may still be initializing right after mount; selection is already active.
-          }
+          scrollToCell(targetSheet, range.getRow(), range.getColumn());
           return true;
         } catch {
           return false;

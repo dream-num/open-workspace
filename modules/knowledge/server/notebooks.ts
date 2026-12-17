@@ -284,15 +284,32 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
       }
       const [rev] = await indexed.readableRevisions(context, [resource]);
       if (!rev) return { readable: false, passages: [] };
+      if (options.checkOnly && sourceTitle && indexed.metadata) {
+        const meta = await indexed.metadata(resource);
+        if (!meta || meta.revision !== rev || !await store.enabled(context.workspace, indexed.module, meta.places)) {
+          return { readable: false, passages: [] };
+        }
+        return { readable: true, title: sourceTitle, revision: rev, passages: [] };
+      }
       const snap = await indexed.read(resource);
       if (!snap || snap.revision !== rev || !await store.enabled(context.workspace, indexed.module, snap.places)) {
         return { readable: false, passages: [] };
       }
       const fileTitle = snap.passages.find(p => p.anchor.kind === "file")?.text?.trim();
-      const derivedTitle = sourceTitle || fileTitle || snap.passages[0]?.text?.trim().slice(0, 80) || resource.type;
+      const fallback = indexed.admitPassage ? undefined : snap.passages[0]?.text?.trim().slice(0, 80);
+      const derivedTitle = sourceTitle || fileTitle || fallback || resource.type;
       if (options.checkOnly) return { readable: true, title: derivedTitle, revision: snap.revision, passages: [] };
-      const bodyPassages = snap.passages.filter(p => p.field !== "formula" && p.text.trim() && p.anchor.kind !== "file");
-      const chosen = (bodyPassages.length ? bodyPassages : snap.passages.filter(p => p.text.trim())).slice(0, MAX_PASSAGES_PER_SOURCE);
+      const chosen: typeof snap.passages = [];
+      for (const p of snap.passages) {
+        if (p.field === "formula" || p.anchor.kind === "file" || !p.text.trim()) continue;
+        if (indexed.admitPassage && !await indexed.admitPassage(context, { resource, anchor: p.anchor })) continue;
+        chosen.push(p);
+        if (chosen.length === MAX_PASSAGES_PER_SOURCE) break;
+      }
+      if (!chosen.length && fileTitle) {
+        const file = snap.passages.find(p => p.anchor.kind === "file");
+        if (file) chosen.push(file);
+      }
       return {
         readable: true,
         title: derivedTitle,
@@ -636,10 +653,17 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
     return { passages, checkedResources, excludedSources };
   }
 
-  async function reverifyResources(checkedResources: { source: StoredNotebookSource; revision?: string }[], context: ExecutionContext) {
+  async function reverifyResources(checkedResources: { source: StoredNotebookSource; revision?: string }[], context: ExecutionContext, selected: CandidatePassage[]) {
     for (const entry of checkedResources) {
       const check = await resolveStoredSource(entry.source, context, { checkOnly: true });
       if (!check.readable || (entry.revision !== undefined && check.revision !== undefined && check.revision !== entry.revision)) {
+        throw new WorkspaceError("forbidden", "A notebook source changed or is no longer readable. Try again.");
+      }
+    }
+    for (const { resource, anchor } of selected) {
+      if (!resource || !anchor) continue;
+      const indexed = types.get(resource.type);
+      if (indexed?.admitPassage && !await indexed.admitPassage(context, { resource, anchor })) {
         throw new WorkspaceError("forbidden", "A notebook source changed or is no longer readable. Try again.");
       }
     }
@@ -806,7 +830,7 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
         return { notebookId: input.notebookId, found: false, citations: [], excludedSources };
       }
 
-      const authorize = () => reverifyResources(checkedResources, context);
+      const authorize = () => reverifyResources(checkedResources, context, selected);
       const result = await models.generate({
         use: knowledgeAnswerUse,
         output: askOutputSchema,
@@ -876,7 +900,7 @@ export function knowledgeNotebooks(deps: NotebookDeps): Capability[] {
         "Return `title`, `content`, and `used` (the list of passage numbers cited).",
       ].join(" ");
 
-      const authorize = () => reverifyResources(checkedResources, context);
+      const authorize = () => reverifyResources(checkedResources, context, selected);
       const result = await models.generate({
         use: knowledgeAnswerUse,
         output: briefOutputSchema,

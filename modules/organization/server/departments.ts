@@ -182,7 +182,7 @@ export async function visibleDepartmentIdsFor(
   store: OrganizationRepository,
   configuration: ConfigurationService | undefined,
   context: ExecutionContext,
-  allDepartments: readonly Department[],
+  departments?: readonly Department[] | Promise<readonly Department[]>,
 ): Promise<Set<string> | undefined> {
   if (isOrgAdmin(context)) return undefined;
   const visibility = (await configuration?.value<DirectoryVisibility>(
@@ -191,6 +191,9 @@ export async function visibleDepartmentIdsFor(
   )) ?? "everyone";
   if (visibility === "everyone") return undefined;
 
+  // Unrestricted directories need no tree for visibility. When the caller is already
+  // loading it for display, reuse that snapshot for restricted subtrees.
+  const allDepartments = await (departments ?? store.departments(context.workspace, { includeArchived: true }));
   const byId = new Map(allDepartments.map((dept) => [dept.id, dept]));
   const visible = new Set<string>();
   const addSubtree = (rootId: string) => {
@@ -286,11 +289,11 @@ export function createDepartments(options: {
       async run(rawInput, context): Promise<{ departments: Department[] }> {
         requireMember(context);
         const input = rawInput as { parentId?: string | null; search?: string; includeArchived?: boolean };
-        const [all, heads] = await Promise.all([
-          repository.departments(context.workspace, { includeArchived: true }),
-          repository.departmentHeads(context.workspace),
+        const tree = repository.departments(context.workspace, { includeArchived: true });
+        const [all, heads, visible] = await Promise.all([
+          tree, repository.departmentHeads(context.workspace),
+          visibleDepartmentIdsFor(repository, configuration, context, tree),
         ]);
-        const visible = await visibleDepartmentIdsFor(repository, configuration, context, all);
         const visibleAll = visible ? all.filter((entry) => visible.has(entry.id)) : all;
         const enriched = enrichDepartments(all, visibleAll, heads);
         let filtered = input.includeArchived === true ? enriched : enriched.filter((entry) => entry.state === "active");
@@ -684,11 +687,9 @@ export function createDepartments(options: {
         requireMember(context);
         const input = rawInput as { id: string; includeDescendants?: boolean };
         const includeDescendants = input.includeDescendants ?? true;
-        const [all, target] = await Promise.all([
-          repository.departments(context.workspace, { includeArchived: true }),
-          repository.department(context.workspace, input.id),
-        ]);
-        const visible = await visibleDepartmentIdsFor(repository, configuration, context, all);
+        const tree = repository.departments(context.workspace, { includeArchived: true });
+        const [all, visible] = await Promise.all([tree, visibleDepartmentIdsFor(repository, configuration, context, tree)]);
+        const target = all.find(dept => dept.id === input.id);
         if (!target || (visible && !visible.has(target.id))) {
           throw new WorkspaceError("not_found", "There is no such department in this organization.");
         }

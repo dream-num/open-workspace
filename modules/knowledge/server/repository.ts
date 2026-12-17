@@ -278,6 +278,8 @@ export interface KnowledgeRepository {
   insertFact?(fact: StoredBitemporalFact): Promise<void>;
   getFact?(workspace: string, id: string): Promise<StoredBitemporalFact | undefined>;
   listFacts?(workspace: string, filter?: StoredFactQuery): Promise<StoredBitemporalFact[]>;
+  /** Same ordering and limit as one listFacts query per distinct source, in input order. */
+  factsBySources?(workspace: string, sources: readonly ResourceRef[], validAt: number, knownAt: number, perSource: number): Promise<StoredBitemporalFact[]>;
   supersedeFacts?(workspace: string, ids: readonly string[], supersededAt: number): Promise<void>;
   updateFactConflict?(workspace: string, ids: readonly string[], conflictGroupId: string | null, inConflict: boolean): Promise<void>;
   getConflict?(workspace: string, id: string): Promise<StoredKnowledgeConflict | undefined>;

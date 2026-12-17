@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { trustedDomainCapabilities, trustedDomainSettingKeys, type TrustedDomain, type TrustedDomainsView } from "@open-workspace/core/trusted-domains";
 import { capability, Failure, FormDialog, Heading, useDate, useReader, useRefusal } from "./shared";
 
@@ -15,7 +17,7 @@ export default function TrustedDomains() {
   const t = useT();
   const id = useId();
   const date = useDate();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationTrustedDomainsManage);
   const refusal = useRefusal();
   const [setting, setSetting] = useState<Setting>();
   const [view, setView] = useState<TrustedDomainsView>();
@@ -27,7 +29,11 @@ export default function TrustedDomains() {
   const load = useCallback(async () => {
     if (!reader.administers) return;
     const [listed, domains] = await Promise.all([
-      capability<Setting[]>("admin.setting.list", { scope: "organization" }),
+      // A role may reach this page and no settings: what the list says of the policy is shown then.
+      capability<Setting[]>("admin.setting.list", { scope: "organization" }).catch((error: unknown) => {
+        if (error instanceof CapabilityRefusal && error.code === "forbidden") return [];
+        throw error;
+      }),
       capability<TrustedDomainsView>(trustedDomainCapabilities.list.id, {}),
     ]);
     setSetting(listed.find((entry) => entry.key === trustedDomainSettingKeys.only));
@@ -56,7 +62,7 @@ export default function TrustedDomains() {
 
   const lock = setting?.effective.locked;
   const lockedAbove = lock && lock.by !== "organization" ? lock : undefined;
-  const only = setting?.effective.value === true;
+  const only = setting ? setting.effective.value === true : view?.only === true;
 
   return <>
     <Heading title={t("organization.trustedDomains.title")} lead={t("organization.trustedDomains.lead")}>

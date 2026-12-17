@@ -1,4 +1,4 @@
-import { PASSAGE_SOURCES, PDF_PASSAGES } from "@open-workspace/server-core/knowledge";
+import { OFFICE_UPLOAD_PASSAGES, PASSAGE_SOURCES, PDF_PASSAGES } from "@open-workspace/server-core/knowledge";
 import { indexPdf } from "./knowledge-pdf.ts";
 import { addPassage, officePassages } from "./knowledge.ts";
 import { officeCanonicalPassages } from "./knowledge-canonical.ts";
@@ -84,6 +84,8 @@ import { coverClient } from "./covers/client.ts";
 import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
 import { mediaTypes } from "./tools/export.ts";
+import { notifySheetSnapshots } from "./knowledge-sheet-replay.ts";
+import { officeUploadPassages } from "./knowledge-uploads.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
 import { collaborationCapabilities, collaborationNodes } from "./cluster.ts";
 import { licenseMeasures, managedOfficeLicense, officeLicense, officeLicenseSetting } from "./managed-license.ts";
@@ -124,7 +126,7 @@ export const exchange: ServerModule = {
     }],
     id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [{ ...NOTIFICATIONS, lookup: "on-use" }, DOCUMENTS, EMOJI_CATALOG, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, { ...AGENT_ACCOUNTS, lookup: "on-use" }, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
     events: Object.values(assignmentEvents),
-    provides: [COLLABORATION, OFFICE_COMMENTS, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
+    provides: [COLLABORATION, OFFICE_COMMENTS, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, OFFICE_UPLOAD_PASSAGES, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
         id: "exchange.collaboration.read",
@@ -183,8 +185,11 @@ export const exchange: ServerModule = {
     }
     if (refused) await configureExchange({});
     // The service names the protected parts each change touches, for the checks of protected parts (PP1, parts.ts).
+    const snapshots = services.find(PASSAGE_SOURCES)?.snapshotSaved;
+    const database = checklistCommitDatabase(storage.database, storage.commitChecklist);
     const service = new UniverCollabService({
-      dbAdapter: checklistCommitDatabase(storage.database, storage.commitChecklist), runtime, enableUnitPermissionAnalysis: true, ...(refused ? {} : { license, licenseKey }),
+      dbAdapter: snapshots ? notifySheetSnapshots(database, snapshots, error => app.log.error(error)) : database,
+      runtime, enableUnitPermissionAnalysis: true, ...(refused ? {} : { license, licenseKey }),
     });
     const fileDirectory = resolve(config.data, "files");
     // The SDK's own adapters keep what a conversion reads and writes, which they sweep after two hours, and the
@@ -416,8 +421,9 @@ export const exchange: ServerModule = {
     };
     fileService.use("signUrl", checkFileRead);
     fileService.use("download", checkFileRead);
-    const canonical = officeCanonicalPassages(service, storage.comments, collaborating.dataOf);
+    const canonical = officeCanonicalPassages(service, storage.comments, collaborating.dataOf, storage.fileHeads);
     services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide", "base", "board", "pdf"], officePassages, canonical);
+    services.provide(OFFICE_UPLOAD_PASSAGES, officeUploadPassages);
     services.provide(PDF_PASSAGES, { async read(bytes) {
       const pdf = await importBuffer(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { type: UniverInstanceType.UNIVER_PDF, fileName: "source.pdf" });
       const passages: import("@open-workspace/core/knowledge").SourcePassage[] = [];

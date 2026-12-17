@@ -1,6 +1,7 @@
 import { lazy } from "react";
 import { mailPolicySettingKeys } from "@open-workspace/mail-contracts";
 import type { AdminPage } from "@open-workspace/client-core/admin";
+import { adminPrivilegeIds as ids } from "@open-workspace/core/admin-privileges";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 
 registerMessages("mail", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
@@ -11,6 +12,6 @@ registerMessages("mail", { "en-US": () => import("./messages"), "zh-CN": () => i
  * the instance's address, its administrator and secret.
  */
 export const mailPages: AdminPage[] = [
-  { id: "mail.settings", section: "apps", name: "Mail", messages: "mail", order: 30, Page: lazy(() => import("./AdminMail")),
-    managedSettings: mailPolicySettingKeys },
+  { id: "mail.settings", section: "apps", name: "Mail", messages: "mail", order: 30, privileges: { organization: [ids.mailPolicyManage] },
+    managedSettings: mailPolicySettingKeys, Page: lazy(() => import("./AdminMail")) },
 ];

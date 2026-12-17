@@ -318,6 +318,8 @@ export interface PassageSource {
 }
 
 export interface KnowledgePassage extends Omit<SourcePassage, "key"> {
+  /** Retaining a document version does not authorize replay of this passage. */
+  currentOnly?: true;
   id: string;
   resource: ResourceRef;
   revision: string;
@@ -584,7 +586,7 @@ const nullableTemporalPoint: JsonSchema = { oneOf: [{ type: "string", minLength:
 
 export const knowledgePassageSchema = object({
   id: nonempty, resource, anchor: passageAnchorSchema, revision: nonempty, language: nonempty, text: nonempty, updatedAt: offset,
-  field: { enum: passageFields }, people: { type: "array", items: nonempty },
+  field: { enum: passageFields }, people: { type: "array", items: nonempty }, currentOnly: { const: true },
   documentVersion: nonempty, versionValidFrom: offset, versionValidTo: nullableOffset,
 }, ["id", "resource", "anchor", "revision", "language", "text", "updatedAt"]);
 

@@ -18,6 +18,8 @@ export interface IndexedSource extends PassageSource {
   projectionVersion?: string;
   /** Check the indexing revision and location without reading or projecting file content again. */
   metadata?(resource: ResourceRef): Promise<Pick<PassageSnapshot, "revision" | "places"> | undefined>;
+  /** A program may need an additional product grant to read a particular passage in a readable resource. */
+  admitPassage?(context: ExecutionContext, passage: Pick<KnowledgePassage, "resource" | "anchor">, mode?: "candidate"): boolean | Promise<boolean>;
   /** Resolve accepted work for the visible citations of one resource. The map is keyed by passage ID. */
   followThrough?(context: ExecutionContext, resource: ResourceRef, citations: readonly NonNullable<KnowledgeSource["passage"]>[], allowed: LinkedSourceAllowed): Promise<ReadonlyMap<string, KnowledgeFollowThrough[]>>;
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
@@ -99,6 +101,8 @@ export interface PassageSources {
   registerProjection(kinds: readonly string[], project: PassageProjection, canonical?: CanonicalPassages): void;
   canonical?(kind: string): CanonicalPassages | undefined;
   projectionEvents?(): readonly string[];
+  /** An asynchronous native snapshot can finish after the same revision was already indexed. */
+  snapshotSaved?(resource: ResourceRef, revision: number): Promise<void>;
   project(kind: string, snapshot: unknown): SourcePassage[];
 }
 
@@ -107,11 +111,20 @@ export const PDF_PASSAGES = token<{ read(bytes: Uint8Array): Promise<{ passages:
 
 export const PASSAGE_SOURCES = token<PassageSources>("knowledge.sources", "the workspace's indexable resources and editor text projections");
 
+export type OfficeUploadFormat = "xlsx" | "xls" | "docx" | "doc" | "pptx" | "ppt";
+export type RecognizeOfficeImage = (bytes: Uint8Array, mediaType: string) => Promise<string>;
+export interface OfficeUploadPassages {
+  format(name: string, mediaType?: string): OfficeUploadFormat | undefined;
+  read(bytes: Uint8Array, format: OfficeUploadFormat, file: string, recognize?: RecognizeOfficeImage): Promise<SourcePassage[]>;
+}
+export const OFFICE_UPLOAD_PASSAGES = token<OfficeUploadPassages>("knowledge.office-uploads", "read original Office files locally without creating editor units", "on-use");
+
 /** Drive supplies bytes only after rechecking the committed revision and its protection. */
 export interface UploadPassages {
+  officeFormat?: OfficeUploadPassages["format"];
   version(workspace: string): Promise<string>;
   ocrPolicy?(workspace: string): Promise<(mediaType: string, size: number) => boolean>;
-  read(input: { resource: ResourceRef; places: ResourceRef[]; mediaType: string; size: number; version: string; revision: string;
+  read(input: { resource: ResourceRef; places: ResourceRef[]; mediaType: string; officeFormat?: OfficeUploadFormat; size: number; version: string; revision: string;
     /** A Drive read can reuse the trusted PDF engine's result for these same bytes. */
     parsedPdf?: { passages: SourcePassage[]; pageCount: number; ocrPages: number[]; redacted?: boolean };
     bytes(): Promise<Uint8Array>; current(): Promise<boolean> }): Promise<SourcePassage[]>;

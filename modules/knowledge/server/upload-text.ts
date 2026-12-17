@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { TEXT_READ_LIMIT } from "@open-workspace/core/drive-ai";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { knowledgeOcrMode, knowledgeOcrSettings as keys, type SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { PRIVATE_DATA_SETTING, privateDataRefuses } from "@open-workspace/server-core/data-policy";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Config } from "@open-workspace/server-core/config";
-import type { UploadPassages } from "@open-workspace/server-core/knowledge";
+import type { OfficeUploadPassages, UploadPassages } from "@open-workspace/server-core/knowledge";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { KnowledgeRepository } from "./repository.ts";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
@@ -27,7 +28,7 @@ export const ocrSettings: ConfigDefinition[] = [
   { ...base, scopes: ["organization"], key: keys.region, type: "string", label: "OCR processing region", description: "The provider region used for data residency checks." },
   { ...base, scopes: ["organization"], key: keys.credential, type: "secret", label: "OCR subscription key", description: "A sealed credential for this service origin. Clear it before changing the endpoint." },
   { ...base, scopes: ["organization"], key: keys.maxMiB, type: "integer", default: 16, minimum: 1, maximum: 128,
-    label: "Upload text extraction limit (MiB)", description: "Maximum upload size processed by local PDF extraction or OCR. Larger uploads remain searchable by name." },
+    label: "Upload text extraction limit (MiB)", description: "Maximum upload size processed by Office conversion, PDF extraction or OCR. Larger uploads remain searchable by name." },
 ];
 const api = "/documentintelligence/documentModels/prebuilt-read";
 const versionQuery = "api-version=2024-11-30";
@@ -74,9 +75,28 @@ async function json(response: Response) {
   } catch { throw unavailable(); }
   finally { reader.releaseLock(); }
 }
+/** Use the same UTF-16 source offsets as the Markdown preview, including CRLF and astral characters. */
+function markdownPassages(bytes: Uint8Array) {
+  let source: string;
+  try { source = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { return []; }
+  if (source.includes("\0")) return [];
+  const passages: SourcePassage[] = [];
+  // A file with thousands of tiny lines should not create hundreds of thousands of index rows.
+  const chunks = source.split(/\r\n?|\n/u, 4097).length > 4096 ? /[\s\S]{1,1024}/gu : /[^\r\n]{1,1024}/gu;
+  for (const chunk of source.matchAll(chunks)) {
+    const text = chunk[0].trim();
+    if (!text) continue;
+    const start = chunk.index + chunk[0].indexOf(text);
+    passages.push({ key: "markdown:" + start, anchor: { kind: "paragraph", start }, text, language: "und" });
+  }
+  return passages;
+}
+
 export function uploadText(configuration: ConfigurationService, policy: RegionPolicyService | undefined, pdf: () => Pdf | undefined,
   receipts: Pick<KnowledgeRepository, "claimOcr" | "recordOcr" | "forgetOcr">, indexing: (workspace: string, places: readonly ResourceRef[]) => Promise<boolean>,
-  retry: (resource: ResourceRef, version: string, pending: boolean) => Promise<void>, local?: Config["localOcr"]) {
+  retry: (resource: ResourceRef, version: string, pending: boolean) => Promise<void>, local?: Config["localOcr"],
+  office?: () => OfficeUploadPassages | undefined) {
   async function settings(workspace: string) {
     const at = { organization: workspace }, reader = await configuration.snapshot(at);
     const versions: number[] = [];
@@ -140,7 +160,11 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
     if (!binding.address || binding.mode === "off" || binding.refusal || size <= 0 || size > binding.maxBytes) return false;
     return binding.mode !== "local" || ["application/pdf", "image/png", "image/jpeg", "image/bmp"].includes(mediaType);
   }
+  // Creation and the first save can race. Share only in-flight work for the same immutable input.
+  const imports = new Map<string, Promise<SourcePassage[]>>();
+  const localReads = new Map<string, Promise<{ page: number; text: string }[]>>();
   const port: UploadPassages = {
+    officeFormat: (name, type) => office?.()?.format(name, type),
     version: async workspace => (await settings(workspace)).version,
     async ocrPolicy(workspace) {
       const binding = await settings(workspace);
@@ -151,6 +175,56 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
       const binding = await settings(resource.workspace);
       const current = async () => await indexing(resource.workspace, places) && await input.current();
       if (input.version !== binding.version || input.size <= 0 || input.size > binding.maxBytes || !await current()) return [];
+      const context: ExecutionContext = { workspace: resource.workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: ["read"],
+        requestId: "knowledge.ocr:" + resource.id };
+      async function recognizeLocal(bytes: Uint8Array, mediaType: string, requested: number[], count: number) {
+        if (binding.mode !== "local") throw unavailable();
+        const response = await request(binding, context, "/ocr/" + binding.tier, current, {
+          method: "POST", body: Buffer.from(bytes), headers: { "Content-Type": mediaType,
+            "X-OCR-Pages": requested.join(","), "X-OCR-Page-Count": String(count) },
+        });
+        if (response.status === 429) throw new RetryLater("The local OCR service is busy.", 2000);
+        const result = await json(response);
+        if (result?.tier !== binding.tier || !Array.isArray(result.pages) || result.pages.length !== requested.length ||
+          requested.some((page, index) => result.pages[index]?.page !== page || typeof result.pages[index].text !== "string")) throw unavailable();
+        return result.pages as { page: number; text: string }[];
+      }
+      if (mediaType === "text/markdown") {
+        if (input.size > TEXT_READ_LIMIT) return [];
+        const bytes = await input.bytes();
+        return bytes.byteLength === input.size && await current() ? markdownPassages(bytes) : [];
+      }
+      if (input.officeFormat) {
+        const reader = office?.(), format = input.officeFormat;
+        if (!reader) return [];
+        const key = JSON.stringify([resource.workspace, resource.id, input.revision, binding.version, format]);
+        let job = imports.get(key);
+        if (!job) {
+          job = input.bytes().then(async bytes => {
+            if (bytes.byteLength !== input.size || !await current()) return [];
+            if (binding.mode !== "local" || !binding.address || binding.refusal) return reader.read(bytes, format, resource.id);
+            // Only local recognition may see an embedded picture. Bound cumulative work across the document.
+            let remaining = binding.maxBytes;
+            const deadline = Date.now() + 25_000;
+            return reader.read(bytes, format, resource.id, async (image, type) => {
+              remaining -= image.byteLength;
+              if (remaining < 0 || Date.now() > deadline || !canRecognize(binding, type, image.byteLength) || !isImage(image, type)) return "";
+              try { return (await recognizeLocal(image, type, [1], 1))[0].text; }
+              catch (error) {
+                if (!(error instanceof RetryLater) && !(isWorkspaceError(error) && error.code === "unavailable")) throw error;
+                remaining = 0;
+                if (await current()) await retry(resource, input.revision + ":" + input.version, error instanceof RetryLater);
+                return "";
+              }
+            });
+          }).finally(() => imports.delete(key));
+          imports.set(key, job);
+        }
+        const passages = await job;
+        if (!await current() || (await settings(resource.workspace)).version !== binding.version)
+          throw new WorkspaceError("precondition_failed", "The Office upload changed during indexing.");
+        return passages;
+      }
       const readPdf = mediaType === "application/pdf" ? pdf() : undefined;
       const recognize = canRecognize(binding, mediaType, input.size);
       if (!readPdf && (!recognize || mediaType === "application/pdf")) return [];
@@ -165,21 +239,20 @@ export function uploadText(configuration: ConfigurationService, policy: RegionPo
       const passages = native ? [...native.passages] : [];
       if (!recognize || native && (native.redacted || !native.ocrPages.length)) return passages;
       try {
-        const context: ExecutionContext = { workspace: resource.workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: ["read"],
-          requestId: "knowledge.ocr:" + resource.id };
         const pages = native ? new Set(native.ocrPages) : undefined;
         if (binding.mode === "local") {
           const requested = pages ? [...pages] : [1];
-          const response = await request(binding, context, "/ocr/" + binding.tier, current, {
-            method: "POST", body: Buffer.from(bytes), headers: { "Content-Type": mediaType,
-              "X-OCR-Pages": requested.join(","), "X-OCR-Page-Count": String(native?.pageCount ?? 1) },
-          });
-          if (response.status === 429) throw new RetryLater("The local OCR service is busy.", 2000);
-          const result = await json(response);
-          if (result?.tier !== binding.tier || !Array.isArray(result.pages) || result.pages.length !== requested.length ||
-            requested.some((page, index) => result.pages[index]?.page !== page || typeof result.pages[index].text !== "string")) throw unavailable();
+          // An attachment read can overlap the indexer. Share inference only, never the caller's admission decision.
+          const count = native?.pageCount ?? 1;
+          const key = JSON.stringify([resource.workspace, resource.id, input.revision, binding.version, mediaType, count, requested]);
+          let job = localReads.get(key);
+          if (!job) {
+            job = recognizeLocal(bytes, mediaType, requested, count).finally(() => localReads.delete(key));
+            localReads.set(key, job);
+          }
+          const recognized = await job;
           if (!await current() || (await settings(resource.workspace)).version !== binding.version) return [];
-          for (const { page, text } of result.pages as { page: number; text: string }[]) {
+          for (const { page, text } of recognized) {
             if (text.trim()) passages.push({ key: "ocr:" + page, text: text.trim(), language: "und", anchor: { kind: "page", page } });
           }
           return passages;

@@ -5,6 +5,7 @@ import { fileRef, type WorkspaceFile } from "@open-workspace/core/files";
 import type { SourcePassage } from "@open-workspace/core/knowledge";
 import type { Authorization, SearchTokenResolver } from "@open-workspace/server-core/authorization";
 import type { CanonicalPassages } from "@open-workspace/server-core/knowledge";
+import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
 import { filesAccess } from "./access.ts";
 import { drivePassages } from "./knowledge.ts";
 import { memoryFiles } from "./memory.ts";
@@ -18,9 +19,10 @@ test("delegated search narrows the catalog but still checks each candidate with 
   acting.actor = { ...acting.actor, agent: { id: "assistant", name: "Assistant" } };
   await store.put("studio", "ben", { id: "shared", name: "Proposal", kind: "doc", parentId: null, createdAt: 1, modifiedAt: 1 });
   let checks = 0;
-  const authorization: Pick<Authorization, "register" | "registerSearchTokens" | "registerSearchMemberships" | "sharedWith" | "reach"> = {
+  const authorization: Pick<Authorization, "register" | "registerSearchTokens" | "registerSearchMemberships" | "sharedWith" | "grantCandidates" | "reach"> = {
     register() {}, registerSearchTokens() {}, registerSearchMemberships() {},
-    async sharedWith(ctx) {
+    async sharedWith() { return assert.fail("The catalog already resolves placements for candidates."); },
+    async grantCandidates(ctx) {
       assert.equal(ctx, acting);
       return ["shared"];
     },
@@ -97,6 +99,35 @@ test("Drive rechecks live ownership, source namespace, ancestors, trash and curr
   await store.put("studio", "ada", { ...folder, trashedAt: 10 });
   assert.equal(await source.read(ref), undefined);
   assert.deepEqual(await source.readableRevisions(context("ada"), [ref]), [undefined]);
+});
+
+test("an Office upload with more passages than the engine's argument limit is indexed once", async () => {
+  const store = memoryFiles(), ref = fileRef("studio", "original");
+  await store.put("studio", "ada", { id: ref.id, kind: "upload", name: "Budget.xls", parentId: null, createdAt: 1, modifiedAt: 2 });
+  await store.putContent("studio", ref.id, { kind: "bytes", size: 1 });
+  const cell: SourcePassage = { key: "first", text: "Budget", anchor: { kind: "cell", sheetId: "s", row: 0, column: 0 }, language: "en" };
+  let reads = 0;
+  const source = drivePassages(store, filesAccess(store, undefined), {
+    register() {}, registerQuery() {}, registerProjection() {}, project: () => [],
+  }, {
+    blobs: memoryBlobStores().area("blobs"),
+    port: {
+      officeFormat: () => "xls", async version() { return "1"; },
+      async read() {
+        reads++;
+        const cells = Array<SourcePassage>(238_728).fill(cell);
+        cells[cells.length - 1] = { ...cell, key: "last", text: "Total" };
+        return cells;
+      },
+    },
+  });
+  const indexed = await source.read(ref);
+  assert.ok(indexed?.checkpoint);
+  assert.equal(indexed.passages.length, 238_729);
+  assert.equal(indexed.passages[0].key, "name");
+  assert.equal(indexed.passages.at(-1)?.key, "last");
+  assert.deepEqual((await source.read(ref, indexed.checkpoint))?.changedKeys, []);
+  assert.equal(reads, 1);
 });
 
 test("Drive requests only the main-revision delta and never opens a mirrored blob for native content", async t => {

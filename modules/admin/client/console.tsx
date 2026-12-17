@@ -55,20 +55,22 @@ export const entryName = (entry: Pick<Entry, "id" | "name" | "messages">) => tra
 
 /**
  * Every page of the console, by section: what modules contribute, the console's own, each module's settings, and the
- * placeholders nothing has replaced. `settings` names the modules that declare settings, with their names.
+ * placeholders nothing has replaced. `settings` names the modules that declare settings, with their names. For someone
+ * given an admin role (`role`), `contributed` and `settings` are already the ones the role reaches, and what is left is
+ * the overview, when the role turns services on and off.
  */
-export function entries(contributed: AdminPage[], settings: { module: string; name: string }[]): Entry[] {
+export function entries(contributed: AdminPage[], settings: { module: string; name: string }[], role?: { overview: boolean }): Entry[] {
   // A module that contributes its settings page itself (`<module>.settings`) has one entry, its own, and the console
   // draws the module's settings under what the page shows.
   const own = new Set(contributed.map((page) => page.id));
   const all: Entry[] = [
-    { ...overview, href: `#/admin/p/${overview.id}`, messages: "admin" },
+    ...(!role || role.overview ? [{ ...overview, href: `#/admin/p/${overview.id}`, messages: "admin" }] : []),
     ...settings.filter(({ module }) => !own.has(settingsPageOf(module))).map(({ module, name }, index) => module === "workspace" || module === "localization"
       ? { id: `${module}.settings`, section: "account" as const, name, order: module === "workspace" ? 10 : 30, href: `#/admin/${module}`, messages: "admin" }
       : { id: `${module}.settings`, section: "apps" as const, name, order: 100 + index, href: `#/admin/${module}`, messages: "admin" }),
     ...contributed.map((page) => ({ id: page.id, section: page.section, name: page.name, order: page.order, href: `#/admin/p/${page.id}`, messages: page.messages })),
   ];
-  for (const placeholder of placeholders) {
+  for (const placeholder of role ? [] : placeholders) {
     if (!all.some((entry) => entry.id === placeholder.id)) all.push({ ...placeholder, href: `#/admin/p/${placeholder.id}`, messages: "admin" });
   }
   return all.sort((left, right) => left.order - right.order);

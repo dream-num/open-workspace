@@ -16,7 +16,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ActivitySkillRef } from "@open-workspace/core/skills";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { AudienceAnswers } from "@open-workspace/server-core/knowledge";
-import type { KnowledgePassage } from "@open-workspace/core/knowledge";
+import { passageFields, type KnowledgePassage } from "@open-workspace/core/knowledge";
 import { text as displayText } from "@open-workspace/intl/text";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
@@ -50,7 +50,7 @@ import { flowProposal, savedFlow } from "./flow-proposal.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
-import { currentCitations, newSelection, rememberConnection, rememberPassages, requireSelected, scopedQuery, selectedAccount, selectedSources, sourceSearch, sourceUnavailable, workspaceTypes } from "./selected-sources.ts";
+import { answerSources, currentCitations, newSelection, rememberConnection, rememberPassages, rememberSearch, requireSelected, scopedQuery, selectedAccount, selectedSources, sourceSearch, sourceUnavailable, workspaceTypes, type SelectedRunSources } from "./selected-sources.ts";
 import { ordinaryDocumentContext, referencedDocuments, selectedDocument, selectedDriveDocument, selectedInlineDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
@@ -531,7 +531,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const attachments = recordAttachments(record);
     const cleanContext = context && "providerId" in context
       ? (() => {
-          const { attachments: _storedAttachments, ...editorContext } = context;
+          const stored: typeof context & Partial<SelectedRunSources> = context;
+          const { attachments: _storedAttachments, searchPassages: _evidence, sourceSelection: _selection,
+            connections: _connections, passages: _passages, ...editorContext } = stored;
           return structuredClone(editorContext);
         })()
       : undefined;
@@ -582,7 +584,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const live = lives.get(runKey(context.workspace, run));
     const record = await repository.run(context.workspace, run);
     if (!record || record.workspace !== context.workspace || record.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such run of yours.");
-    if (selectedSources(record) && !mayChooseSources(context)) throw new WorkspaceError("not_found", "There is no such run of yours.");
+    if (answerSources(record) && !mayChooseSources(context)) throw new WorkspaceError("not_found", "There is no such run of yours.");
     if (record.session.startsWith(privateChatPrefix)) requirePrivateChat(context, record.session);
     if (record.session.startsWith("mention-")) await requireMentionAccess(run, context, active);
     if (record.session.startsWith("own-") && !inPersonOnly(context)) throw new WorkspaceError("not_found", "There is no such run of yours.");
@@ -594,10 +596,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     if (result.attachments?.length && options.documents) {
       result.attachments = await enrichRunAttachments(options.documents, context, result.attachments);
     }
-    const sources = selectedSources(record);
+    const sources = answerSources(record);
     if (sources) {
       if (!mayChooseSources(context)) throw new WorkspaceError("not_found", "There is no such run of yours.");
-      result.sourceSelection = structuredClone(sources.sourceSelection);
+      if (sources.sourceSelection.length) result.sourceSelection = structuredClone(sources.sourceSelection);
+      else result.searchSources = true;
       if (record.state === "done") {
         try {
           result.sourceCitations = await currentCitations(sources, registry, await sourceCaller(record, context));
@@ -919,6 +922,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         },
       }),
       ...(sources && entry.id === sourceSearch && { input: { type: "object", properties: {
+        field: { type: "string", enum: passageFields, description: "Use formula for spreadsheet expressions. By default searches values and other visible text." },
         query: { type: "string", minLength: 1, maxLength: 2000 }, type: { enum: types }, cursor: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 10 },
       }, required: types.length === 1 ? ["query"] : ["query", "type"], additionalProperties: false } }),
       ...(as ? { request: as.request, title: as.title } : {}),
@@ -971,7 +975,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const ready = async () => {
             if (live.self) await options.agents?.prepare(context);
             // Arguments to the next reader may quote an earlier record. Check that record before sending them.
-            if (sources) await currentCitations(sources, registry, await sourceCaller(live.record, live.base));
+            const evidence = answerSources(live.record);
+            if (evidence) await currentCitations(evidence, registry, await sourceCaller(live.record, live.base));
             if (live.mention?.connector !== undefined) await requireMentionAccess(live.record.id, live.base, true);
             signal.throwIfAborted();
             if (live.mention?.connector !== undefined && as && !live.mention.operations.includes(as.operation)) {
@@ -980,7 +985,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           };
           await ready();
           const started = now();
-          const result = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: sources ? entry.id : as?.description ?? entry.description, ...(!sources && as?.title ? { title: as.title } : {}), ...(sources ? {} : { shown: input }) }, input, context, signal, async () => {
+          const cited = answerSources(live.record);
+          const result = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: cited ? entry.id : as?.description ?? entry.description, ...(!cited && as?.title ? { title: as.title } : {}), ...(cited ? {} : { shown: input }) }, input, context, signal, async () => {
             await ready();
             const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
             if (refusal && !refusal.allow) {
@@ -1062,6 +1068,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.bounded?.attachments && entry.id === "office.doc.read") return live.bounded.attachments.document((input as { id: string }).id, output);
           if (live.bounded?.captureDocument && entry.id === "office.doc.read") return live.bounded.captureDocument(output, TOOL_TEXT);
           if (live.bounded && entry.id === "office.sheet.read") return selectedSheetResult(output, TOOL_TEXT);
+          if (live.conversation && !live.bounded && !live.shared && mayChooseSources(live.base)) {
+            rememberSearch(live.record, entry.id, output);
+          }
           const material = live.bounded?.material ? live.bounded.material(output) : output;
           if (live.bounded?.material && material === undefined) {
             const t = await copilotMessages(live.base);
@@ -1413,7 +1422,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   /** A best-effort removal event wakes streams. Tool admission also reads the particular turn from shared storage. */
   async function requireKeptRun(live: Live) {
-    if (!live.record.session.startsWith(privateChatPrefix) && !selectedSources(live.record)) return;
+    if (!live.record.session.startsWith(privateChatPrefix) && !answerSources(live.record)) return;
     const record = live.record;
     const kept = await repository.run(record.workspace, record.id);
     if (live.removed || !sameTurn(record, kept)) {
@@ -1533,7 +1542,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (typeof current === "number") target.revision = current;
       },
       event(event) {
-        const sources = selectedSources(live.record);
+        const sources = answerSources(live.record);
         // Only the public, tool-free prompt can stream to the appointed voice.
         // Never expose these deltas in the shared run's event log or client feed.
         if (speak && !sources && live.shared && !live.stopping && !live.ended && event.type === "text.delta") {
@@ -1599,7 +1608,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   async function finish(live: Live, result: { answer: string; state: "done" | "failed" | "cancelled"; error?: string }) {
     const { record } = live;
-    const sources = selectedSources(record);
+    const sources = answerSources(record);
     if (sources) {
       if (result.state === "done" && !live.stopping) {
         try {
@@ -1627,7 +1636,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if ((live.skillFlows?.length || calls.length) && result.answer) emit(live, { type: "text.done", message: randomUUID(), text: result.answer });
     }
     const finalState = live.stopping && result.state !== "failed" ? "cancelled" : result.state;
-    const finalAnswer = result.answer || answerOf(live);
+    const finalAnswer = sources ? result.answer : result.answer || answerOf(live);
     const finishedAt = now();
     // Z.14 Path 2 / BP73 (AC 9b): When a model answered a decision question in a person's conversation,
     // offer a proposed decision before flipping `record.state` to `"done"` so callers observing `"done"`
@@ -1697,7 +1706,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     live.ended = true;
     const proposal = live.record.context && "identityProposal" in live.record.context && live.record.context.identityProposal;
     const flowDraft = live.record.artifacts.find(ref => ref.type === "automation.flow")?.id;
-    emit(live, { type: "run.finished", state: live.record.state, ...(flowDraft && { flowDraft }), ...(proposal ? { identityProposal: proposal } : {}),
+    emit(live, { type: "run.finished", state: live.record.state, ...(live.record.context?.searchPassages?.length && { searchSources: true as const }), ...(flowDraft && { flowDraft }), ...(proposal ? { identityProposal: proposal } : {}),
       ...(record.state === "done" && live.slideParagraphs && { slideParagraphs: live.slideParagraphs }), ...(live.record.error ? { error: live.record.error } : {}) });
     if (!closed && options.aiFeedback && record.state === "done") {
       const knowledgeSources: string[] = [];
@@ -1984,7 +1993,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           run: record.id, session: session.id, ...said, ...(target ? { target: target.resource } : {}),
           ...(chosen?.used.length ? { skills: chosen.used.map(({ id, name }) => ({ id, name })) } : {}),
         }, { subject: session.id });
-        return sources ? [] : turns.filter((turn) => turn.answer && !selectedSources(turn));
+        return sources ? [] : turns.filter((turn) => turn.answer && !answerSources(turn));
       });
       if (!earlier) {
         const kept = await own(record.id, context);
@@ -2129,13 +2138,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             }
           },
         } : undefined;
-        const authorizeSources = sources && (async () => {
-          if (live.stopping) throw new WorkspaceError("forbidden", sourceUnavailable);
+        const authorize = async () => {
+          const evidence = answerSources(record);
+          if (!evidence || live.stopping) throw new WorkspaceError("forbidden", sourceUnavailable);
           await requireKeptRun(live);
-          await currentCitations(sources, registry, await sourceCaller(record, context));
-        });
+          await currentCitations(evidence, registry, await sourceCaller(record, context));
+        };
         live.agent = provider.start({
-          system, ...(sourceRead && { sourceRead }), ...(authorizeSources && { authorizeSources }),
+          system, ...(sourceRead && { sourceRead }),
+          // A normal conversation acquires evidence only after the first successful search.
+          get authorizeSources() { return answerSources(record) ? authorize : undefined; },
           officeFiles: live.officeFiles,
           history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })),
           prompt, ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
@@ -2298,13 +2310,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
       const turns: RunView[] = [];
       for (const run of stored) {
-        const sources = selectedSources(run);
+        const sources = answerSources(run);
         if (sources && !mayChooseSources(context)) continue;
         const live = lives.get(runKey(run.workspace, run.id));
         if (sources && deferSourceAnswers) {
           const { id, session, prompt, state, profileVersion, provider, use, startedAt, endedAt, input, voiceBlob } = live?.record ?? run;
           turns.push({ id, session, prompt, state, profileVersion, provider, use, startedAt, endedAt, ...spoken(input),
-            ...(voiceBlob && { voiceMessage: true as const }), sourceSelection: structuredClone(sources.sourceSelection), answer: "", steps: [] });
+            ...(voiceBlob && { voiceMessage: true as const }), answer: "", steps: [],
+            ...(sources.sourceSelection.length ? { sourceSelection: structuredClone(sources.sourceSelection) } : { searchSources: true as const }) });
           continue;
         }
         // Completed selected turns can reopen an external account. Do not fan out a long session to its service.

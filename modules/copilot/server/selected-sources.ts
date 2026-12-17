@@ -1,6 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { knowledgeCapabilities, type KnowledgePassage, type KnowledgeSearchPage } from "@open-workspace/core/knowledge";
+import { knowledgeCapabilities, knowledgeGraphCapabilities, passageFields, type KnowledgeAnswer, type KnowledgePassage, type KnowledgeSearchPage, type PassageField } from "@open-workspace/core/knowledge";
 import { CONTEXT_MAX_RESOURCES } from "@open-workspace/core/surface";
 import type { RunSourceCitation, RunSourceSelection } from "@open-workspace/copilot-contracts";
 import { fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -24,7 +24,13 @@ const MAX_PROOFS = 60;
 const PAGE_SIZE = 10;
 
 export function selectedSources(record: StoredRun): SelectedRunSources | undefined {
-  return record.context && "sourceSelection" in record.context ? record.context : undefined;
+  return record.context && "sourceSelection" in record.context && !record.context.searchPassages ? record.context : undefined;
+}
+
+/** Evidence is used to reopen answers. Only an explicit selection restricts which tools can be called. */
+export function answerSources(record: StoredRun): SelectedRunSources | undefined {
+  const passages = record.context?.searchPassages;
+  return passages?.length ? { sourceSelection: [], connections: [], passages } : selectedSources(record);
 }
 
 export function sameSelection(kept: SelectedRunSources | undefined, request: RunSourceSelection[] = []) {
@@ -78,11 +84,12 @@ export function selectedAccount(state: SelectedRunSources, selection: { connecto
 }
 
 export function scopedQuery(state: SelectedRunSources, input: unknown) {
-  const query = input as { type?: string; query?: string; limit?: number; cursor?: string } | null;
+  const query = input as { type?: string; query?: string; field?: PassageField; limit?: number; cursor?: string } | null;
   const types = workspaceTypes(state);
   const type = query?.type ?? (types.length === 1 ? types[0] : undefined);
   if (!type || !types.includes(type) || !query?.query) throw unavailable();
-  return { type, query: query.query, ranking: "keyword", expandEntities: true, limit: Math.min(query.limit ?? PAGE_SIZE, PAGE_SIZE), ...(query.cursor && { cursor: query.cursor }) };
+  if (query.field !== undefined && !passageFields.includes(query.field)) throw unavailable();
+  return { type, query: query.query, ...(query.field && { field: query.field }), ranking: "keyword", expandEntities: true, limit: Math.min(query.limit ?? PAGE_SIZE, PAGE_SIZE), ...(query.cursor && { cursor: query.cursor }) };
 }
 
 export function rememberConnection(state: SelectedRunSources, connection: SelectedConnection, operation: string, args: unknown, output: unknown) {
@@ -104,16 +111,50 @@ export function rememberPassages(state: SelectedRunSources, workspace: string, t
       page.passages.some(hit => !hit?.id || !hit.revision || hit.resource?.workspace !== workspace || hit.resource.type !== type)) throw unavailable();
   const passages = [...page.passages, ...page.relatedClues?.map(clue => clue.passage) ?? []].slice(0, PAGE_SIZE);
   if (passages.some(hit => !hit?.id || !hit.revision || hit.resource?.workspace !== workspace || hit.resource.type !== type)) throw unavailable();
-  const receipts = passages.map(hit => ({ id: hit.id, digest: fingerprintOf(sourceSearch, hit) }));
-  const fresh = receipts.filter(hit => !state.passages.some(kept => kept.id === hit.id && kept.digest === hit.digest));
-  if (state.passages.length + fresh.length > MAX_PROOFS) throw unavailable();
-  state.passages.push(...fresh);
+  rememberEvidence(state.passages, passages);
   return { passages, ...(page.nextCursor && { nextCursor: page.nextCursor }) };
+}
+
+export function rememberSearch(record: StoredRun, capability: string, output: unknown) {
+  let hits: KnowledgePassage[];
+  if (capability === sourceSearch) {
+    const page = output as KnowledgeSearchPage;
+    hits = [...page.passages, ...page.relatedClues?.map(clue => clue.passage) ?? []];
+  } else if (capability === knowledgeCapabilities.get.id) {
+    hits = [output as KnowledgePassage];
+  } else if (capability === knowledgeGraphCapabilities.answer.id) {
+    hits = (output as KnowledgeAnswer).sources;
+  } else return;
+  if (!hits.length) return;
+  if (hits.some(hit => !hit?.id || !hit.revision || hit.resource?.workspace !== record.workspace)) throw unavailable();
+  const saved = record.context?.searchPassages ?? [];
+  rememberEvidence(saved, hits);
+  // Older nodes recognize only selected-source evidence. An empty selection with no
+  // verifiable citations makes them withhold the answer, even before a downgrade.
+  record.context = { ...record.context, sourceSelection: [], connections: [], passages: [], searchPassages: saved };
+}
+
+function evidenceDigest(hit: KnowledgePassage) {
+  // A native revision can be indexed before Drive mirrors its save time. Keep the native
+  // revision, content and exact location bound to the receipt through that second publication.
+  if (hit.resource.type === "drive.file" && !hit.resource.source && hit.documentVersion === undefined &&
+      hit.anchor.kind !== "file" && hit.anchor.kind !== "source") {
+    return fingerprintOf(sourceSearch, { ...hit, updatedAt: undefined });
+  }
+  return fingerprintOf(sourceSearch, hit);
+}
+
+function rememberEvidence(saved: SelectedRunSources["passages"], passages: KnowledgePassage[]) {
+  const receipts = passages.map(hit => ({ id: hit.id, digest: evidenceDigest(hit) }));
+  const fresh = receipts.filter(hit => !saved.some(kept => kept.id === hit.id && kept.digest === hit.digest));
+  if (saved.length + fresh.length > MAX_PROOFS) throw unavailable();
+  saved.push(...fresh);
 }
 
 /** A saved answer is as private as every record the model used, including earlier tool calls in this turn. */
 export async function currentCitations(state: SelectedRunSources, registry: CapabilityRegistry, context: ExecutionContext): Promise<RunSourceCitation[]> {
   await requireSelected(state, registry, context);
+  if (!state.sourceSelection.length && (await registry.agentDecision(context, { id: sourceSearch, effect: "none" })).decision === "forbidden") throw unavailable();
   const citations: RunSourceCitation[] = [];
   for (const proof of state.connections) {
     if (!await verifySourceRead(proof, registry, context)) throw unavailable();
@@ -121,7 +162,8 @@ export async function currentCitations(state: SelectedRunSources, registry: Capa
   }
   for (const receipt of state.passages) {
     const passage = await registry.execute(knowledgeCapabilities.get.id, { id: receipt.id }, context) as KnowledgePassage;
-    if (fingerprintOf(sourceSearch, passage) !== receipt.digest) throw unavailable();
+    // Receipts stored by older releases include the original timestamp.
+    if (evidenceDigest(passage) !== receipt.digest && fingerprintOf(sourceSearch, passage) !== receipt.digest) throw unavailable();
     citations.push({ kind: "workspace", passage });
   }
   const seen = new Set<string>();

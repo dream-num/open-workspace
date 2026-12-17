@@ -11,7 +11,7 @@ import type { FilesAccess } from "./access.ts";
 import type { FilesRepository } from "./repository.ts";
 
 // Older projections may contain content the current editor hides. Withdraw them until this generation is rebuilt.
-const projectionVersion = "drive-passages-v2";
+const projectionVersion = "drive-passages-v3";
 const current = (ref: ResourceRef, workspace: string) => ref.workspace === workspace && ref.type === FILE_RESOURCE_TYPE && ref.source === undefined;
 export const revisionOf = (file: WorkspaceFile, places: WorkspaceFile[], native?: string) => createHash("sha256")
   .update(projectionVersion).update(JSON.stringify([file.kind, file.name, native === undefined ? contentRevision(file) : ["native", native], places.map(({ id }) => id)])).digest("hex");
@@ -41,10 +41,10 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
     const provider = !shielded ? sources.canonical?.(file.kind) : undefined;
     const native = provider && (await provider.revisions(resource.workspace, [file.id])).get(file.id);
     const version = revisionOf(file, parents, native);
-    const mediaType = !shielded && uploadType(file);
-    const stamp = mediaType && uploads && await uploads.port.version(resource.workspace);
+    const upload = !shielded && uploadType(file, uploads?.port);
+    const stamp = upload && uploads && await uploads.port.version(resource.workspace);
     const revision = shielded ? `${version}:protected` : stamp ? version + ":upload:" + stamp : version;
-    return { file, places, shielded, provider, native, version, mediaType, stamp, revision };
+    return { file, places, shielded, provider, native, version, upload, stamp, revision };
   }
   return {
     module: "drive", projectionVersion, metadata,
@@ -87,7 +87,7 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
     async read(resource, previousCheckpoint) {
       const saved = await metadata(resource);
       if (!saved) return;
-      const { file, places, shielded, provider, native, version, mediaType, stamp, revision } = saved;
+      const { file, places, shielded, provider, native, version, upload, stamp, revision } = saved;
       const fileVersions = await store.fileVersions(resource.workspace, file.id);
       const latestVersion = fileVersions.reduce<typeof fileVersions[number] | undefined>(
         (best, cur) => (!best || cur.versionNumber > best.versionNumber ? cur : best),
@@ -95,7 +95,11 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       );
       const documentVersion = latestVersion?.id ?? String(contentRevision(file));
       const scope = createHash("sha256").update(JSON.stringify([projectionVersion, file.kind, file.name, file.owner, places.map(place => place.id)])).digest("hex");
-      const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : undefined;
+      const original = upload && upload.officeFormat && stamp ? JSON.stringify([scope, revision, upload.officeFormat]) : undefined;
+      if (original && original === previousCheckpoint) {
+        return { resource, places, revision, documentVersion, updatedAt: file.modifiedAt, passages: [], checkpoint: original, changedKeys: [] };
+      }
+      const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : original;
       if (provider && native !== undefined && previousCheckpoint && checkpoint) {
         const from = previousRevision(previousCheckpoint, scope);
         if (from !== undefined) {
@@ -111,10 +115,11 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
           throw new WorkspaceError("precondition_failed", "The source changed before its snapshot could be read.");
         return transaction.content(resource.workspace, file.id);
       });
-      const passages = provider && native !== undefined ? await provider.read(resource, native)
+      let passages = provider && native !== undefined ? await provider.read(resource, native)
         : content && content.kind === "snapshot" && content.body ? sources.project(file.kind, JSON.parse(content.body)) : [];
-      if (mediaType && stamp && uploads && content) {
-        passages.push(...await uploadPassages(uploads, content, { resource, places, mediaType, version: stamp, revision: version,
+      if (upload && stamp && uploads && content) {
+        // Large sheets can exceed the runtime limit on positional arguments.
+        passages = passages.concat(await uploadPassages(uploads, content, { resource, places, ...upload, version: stamp, revision: version,
           async current() {
             const files = await store.catalog(resource.workspace, [file.id]), latest = files.find(f => f.id === file.id);
             return Boolean(latest && !isTrashed(files, latest) && revisionOf(latest, ancestry(files, latest)) === version &&
@@ -162,6 +167,10 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       }
       return editable;
     },
+    admitPassage(context, passage, mode) {
+      if (passage.anchor.kind !== "comment" || !needsProductGrant(context)) return true;
+      return registry?.admitRead("office.comment.list", { id: passage.resource.id, threadId: passage.anchor.threadId }, context, mode) ?? false;
+    },
     async readableRevisions(context, resources, mode) {
       // Reach uses the listing's live grants and shared-drive rules. Every candidate's real ancestors
       // are included so that inherited rights, hidden trashed folders and the indexed revision are checked.
@@ -195,12 +204,12 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       for (const [provider, batch] of batches) {
         for (const [id, version] of await provider.revisions(context.workspace, batch)) versions.set(id, version);
       }
-      const stamp = uploads && catalog.some(file => visible.has(file.id) && !shielded.has(file.id) && uploadType(file)) ? await uploads.port.version(context.workspace) : undefined;
+      const stamp = uploads && catalog.some(file => visible.has(file.id) && !shielded.has(file.id) && uploadType(file, uploads?.port)) ? await uploads.port.version(context.workspace) : undefined;
       return resources.map(ref => {
         const file = current(ref, context.workspace) && visible.has(ref.id) ? entries.get(ref.id) : undefined;
         if (!file || isTrashed(catalog, file)) return undefined;
         const revision = revisionOf(file, ancestry(catalog, file), versions.get(file.id));
-        return shielded.has(file.id) ? `${revision}:protected` : stamp && uploadType(file) ? revision + ":upload:" + stamp : revision;
+        return shielded.has(file.id) ? `${revision}:protected` : stamp && uploadType(file, uploads?.port) ? revision + ":upload:" + stamp : revision;
       });
     },
   };

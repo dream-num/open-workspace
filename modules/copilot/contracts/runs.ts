@@ -168,6 +168,8 @@ export interface RunView {
   /** The person's skills the run was given (WA6): named with @ or given, then those whose line fitted. */
   skills?: UsedSkill[];
   sourceSelection?: RunSourceSelection[];
+  /** A personal search returned workspace evidence without restricting the person's choice of tools. */
+  searchSources?: true;
   sourceCitations?: RunSourceCitation[];
   /**
    * The time the run reads its prompt in, fixed when it started, and the expressions of time it found, worked out (G8).
@@ -192,7 +194,7 @@ export type RunEvent =
   | RunEventOf<"steered", { text: string; input?: "voice" }>
   | RunEventOf<"state", { state: RunState }>
   | RunEventOf<"feedback.submitted", { feedbackId: string; outputId: string; verdict: "good" | "bad" | "problem"; reasons?: string[]; channel?: string }>
-  | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string; flowDraft?: string; identityProposal?: IdentityProposal; slideParagraphs?: string[][] }>;
+  | RunEventOf<"run.finished", { searchSources?: true; state: "done" | "failed" | "cancelled"; error?: string; flowDraft?: string; identityProposal?: IdentityProposal; slideParagraphs?: string[][] }>;
 export type RunEventType = RunEvent["type"];
 
 /**

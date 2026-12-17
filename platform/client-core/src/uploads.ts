@@ -1,3 +1,4 @@
+import { markdownUpload } from "@open-workspace/core/drive-ai";
 import type { IconComponent } from "./ui/symbol";
 import { fileKinds } from "./apps";
 import type { Kind, WorkspaceFile } from "./model";
@@ -26,7 +27,7 @@ const audio = ["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus"];
 export function viewerFor(file: Named): Viewer {
   const suffix = extension(file.name);
   const type = file.mediaType ?? "";
-  if (markdown.includes(suffix) || type === "text/markdown") return "markdown";
+  if (markdown.includes(suffix) || markdownUpload(file.name, type)) return "markdown";
   if (suffix === "pdf" || type === "application/pdf") return "pdf";
   // An SVG is shown as a picture; as an image element it cannot run scripts.
   if (suffix === "svg" || images.includes(suffix) || type.startsWith("image/")) return "image";
@@ -41,7 +42,7 @@ export function viewerFor(file: Named): Viewer {
  * extensions its editor takes; the first kind in launcher order is the default.
  */
 export const editorsFor = (file: Named): Kind[] =>
-  fileKinds().filter((kind) => kind.converts?.includes(extension(file.name))).map((kind) => kind.id);
+  fileKinds().filter((kind) => kind.converts?.includes(officeExtension(file) ?? extension(file.name))).map((kind) => kind.id);
 
 /** The kind an upload becomes as it arrives, when the person has "Convert uploads" on. A PDF or a CSV stays as it is. */
 export const convertsOnUpload = (name: string): Kind | undefined =>
@@ -109,9 +110,21 @@ export function officeFormatLabel(file: Named): string | undefined {
   return undefined;
 }
 
+function officeExtension(file: Named) {
+  const format = knownFormat(file);
+  return format && OFFICE_PREVIEW_EXTENSIONS.has(format) ? format : undefined;
+}
+
+/** Exchange chooses the reader by name. Supply the missing suffix only on the temporary preview file. */
+export function officeImportName(file: Named & { importName?: string }) {
+  const name = file.importName ?? file.name;
+  const format = officeExtension(file);
+  return format && !OFFICE_PREVIEW_EXTENSIONS.has(extension(name)) ? name + "." + format : name;
+}
+
 /** Whether an uploaded file can be rendered inline via Univer's read-only JSON snapshot previewer. */
 export function isOfficePreviewable(file: Named): boolean {
-  return OFFICE_PREVIEW_EXTENSIONS.has(extension(file.name));
+  return officeExtension(file) !== undefined;
 }
 
 /** The color family of an uploaded file's icon: the office format it is, or media, or none. */

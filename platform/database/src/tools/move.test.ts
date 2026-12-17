@@ -1790,7 +1790,7 @@ function expectedTables() {
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 }, { table: "knowledge_passage_people", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
     { table: "knowledge_expertise_exclusions", rows: 1 }, { table: "knowledge_search_checkpoints", rows: 0 }, { table: "knowledge_search_targets", rows: 1 },
-    { table: "knowledge_facts", rows: 2 }, { table: "knowledge_passage_versions", rows: 1 }, { table: "knowledge_conflicts", rows: 1 },
+    { table: "knowledge_facts", rows: 2 }, { table: "knowledge_passage_versions", rows: 1 }, { table: "knowledge_document_versions", rows: 1 }, { table: "knowledge_conflicts", rows: 1 },
     { table: "knowledge_ontology_versions", rows: 2 }, { table: "knowledge_ocr_operations", rows: 1 },
     { table: "knowledge_notebooks", rows: 1 }, { table: "knowledge_notebook_sources", rows: 1 }, { table: "knowledge_notebook_notes", rows: 1 },
     { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 },

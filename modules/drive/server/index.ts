@@ -858,7 +858,7 @@ export const files: ServerModule = {
         if (!view) return reply.code(404).send({ message: "There is no such file, or it has not been shared with you." });
         const [withApprovals] = await approvals.enrichViews(caller.workspace, [view]);
         const [enriched] = await enrichViewsWithDisclosure(caller.workspace, [withApprovals]);
-        const fileApprovals = caller.context ? await approvals.port.list(caller.context, { fileId: view.id }).catch(() => []) : [];
+        const fileApprovals = caller.context ? await approvals.forView(caller.context, view).catch(() => []) : [];
         return reply.header("Cache-Control", PRIVATE).send(fileApprovals.length ? { ...enriched, approvals: fileApprovals } : enriched);
       });
 

@@ -4,6 +4,7 @@ import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector, St
 import { addFacts, dropFactsIn, dropFactsOf, entityFilters, forgetExtractions, graphRepository, type Engine } from "./knowledge-graph.ts";
 import { archivePreviousPassages, bitemporalRepository, closeFactsOfDeletedResource } from "./knowledge-bitemporal.ts";
 import { currentPassage, resourceJoin } from "./knowledge-passage.ts";
+import { compatibleWriters, publishDocumentVersion } from "./knowledge-versions.ts";
 import { sourceTermCounts } from "./knowledge-terms.ts";
 import { searchStore } from "./knowledge-search.ts";
 export { currentPassage, resourceJoin } from "./knowledge-passage.ts";
@@ -66,15 +67,13 @@ async function allowed(sql: IndexSql, workspace: string, module: string, places:
 type MappingTransaction = <T>(workspace: string, write: (store: IndexSql) => Promise<T>) => Promise<T>;
 
 export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, engine: Engine, mappingTransaction: MappingTransaction): KnowledgeRepository {
-  let has685: boolean | undefined;
-  let has686: boolean | undefined;
+  let migrated = false;
   async function checkBitemporalSchema(tx: IndexSql) {
-    if (has685 && has686) return { facts: true, versions: true };
-    const rows = await tx.rows("SELECT id FROM schema_migrations WHERE id IN (685, 686)", []);
+    if (migrated) return { facts: true, versions: true, sparse: true };
+    const rows = await tx.rows("SELECT id FROM schema_migrations WHERE id IN (685, 686, 861)", []);
     const ids = new Set(rows.map(row => Number(row.id)));
-    if (ids.has(685)) has685 = true;
-    if (ids.has(686)) has686 = true;
-    return { facts: ids.has(685), versions: ids.has(686) };
+    migrated = ids.has(685) && ids.has(686) && ids.has(861);
+    return { facts: ids.has(685), versions: ids.has(686), sparse: ids.has(861) };
   }
   const make = (sql: IndexSql): KnowledgeRepository => ({
     ...graphRepository(sql, engine),
@@ -164,36 +163,58 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
       // Serialize a publication with changes to the workspace's indexing switches, including a disable/re-enable round trip.
       // Publication must also advance the epoch: a search can run between begin() and replace().
       const published = await tick(tx, resource.workspace);
-      const [owner] = await tx.rows(`SELECT generation,extraction_revision,extraction_generation,extracted_revision,source_checkpoint,term_counts,passage_updated_at
+      const schema = await checkBitemporalSchema(tx);
+      const [owner] = await tx.rows(`SELECT generation,extraction_revision,extraction_generation,extracted_revision,source_checkpoint,term_counts,passage_updated_at,passage_revision,projection_version,search_version${schema.sparse ? ",history_generation" : ""}
         FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2`, coordinates);
       const removedWords: string[] = [];
       if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
-      const schema = await checkBitemporalSchema(tx);
+      if (index?.delta && owner.source_checkpoint !== index.delta.previous) return false;
       const docVersion = index ? (index.documentVersion ?? index.revision ?? index.passages[0]?.passage.revision ?? null) : null;
       const versionValidFrom = index ? (index.updatedAt ?? index.passages[0]?.passage.updatedAt ?? Date.now()) : Date.now();
       const recordedAt = index?.recordedAt ?? Date.now();
       const isProtected = Boolean(index?.revision?.endsWith(":protected"));
-      if (index && schema.versions) {
-        if (isProtected) {
-          // Purge all historical body passages when a file becomes protected/shielded (Finding #5).
-          await tx.write("DELETE FROM knowledge_passage_versions WHERE workspace_id=$1 AND resource_key=$2", coordinates);
-        } else {
+      const currentOnly = index?.passages.some(entry => entry.passage.currentOnly);
+      const sparse = Boolean(schema.sparse && (index?.checkpoint || currentOnly) && docVersion && !isProtected)
+        && (engine !== "postgres" || await compatibleWriters(tx));
+      // A pre-861 reader may mistake a retained version for permission to read these passages.
+      if (currentOnly && !sparse) throw new WorkspaceError("unavailable",
+        "Current-only passages require all readers to support storage revision 861.", { retryable: true, retryAfter: 30 });
+      let previousHead = false;
+      if (isProtected && schema.versions) {
+        // Protected projections must not inherit even a single historical body passage.
+        await tx.write("DELETE FROM knowledge_passage_versions WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+        if (schema.sparse) await tx.write("DELETE FROM knowledge_document_versions WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+      } else if (schema.versions) {
+        // A worker predating source checkpoints replaced the live rows without updating the document head.
+        if (schema.sparse && owner.projection_version !== owner.search_version) {
+          await tx.write("DELETE FROM knowledge_document_versions WHERE workspace_id=$1 AND resource_key=$2 AND version_valid_to IS NULL", coordinates);
+        }
+        if (schema.sparse && (sparse || owner.source_checkpoint || owner.history_generation)) {
+          const repeated = sparse && !!index?.delta && index.delta.previous === index.checkpoint && index.revision === owner.passage_revision &&
+            !index.delta.ids.length && !index.passages.length;
+          previousHead = await publishDocumentVersion(tx, index, {
+            workspace: resource.workspace, key: coordinates[1], generation: published,
+            version: docVersion, validFrom: versionValidFrom, recordedAt, repeated, sparse,
+          }, engine);
+        }
+        if (index && !previousHead) {
           const prevUpdatedAt = owner?.passage_updated_at != null ? Number(owner.passage_updated_at) : versionValidFrom;
           await archivePreviousPassages(tx, resource.workspace, coordinates[1], docVersion, versionValidFrom, prevUpdatedAt);
         }
       }
       if (index?.delta) {
-        if (owner.source_checkpoint !== index.delta.previous) return false;
         for (let i = 0; i < index.delta.ids.length; i += 200) {
           const ids = index.delta.ids.slice(i, i + 200);
           const removed = await tx.rows(`DELETE FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2 AND id IN (${ids.map((_, j) => "$" + (j + 3)).join(",")}) RETURNING words`, [...coordinates, ...ids]);
           for (const row of removed) removedWords.push(String(row.words));
         }
-        if (schema.versions) {
+        if (schema.versions && (!previousHead || !sparse)) {
+          // Adopt a checkpoint created before migration 861 once, or leave sparse mode.
+          const birth = schema.sparse ? ", first_generation=$6" : "";
           await tx.write(
-            `UPDATE knowledge_passages SET document_version=$3, version_valid_from=$4, version_valid_to=NULL, recorded_at=$5
+            `UPDATE knowledge_passages SET document_version=$3, version_valid_from=$4, version_valid_to=NULL, recorded_at=$5${birth}
              WHERE workspace_id=$1 AND resource_key=$2`,
-            [...coordinates, docVersion, versionValidFrom, recordedAt],
+            [...coordinates, docVersion, versionValidFrom, recordedAt, ...(schema.sparse ? [sparse ? published : null] : [])],
           );
         }
       } else {
@@ -210,8 +231,11 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
       const reservation = sameRevision ? Number(owner.extraction_generation) : generation;
       if (index && owner.extracted_revision != null && !sameRevision) await dropFactsOf(tx, resource, "model", schema.facts);
       if (index?.citedFacts) await dropFactsOf(tx, resource, "citedModule", schema.facts);
+      // A stale worker attempting a full overwrite cannot refresh this marker. PostgreSQL
+      // rolls the entire write back, including any preceding DELETE of shared live rows.
+      const history = schema.sparse ? ", history_generation=" + (sparse ? "$7" : "NULL") : "";
       await tx.write(`UPDATE knowledge_resources SET module=$3, extraction_revision=$4, extraction_generation=$5,
-        extracted_revision=$6, search_version=$7, projection_version=$7, passage_revision=$8, passage_updated_at=$9, source_checkpoint=$10, term_counts=$11
+        extracted_revision=$6, search_version=$7, projection_version=$7, passage_revision=$8, passage_updated_at=$9, source_checkpoint=$10, term_counts=$11${history}
         WHERE workspace_id=$1 AND resource_key=$2`, [...coordinates, index?.module ?? null, revision, revision === null ? null : reservation,
         sameRevision && owner.extracted_revision != null ? revision : null, published, index?.revision ?? index?.passages[0]?.passage.revision ?? null,
         index?.updatedAt ?? index?.passages[0]?.passage.updatedAt ?? null, index?.checkpoint ?? null,
@@ -229,11 +253,11 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
           for (const person of new Set(passage.people?.map(personKey))) people.push([resource.workspace, person, passage.id]);
           const row = [...coordinates, passage.id, index.module, resource.type, JSON.stringify(passage), words.join(" "), embedding?.connection ?? null,
             embedding?.model ?? null, embedding?.values.length ?? null, embedding ? JSON.stringify(embedding.values) : null, passage.field ?? "body",
-            ...(schema.versions ? [docVersion, versionValidFrom, null, recordedAt] : [])];
+            ...(schema.versions ? [docVersion, versionValidFrom, null, recordedAt] : []), ...(sparse ? [published] : [])];
           return "(" + row.map(value => "$" + args.push(value)).join(",") + ")";
         });
         const versionCols = schema.versions ? ",document_version,version_valid_from,version_valid_to,recorded_at" : "";
-        await tx.write(`INSERT INTO knowledge_passages(workspace_id,resource_key,id,module,resource_type,passage,words,connection,model,dimensions,embedding,field${versionCols})
+        await tx.write(`INSERT INTO knowledge_passages(workspace_id,resource_key,id,module,resource_type,passage,words,connection,model,dimensions,embedding,field${versionCols}${sparse ? ",first_generation" : ""})
           VALUES ${rows.join(",")}`, args);
         for (let i = 0; i < people.length; i += 200) {
           const values: Argument[] = [];
@@ -302,9 +326,10 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
         const placeFilter = place ? " AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$3)" : "";
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
         if (schema.versions) await tx.write("DELETE FROM knowledge_passage_versions WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
+        if (schema.sparse) await tx.write("DELETE FROM knowledge_document_versions WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
         await dropFactsIn(tx, workspace, module, place, schema.facts);
         const scopeArgs = place ? args : args.slice(0, 2);
-        await tx.write(`UPDATE knowledge_resources SET term_counts=NULL,source_checkpoint=NULL,passage_revision=NULL,passage_updated_at=NULL,extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
+        await tx.write(`UPDATE knowledge_resources SET term_counts=NULL,source_checkpoint=NULL,passage_revision=NULL,passage_updated_at=NULL,${schema.sparse ? "history_generation=NULL," : ""}extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
       }
       await options?.onChanged(generation);
     }),

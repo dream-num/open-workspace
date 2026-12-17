@@ -4,8 +4,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { GraphEntity, GraphFact, KnowledgeRepository, ResourceIndex } from "@open-workspace/knowledge-server/repository";
+import { nodeRecord } from "@open-workspace/server-core/cluster/testing";
+import { postgresCluster } from "./postgres/cluster.ts";
+import { expandKnowledgeHistory } from "./tools/knowledge-history.ts";
 import { workspaceMigrations } from "./schema/index.ts";
 import { postgresWordsQuery } from "./knowledge.ts";
 import { sourceTermCounts } from "./knowledge-terms.ts";
@@ -31,7 +35,7 @@ const index = (resource: ResourceRef, id: string, text: string, values: number[]
 });
 
 type LegacyWrite = (sql: string, args: string[]) => Promise<void>;
-async function store(context: TestContext, kind: "sqlite" | "postgres", observeWrites?: (write: LegacyWrite) => void) {
+async function store(context: TestContext, kind: "sqlite" | "postgres", observeWrites?: (write: LegacyWrite, count: (sql: string) => Promise<number>, target: Parameters<typeof expandKnowledgeHistory>[0]) => void) {
   const organization = "INSERT INTO workspaces(id,name,join_policy,created_at,created_by) VALUES('other','Other','anyone',1,'system')";
   if (kind === "sqlite") {
     const dir = mkdtempSync(join(tmpdir(), "knowledge-index-"));
@@ -42,18 +46,21 @@ async function store(context: TestContext, kind: "sqlite" | "postgres", observeW
       } finally { db.close(); removeTestDirectory(dir); }
     });
     db.exec(organization);
-    observeWrites?.(async (sql, args) => { db.prepare(sql.replace(/\$\d+/g, "?")).run(...args); });
+    observeWrites?.(async (sql, args) => { db.prepare(sql.replace(/\$\d+/g, "?")).run(...args); },
+      async sql => Number((db.prepare(sql).get() as { n: number }).n), { directory: dir });
     return sqliteKnowledge(db);
   }
   const server = await startTestPostgres();
-  const db = await openPostgres(await server.database(), workspaceMigrations);
+  const url = await server.database();
+  const db = await openPostgres(url, workspaceMigrations);
   context.after(async () => { try { await db.close(); } finally { await server.stop(); } });
   if (process.env.WORKSPACE_TEST_REQUIRE_PGVECTOR === "1") {
     await db.pool.query("CREATE EXTENSION IF NOT EXISTS vector");
     assert.equal((await db.pool.query("SELECT '[1,0]'::vector <=> '[1,0]'::vector AS distance")).rows[0].distance, 0);
   }
   await db.pool.query(organization);
-  observeWrites?.(async (sql, args) => { await db.pool.query(sql, args); });
+  observeWrites?.(async (sql, args) => { await db.pool.query(sql, args); },
+    async sql => Number((await db.pool.query(sql)).rows[0].n), { url });
   if (process.env.WORKSPACE_TEST_REQUIRE_PGVECTOR === "1") {
     // Observe the real pool without replacing its implementation. A passing extension probe alone
     // would not catch a repository that silently fell back to comparing JSON values in SQL.
@@ -72,6 +79,196 @@ const thing = (type: string, resource: ResourceRef): GraphEntity => ({ id: type.
 const fact = (type: string, from: GraphEntity, to: GraphEntity, module = "drive"): GraphFact => ({ id: [type, from.id, to.id].join(":"), type, from, to, module, origin: "module" });
 
 for (const kind of ["sqlite", "postgres"] as const) {
+  test(kind + ": history preserves every passage across full batches, the tail and repeat publication", async t => {
+    const repository = await store(t, kind);
+    const before = index(file, "first", "before");
+    before.documentVersion = "v1";
+    before.updatedAt = 10;
+    before.recordedAt = 11;
+    before.revision = "snapshot1";
+    before.passages = Array.from({ length: 129 }, (_, n) => index(file, "p" + n, "before " + n).passages[0]);
+    before.passages[0].passage.anchor = { kind: "cell", sheetId: "sheet", row: 1, column: 2, quote: { exact: "before 0" } };
+    await publish(repository, before);
+    const next = { ...index(file, "latest", "after"), documentVersion: "v2", updatedAt: 20, recordedAt: 21 };
+    await publish(repository, next);
+    await publish(repository, next);
+    const live = await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 5 });
+    assert.deepEqual(live.map(hit => hit.passage.id), ["latest"]);
+    const versions = await repository.listPassageVersions!("default", file);
+    assert.equal(versions.length, before.passages.length);
+    const archived = new Map(versions.map(row => [row.passageId, row]));
+    for (const { passage } of before.passages) {
+      const row = archived.get(passage.id);
+      assert.ok(row);
+      assert.equal(row.passage.text, passage.text);
+      assert.equal(row.words, passage.text);
+      assert.equal(row.documentVersion, "v1");
+      assert.deepEqual([row.versionValidFrom, row.versionValidTo, row.recordedAt], [10, 20, 11]);
+    }
+    assert.equal(await repository.purgePassageVersion!("default", file, "v1", 50), before.passages.length);
+    const purged = (await repository.listPassageVersions!("default", file)).find(v => v.passageId === "p0");
+    assert.equal(purged?.passage.text, "");
+    assert.deepEqual(purged?.passage.anchor, { kind: "cell", sheetId: "sheet", row: 1, column: 2 });
+  });
+
+  test(kind + ": sparse history shares unchanged cells, preserves time windows and retires only the last reference", async t => {
+    let count!: (sql: string) => Promise<number>;
+    const repository = await store(t, kind, (_, read) => { count = read; });
+    const cell = (id: string, text: string) => index(file, id, text).passages[0];
+    const write = (n: number, passages: ResourceIndex["passages"], ids?: string[]) => publish(repository, {
+      ...index(file, "a", "initial"), revision: "r" + n, documentVersion: "v" + n,
+      checkpoint: "head" + n, updatedAt: n * 10, recordedAt: n * 10 + 2, passages,
+      ...(ids && { delta: { previous: "head" + (n - 1), ids } }),
+    });
+    const search = async (term: string, validAt: number, knownAt = 100) =>
+      repository.searchPassageVersions!({ workspace: file.workspace, validAt, knownAt, words: [term], limit: 20 });
+    const retired = "SELECT COUNT(*) AS n FROM knowledge_passage_versions";
+    await write(1, [cell("a", "stable"), cell("b", "previous"), cell("c", "discard")]);
+    await publish(repository, { ...index(file, "a", "initial"), revision: "r1", documentVersion: "v1", checkpoint: "head1",
+      updatedAt: 10, recordedAt: 18, passages: [], delta: { previous: "head1", ids: [] } });
+    await write(2, [cell("b", "replaced")], ["b"]);
+    await write(3, [cell("d", "added")], ["c", "d"]);
+    const live = await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 5 });
+    assert.equal(live.length, 3);
+    assert.equal(await count(retired), 2);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_passages WHERE id='a' AND document_version='v1'"), 1);
+    assert.deepEqual((await search("stable", 25, 21)).passages, []);
+    assert.deepEqual((await search("stable", 35, 31)).passages, []);
+    for (const n of [1, 2, 3]) {
+      const [p] = (await search("stable", n * 10 + 1)).passages;
+      assert.equal(p.documentVersion, "v" + n);
+      assert.equal(p.revision, n === 3 ? "r3" : "v" + n);
+      assert.equal(p.updatedAt, n * 10);
+    }
+    assert.equal((await search("previous", 21)).passages.length, 0);
+    assert.equal((await search("discard", 29)).passages.length, 1);
+    assert.equal((await search("discard", 30)).passages.length, 0);
+    assert.equal((await search("added", 29)).passages.length, 0);
+    const versions = await repository.listPassageVersions!(file.workspace, file);
+    assert.equal(versions.length, 6);
+    assert.equal(versions[0].recordedAt, 12);
+    assert.equal(await repository.purgePassageVersion!(file.workspace, file, "v1", 44), 3);
+    assert.equal(await count(retired), 1, "v2 still needs the deleted cell");
+    assert.deepEqual((await search("stable", 15)).purgedResources, [file]);
+    assert.equal((await search("stable", 15)).passages.length, 0);
+    await write(4, [cell("a", "replacement")]);
+    assert.equal((await search("stable", 25)).passages.length, 1);
+    assert.equal((await search("stable", 35)).passages.length, 1);
+    assert.equal((await search("stable", 45)).passages.length, 0);
+    await repository.setEnabled({ workspace: file.workspace, module: "drive", place: folder }, false);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_document_versions"), 0);
+    assert.equal(await count(retired), 0);
+    assert.deepEqual((await search("stable", 25)).passages, []);
+  });
+
+  test(kind + ": offline rollback preserves shared values and purged windows and permits later edits", async t => {
+    let target!: Parameters<typeof expandKnowledgeHistory>[0];
+    let count!: (sql: string) => Promise<number>;
+    const repository = await store(t, kind, (_, read, database) => { target = database; count = read; });
+    const first = index(file, "a", "stable");
+    first.passages.push(index(file, "b", "obsolete").passages[0]);
+    await publish(repository, { ...first, revision: "one", checkpoint: "one", updatedAt: 10, recordedAt: 11 });
+    await publish(repository, { ...index(file, "b", "second"), revision: "two", checkpoint: "two", updatedAt: 20,
+      recordedAt: 21, delta: { previous: "one", ids: ["b"] } });
+    await publish(repository, { ...index(file, "b", "third"), revision: "three", checkpoint: "three", updatedAt: 30,
+      recordedAt: 31, delta: { previous: "two", ids: ["b"] } });
+    await repository.purgePassageVersion!(file.workspace, file, "one", 40);
+    const search = (validAt: number) => repository.searchPassageVersions!({
+      workspace: file.workspace, validAt, knownAt: 60, words: ["stable", "second"], limit: 5,
+    });
+    const before = await Promise.all([search(15), search(25), search(35)]);
+    const expected = { versions: 3, retained: 2, purged: 1, excluded: 0 };
+    assert.deepEqual(await expandKnowledgeHistory(target), expected);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_document_versions"), 3);
+    assert.deepEqual(await expandKnowledgeHistory(target, true), expected);
+    assert.deepEqual(await expandKnowledgeHistory(target, true), { versions: 0, retained: 0, purged: 0, excluded: 0 });
+    assert.deepEqual(await Promise.all([search(15), search(25), search(35)]), before);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_passages WHERE document_version='three' AND recorded_at=31 AND first_generation IS NULL"), 2);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_passage_versions WHERE retained=1 AND document_version='two' AND recorded_at=21 AND first_generation IS NULL"), 2);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_passage_versions WHERE passage LIKE '%obsolete%'"), 0);
+    assert.equal(await count("SELECT COUNT(*) AS n FROM knowledge_resources WHERE history_generation IS NOT NULL"), 0);
+    await publish(repository, { ...index(file, "after", "after"), revision: "four", updatedAt: 50 });
+    assert.equal((await search(35)).passages[0].documentVersion, "three");
+    assert.equal((await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 5 })).length, 1);
+  });
+
+  test(kind + ": offline rollback leaves no current-only text or quotes for older readers", async t => {
+    let target!: Parameters<typeof expandKnowledgeHistory>[0];
+    let count!: (sql: string) => Promise<number>;
+    const repository = await store(t, kind, (_, read, database) => { target = database; count = read; });
+    const first = index(file, "reply", "private");
+    // A legacy comment predates the currentOnly marker, including in the complete archive.
+    first.passages[0].passage.anchor = { kind: "comment", subUnitId: "s", threadId: "t", commentId: "c", quote: { exact: "withdrawn" } };
+    first.passages.push(index(file, "body", "public").passages[0]);
+    await publish(repository, { ...first, revision: "one", updatedAt: 10 });
+    const second = index(file, "ocr", "private");
+    second.passages[0].passage.currentOnly = true;
+    second.passages[0].passage.anchor = { kind: "paragraph", start: 1 };
+    second.passages.push(index(file, "body", "public").passages[0]);
+    await publish(repository, { ...second, revision: "two", checkpoint: "second", updatedAt: 20 });
+    await publish(repository, { ...second, revision: "three", checkpoint: "third", updatedAt: 30 });
+    const plan = await expandKnowledgeHistory(target);
+    assert.equal(plan.excluded, 3);
+    assert.equal(plan.retained, 1);
+    assert.equal(await repository.checkpoint!(file), "third");
+    assert.deepEqual(await expandKnowledgeHistory(target, true), plan);
+    assert.equal(await repository.checkpoint!(file), undefined);
+    for (const table of ["knowledge_passages", "knowledge_passage_versions"]) {
+      assert.equal(await count(`SELECT COUNT(*) AS n FROM ${table} WHERE words LIKE '%private%' OR passage LIKE '%withdrawn%'`), 0);
+      assert.equal(await count(`SELECT COUNT(*) AS n FROM ${table} WHERE words='public'`), table === "knowledge_passages" ? 1 : 2);
+    }
+    assert.equal((await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 5 })).length, 1);
+  });
+
+  test(kind + ": the first repeated checkpoint after migration preserves the original record time", async t => {
+    let legacy!: LegacyWrite;
+    const repository = await store(t, kind, write => { legacy = write; });
+    const first = { ...index(file, "a", "original"), checkpoint: "one", revision: "v1", updatedAt: 10, recordedAt: 11 };
+    await publish(repository, first);
+    await legacy("DELETE FROM knowledge_document_versions WHERE workspace_id=$1", [file.workspace]);
+    await legacy("UPDATE knowledge_passages SET first_generation=NULL WHERE workspace_id=$1", [file.workspace]);
+    await publish(repository, { ...first, passages: [], recordedAt: 18, delta: { previous: "one", ids: [] } });
+    const search = () => repository.searchPassageVersions!({ workspace: file.workspace, validAt: 12, knownAt: 15, words: ["original"], limit: 1 });
+    assert.equal((await search()).passages[0].documentVersion, "v1");
+    await publish(repository, { ...index(file, "b", "newer"), checkpoint: "two", revision: "v2", updatedAt: 20, recordedAt: 21,
+      delta: { previous: "one", ids: ["b"] } });
+    assert.equal((await search()).passages[0].documentVersion, "v1");
+    assert.equal((await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 5 })).length, 2);
+  });
+
+  test(kind + ": erasure withdraws attributed sparse history without removing co-authored live content", async t => {
+    const repository = await store(t, kind);
+    const entry = index(file, "a", "shared");
+    entry.passages[0].passage.people = ["ada", "bob"];
+    await publish(repository, { ...entry, revision: "r1", checkpoint: "one", updatedAt: 10 });
+    await publish(repository, { ...index(file, "b", "second"), revision: "r2", checkpoint: "two", updatedAt: 20,
+      delta: { previous: "one", ids: ["b"] } });
+    const history = () => repository.listPassageVersions!(file.workspace, file);
+    assert.equal((await history()).length, 1);
+    await repository.erasePersonFacts!(file.workspace, "ada", "person-ada", []);
+    assert.deepEqual(await history(), []);
+    assert.deepEqual((await repository.passage(file.workspace, "a"))?.people, ["bob"]);
+    assert.equal((await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 5 })).length, 2);
+    await publish(repository, { ...index(file, "a", "latest"), revision: "r3", checkpoint: "three", updatedAt: 30 });
+    const shared = (await history()).filter(v => v.passageId === "a");
+    assert.deepEqual(shared.map(v => [v.documentVersion, v.passage.people]), [["r2", ["bob"]]]);
+  });
+
+  test(kind + ": batched facts enforce the same window, tie order and per-source limit", async t => {
+    const repository = await store(t, kind);
+    await publish(repository, index(file, "a", "word"));
+    await repository.search({ workspace: file.workspace, words: [], vector: vector([1, 0]), limit: 1 });
+    for (const source of [file, folder]) for (const [suffix, at] of [["c", 1], ["b", 1], ["a", 2], ["future", 90]] as const) {
+      const id = source.id + suffix;
+      await repository.insertFact!({ id, workspace: file.workspace, factKey: id, subjectId: "thing", subjectType: "Document",
+        predicate: "value", sourceResource: source, sourceModule: "drive", origin: "module", validFrom: 0, validTo: 30,
+        recordedAt: at, supersededAt: null, extracted: false, inConflict: false });
+    }
+    const facts = await repository.factsBySources!(file.workspace, [folder, file, folder], 20, 20, 2);
+    assert.deepEqual(facts.map(f => f.id), ["foldera", "folderb", "fa", "fb"]);
+    assert.deepEqual(await repository.factsBySources!(file.workspace, [file, folder], 30, 20, 2), []);
+  });
+
   test(kind + ": an existing remote search checkpoint survives the upgrade without advancing the local index", async context => {
     const before = workspaceMigrations.filter(step => step.id < 837);
     const seed = "INSERT INTO knowledge_search_checkpoints(workspace_id,target,version,resource_key) VALUES('default','remote',42,'through')";
@@ -484,6 +681,88 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await repository.replace(elsewhere, await repository.begin(elsewhere), index(elsewhere, "b", "elsewhere", [1, 0], [])), false);
   });
 }
+
+test("postgres: rolling upgrades wait for older writers and roll back stale full publications", async t => {
+  const pg = await startTestPostgres();
+  const db = await openPostgres(await pg.database(), workspaceMigrations);
+  t.after(async () => { try { await db.close(); } finally { await pg.stop(); } });
+  const roster = postgresCluster(db);
+  const repository = postgresKnowledge(db);
+  const entry = index(file, "a", "stable");
+  const edit = (n: number, writer = repository) => publish(writer, {
+    ...index(file, "b", "edit" + n), checkpoint: "head" + n, revision: "version" + n, updatedAt: n * 10,
+    delta: { previous: "head" + (n - 1), ids: ["b"] },
+  });
+  const heads = async () => (await db.pool.query("SELECT generation FROM knowledge_document_versions")).rowCount;
+  const reader = nodeRecord("old", { state: "draining" });
+  await roster.addNode(reader);
+  await publish(repository, { ...entry, checkpoint: "head1", revision: "version1", updatedAt: 10 });
+  await edit(2);
+  assert.equal(await heads(), 0, "older draining nodes still use complete archives");
+  const restricted = index({ ...file, id: "private" }, "note", "restricted");
+  restricted.passages[0].passage.currentOnly = true;
+  await assert.rejects(publish(repository, restricted), /require all readers/);
+  assert.equal(await repository.passage(file.workspace, "note"), undefined);
+  await roster.setNodeRelease(reader.id, { version: "2.0.0", features: reader.features });
+  async function waitingFor(mode: string) {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      const waiting = await db.pool.query(`SELECT 1 FROM pg_locks WHERE NOT granted AND mode=$1
+        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+        AND relation='knowledge_document_versions'::regclass`, [mode]);
+      if (waiting.rowCount) return;
+      await delay(10);
+    }
+    assert.fail("Expected a waiting " + mode);
+  }
+  // An older process starts announcing itself while the first shared publication is about to run.
+  const arriving = await db.pool.connect();
+  try {
+    await arriving.query("BEGIN");
+    await arriving.query("UPDATE cluster_nodes SET version='1.0.0' WHERE id=$1", [reader.id]);
+    const publication = edit(3);
+    try {
+      await waitingFor("RowExclusiveLock");
+    } finally {
+      await arriving.query("COMMIT");
+      await publication;
+    }
+    assert.equal(await heads(), 0, "the publication observed the older release after the lock was released");
+  } finally {
+    arriving.release();
+  }
+  await roster.setNodeRelease(reader.id, { version: "2.0.0", features: reader.features });
+  // Reverse the order. The older release must see the newly committed history before it can serve.
+  let denied!: Promise<void>;
+  await repository.bitemporalAtomically!(async tx => {
+    await edit(4, tx);
+    denied = assert.rejects(db.pool.query("UPDATE cluster_nodes SET version='1.0.0' WHERE id=$1", [reader.id]),
+      /cannot read shared knowledge history/);
+    await waitingFor("ShareLock");
+  });
+  await denied;
+  await edit(5);
+  assert.equal(await heads(), 2);
+  const old = await db.pool.connect();
+  try {
+    await old.query("BEGIN");
+    await old.query("DELETE FROM knowledge_passages WHERE workspace_id=$1", [file.workspace]);
+    await assert.rejects(old.query(`UPDATE knowledge_resources SET search_version=search_version+1,
+      projection_version=search_version+1, passage_revision='old', source_checkpoint='old' WHERE workspace_id=$1`,
+    [file.workspace]), /preserve its history/);
+  } finally {
+    await old.query("ROLLBACK");
+    old.release();
+  }
+  assert.equal((await repository.passage(file.workspace, "a"))?.revision, "version5");
+  assert.equal((await roster.node(reader.id))?.version, "2.0.0");
+  await roster.setNodeRelease(reader.id, { version: "2.0.1", features: reader.features });
+  await edit(6);
+  assert.equal(await heads(), 3);
+  const history = await repository.listPassageVersions!(file.workspace, file);
+  assert.deepEqual(history.filter(v => v.passage.text === "stable").map(v => v.documentVersion),
+    ["version1", "version2", "version3", "version4", "version5"]);
+});
 
 test("postgres: warm lexical pages observe another server's publications and indexing switches", async context => {
   const pg = await startTestPostgres();

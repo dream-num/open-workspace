@@ -1325,18 +1325,16 @@ export function createBitemporalKnowledge({
     for (const fact of byQuery) foundById.set(fact.id, fact);
 
     if (relatedResources?.length) {
-      const seenKeys = new Set<string>();
-      for (const ref of relatedResources) {
-        const key = resourceKeyOf(ref);
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
-        const bySource = await store.listFacts(context.workspace, {
-          sourceResource: ref,
-          validAt: window.validAt,
-          knownAt: window.knownAt,
-          limit: 100,
-        });
-        for (const fact of bySource) if (!scope || scope.has(resourceKeyOf(fact.sourceResource))) foundById.set(fact.id, fact);
+      const sources = [...new Map(relatedResources.map(ref => [resourceKeyOf(ref), ref])).values()];
+      const collect = (facts: StoredBitemporalFact[]) => {
+        for (const fact of facts) if (!scope || scope.has(resourceKeyOf(fact.sourceResource))) foundById.set(fact.id, fact);
+      };
+      if (store.factsBySources && sources.length > 1) {
+        collect(await store.factsBySources(context.workspace, sources, window.validAt, window.knownAt, 100));
+      } else {
+        for (const ref of sources) collect(await store.listFacts(context.workspace, {
+          sourceResource: ref, validAt: window.validAt, knownAt: window.knownAt, limit: 100,
+        }));
       }
     }
 

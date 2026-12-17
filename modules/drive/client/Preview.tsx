@@ -44,7 +44,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
   const [text, setText] = useState<string>();
   const [error, setError] = useState("");
   const [waiting, setWaiting] = useState(false);
-  const [citation, setCitation] = useState<{ page?: number; stale?: boolean }>();
+  const [citation, setCitation] = useState<{ passage?: KnowledgePassage; stale?: boolean }>();
   const [previewSnapshot, setPreviewSnapshot] = useState<unknown>(undefined);
   const [copyDialog, setCopyDialog] = useState<{ kind: Kind; name: string } | null>(null);
   const [copyBusy, setCopyBusy] = useState(false);
@@ -55,11 +55,12 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
     const params = new URLSearchParams(hash.split("?")[1]), id = params.get("passage"), revision = params.get("revision");
     setCitation(undefined);
     if (id && revision) void callCapability<KnowledgePassage>("knowledge.passage.get", { id }).then(hit => {
-      if (live) setCitation(hit.resource.id === file.id && hit.revision === revision
-        ? { page: hit.anchor.kind === "page" ? hit.anchor.page : undefined } : { stale: true });
+      if (live) setCitation(hit.resource.workspace === workspace && hit.resource.type === FILE_RESOURCE && hit.resource.id === file.id && hit.revision === revision
+        ? { passage: hit } : { stale: true });
     }, () => { if (live) setCitation({ stale: true }); });
     return () => { live = false; };
-  }, [hash, file.id, file.savedAt]);
+  }, [hash, file.id, file.savedAt, workspace]);
+  const page = citation?.passage?.anchor.kind === "page" ? citation.passage.anchor.page : undefined;
   const [renaming, setRenaming] = useState(false);
   // A picture the browser cannot decode, such as a TIFF or a HEIC, has no preview rather than a broken picture.
   const [undecoded, setUndecoded] = useState<string>();
@@ -208,9 +209,10 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
       {viewer === "image" && url && !broken && <img src={url} alt={file.name} onError={() => setUndecoded(`${file.id}:${file.savedAt}`)}/>}
       {viewer === "video" && url && <video src={url} controls/>}
       {viewer === "audio" && url && <div className="dv-card"><Icon size={48}/><audio src={url} controls/></div>}
-      {viewer === "pdf" && url && <iframe src={citation?.page ? url + "#page=" + citation.page : url} title={file.name}/>}
-      {viewer === "markdown" && text !== undefined && <article className="dv-paper dv-prose">
-        <Suspense fallback={null}><Markdown source={text}/></Suspense></article>}
+      {viewer === "pdf" && url && <iframe src={page ? url + "#page=" + page : url} title={file.name}/>}
+      {viewer === "markdown" && text !== undefined && <Suspense fallback={null}>
+        <Markdown source={text} offset={citation?.passage?.anchor.kind === "paragraph" ? citation.passage.anchor.start : undefined}/>
+      </Suspense>}
       {viewer === "text" && text !== undefined && <article className="dv-paper"><pre>{text}</pre>
         {(blob?.size ?? 0) > TEXT_LIMIT && <p className="dv-note">{t("drive.thePreviewShowsTheBeginningOf")}</p>}</article>}
       {officePreview && !waiting && blob && (
@@ -226,6 +228,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
             file={file}
             blob={blob}
             editorKind={editors[0]}
+            passage={citation?.passage}
             onSnapshot={setPreviewSnapshot}
             onDownload={() => download(blob, file.name)}
             onEdit={() => openCopyDialog(editors[0])}

@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
@@ -18,10 +19,16 @@ import type { CandidateCursor, GraphFact, IndexCandidate, IndexedPassage, Knowle
 /** The most index batches a shared answer reads before it answers with what passed. */
 const SHARED_BATCHES = 5;
 
+function wordSegmenter(language: string) {
+  try { return new Intl.Segmenter(language, { granularity: "word" }); }
+  catch { return new Intl.Segmenter("und", { granularity: "word" }); }
+}
+
 export function indexWords(text: string, language: string) {
-  let segmenter: Intl.Segmenter;
-  try { segmenter = new Intl.Segmenter(language, { granularity: "word" }); }
-  catch { segmenter = new Intl.Segmenter("und", { granularity: "word" }); }
+  return segmentedWords(text, wordSegmenter(language));
+}
+
+function segmentedWords(text: string, segmenter: Intl.Segmenter) {
   const words: string[] = [];
   for (const part of segmenter.segment(text.normalize("NFKC"))) {
     if (part.isWordLike) words.push(part.segment.toLowerCase());
@@ -81,13 +88,31 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     }
     const changes = snapshot.changedKeys ? new Set(snapshot.changedKeys) : undefined;
     if (changes && (!previous || !snapshot.checkpoint || snapshot.passages.some(entry => !changes.has(entry.key)))) throw new Error("An incremental source returned keys outside its checkpoint.");
-    const passages: IndexedPassage[] = snapshot.passages.map(({ key, ...entry }) => {
-      const words = indexWords(entry.text, entry.language);
-      return {
-        passage: { ...entry, id: passageId(resource, key), resource, revision: snapshot.revision, updatedAt: snapshot.updatedAt },
+    const passages: IndexedPassage[] = [];
+    // A large sheet can yield hundreds of thousands of cells in one language. Keep the segmenter local to this projection.
+    let last: { language: string; segmenter: Intl.Segmenter } | undefined;
+    for (const { key, ...entry } of snapshot.passages) {
+      if (passages.length && passages.length % 1024 === 0) {
+        await nextTurn();
+        signal?.throwIfAborted();
+      }
+      if (!last || last.language !== entry.language) last = { language: entry.language, segmenter: wordSegmenter(entry.language) };
+      const words = segmentedWords(entry.text, last.segmenter);
+      // Intl.Segmenter treats a name like "proposal.doc" as one word. Keep full-name and stem searches equivalent across backends.
+      if (resource.type === "drive.file" && entry.anchor.kind === "file") {
+        const dot = entry.text.lastIndexOf(".");
+        if (dot > 0) {
+          const stem = segmentedWords(entry.text.slice(0, dot), last.segmenter);
+          for (const word of stem) if (!words.includes(word)) words.push(word);
+        }
+      }
+      const currentOnly = resource.type === "drive.file" && (entry.anchor.kind === "comment" ||
+        (entry.anchor.kind === "paragraph" && key === "ocr:paragraph:" + entry.anchor.start));
+      passages.push({
+        passage: { ...entry, ...(currentOnly && { currentOnly: true }), id: passageId(resource, key), resource, revision: snapshot.revision, updatedAt: snapshot.updatedAt },
         words: source.original ? productIndexWords(words, entry.language) : words,
-      };
-    });
+      });
+    }
     if (models && (await models.available(knowledgeEmbeddingUse, context)).state === "ready") {
       const metadata = () => source.metadata ? source.metadata(resource) : source.read(resource, snapshot.checkpoint);
       const isCurrent = async () => {
@@ -169,7 +194,11 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       const refs = [...unique.values()];
       const revisions = await readableSourceRevisions(source, reader, refs, authorization, mode, entityType, context);
       const byRef = new Map([...unique.keys()].map((key, i) => [key, revisions[i]]));
-      for (const p of entries) if (p.revision === byRef.get(JSON.stringify(identityOf(p.resource)))) allowed.add(p.id);
+      for (const p of entries) {
+        if (p.revision !== byRef.get(JSON.stringify(identityOf(p.resource)))) continue;
+        if (source.admitPassage && !await source.admitPassage(reader, p, mode)) continue;
+        allowed.add(p.id);
+      }
     }
     return allowed;
   }
@@ -218,11 +247,15 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
           continue;
         }
         if (p.revision === currentRev) {
+          if (source.admitPassage && !await source.admitPassage(reader, p, mode)) continue;
           allowed.add(passageVersionKey(p));
           continue;
         }
+        // A retained file version does not grant access to deleted replies or a thread that has since become hidden.
+        if (p.currentOnly || (p.resource.type === "drive.file" && p.anchor.kind === "comment")) continue;
         // Retained document versions cannot prove that the current OCR mode still allows a derived excerpt.
         if (p.resource.type === "drive.file" && p.anchor.kind === "page" && p.id === passageId(p.resource, "ocr:" + p.anchor.page)) continue;
+        if (p.resource.type === "drive.file" && p.anchor.kind === "paragraph" && p.id === passageId(p.resource, "ocr:paragraph:" + p.anchor.start)) continue;
         const retained = retainedByFileId?.get(p.resource.id);
         const docVer = p.documentVersion ?? p.revision;
         if (retained === undefined || retained === "all" || retained.has(docVer)) {
@@ -400,8 +433,11 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
         const admitted = await visible(context, passages, shared?.passages, undefined, entityType);
         passages = passages.filter(hit => admitted.has(hit.id));
       }
-      const factData = !shared && bitemporal?.()
-        ? await bitemporal()!.factsForQuery(input.query, context, window, passages.map(p => p.resource), !!entityType)
+      // A live results page includes facts only for open conflicts. Use the status index before
+      // loading every candidate's facts. Historical queries and answers always need their facts.
+      const hooks = !shared && bitemporal?.();
+      const factData = hooks && (!store.listConflicts || (await store.listConflicts(context.workspace, { status: "open", limit: 1 })).length)
+        ? await hooks.factsForQuery(input.query, context, window, passages.map(p => p.resource), !!entityType)
         : { facts: [], conflicts: [] };
       const hasConflict = factData.conflicts.length > 0;
       return {

@@ -1,4 +1,5 @@
 import { Download, ProgressActivity, RefreshCw } from "@open-workspace/client-core/ui/icons";
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import { useOfficePreview } from "@open-workspace/client-core/editor/office-preview";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { Kind, WorkspaceFile } from "@open-workspace/client-core/model";
@@ -9,6 +10,7 @@ export interface OfficePreviewProps {
   file: WorkspaceFile;
   blob: Blob;
   editorKind: Kind;
+  passage?: KnowledgePassage;
   onSnapshot: (snapshot: unknown) => void;
   onDownload: () => void;
   onEdit: () => void;
@@ -21,10 +23,10 @@ export interface OfficePreviewProps {
  * converts the uploaded bytes into a snapshot once in a short-lived off-screen instance, hands the snapshot back to
  * `Preview.tsx` for reuse on "Create copy & edit", and mounts the viewer strictly read-only.
  */
-export default function OfficePreview({ file, blob, editorKind, onSnapshot, onDownload }: OfficePreviewProps) {
+export default function OfficePreview({ file, blob, editorKind, passage, onSnapshot, onDownload }: OfficePreviewProps) {
   const t = useT();
   const Icon = uploadIcon(file);
-  const { hostRef, state, offline, errorDetail, retry } = useOfficePreview(file, blob, editorKind, t("drive.preview.officeUnavailable"), onSnapshot);
+  const { hostRef, state, offline, errorDetail, passageStatus, retry } = useOfficePreview(file, blob, editorKind, t("drive.preview.officeUnavailable"), onSnapshot, passage);
   return (
     <div className={`dv-office-stage ${state === "error" ? "is-error" : ""}`}>
       <div
@@ -32,9 +34,11 @@ export default function OfficePreview({ file, blob, editorKind, onSnapshot, onDo
         className="dv-office-host"
         data-testid="drive-office-preview-host"
         data-readonly="true"
+        data-passage-status={passageStatus}
         data-state={state}
         hidden={state === "error"}
       />
+      {passageStatus === "unavailable" && <p role="status" className="dv-note">{t("drive.citationChanged")}</p>}
       {state === "loading" && (
         <div className="dv-office-loading" role="status" data-testid="drive-office-preview-loading">
           <ProgressActivity size={24} className="dv-spinner" aria-hidden/>

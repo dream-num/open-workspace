@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { TaskView } from "@open-workspace/core/task";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
-import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
+import { knowledgeCapabilities, knowledgeGraphCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { pinnedContext, samePinnedContent, type ProfileInEffect, type RunEvent } from "@open-workspace/copilot-contracts";
 import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
@@ -556,6 +556,74 @@ function catalogTool(id: string, module: string, kind: "query" | "command" = "qu
   return { id, module, kind, description: "Does something.", input: { type: "object" }, effect: kind === "query" ? "none" : "write", channels: ["mcp"], availability: { state: "ready" } };
 }
 
+for (const lookup of [
+  { name: "knowledge_search", input: { query: "review" } },
+  { name: "knowledge_passage_get", input: { id: "search-hit" } },
+  { name: "knowledge_answer", input: { question: "review" } },
+]) test(lookup.name + " reopens citations without a selection and hides revoked evidence", async t => {
+  const registry = createRegistry(), repository = memoryCopilot();
+  let readable = true, withdraw = false;
+  const passage: KnowledgePassage = { id: "search-hit", revision: "r1", resource: { workspace: ada.workspace, id: "file1", type: "drive.file" },
+    anchor: { kind: "comment", subUnitId: "sheet", threadId: "t1", commentId: "c2" }, field: "comment", text: "Midday review", language: "en", updatedAt: 1 };
+  registry.register([
+    { definition: knowledgeCapabilities.search, run: () => ({ passages: [passage] }) },
+    { definition: knowledgeGraphCapabilities.answer, run: () => ({ found: true, answer: passage.text, sources: [passage] }) },
+    { definition: knowledgeCapabilities.get, run() {
+      if (!readable) throw new WorkspaceError("not_found", "Hidden");
+      return passage;
+    } },
+  ]);
+  const provider = piProvider({ async generate(input) {
+    if (!input.messages.some(message => message.role === "tool"))
+      return { text: "", finish: "tool-calls", toolCalls: [{ id: "lookup", ...lookup }], usage: {} };
+    if (withdraw) readable = false;
+    assert.ok(input.authorize);
+    await input.authorize();
+    return { text: passage.text, finish: "stop", toolCalls: [], usage: {} };
+  } });
+  const options = { repository, registry, contexts, profiles, settings, provider };
+  const runs = createRuns(options);
+  t.after(() => runs.close());
+  const start = async () => {
+    const run = await runs.start({ prompt: "Find review comments" }, ada);
+    for await (const event of runs.follow(run.id, 0, ada, AbortSignal.timeout(2_000))) {
+      assert.notEqual(event.type, "text.delta");
+      if (event.type === "run.finished") assert.equal(event.searchSources, true);
+    }
+    return runs.read(run.id, ada);
+  };
+  const complete = await start();
+  assert.equal(complete.answer, passage.text);
+  assert.equal(complete.sourceSelection, undefined);
+  assert.deepEqual(complete.sourceCitations, [{ kind: "workspace", passage }]);
+  const stored = (await repository.run(ada.workspace, complete.id))?.context;
+  assert.ok(stored && "sourceSelection" in stored && stored.searchPassages?.length);
+  assert.deepEqual([stored.sourceSelection, stored.connections, stored.passages], [[], [], []],
+    "a reader that only understands explicit selections cannot verify or replay the answer");
+  const reopened = createRuns(options);
+  t.after(() => reopened.close());
+  const [deferred] = (await reopened.session(complete.session, ada, true)).turns;
+  assert.equal(deferred.searchSources, true);
+  assert.equal(deferred.answer, "");
+  assert.deepEqual((await reopened.read(complete.id, ada)).sourceCitations, complete.sourceCitations);
+  passage.updatedAt = 2;
+  assert.equal((await reopened.read(complete.id, ada)).answer, passage.text, "the Drive mirror only advanced the timestamp");
+  passage.revision = "r2";
+  assert.equal((await reopened.read(complete.id, ada)).answer, "");
+  passage.revision = "r1";
+  passage.text = "Edited";
+  assert.equal((await reopened.read(complete.id, ada)).answer, "");
+  passage.text = "Midday review";
+  assert.equal((await reopened.read(complete.id, ada)).answer, passage.text);
+  readable = false;
+  const hidden = await reopened.read(complete.id, ada);
+  assert.equal(hidden.answer, "");
+  assert.deepEqual(hidden.sourceCitations, []);
+  readable = true;
+  withdraw = true;
+  assert.equal((await start()).state, "failed");
+});
+
 test("selected passages are checked before each model disclosure, after restart and on both sides of reading aloud", async t => {
   const catalog = createRegistry();
   let readable = true, changeInQueue = false, requests = 0;
@@ -564,7 +632,10 @@ test("selected passages are checked before each model disclosure, after restart 
     anchor: { kind: "source", href: "#/meet/one" }, text: "Private review at noon.", language: "en", updatedAt: 1 };
   catalog.register([
     { definition: knowledgeCapabilities.sources, run: () => ({ sources: [{ module: "minutes", type: passage.resource.type }] }) },
-    { definition: knowledgeCapabilities.search, run: () => ({ passages: readable ? [passage] : [] }) },
+    { definition: knowledgeCapabilities.search, run(input) {
+      assert.equal((input as { field?: string }).field, "body");
+      return { passages: readable ? [passage] : [] };
+    } },
     { definition: knowledgeCapabilities.get, async run() {
       passageReads++;
       concurrentReads = Math.max(concurrentReads, ++reading);
@@ -581,7 +652,7 @@ test("selected passages are checked before each model disclosure, after restart 
     await input.authorize?.();
     requests++;
     return answer ? { text: passage.text, finish: "stop", toolCalls: [], usage: {} }
-      : { text: "", finish: "tool-calls", toolCalls: [{ id: "selected-read", name: "knowledge_search", input: { query: "noon" } }], usage: {} };
+      : { text: "", finish: "tool-calls", toolCalls: [{ id: "selected-read", name: "knowledge_search", input: { query: "noon", field: "body" } }], usage: {} };
   } });
   const options = { repository, registry: catalog, contexts, profiles, settings, provider };
   const runs = createRuns(options);

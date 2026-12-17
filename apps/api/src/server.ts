@@ -1398,7 +1398,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       },
     });
   startWork = () => {
-    if (!worker && config.worker !== "off") {
+    if (!closing && !worker && config.worker !== "off") {
       worker = runWorker();
       keptOpen.start();
     }
@@ -1510,18 +1510,17 @@ export async function compose(config: Config, available: ServerModule[] = instal
       closing = true;
       const until = Date.now() + config.drainMs;
       const left = () => Math.max(0, until - Date.now());
-      await member?.drain();
-      await certificates.close();
-      // Live connections end first: the server does not close while they are open. Their clients reconnect elsewhere.
-      await live.close();
-      await closeHttp(app, left());
-      // What the worker started ends before the modules it runs for close; what does not end in time goes back to the
-      // queues for another worker, at once rather than when its lease runs out.
       clearInterval(holding);
-      // Kept connections close and give their leases back first, so that another worker takes them over at once and
-      // resumes where they stopped.
-      await keptOpen.stop();
-      await worker?.drain(left());
+      const drainHttp = async () => {
+        await member?.drain();
+        await certificates.close();
+        // Live connections end first: the server does not close while they are open. Their clients reconnect elsewhere.
+        await live.close();
+        await closeHttp(app, left());
+      };
+      // Stop claiming work now. If HTTP uses up the grace period, a late claim could be handed back while its
+      // handler is still running. In-flight tasks and requests share the deadline and keep their modules until done.
+      await Promise.all([worker?.drain(left()), keptOpen.stop(), drainHttp()]);
       // Out of the roster only now: until here it was a machine whose tasks were in hand.
       replicas?.close();
       await member?.close();

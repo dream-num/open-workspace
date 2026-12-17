@@ -12,7 +12,7 @@ The Knowledge search connection uses the same two-column setting row and actions
 
 ## Navigation and search, 2026-12-12
 
-For ADM-01 and ADM-02 (carry out and review), the organization console shows Home and the registered sections. The current page opens its section and subgroup, including on a direct visit. Apps groups related services together. Security separates sign-in, access policies and data protection. Unmatched entries stay at the top of their section. Search uses the same visible pages and localized names as the menu, alongside the existing setting matches. A delegated administrator starts with their shorter list expanded.
+For ADM-01 and ADM-02 (carry out and review), the organization console shows Home and the registered sections. The current page opens its section and subgroup, including on a direct visit. Apps groups related services together. Security separates sign-in, access policies and data protection. Unmatched entries stay at the top of their section. Search uses the same visible pages and localized names as the menu, alongside the existing setting matches. A member given an admin role over the whole organization has the same console with the pages and settings the role reaches, without the first set-up and without the greyed pages; an address outside the role says that they may not open it. A member who administers departments alone starts with their shorter list expanded.
 
 The Google Cloud reference was a supplied 5118×2592 image. In image pixels, the rail ended at x 544, the selected row spanned x 0–511 and y 570–641, and its leading rule was 8 pixels wide. Samples in the image were `#f1f5fd` for the rail, `#e0ecfb` for selection and `#ffffff` for content. The browser scale and computed styles were unavailable.
 

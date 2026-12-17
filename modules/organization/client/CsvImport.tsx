@@ -7,6 +7,7 @@ import {
   type ActivationEmailDelivery,
   type IssuedActivationCode,
 } from "@open-workspace/core/accounts";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { memberCsvImportCapability, parseCsvTable, type MemberCsvImportResult } from "@open-workspace/core/csv-import";
 import type { MailSenderView } from "@open-workspace/core/notification";
 import { capability, Failure, Heading, useDate, useReader, useRefusal } from "./shared";
@@ -67,7 +68,7 @@ export default function CsvImport() {
   const t = useT();
   const id = useId();
   const date = useDate();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.peopleManage);
   const refusal = useRefusal();
   const session = useSession();
   const organizationName = session?.principal?.workspace?.name ?? "";
@@ -259,7 +260,7 @@ export default function CsvImport() {
       </div>
     </section>}
 
-    {reader.administers && createdMembers.length > 0 && (
+    {reader.holds(adminPrivilegeIds.identityActivationsManage) && createdMembers.length > 0 && (
       <section className="og-dept-card og-csv-card og-activation-card" aria-labelledby={`${id}-activate`}>
         <h2 id={`${id}-activate`}>{t("organization.csv.activation.title")}</h2>
         <p className="og-hint">{t("organization.csv.activation.lead", { count: createdMembers.length })}</p>

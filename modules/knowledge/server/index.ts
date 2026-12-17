@@ -29,7 +29,7 @@ import { DECISION_EXTRACTION_INTAKE_PORT, EVIDENCE_EXTRACTION_REPOSITORY } from 
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
-import { AUDIENCE_ANSWERS, BITEMPORAL_KNOWLEDGE_PORT, INDEXING_CONTROLS, KNOWLEDGE_ERASURE_PORT, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
+import { AUDIENCE_ANSWERS, BITEMPORAL_KNOWLEDGE_PORT, INDEXING_CONTROLS, KNOWLEDGE_ERASURE_PORT, OFFICE_UPLOAD_PASSAGES, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
 import { LEARNING_GOVERNANCE, ONTOLOGY_INFO, type CitedQaCandidate } from "@open-workspace/server-core/learning";
 import { PLATFORM_API, SERVICE_LABELS, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -68,7 +68,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [SEARCH_REPLICAS, MODELS, { ...MODEL_ROLES_PORT, lookup: "on-use" }, EVIDENCE_EXTRACTION_REPOSITORY, { ...DECISIONS_PORT, lookup: "on-use" }, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISION_EVIDENCE_PORT, lookup: "on-use" }, { ...DECISION_EXTRACTION_INTAKE_PORT, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, SERVER_SKILLS, CAPABILITIES, FEATURE_SUITES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE, AUDIT_LOG, NOTIFICATIONS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO, BITEMPORAL_KNOWLEDGE_PORT, KNOWLEDGE_ERASURE_PORT],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [SEARCH_REPLICAS, MODELS, { ...MODEL_ROLES_PORT, lookup: "on-use" }, EVIDENCE_EXTRACTION_REPOSITORY, { ...DECISIONS_PORT, lookup: "on-use" }, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISION_EVIDENCE_PORT, lookup: "on-use" }, { ...DECISION_EXTRACTION_INTAKE_PORT, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, SERVER_SKILLS, CAPABILITIES, FEATURE_SUITES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, OFFICE_UPLOAD_PASSAGES, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE, AUDIT_LOG, NOTIFICATIONS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO, BITEMPORAL_KNOWLEDGE_PORT, KNOWLEDGE_ERASURE_PORT],
     privileges: [
       {
         id: "knowledge.ontology.manage",
@@ -204,6 +204,11 @@ export const knowledge: ServerModule = {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("knowledge", new URL("../skills/", import.meta.url));
     const { port, types, queries } = passageSources();
+    port.snapshotSaved = async (resource, revision) => {
+      if (!types.has(resource.type) || !await host.isOn(resource.workspace, { fresh: true })) return;
+      const key = JSON.stringify(["knowledge.snapshot", resource, revision]);
+      await scheduleResources([{ input: { ...resource, rebuild: true }, key }], syncContext(resource.workspace, key), "batch");
+    };
     services.provide(PASSAGE_SOURCES, port);
     const store = services.get(KNOWLEDGE_REPOSITORY);
     // The ontology: the core's and what the loaded modules declare in their manifests, checked before anything started.
@@ -231,8 +236,8 @@ export const knowledge: ServerModule = {
         const runAfter = Date.now() + (pending ? 30_000 : 60_000);
         // A pending operation has a durable provider receipt. An outage schedules only one extra attempt per source revision.
         const id = JSON.stringify(["ocr.retry", resource.id, version, pending ? Math.floor(runAfter / 30_000) : "outage"]);
-        await services.get(TASKS).enqueue("knowledge.resource.index", resource, syncContext(resource.workspace, id), { idempotencyKey: id, runAfter });
-      }, host.config.localOcr);
+        await services.get(TASKS).enqueue("knowledge.resource.index", { ...resource, rebuild: true }, syncContext(resource.workspace, id), { idempotencyKey: id, runAfter });
+      }, host.config.localOcr, () => services.find(OFFICE_UPLOAD_PASSAGES));
     services.provide(UPLOAD_PASSAGES, uploads.port);
     const now = host.now ?? Date.now;
     let bitemporalRef: ReturnType<typeof createBitemporalKnowledge> | undefined;

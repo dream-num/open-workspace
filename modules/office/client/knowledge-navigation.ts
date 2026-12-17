@@ -813,6 +813,23 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     });
   }
 
+  // The SDK activates a thread by its root. The cited reply can be below the fold in its own scroll area.
+  async function revealComment(request: number, threadId: string, commentId: string) {
+    const selector = '[id^="PANEL-' + CSS.escape(file) + '-"][data-comment-thread-id="' + CSS.escape(threadId) +
+      '"] [data-comment-id="' + CSS.escape(commentId) + '"]';
+    for (let attempt = 0; attempt < 40 && isAlive(request); attempt++) {
+      const row = container.ownerDocument.querySelector<HTMLElement>(selector);
+      if (row?.getClientRects().length) {
+        row.scrollIntoView({ block: "nearest", inline: "nearest" });
+        row.dataset.replyHighlight = "true";
+        await scheduleDelay(1600);
+        delete row.dataset.replyHighlight;
+        return;
+      }
+      await scheduleDelay(50);
+    }
+  }
+
   // Stable mention ids survive edits. Resolve against the current document, never the old cursor position.
   async function focusMention(search: URLSearchParams, request: number) {
     const focus = (anchor: PassageAnchor) => safeFocusPassage(session, kind, file, {
@@ -919,7 +936,7 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     const viewSnapshot = search.get("viewSnapshot") === "1";
 
     const comment = readCommentTarget(search);
-    const commentId = readCommentId(search);
+    const commentId = comment?.commentId ?? readCommentId(search);
     const parseIntParam = (key: string) => {
       const raw = search.get(key);
       return raw !== null && /^\d+$/.test(raw) ? Number(raw) : undefined;
@@ -957,6 +974,7 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
       const target = comment ?? await session.commands.threadOfComment?.(file, commentId!, controller.signal).catch(() => undefined);
       if (!isAlive(request)) return;
       const opened = target && await openCommentTarget(session, kind, file, target.subUnitId, target.threadId, undefined, controller.signal);
+      if (opened && target && commentId) void revealComment(request, target.threadId, commentId);
       if (isAlive(request) && !opened) {
         status = renderStatusBanner(container, locale, { status: "unavailable", reason: "not_found" });
       }
@@ -1111,9 +1129,10 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     if (result.status === "exact" && fetchedPassage) {
       const { anchor } = fetchedPassage;
       const opened = anchor.kind === "comment"
-        ? await openCommentTarget(session, kind, file, anchor.subUnitId, anchor.threadId)
+        ? await openCommentTarget(session, kind, file, anchor.subUnitId, anchor.threadId, undefined, controller.signal)
         : await safeFocusPassage(session, kind, file, fetchedPassage);
       if (!isAlive(request)) return;
+      if (opened && anchor.kind === "comment" && anchor.commentId) void revealComment(request, anchor.threadId, anchor.commentId);
       if (opened || anchor.kind === "file") return;
       status = renderStatusBanner(container, locale, { status: "unavailable", reason: "not_found" });
       return;

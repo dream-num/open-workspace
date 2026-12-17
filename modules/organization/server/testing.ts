@@ -274,6 +274,8 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.equal(await store.departmentMemberCount("default", "d-core"), 1);
 
     // Subtree vs direct members
+    assert.deepEqual(await store.departmentMembers("default", "unknown", false), []);
+    assert.deepEqual(await store.departmentMembers("default", "unknown", true), []);
     assert.deepEqual((await store.departmentMembers("default", "d-eng", false)).map((m) => m.memberId), ["u-ada"]);
     assert.deepEqual((await store.departmentMembers("default", "d-eng", true)).map((m) => m.memberId), ["u-ada", "u-grace"]);
     assert.deepEqual((await store.departmentMembers("default", "d-sales", false)).map((m) => [m.memberId, m.isPrimary]), [["u-grace", false]]);

@@ -103,6 +103,114 @@ test("CHAT-022, CHAT-045: space tools share the Tasks split and restore it after
   expect(await side.locator("ul").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
+test("PEO-002: hovering task assignees and space members opens the person card inside the viewport", async ({ browser, page }) => {
+  const grace = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.context().addCookies([{ name: "ow_session", value: sessions.ada, url: origin, httpOnly: true }]);
+    await grace.context().addCookies([{ name: "ow_session", value: sessions.grace, url: origin, httpOnly: true }]);
+
+    const space = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Launch room", people: ["grace", "bob"] });
+    const board = await call<{ list: string }>(grace, "chat.todos.board", { conversation: space.id });
+    await call(grace, "todos.item.create", { list: board.list, title: "Confirm store rollout" });
+    await call(page, "todos.item.create", { list: board.list, title: "Review launch checklist" });
+
+    await page.goto(origin + "/#/chat/c/" + space.id);
+    const room = page.getByRole("region", { name: space.name, exact: true });
+    const tool = (name: string) => room.locator(".ch-conversation-head").getByRole("button", { name, exact: true });
+    const popup = page.locator(".pc-popup");
+
+    async function expectPopupInViewport(viewportWidth: number, viewportHeight: number) {
+      await expect(popup.locator(".pc-card")).toBeVisible({ timeout: 5_000 });
+      const box = (await popup.boundingBox())!;
+      expect(box.width).toBeGreaterThan(200);
+      expect(box.height).toBeGreaterThan(80);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewportWidth);
+      expect(box.y + box.height).toBeLessThanOrEqual(viewportHeight);
+    }
+
+    // 1. Space Tasks panel: hovering both another member's assignee pill and one's own opens PersonCard.
+    await tool("Tasks").click();
+    const tasksPanel = page.getByRole("complementary", { name: "Tasks" });
+    await expect(tasksPanel.getByText("Confirm store rollout")).toBeVisible();
+    const graceRow = tasksPanel.locator(".ch-task-row").filter({ hasText: "Confirm store rollout" });
+    await graceRow.locator(".ch-task-person .pc-trigger").hover();
+    await expectPopupInViewport(1440, 900);
+    await expect(popup).toContainText("Grace Hopper");
+    await expect(popup).toContainText("grace@example.test");
+    expect(await popup.locator(".pc-facts").evaluate(node => parseFloat(getComputedStyle(node).marginTop))).toBeGreaterThan(0);
+    await test.info().attach("tasks-assignee-hover-card", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+
+    await page.mouse.move(10, 10);
+    await expect(popup).toHaveCount(0);
+
+    const adaRow = tasksPanel.locator(".ch-task-row").filter({ hasText: "Review launch checklist" });
+    await adaRow.locator(".ch-task-person .pc-trigger").hover();
+    await expectPopupInViewport(1440, 900);
+    await expect(popup).toContainText("Ada Lovelace");
+    await expect(popup).toContainText("ada@example.test");
+    await page.mouse.move(10, 10);
+    await expect(popup).toHaveCount(0);
+
+    // 2. Members side panel: hovering a member row opens PersonCard in both split and expanded layouts.
+    await tool("View members").click();
+    const membersPanel = page.getByRole("complementary", { name: "People" });
+    await expect(membersPanel.getByText("Bob Kahn")).toBeVisible();
+    await membersPanel.locator(".ch-person").filter({ hasText: "Bob Kahn" }).locator(".pc-trigger").hover();
+    await expectPopupInViewport(1440, 900);
+    await expect(popup).toContainText("Bob Kahn");
+    await expect(popup).toContainText("bob@example.test");
+    await test.info().attach("members-panel-hover-card", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.mouse.move(10, 10);
+    await expect(popup).toHaveCount(0);
+
+    await tool("Expand panel").click();
+    await membersPanel.locator(".ch-person").filter({ hasText: "Grace Hopper" }).locator(".pc-trigger").hover();
+    await expectPopupInViewport(1440, 900);
+    await expect(popup).toContainText("Grace Hopper");
+    await expect(popup).toContainText("grace@example.test");
+    expect(await membersPanel.locator(":scope > ul").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.mouse.move(10, 10);
+    await expect(popup).toHaveCount(0);
+    await tool("Restore panel").click();
+
+    // 3. Manage members dialog: hovering a member opens PersonCard without clipping, and opening does not auto-pop a card.
+    await membersPanel.getByRole("button", { name: "Manage members" }).click();
+    const manageDialog = page.getByRole("dialog", { name: /^Members/ });
+    await expect(manageDialog.getByText("Bob Kahn")).toBeVisible();
+    await expect(popup).toHaveCount(0);
+    await manageDialog.locator(".ch-members > li").filter({ hasText: "Bob Kahn" }).locator(".pc-trigger").hover();
+    await expectPopupInViewport(1440, 900);
+    await expect(popup).toContainText("Bob Kahn");
+    await expect(popup).toContainText("bob@example.test");
+    await test.info().attach("manage-members-hover-card", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.mouse.move(10, 10);
+    await expect(popup).toHaveCount(0);
+    await manageDialog.getByRole("button", { name: "Done" }).click();
+    await expect(manageDialog).toHaveCount(0);
+
+    // 4. Phone width: tapping a member row and a task assignee opens PersonCard cleanly inside 390x844.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await membersPanel.locator(".ch-person").filter({ hasText: "Grace Hopper" }).locator(".pc-trigger").click();
+    await expectPopupInViewport(390, 844);
+    await expect(popup).toContainText("Grace Hopper");
+    await page.keyboard.press("Escape");
+    await expect(popup).toHaveCount(0);
+
+    await membersPanel.getByRole("button", { name: "Close" }).click();
+    await tool("Tasks").click();
+    await graceRow.locator(".ch-task-person .pc-trigger").click();
+    await expectPopupInViewport(390, 844);
+    await expect(popup).toContainText("Grace Hopper");
+    await page.keyboard.press("Escape");
+    await expect(popup).toHaveCount(0);
+  } finally {
+    await grace.close();
+  }
+});
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`HAT-84, HAT-85, HAT-86: space task board, commitment proposal, thread reminder card, and owner-only completion at ${viewport.width}x${viewport.height}`, async ({ browser, page }) => {
     const bob = await browser.newPage({ viewport });

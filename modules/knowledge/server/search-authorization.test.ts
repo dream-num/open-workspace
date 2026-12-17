@@ -95,7 +95,7 @@ function fixture(resources: ResourceRef[], withLabels = true) {
   const index = knowledgeService(repository, types, () => Buffer.from("secret"), undefined,
     (id, context) => graph.require(id, context), undefined, now, () => bitemporal, authorization);
   const graph = knowledgeGraph({ store: repository, sources: types, visiblePassages: index.visible, ontology: ontologyOf([]), off, extractionTypes: off });
-  return { index, bitemporal, calls, queries, authorization };
+  return { index, bitemporal, calls, queries, authorization, repository };
 }
 
 test("live search shares settings within each response and rechecks distinct connections after reopening", async () => {
@@ -157,6 +157,27 @@ test("individual live reads recheck their place after each original arrives", as
   const page = await service.search({ type, query: "Revenue" }, reader);
   assert.deepEqual(page.passages.map(hit => hit.resource.id), ["1"]);
   assert.equal(postChecks, 2);
+});
+
+test("only live pages without open conflicts can skip loading candidate facts", async t => {
+  const { index, repository } = fixture([file("public")]);
+  const input = { query: "revenue", ranking: "keyword" as const };
+  let open = false;
+  repository.listConflicts = async (workspace, filter) => {
+    assert.equal(workspace, reader.workspace);
+    assert.deepEqual(filter, { status: "open", limit: 1 });
+    return open ? [(await repository.getConflict!(workspace, "disputed"))!] : [];
+  };
+  const facts = t.mock.fn(repository.listFacts!);
+  repository.listFacts = facts;
+  assert.equal((await index.search(input, reader)).passages.length, 1);
+  assert.equal(facts.mock.callCount(), 0);
+  assert.equal((await index.search({ ...input, asOf: 10 }, reader)).facts?.length, 1);
+  assert.ok(facts.mock.callCount() > 0);
+  facts.mock.resetCalls();
+  open = true;
+  await index.search(input, reader);
+  assert.ok(facts.mock.callCount() > 0);
 });
 
 test("delegated searches check live labels on current, archived and missing versions and their facts", async () => {

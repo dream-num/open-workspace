@@ -582,7 +582,7 @@ export async function seed300SeatWorkspace(
       pid = parent.parentId;
     }
     const revision = createHash("sha256")
-      .update("drive-passages-v2")
+      .update("drive-passages-v3")
       .update(JSON.stringify([entry.kind, entry.name, entry.savedAt ?? entry.createdAt, parents.map((p) => p.id)]))
       .digest("hex");
     const ref = fileRef(WORKSPACE_ID, fileId);

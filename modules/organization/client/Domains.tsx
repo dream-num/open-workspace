@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Check, Copy } from "@open-workspace/client-core/ui/icons";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import type { OrganizationDomain } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal } from "./shared";
 
@@ -14,7 +15,7 @@ type Listed = OrganizationDomain & { record: string };
 export default function Domains() {
   const t = useT();
   const date = useDate();
-  const reader = useReader();
+  const reader = useReader(adminPrivilegeIds.organizationDirectoryManage);
   const refusal = useRefusal();
   const domains = useAnswer<Listed[]>(reader.administers ? "organization.domain.list" : undefined);
   const [adding, setAdding] = useState(false);

@@ -31,7 +31,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { formsAiFeatures, formsModelUses } from "./ai.ts";
 import { formCapabilities } from "./capabilities.ts";
 import featuresZhCN from "./features.zh-CN.ts";
-import { FORMS_REPOSITORY } from "./repository.ts";
+import { FORMS_REPOSITORY, type StoredForm, type StoredFormResponse } from "./repository.ts";
 import { formsResourceLinkResolver, formsResourceLinks } from "./resource-links.ts";
 import { registerFormsRoutes } from "./routes.ts";
 import { createFormsService } from "./service.ts";
@@ -313,8 +313,29 @@ export const forms: ServerModule = {
       return "viewer";
     };
 
+    function formPlacement(id: string, owner: string, capabilities: Parameters<typeof roleFromBase>[0]): Placement {
+      const role = roleFromBase(capabilities);
+      return { owner, parents: [], boundary: { id, role, actions: { delete: Boolean(capabilities?.canEdit), trash: false, move: false } } };
+    }
     authorization?.register({
       type: FORM_RESOURCE_TYPE,
+      reviewActions: ["read", "edit", "delete"],
+      async reviewCatalog(context, id, _departments, source) {
+        const forms = id ? [await repository.getForm(context.workspace, id)] : await repository.listForms(context.workspace);
+        const names = new Map<string, string>();
+        const origins = new Map<string, string>();
+        const placements = new Map<string, Placement>();
+        for (const form of forms) {
+          if (!form) continue;
+          const base = await source("drive.file", form.baseFileId);
+          names.set(form.id, form.title);
+          origins.set(form.id, base.name ?? form.baseFileId);
+          const placement = formPlacement(form.id, base.owner ?? form.createdBy, base.capabilities);
+          if (base.capabilities?.canEdit) placement.restrictions = await service.reviewRestrictions(context, form);
+          placements.set(form.id, placement);
+        }
+        return { names, origins, placements };
+      },
       async resolve(workspace, ids, authContext) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
@@ -325,22 +346,54 @@ export const forms: ServerModule = {
             ? undefined
             : await authorization.check(authContext, { workspace, type: "drive.file", id: form.baseFileId }, "read")
               .then((reach) => reach.capabilities, () => undefined);
-          const role = roleFromBase(baseCaps);
-          placed.set(id, {
-            owner: baseEntry?.accessOwner ?? form.createdBy,
-            parents: [],
-            boundary: {
-              id,
-              ...(role ? { role } : {}),
-              actions: { delete: Boolean(baseCaps?.canEdit), trash: false, move: false },
-            },
-          });
+          placed.set(id, formPlacement(id, baseEntry?.accessOwner ?? form.createdBy, baseCaps));
         }
         return placed;
       },
     });
+    function responsePlacement(
+      form: StoredForm, response: StoredFormResponse, actor: { kind: string; id: string },
+      owner: string | undefined, capabilities: Parameters<typeof roleFromBase>[0],
+    ): Placement {
+      const base = roleFromBase(capabilities);
+      const own = actor.kind !== "system" && !form.publishing.anonymousInternal && response.respondentUserId === actor.id;
+      return {
+        owner: owner ?? form.createdBy, parents: [],
+        boundary: {
+          id: response.id, role: base ?? (own ? "viewer" : undefined), reviewSource: base ? "parent" : "respondent",
+          actions: { delete: Boolean(capabilities?.canEdit) && !response.recordLocked, trash: false, move: false },
+        },
+      };
+    }
     authorization?.register({
       type: FORM_RESPONSE_RESOURCE_TYPE,
+      reviewActions: ["read", "delete"],
+      async reviewCatalog(context, id, _departments, source) {
+        const { workspace, actor } = context;
+        const selected = id ? await repository.getResponse(workspace, id) : undefined;
+        const forms = selected ? [await repository.getForm(workspace, selected.formId)] : id ? [] : await repository.listForms(workspace);
+        const names = new Map<string, string>();
+        const origins = new Map<string, string>();
+        const placements = new Map<string, Placement>();
+        for (const form of forms) {
+          if (!form) continue;
+          const base = await source("drive.file", form.baseFileId);
+          // Never discover respondents through an anonymous submission or return answers in the review.
+          if (!base.capabilities?.canRead && form.publishing.anonymousInternal) continue;
+          const responses = selected ? [selected] : base.capabilities?.canRead
+            ? await repository.listResponses(workspace, form.id, { limit: Number.MAX_SAFE_INTEGER })
+            : await repository.listResponsesByRespondent(workspace, form.id, actor.id);
+          for (const response of responses) {
+            const placement = responsePlacement(form, response, actor, base.owner, base.capabilities);
+            if (!placement.boundary?.role) continue;
+            if (base.capabilities?.canEdit) placement.restrictions = await service.reviewRestrictions(context, form, response);
+            placements.set(response.id, placement);
+            names.set(response.id, form.title);
+            origins.set(response.id, base.capabilities?.canRead ? base.name ?? form.baseFileId : form.title);
+          }
+        }
+        return { names, origins, placements };
+      },
       async resolve(workspace, ids, authContext) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
@@ -353,26 +406,7 @@ export const forms: ServerModule = {
             ? undefined
             : await authorization.check(authContext, { workspace, type: "drive.file", id: form.baseFileId }, "read")
               .then((reach) => reach.capabilities, () => undefined);
-          let role = roleFromBase(baseCaps);
-          // Signed-in respondents may view their own non-anonymous response without table access.
-          if (
-            !role
-            && authContext.actor.kind !== "system"
-            && !form.publishing.anonymousInternal
-            && resp.respondentUserId
-            && resp.respondentUserId === authContext.actor.id
-          ) {
-            role = "viewer";
-          }
-          placed.set(id, {
-            owner: baseEntry?.accessOwner ?? form.createdBy,
-            parents: [],
-            boundary: {
-              id,
-              ...(role ? { role } : {}),
-              actions: { delete: Boolean(baseCaps?.canEdit) && !resp.recordLocked, trash: false, move: false },
-            },
-          });
+          placed.set(id, responsePlacement(form, resp, authContext.actor, baseEntry?.accessOwner, baseCaps));
         }
         return placed;
       },
@@ -401,6 +435,12 @@ export const forms: ServerModule = {
       now: context.now,
     });
 
+    authorization?.registerPublications?.(async workspace => {
+      if (!await context.isOn(workspace)) return [];
+      return (await service.publicForms(workspace)).map(form => ({
+        type: FORM_RESOURCE_TYPE, id: form.id, name: form.name, action: form.closed ? "view_closed_form" : "respond", related: { type: "drive.file", id: form.fileId },
+      }));
+    });
     services.provide(FORM_COVER_PAGES, service.coverPages);
     services.provide(FORMS_RETENTION_SWEEP, (workspaceId, atMs) => service.sweepRetention(workspaceId, atMs));
     services.find(RESOURCE_LINKS)?.register(formsResourceLinkResolver({

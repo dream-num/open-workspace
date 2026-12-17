@@ -52,6 +52,20 @@ export function siteAccess(documents: Documents, authorization: Authorization, r
 
   authorization.register({
     type: PUBLISHED_SITE,
+    reviewActions: ["read", "edit", "share", "manage_access"],
+    async reviewCatalog(context, id, _departments, source) {
+      const projects = await repository.projects(context.workspace, id ? [id] : undefined);
+      const names = new Map<string, string>();
+      const placements = new Map<string, Placement>();
+      for (const project of projects) {
+        const entry = await entryOf(context.workspace, project.id);
+        if (!entry) continue;
+        const draft = await source("drive.file", project.id);
+        names.set(project.id, entry.name);
+        placements.set(project.id, placement(project.id, entry.accessOwner, fromDraft(draft.capabilities, project.editorsPublish ?? false)));
+      }
+      return { names, placements };
+    },
     async resolve(workspace, ids, context) {
       const projects = new Map((await repository.projects(workspace, ids)).map((project) => [project.id, project]));
       const placed = new Map<string, Placement>();

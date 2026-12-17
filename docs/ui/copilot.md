@@ -49,7 +49,9 @@ Read in the owner's Business Plus test organization ([references.md](references.
 
 Desktop Workspace Docs uses the measured 412px card, 16px corners, 1px border and 8px side and bottom inset. The header buttons and send/stop button are 32px. Suggestions sit above the 378×94px composer, and the person's message uses 12px by 16px padding and a 4px top-right corner. The 60px editor header spans the full viewport above the panel (matching Google Docs, Sheets and Slides), while the toolbar and document canvas narrow beside it; when the header is collapsed (`menus-hidden`), the card rises to 8px from the top. Workspace keeps the active-document context, history, agent profile and its visible capability calls.
 
-This layout applies to all desktop editors (Docs, Smart Docs, Sheets, Slides, Smart Tables, Whiteboard, and PDF) at widths of at least 1024px. Smaller windows, other apps and standalone Copilot use their existing layouts.
+This card layout applies to all desktop editors (Docs, Smart Docs, Sheets, Slides, Smart Tables, Whiteboard, and PDF) at widths of at least 1024px.
+
+In the Google pack, pages with a product bar also keep the bar full width when the assistant docks. At 1440×900 in Chrome, Chat, Drive, Mail, Calendar and the file home pages kept their 64px bar above the 360px panel. Only the content below the bar gives up space as the panel widens. At 950×844 the Mail and Calendar bars wrapped to 108px and the panel followed their lower edge. Below 600px and in expanded mode the assistant fills the window. Standalone Copilot keeps its own layout.
 
 ## Gemini in Sheets and Slides, its conversations and its settings, measured on 2026-11-24
 

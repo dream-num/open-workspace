@@ -134,13 +134,15 @@ export function HomeList({ conversations, me, current, currentThread, split }: {
   const offered = assistant?.sidePanel && assistant.state !== "planned" && !turnedOff(assistant, session?.servicesOff);
   const [selected, setSelected] = useState<string>();
   const eligible = (view: ConversationView) => !view.muted && !view.encrypted && view.kind !== "ephemeral" && (view.unread > 0 || view.threadUnread > 0);
-  const source = offered && conversations?.find(view => view.id === selected && eligible(view))?.id;
+  const selectedView = offered ? conversations?.find(view => view.id === selected && eligible(view)) : undefined;
+  const source = selectedView?.id;
+  const conversationName = selectedView && nameOf(selectedView, me, t);
   useEffect(() => {
     if (!source || !workspace || panel !== "copilot") return;
     const resource = { workspace, type: CONVERSATION, id: source };
-    return provideSurface(() => ({ moduleId: "chat", surfaceId: "chat:home", providerId: "chat.unread", resources: [resource],
+    return provideSurface(() => ({ moduleId: "chat", surfaceId: "chat:home", providerId: "chat.unread", resources: [resource], viewState: { conversationName },
       contentRefs: [{ resource, ...capability("chat.message.list", { conversation: source, unreadOnly: true, forAssistant: true }, "the selected conversation's unread messages") }] }), "editor");
-  }, [panel, source, workspace]);
+  }, [panel, source, workspace, conversationName]);
   useEffect(() => { if (panel !== "copilot") setSelected(undefined); }, [panel]);
   function askUnread(id: string) {
     setSelected(id);

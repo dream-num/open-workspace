@@ -272,7 +272,7 @@ export function createAddressBookDirectory(options: {
     return {
       entries: page,
       departments,
-      groups: groups.map(g => ({ id: g.id, name: g.name, ...(g.email ? { email: g.email } : {}), memberCount: g.memberCount })),
+      groups: groups.filter(g => g.kind !== "department").map(g => ({ id: g.id, name: g.name, ...(g.email ? { email: g.email } : {}), memberCount: g.memberCount })),
       directoryRestricted,
       ...(offset + page.length < entries.length ? { next: page.at(-1)!.id } : {}),
     };

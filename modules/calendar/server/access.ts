@@ -62,13 +62,16 @@ export function guestActions(context: ExecutionContext, event: EventRecord) {
 }
 
 function eventPlacement(context: ExecutionContext, event: EventRecord, role?: Role): Placement {
-  if (!role && inviteesOf(event).includes(context.actor.id)) role = "viewer";
+  const invited = !role && inviteesOf(event).includes(context.actor.id);
+  if (invited) role = "viewer";
+  const hidden = hidesDetails(event, { level: levelOfRole(role), invited }, context.actor.id);
   const guest = guestActions(context, event);
   const reader = role === "viewer" || role === "commenter";
-  return { owner: "", parents: [], boundary: { id: event.calendar, ...(role ? { role } : {}), actions: {
+  return { owner: "", parents: [], boundary: { id: event.calendar, readScope: hidden ? "availability" : undefined, ...(role ? { role } : {}), actions: {
     delete: false, trash: false, move: false, share: false,
     ...(reader && guest && (guest.modify || guest.invite) && { edit: true }),
-    ...(reader && event.guestPermissions?.seeList === false && { list_access: false }),
+    ...(event.googleMeeting?.organizer === false && { edit: false }),
+    ...((hidden || (reader && event.guestPermissions?.seeList === false)) && { list_access: false }),
   } } };
 }
 
@@ -114,6 +117,18 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
     });
     authorization.register({
       type: CALENDAR,
+      reviewActions: ["read", "edit", "manage_access"],
+      async reviewCatalog(context, id) {
+        const calendars = id ? [await calendar(context.workspace, id)] : await repository.workspaceCalendars(context.workspace);
+        const placements = new Map<string, Placement>();
+        const names = new Map<string, string>();
+        for (const record of calendars) {
+          if (!record) continue;
+          placements.set(record.id, calendarPlacement(context, record));
+          names.set(record.id, record.name);
+        }
+        return { placements, names, organizationRead: true };
+      },
       async resolve(workspace, ids, context) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
@@ -125,6 +140,23 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
     });
     authorization.register({
       type: FREE_BUSY,
+      reviewActions: ["read"],
+      async reviewCatalog(context, id, _departments, source) {
+        const records = id ? [await calendar(context.workspace, id)] : await repository.workspaceCalendars(context.workspace);
+        const names = new Map<string, string>();
+        const placements = new Map<string, Placement>();
+        for (const record of records) {
+          if (!record) continue;
+          const parent = await source(CALENDAR, record.id);
+          const org = record.organization !== "none" && member(context);
+          const role = parent.role ?? (org ? "viewer" : undefined);
+          names.set(record.id, record.name);
+          placements.set(record.id, { owner: record.owner, parents: [], boundary: {
+            id: record.id, role, readScope: "availability", reviewSource: parent.role ? "parent" : "organization",
+          } });
+        }
+        return { names, placements };
+      },
       async resolve(workspace, ids, context) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
@@ -140,6 +172,27 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
     });
     authorization.register({
       type: EVENT,
+      reviewActions: ["read", "edit", "list_access"],
+      async reviewCatalog(context, id, _departments, source, readable) {
+        const { workspace, actor } = context;
+        const records = id ? [await repository.event(workspace, id)] : [
+          ...await repository.events(workspace, await readable(CALENDAR), Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER),
+          ...await repository.invitations(workspace, actor.id, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER),
+        ];
+        const names = new Map<string, string>();
+        const origins = new Map<string, string>();
+        const placements = new Map<string, Placement>();
+        for (const event of records) {
+          if (!event || names.has(event.id)) continue;
+          const parent = await source(CALENDAR, event.calendar);
+          const placement = eventPlacement(context, event, parent.role);
+          if (placement.boundary) placement.boundary.reviewSource = parent.role ? "parent" : "participant";
+          placements.set(event.id, placement);
+          names.set(event.id, event.id);
+          if (parent.name) origins.set(event.id, parent.name);
+        }
+        return { names, origins, placements };
+      },
       async resolve(workspace, ids, context) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {

@@ -69,3 +69,7 @@ Check names, pictures and active roles in one snapshot for Chat. Compare suspend
 
 - [x] Seat capacity settings (`organization.seatLimit`, `organization.seatEnforcement`, `organization.seatWarningPercent`), capabilities (`organization.seats.get`, `organization.seats.update`), events (`organization.seats.changed`, `organization.seats.threshold`), and hard/soft seat enforcement across invitations, admission, CSV import, SCIM, and member reactivation (`ORG-BP-AT-01`).
 - [x] Employee directory administration settings, custom directory attributes (`workspace_directory_attributes`, migration 575), per-member hide-from-directory & profile fields (`organization.directory.settings.{get,update}`, `organization.directory.attribute.{list,save,delete}`, `organization.directory.profile.update`), enforcement in `people.ts`, and Admin › Directory › Directory settings UI (`ORG-BP-AT-02`).
+
+## BP57. Access review (review stage)
+
+- [x] Separate collaboration groups, automatic department groups and policy assignments. Verify both interface packs and optional Admin pinning. See `tests/groups-business.spec.ts` and `tests/groups-workspace.spec.ts`.

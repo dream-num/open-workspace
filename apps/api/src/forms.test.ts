@@ -290,6 +290,13 @@ copilotScenario("BP56 F.1: new form creates smart table, responses write records
   const bobMine = await ok<{ responses: FormResponseView[] }>("forms.response.mine", { formId: form.id }, bob);
   assert.equal(bobMine.responses.length, 1);
   assert.equal(bobMine.responses[0].answers["q-summary"], "VPN access");
+  const own = await ok<import("@open-workspace/core/access-review").AccessReviewByPersonResult>(
+    "authorization.review.byPerson", { userId: "bob", resourceType: "forms.response" }, ada);
+  const entry = own.entries.find(item => item.resource.id === submitted.response.id);
+  assert.equal(entry?.actions?.read?.allowed, true);
+  assert.equal(entry?.actions?.delete?.allowed, false);
+  assert.ok(entry?.sources.some(source => source.via === "respondent"));
+  assert.ok(!JSON.stringify(own).includes("VPN access"));
 
   // Ada reads the bound smart table via office.base.read and sees the written record!
   const baseRead = await ok<{ records: { id: string; values: Record<string, unknown> }[] }>(
@@ -372,6 +379,22 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
   const token = pub.form.publicToken!;
   assert.ok(token);
 
+  const inspect = () => ok<{ publications: { id: string; action: string }[]; entries: { resource: { id: string } }[] }>(
+    "authorization.review.byPerson", { userId: "bob" }, ada);
+  const review = await inspect();
+  assert.ok(review.publications.some(link => link.id === form.id && link.action === "respond"));
+  assert.ok(!review.entries.some(entry => entry.resource.id === form.baseFileId));
+  assert.ok(!JSON.stringify(review).includes(token));
+  for (const format of ["csv", "json"]) {
+    const exported = await ok<{ content: string }>("authorization.review.export", { mode: "by_person", userId: "bob", format }, ada);
+    assert.ok(exported.content.includes(form.id));
+    assert.ok(exported.content.includes("respond"));
+    assert.ok(!exported.content.includes(token));
+  }
+  const byFile = await ok<{ publication?: { id: string } }[]>("authorization.review.resource", { type: "drive.file", id: form.fileId }, ada);
+  assert.ok(byFile.some(row => row.publication?.id === form.id));
+  assert.ok(!JSON.stringify(byFile).includes(token));
+
   // Unauthenticated GET returns sanitized view (no baseFileId, no createdBy)
   const getPub = await call("GET", `/workspace-api/forms/public/${encodeURIComponent(token)}`);
   assert.equal(getPub.status, 200);
@@ -420,6 +443,10 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
   }, ipHeaders2);
   assert.equal(replay.status, 412);
 
+  await ok("forms.form.update", { id: form.id, publishing: { acceptingResponses: false } }, ada);
+  assert.ok((await inspect()).publications.some(link => link.id === form.id && link.action === "view_closed_form"));
+  await ok("forms.form.update", { id: form.id, publishing: { acceptingResponses: true } }, ada);
+
   // Adding a file_upload question makes the form REQUIRE SIGN-IN immediately!
   const withUpload = await ok<FormDefinition>("forms.form.update", {
     id: form.id,
@@ -430,6 +457,7 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
   }, ada);
   const pubGetBlockedUpload = await call("GET", `/workspace-api/forms/public/${encodeURIComponent(token)}`);
   assert.equal(pubGetBlockedUpload.status, 403);
+  assert.ok(!(await inspect()).publications.some(link => link.id === form.id));
   assert.equal(pubGetBlockedUpload.body.detail?.reason, "sign_in_required");
   const pubPostBlockedUpload = await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/responses`, {
     answers: { q1: "Blocked upload" },
@@ -468,6 +496,7 @@ copilotScenario("BP56 F.2: public form accepts unauthenticated responses, enforc
     audience: { kind: "public" },
   }, ada);
   assert.equal(pubBlockedLabel.status, 403);
+  assert.ok(!(await inspect()).publications.some(link => link.id === form.id));
   assert.match(String(pubBlockedLabel.body.message), /label|external/i);
 });
 
@@ -500,6 +529,9 @@ copilotScenario("BP56 F.3: anonymous internal form enforces one response per per
     answers: { "q-mood": 4, "q-note": "Great team culture" },
   }, bob);
   assert.equal(first.response.respondentUserId, null);
+  const anonymous = await ok<import("@open-workspace/core/access-review").AccessReviewByPersonResult>(
+    "authorization.review.byPerson", { userId: "bob", resourceType: "forms.response" }, ada);
+  assert.ok(!anonymous.entries.some(entry => entry.resource.id === first.response.id));
 
   // Bob tries a second submission -> 409 conflict via keyed HMAC-SHA256 dedup!
   const dup = await capability("forms.response.submit", {
@@ -1750,12 +1782,20 @@ copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5),
     targetResources: [secDeptForm.id],
     reason: "Preserve security survey responses during audit",
   }, ada);
+  const reviewedDelete = async (resourceType: string, id: string) => {
+    const report = await ok<import("@open-workspace/core/access-review").AccessReviewByPersonResult>(
+      "authorization.review.byPerson", { userId: "ada", resourceType }, ada);
+    return report.entries.find(entry => entry.resource.id === id)?.actions?.delete?.allowed;
+  };
+  assert.equal(await reviewedDelete("forms.response", bobSecSub.response.id), false);
+  assert.equal(await reviewedDelete("forms.form", secDeptForm.id), false);
   const heldDelete = await capability("forms.response.delete", { id: bobSecSub.response.id }, ada);
   assert.equal(heldDelete.status, 403, "deleting a form response covered by an active BP21 legal hold must be refused");
   const heldFormDelete = await capability("forms.form.delete", { id: secDeptForm.id }, ada);
   assert.equal(heldFormDelete.status, 403, "deleting a form covered by an active BP21 legal hold must be refused");
 
   await ok("admin.retention.hold.release", { id: hold.id, reason: "Audit completed" }, ada);
+  assert.equal(await reviewedDelete("forms.response", bobSecSub.response.id), true);
   const unheldDelete = await ok<{ deleted: boolean }>("forms.response.delete", { id: bobSecSub.response.id }, ada);
   assert.equal(unheldDelete.deleted, true, "deleting form response succeeds after BP21 legal hold is released");
 
@@ -1777,6 +1817,8 @@ copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5),
     answers: { q1: "Expired PII payload" },
   }, bob);
   await ok("forms.quiz.grade", { responseId: expSub.response.id, grades: { q1: { points: 5 } }, releaseNow: true }, ada);
+  assert.equal(await reviewedDelete("forms.form", expiredQuizForm.id), false);
+  assert.equal(await reviewedDelete("forms.response", expSub.response.id), false);
   // Confirm locked form cannot be deleted while it has locked responses!
   assert.equal((await capability("forms.form.delete", { id: expiredQuizForm.id }, ada)).status, 403);
   const baseBeforeSweep = await ok<{ records: { id: string }[] }>("office.base.read", { id: expiredQuizForm.baseFileId, table: expiredQuizForm.tableId }, ada);

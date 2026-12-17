@@ -233,6 +233,8 @@ export const groupKinds: readonly GroupKind[] = ["standard", "department", "dyna
 
 /** A group of members, which can be given access as one and can hold other groups. */
 export interface Group {
+  /** Separate from membership source and any policy attached to a collaboration group. */
+  policyOnly?: boolean;
   id: string;
   workspace: string;
   name: string;

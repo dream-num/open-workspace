@@ -757,7 +757,10 @@ test("CHAT-010, CHAT-014, CHAT-070: one draft across surfaces, shared pins and s
     await capture("split");
     await panel.locator(".ch-plus .popover-trigger").click();
     await expect(panel.locator(".ch-plus .popover-items")).toBeVisible();
-    await expect(panel.locator(".ch-plus .popover-items")).not.toContainText(/Create poll|Create survey|Create task|Tasks|Daily stand-up/);
+    for (const name of ["Create task", "Create poll", "Create survey"]) {
+      await expect(panel.locator(".ch-plus").getByRole("button", { name })).toBeVisible();
+    }
+    await expect(panel.locator(".ch-plus .popover-items")).not.toContainText(/Daily stand-up/);
     await ada.keyboard.press("Escape");
     await header.getByRole("link", { name: "Expand conversation" }).click();
     await header.getByRole("button", { name: "More options" }).click();
@@ -936,5 +939,110 @@ test("CHAT-014, CHAT-041: pinning a suggested Drive file uses the original messa
   } finally {
     await call(ada, "chat.conversation.delete", { conversation: space.id });
     await remove(ada, file);
+  }
+});
+
+test("CHAT-020, AGH-230, AGH-260: composer tools expand Home and keep personal tasks private in both packs", async () => {
+  test.setTimeout(120_000);
+  const [, ada, grace] = accounts;
+  const size = ada.viewportSize()!;
+  const dm = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  const self = await call<Conversation>(ada, "chat.conversation.self", {});
+  const group = await call<Conversation>(ada, "chat.conversation.create", { kind: "group", people: [ids.grace, ids.hedy] });
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Conference planning", people: [ids.grace] });
+  const home = ada.getByRole("region", { name: "Home", exact: true });
+  const main = ada.locator(".ch-main");
+  const thread = ada.locator(".ch-thread");
+  const tasks = ada.locator(".ch-tasks");
+  const tools = async (surface: Locator, activities: boolean) => {
+    const menu = surface.locator(".ch-plus");
+    await menu.locator(".popover-trigger").click();
+    await expect(menu.getByRole("button", { name: "Create task" })).toBeVisible();
+    for (const name of ["Create poll", "Create survey"]) {
+      await expect(menu.getByRole("button", { name })).toHaveCount(activities ? 1 : 0);
+    }
+    return menu;
+  };
+  const items = async (person: Page) => (await call<{ items: { id: string; title: string }[] }>(person, "todos.item.list", {})).items;
+  const created: string[] = [];
+  const messages = async () => (await call<{ messages: { id: string }[] }>(grace, "chat.message.list", { conversation: dm.id })).messages.map(item => item.id);
+  try {
+    await ada.setViewportSize({ width: 1440, height: 900 });
+    await ada.bringToFront();
+    const root = await call<{ id: string }>(grace, "chat.message.send", { conversation: space.id, text: "Who can prepare the slides?" });
+    await call(ada, "chat.message.send", { conversation: space.id, thread: root.id, text: "I can do it." });
+    await call(grace, "chat.message.send", { conversation: group.id, text: "Choose a time for the rehearsal." });
+    await call(grace, "chat.message.send", { conversation: dm.id, text: "Have you seen the agenda?" });
+    const before = await messages();
+    for (const pack of ["google", "slack"]) {
+      const open = (room: Conversation) => visit(ada, "?pack=" + pack + "#/chat/c/" + room.id);
+      const preview = async (room: Conversation) => {
+        await visit(ada, "?pack=" + pack + "#/chat");
+        await home.locator(`a[href="#/chat/c/${room.id}?pane=home"]`).click();
+      };
+      await preview(space);
+      if (pack === "slack") await expect(ada.getByTestId("slack-topbar")).toBeVisible();
+      await main.getByRole("textbox", { name: "Message", exact: true }).fill("Agenda draft");
+      await (await tools(main, true)).getByText("Create task").click();
+      await expect(home).toHaveCount(0);
+      await expect(tasks.getByLabel("Assign to a member")).toBeVisible();
+      await expect(main.getByRole("textbox", { name: "Message", exact: true })).toHaveText("Agenda draft");
+      await ada.goBack();
+      await expect(home).toBeVisible();
+      await expect(tasks).toHaveCount(0);
+      await home.locator(`a[href*="/t/${root.id}"]`).click();
+      // The shorter reply menu would fit below the trigger, in the space reserved by the notification.
+      await thread.evaluate(node => node.style.setProperty("--ow-attention-height", "180px"));
+      const replyTools = await tools(thread, false);
+      await expect.poll(() => replyTools.evaluate(node =>
+        node.querySelector(".popover-items")!.getBoundingClientRect().bottom <= node.getBoundingClientRect().top)).toBe(true);
+      await replyTools.getByText("Create task").click();
+      await expect(thread).toHaveCount(0);
+      await expect(tasks.getByLabel("Add a space task")).toBeVisible();
+      await preview(group);
+      await (await tools(main, true)).getByText("Create poll").click();
+      await expect(ada.getByRole("complementary", { name: "Create a poll" })).toBeVisible();
+      await expect(home).toHaveCount(0);
+      await ada.locator(".ch-conversation-head").getByRole("button", { name: "Open chat in a pop-up" }).click();
+      const popup = ada.getByRole("region", { name: "Pop-up chat" });
+      await (await tools(popup, true)).getByText("Create survey").click();
+      const survey = ada.getByRole("complementary", { name: "Create a short survey" });
+      await expect(survey).toBeVisible();
+      await expect(popup).toHaveCount(0);
+      // A notification can cover the submit button even after scrolling the form to its end.
+      await survey.evaluate(node => node.style.setProperty("--ow-attention-height", "180px"));
+      const post = survey.getByRole("button", { name: "Post survey" });
+      await post.scrollIntoViewIfNeeded();
+      await expect.poll(() => post.evaluate(node => window.innerHeight - node.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(180);
+      await (await tools(main, true)).getByText("Create task").click();
+      await expect(tasks).toContainText("My Tasks");
+      await open(self);
+      await (await tools(main, false)).getByText("Create task").click();
+      await expect(tasks.getByLabel("Title")).toBeVisible();
+      await preview(dm);
+      await (await tools(main, false)).getByText("Create task").click();
+      await expect(home).toHaveCount(0);
+      await expect(tasks.getByLabel("Assign to a member")).toHaveCount(0);
+      const title = "Review the agenda in " + pack;
+      const add = tasks.getByRole("button", { name: "Add", exact: true });
+      await expect(add).toBeDisabled();
+      await tasks.getByLabel("Title").fill(title);
+      await ada.route(api("capabilities/todos.item.create"), route => route.abort(), { times: 1 });
+      await add.click();
+      await expect(tasks.getByRole("alert")).toBeVisible();
+      await expect(tasks.getByLabel("Title")).toHaveValue(title);
+      await add.click();
+      await expect(tasks).toHaveCount(0);
+      const mine = (await items(ada)).filter(item => item.title === title);
+      expect(mine).toHaveLength(1);
+      created.push(mine[0].id);
+      expect((await items(grace)).map(item => item.id)).not.toContain(mine[0].id);
+      expect(await messages()).toEqual(before);
+    }
+  } finally {
+    await ada.setViewportSize(size);
+    for (const item of created) await call(ada, "todos.item.delete", { item });
+    for (const person of accounts) await call(person, "chat.conversation.leave", { conversation: group.id });
+    await call(ada, "chat.conversation.delete", { conversation: space.id });
   }
 });

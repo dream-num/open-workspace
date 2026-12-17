@@ -1,7 +1,7 @@
 import type { AdminScope, Department, DepartmentHead, DepartmentMember, DepartmentState, MemberProfileFields } from "@open-workspace/core/departments";
 import type { DirectoryAttributeDefinition, DirectoryAttributeValue } from "@open-workspace/core/directory-admin";
 import type { DynamicGroupRuleRecord, MemberCustomAttribute } from "@open-workspace/core/dynamic-groups";
-import type { GroupJoinRequest, GroupJoinRequestState, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
+import type { GroupPreference, GroupJoinRequest, GroupJoinRequestState, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type { OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder } from "@open-workspace/core/org-roles";
 import type {
   Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
@@ -158,6 +158,9 @@ export interface OrganizationRepository extends AdminRoleRepository {
   /** Every group that holds a group, directly or further up: a group may not join one of these. */
   groupsHolding(workspace: string, group: string): Promise<string[]>;
   /** Group business settings (BP25). */
+  groupPreferences(workspace: string, group: string): Promise<Map<string, GroupPreference>>;
+  putGroupPreference(workspace: string, group: string, user: string, preference: GroupPreference): Promise<void>;
+  groupJoinedAt(workspace: string, group: string, user: string): Promise<number | undefined>;
   groupSettings(workspace: string, groupId: string): Promise<GroupSettings | undefined>;
   allGroupSettings(workspace: string): Promise<Map<string, GroupSettings>>;
   putGroupSettings(settings: GroupSettings): Promise<void>;

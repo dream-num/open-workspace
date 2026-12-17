@@ -133,11 +133,11 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
   const [guestOpen, setGuestOpen] = useState(false);
   const [guestActive, setGuestActive] = useState(0);
   const [pendingGuest, setPendingGuest] = useState(false);
+  const [calendar, setCalendar] = useState(event?.calendar ?? draft?.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
   const guestSearch = usePeopleSearch((guestOpen || pendingGuest) && guest.trim() ? guest.trim() : undefined, {
-    sources: ["directory", "contact", "other", "external", "label"], resolveContacts: true,
+    sources: ["directory", "contact", "other", "external", "label", ...(calendar.startsWith("google-") ? [] : ["group" as const])], resolveContacts: true,
   });
   const guestResults = guestSearch.results;
-  const [calendar, setCalendar] = useState(event?.calendar ?? draft?.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
   const [lines, setLines] = useState<DescriptionLine[] | undefined>(event?.descriptionLines);
   const [eventKind, setEventKind] = useState<EventKind>(event?.eventKind ?? draft?.eventKind ?? "default");
   const [autoDecline, setAutoDecline] = useState<boolean>(event?.autoDecline ?? draft?.autoDecline ?? true);
@@ -326,7 +326,7 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
         .filter((uid) => !guests.some((g) => g.id === uid))
         .map(id => ({ id }));
       if (additions.length) setGuests([...guests, ...additions]);
-    } else if (entry.source === "directory") {
+    } else if (entry.source === "directory" || entry.kind === "group") {
       if (!guests.some((g) => g.id === entry.id)) setGuests([...guests, { id: entry.id, name: entry.name }]);
     } else {
       const matched = [entry.email, ...(entry.emails ?? [])]

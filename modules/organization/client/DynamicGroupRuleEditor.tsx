@@ -136,11 +136,13 @@ function decomposeRuleForVisual(rule: DynamicGroupRule): {
  * - Live Preview showing exact matching members before saving
  */
 export function DynamicGroupDialog({
+  policy,
   group,
   initialRecord,
   onClose,
   onSaved,
 }: {
+  policy?: boolean;
   group?: Group;
   initialRecord?: DynamicGroupDetail;
   onClose: () => void;
@@ -153,6 +155,7 @@ export function DynamicGroupDialog({
   const members = useAnswer<Member[]>("organization.member.list");
 
   const [name, setName] = useState(group?.name ?? "");
+  const [policyOnly, setPolicyOnly] = useState(group?.policyOnly ?? policy ?? false);
   const [email, setEmail] = useState(group?.email ?? "");
   const [description, setDescription] = useState(group?.description ?? "");
 
@@ -281,7 +284,8 @@ export function DynamicGroupDialog({
           })
         : await capability<DynamicGroupDetail>("organization.group.dynamic.create", {
             name: name.trim(),
-            ...(email.trim() ? { email: email.trim() } : {}),
+            policyOnly,
+            ...(!policyOnly && email.trim() ? { email: email.trim() } : {}),
             ...(description.trim() ? { description: description.trim() } : {}),
             ...rulePayload,
           });
@@ -377,10 +381,11 @@ export function DynamicGroupDialog({
           <input value={name} onChange={(e) => setName(e.target.value)} required/>
         </label>
         <div className="og-attr-grid">
-          <label className="og-field">
+          {!group && <label className="og-check"><input type="checkbox" checked={policyOnly} onChange={e => setPolicyOnly(e.target.checked)}/>{t("organization.groups.policyOnly")}</label>}
+          {!policyOnly && <label className="og-field">
             {t("organization.groups.address")}
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}/>
-          </label>
+          </label>}
           <label className="og-field">
             {t("organization.description")}
             <input value={description} onChange={(e) => setDescription(e.target.value)}/>

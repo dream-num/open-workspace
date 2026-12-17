@@ -136,19 +136,27 @@ test.describe("U9: Slack interface pack", () => {
     expect(moreBox!.width).toBeLessThanOrEqual(290);
     await expect(morePopup.getByRole("link", { name: "Groups", exact: true })).toBeVisible();
     await expect(morePopup.getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
-    await expect(morePopup.getByRole("link", { name: "Admin", exact: true })).toHaveCount(0);
+    await expect(morePopup.getByRole("link", { name: "Admin", exact: true })).toBeVisible();
     await expect(morePopup.getByRole("link", { name: "Drive", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Docs", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Sheets", exact: true })).toHaveCount(0);
     await expect(morePopup.getByRole("link", { name: "Slides", exact: true })).toHaveCount(0);
 
-    // Pin Decisions from `··· More`, verify it appears on the rail and persists across reload, then unpin via hover flyout.
+    // Pin Admin and Decisions from `··· More`, verify it appears on the rail and persists across reload, then unpin via hover flyout.
     const layoutSaved = () => page.waitForResponse(response => response.url().endsWith("/capabilities/admin.appearance.update") && response.ok());
+    await Promise.all([layoutSaved(), morePopup.locator('[data-rail-pin="admin"]').click()]);
+    await expect(rail.getByRole("link", { name: "Admin", exact: true })).toBeVisible();
     await Promise.all([layoutSaved(), morePopup.locator('[data-rail-pin="decisions"]').click()]);
     await expect(rail.getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.reload();
     await expect(page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true })).toBeVisible();
+    const adminLink = rail.getByRole("link", { name: "Admin", exact: true });
+    await expect(adminLink).toBeVisible();
+    await adminLink.hover();
+    await Promise.all([layoutSaved(), page.getByTestId("rail-flyout-unpin-admin").click()]);
+    await expect(adminLink).toHaveCount(0);
+    await expect(page.getByTestId("slack-topbar-admin")).toBeVisible();
     await page.getByTestId("slack-rail").getByRole("link", { name: "Decisions", exact: true }).hover();
     await expect(page.getByTestId("rail-flyout-unpin-decisions")).toBeVisible();
     await Promise.all([layoutSaved(), page.getByTestId("rail-flyout-unpin-decisions").click()]);
@@ -161,11 +169,17 @@ test.describe("U9: Slack interface pack", () => {
     await expect(page.locator(".ch-content[data-presentation-message='flat']")).toBeVisible();
     await snap(page, "02-chat-flat-blue-light");
 
-    // S3 No-sidebar full-width rounded sheet (Groups)
+    // Groups now supplies its own navigation. Check the same S1 layout as the other directory pages.
     await page.goto("/?pack=slack#/groups");
+    await expect(page.locator(".ow-slack-surface[data-template='s1'] .ow-slack-sidebar")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "My groups" })).toBeVisible();
+    await snap(page, "03-groups-s1-blue-light");
+
+    // The Sheets home keeps the S3 full-width sheet without a sidebar.
+    await page.goto("/?pack=slack#/sheet");
     await expect(page.locator(".ow-slack-surface[data-template='s3']")).toBeVisible();
     await expect(page.locator(".ow-slack-sidebar")).toHaveCount(0);
-    await snap(page, "03-groups-s3-blue-light");
+    await snap(page, "03-sheets-s3-blue-light");
 
     // S4 File editor: open the sample document, verify mode="file", collapsible rail persisting across reload, and no duplicate account menu
     await page.goto("/?pack=slack#/files");

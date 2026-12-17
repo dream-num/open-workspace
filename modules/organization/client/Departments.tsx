@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { TransferPreview } from "./MemberPolicies";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -644,7 +645,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
       onSaved={reloadAll}
     />}
 
-    {assigningMember && <MemberDepartmentsDialog
+    {assigningMember && <MemberDepartmentsDialog canReview={reader.administers}
       members={members}
       activeDepartments={activeDepartments}
       initialMember={assigningMember.member}
@@ -818,10 +819,11 @@ function HeadsDialog({ department, members, onClose, onSaved }: {
   </FormDialog>;
 }
 
-function MemberDepartmentsDialog({ members, activeDepartments, initialMember, defaultPrimary, onClose, onSaved }: {
+function MemberDepartmentsDialog({ canReview, members, activeDepartments, initialMember, defaultPrimary, onClose, onSaved }: {
   members: readonly Member[];
   activeDepartments: readonly Department[];
   initialMember?: Member;
+  canReview: boolean;
   defaultPrimary?: string;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -898,6 +900,8 @@ function MemberDepartmentsDialog({ members, activeDepartments, initialMember, de
               </label>)}
             </div>}
       </fieldset>
+      {canReview && <TransferPreview key={JSON.stringify([userId, primaryId, secondaryIds])} userId={userId}
+        assignment={{ primaryDepartmentId: primaryId || null, secondaryDepartmentIds: primaryId ? secondaryIds : [] }}/>}
     </>}
   </FormDialog>;
 }

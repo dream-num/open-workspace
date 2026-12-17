@@ -197,77 +197,91 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     return undefined;
   }
 
+  function requestPlacement(context: ExecutionContext, req: StoredApprovalRequest, steps: StoredApprovalStep[], template?: StoredApprovalTemplate): Placement {
+    const owner = req.requesterId;
+    if (context.actor.kind === "system") return { owner, parents: [] };
+    const audience = context.role !== "guest" && context.actor.kind !== "service"
+      ? readAudienceOf(context.actor.id, req, steps, template) : undefined;
+    if (!audience) return { owner, parents: [], boundary: { id: req.id, hidden: true } };
+    if (audience === "submitter") return { owner, parents: [] };
+    const edit = audience === "approver" || audience === "template_admin";
+    return { owner, parents: [], boundary: {
+      id: req.id, reviewSource: "approver", role: edit ? "editor" : "viewer", actions: { read: true, comment: true, edit },
+    } };
+  }
+
   const requestResourceResolver: ResourceResolver = {
     type: APPROVAL_REQUEST_RESOURCE,
+    reviewActions: ["read", "comment"],
+    async reviewCatalog(context, id) {
+      const { workspace } = context;
+      const names = new Map<string, string>();
+      if (id) {
+        const item = await repository.getRequest(workspace, id);
+        if (item) names.set(id, item.title);
+        return { names, placements: await this.resolve(workspace, [id], context) };
+      }
+      const requests = await repository.listRequests(workspace, { limit: Number.MAX_SAFE_INTEGER });
+      const templates = new Map((await repository.listTemplates(workspace)).map(template => [template.id, template]));
+      const steps = new Map<string, StoredApprovalStep[]>();
+      for (const step of await repository.listStepsByRequests(workspace, requests.map(item => item.id))) {
+        const list = steps.get(step.requestId) ?? [];
+        list.push(step);
+        steps.set(step.requestId, list);
+      }
+      const placements = new Map<string, Placement>();
+      for (const req of requests) {
+        names.set(req.id, req.title);
+        placements.set(req.id, requestPlacement(context, req, steps.get(req.id) ?? [], templates.get(req.templateId ?? "")));
+      }
+      return { placements, names };
+    },
     async resolve(workspace, ids, context) {
       const placements = new Map<string, Placement>();
-      const templateCache = new Map<string, StoredApprovalTemplate | undefined>();
+      const templates = new Map<string, StoredApprovalTemplate | undefined>();
       for (const id of ids) {
         const req = await repository.getRequest(workspace, id);
         if (!req) continue;
-        const steps = await repository.listSteps(workspace, id);
-        let tmpl: StoredApprovalTemplate | undefined;
-        if (req.templateId) {
-          if (!templateCache.has(req.templateId)) {
-            templateCache.set(req.templateId, await repository.getTemplate(workspace, req.templateId));
-          }
-          tmpl = templateCache.get(req.templateId);
-        }
-        if (context.actor.kind === "system") {
-          placements.set(id, { owner: req.requesterId, parents: [] });
-          continue;
-        }
-        if (context.role === "guest" || context.actor.kind === "service") {
-          placements.set(id, { owner: req.requesterId, parents: [], boundary: { id, hidden: true } });
-          continue;
-        }
-        const audience = readAudienceOf(context.actor.id, req, steps, tmpl);
-        if (!audience) {
-          // Hidden boundary ensures authorization.check fails closed with 404/not_found even if any grant existed.
-          placements.set(id, { owner: req.requesterId, parents: [], boundary: { id, hidden: true } });
-        } else if (audience === "submitter") {
-          placements.set(id, { owner: req.requesterId, parents: [] });
-        } else if (audience === "approver" || audience === "template_admin") {
-          placements.set(id, {
-            owner: req.requesterId,
-            parents: [],
-            boundary: { id, role: "editor", actions: { read: true, comment: true, edit: true } },
-          });
-        } else {
-          // copy_to recipient: read & comment only.
-          placements.set(id, {
-            owner: req.requesterId,
-            parents: [],
-            boundary: { id, role: "viewer", actions: { read: true, comment: true, edit: false } },
-          });
-        }
+        if (req.templateId && !templates.has(req.templateId)) templates.set(req.templateId, await repository.getTemplate(workspace, req.templateId));
+        placements.set(id, requestPlacement(context, req, await repository.listSteps(workspace, id), templates.get(req.templateId ?? "")));
       }
       return placements;
     },
   };
 
+  // Use the published name and audience for submitters, even when the next draft is being edited.
+  async function templatePlacement(context: ExecutionContext, tmpl: StoredApprovalTemplate, projection?: { groups: string[]; departments: string[] }) {
+    const { id, createdBy: owner } = tmpl;
+    const manage = context.actor.kind === "system" || (context.role !== "guest" && context.actor.kind !== "service" && await canManageTemplateRecord(context, tmpl));
+    const snapshot = !manage && tmpl.activeVersion > 0
+      ? await repository.getTemplateVersion(context.workspace, id, tmpl.activeVersion) : undefined;
+    const canRead = manage || await canSubmitTemplate(context, tmpl, snapshot?.submitterAudience, projection);
+    const placement: Placement = { owner, parents: [], boundary: canRead
+      ? { id, role: manage ? "manager" : "viewer", reviewSource: manage && owner === context.actor.id ? "owner" : "approver" }
+      : { id, hidden: true } };
+    return { placement, name: snapshot?.name ?? tmpl.name };
+  }
+
   const templateResourceResolver: ResourceResolver = {
     type: APPROVAL_TEMPLATE_RESOURCE,
+    reviewActions: ["read", "edit"],
+    async reviewCatalog(context, id, departments, _source, _readable, groups) {
+      const items = id ? [await repository.getTemplate(context.workspace, id)] : await repository.listTemplates(context.workspace);
+      const names = new Map<string, string>();
+      const placements = new Map<string, Placement>();
+      for (const item of items) {
+        if (!item) continue;
+        const { name, placement } = await templatePlacement(context, item, departments && groups ? { departments, groups } : undefined);
+        names.set(item.id, name);
+        placements.set(item.id, placement);
+      }
+      return { names, placements };
+    },
     async resolve(workspace, ids, context) {
       const placements = new Map<string, Placement>();
       for (const id of ids) {
         const tmpl = await repository.getTemplate(workspace, id);
-        if (!tmpl) continue;
-        if (context.actor.kind === "system") {
-          placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, role: "manager" } });
-          continue;
-        }
-        if (context.role === "guest" || context.actor.kind === "service") {
-          placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, hidden: true } });
-          continue;
-        }
-        if (await canManageTemplateRecord(context, tmpl)) {
-          placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, role: "manager" } });
-        } else if (await canSubmitTemplate(context, tmpl)) {
-          placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, role: "viewer" } });
-        } else {
-          placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, hidden: true } });
-        }
+        if (tmpl) placements.set(id, (await templatePlacement(context, tmpl)).placement);
       }
       return placements;
     },
@@ -388,6 +402,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     context: ExecutionContext,
     template: StoredApprovalTemplate,
     audienceOverride?: ApprovalSubmitterAudience,
+    projection?: { groups: string[]; departments: string[] },
   ): Promise<boolean> {
     if (context.role === "guest" || context.actor.kind === "service") return false;
     if (template.status !== "published") return false;
@@ -395,9 +410,9 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     // If template is department-scoped, requester must belong to that department (or descendant) or be a template admin/org admin.
     if (template.scopeDepartmentId && !template.templateAdminIds.includes(userId) && !isUnrestrictedOrgAdmin(context)) {
-      const deptChain = memberships?.departmentChain
+      const deptChain = projection?.departments ?? (memberships?.departmentChain
         ? await memberships.departmentChain(context.workspace, { user: userId }).catch(() => [])
-        : [];
+        : []);
       if (!deptChain.includes(template.scopeDepartmentId)) return false;
     }
 
@@ -407,13 +422,13 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     if (!ids.length) return true;
     if (aud.kind === "users") return ids.includes(userId);
     if (aud.kind === "groups") {
-      const groups = memberships ? await memberships.groupsOf(context.workspace, userId).catch(() => []) : [];
+      const groups = projection?.groups ?? (memberships ? await memberships.groupsOf(context.workspace, userId).catch(() => []) : []);
       return groups.some((g) => ids.includes(g));
     }
     if (aud.kind === "departments") {
-      const deptChain = memberships?.departmentChain
+      const deptChain = projection?.departments ?? (memberships?.departmentChain
         ? await memberships.departmentChain(context.workspace, { user: userId }).catch(() => [])
-        : [];
+        : []);
       if (!deptChain.length) return false;
       const leaf = deptChain[deptChain.length - 1];
       if (aud.includeDescendants !== false) return deptChain.some((d) => ids.includes(d));

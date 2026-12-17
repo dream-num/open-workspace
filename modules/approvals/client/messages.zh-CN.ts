@@ -1,4 +1,5 @@
 export default {
+  "approvals.target.group": "群组审批人",
   "approvals.draft.title": "标题",
   "approvals.draft.amount": "金额",
   "approvals.draft.details": "详情",

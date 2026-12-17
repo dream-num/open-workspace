@@ -1,13 +1,14 @@
 import { useSyncExternalStore } from "react";
-import { session as whoIsHere } from "@open-workspace/client-core/account";
+import { currentSession, session as whoIsHere } from "@open-workspace/client-core/account";
 import { callCapability, capabilityLabelKey, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
-import { describeSurface, surfaceDraftTarget, surfaceGeneration } from "@open-workspace/client-core/surface";
+import { describeSurface, surfaceDraftTarget, surfaceGeneration, type SurfaceDescription } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
 import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunAttachment, type RunSourceSelection, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { capability } from "./availability";
 import { answered, recheckSpokenSource, stopReading } from "./speech";
+import { historyBinding, matchesPage, rememberPin, summarySession, type Binding } from "./conversation-context";
 import { visibleAnswers } from "./visible-answers";
 
 /*
@@ -20,17 +21,17 @@ import { visibleAnswers } from "./visible-answers";
 /** What a turn shows, in the order it happened: text as it is written, and each call Copilot made. */
 export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep; labelKey?: string };
 export interface Turn { box?: ReturnType<typeof slideTextBox>; /** The reworded paragraphs are applied as bullets (BP19). */ bullets?: boolean; summary?: ReturnType<typeof inlineDocument>; summaryDiscarded?: boolean; title?: ReturnType<typeof slideTitle>; passage?: DocumentPassage; proofreading?: "review" | "dismissed"; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
-export interface Conversation { session?: string; turns: Turn[]; error?: string; pending?: { prompt: string; attachments?: RunAttachment[] } }
+export interface Conversation { session?: string; turns: Turn[]; binding?: Binding; opening?: boolean; error?: string; pending?: { prompt: string; attachments?: RunAttachment[] } }
 
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** What the person has open now, as the envelope the server checks. */
-export async function captureContext(entry?: typeof SETUP_CONTEXT | typeof IDENTITY_CONTEXT): Promise<ContextEnvelope> {
+export async function captureContext(entry?: typeof SETUP_CONTEXT | typeof IDENTITY_CONTEXT, pinned?: SurfaceDescription): Promise<ContextEnvelope> {
   const workspaceId = (await whoIsHere())?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   const base = { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.getRandomValues(new Uint32Array(4)).join("-"), workspaceId, capturedAt: Date.now() } as const;
   if (entry) return { ...base, moduleId: "admin", surfaceId: "#/setup", providerId: entry, resources: [] };
-  return { ...base, ...describeSurface() };
+  return { ...base, ...(pinned ?? describeSurface()) };
 }
 
 /** A turn as it was kept, for a conversation opened from the history: its calls, then its answer. */
@@ -179,16 +180,19 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
    * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
    * `input` only tells the conversation to show it as spoken.
    */
-  async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, options?: { documents?: string[]; sourceSelection?: RunSourceSelection[]; attachments?: RunAttachment[]; summarizeAttachment?: boolean }) {
+  async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, options?: { documents?: string[]; sourceSelection?: RunSourceSelection[]; attachments?: RunAttachment[]; summarizeAttachment?: boolean; refresh?: boolean }) {
     const text = prompt.trim();
     const summaryRequest = options?.summarizeAttachment;
+    if (state.opening && !summaryRequest) return;
     if (state.pending && (!summaryRequest || state.pending.attachments?.[0]?.id === options.attachments?.[0]?.id)) return;
-    // A file shortcut cannot steer an unrelated run. That run remains available in history.
-    if (summaryRequest && (state.pending || running(state))) startOver();
-    const revision = generation;
     const sourceSelection = options?.sourceSelection?.length ? options.sourceSelection : undefined;
     if (sourceSelection && (action || mode === "setup" || mode === "identity")) return;
     if (!text || (mode === "private" && (!state.session || action)) || (action && surfaceGeneration() !== checkedGeneration)) return;
+    const chatSummary = action === "summarizeChat" || action === "summarizeChatWithDocuments" || action === "summarizeUnreadChat" ? action : undefined;
+    const lookup = mode === "regular" && !options?.refresh && (summaryRequest || chatSummary);
+    // A shortcut invoked by another page must not write that page's content into a pinned history.
+    if (lookup || (action && !options?.refresh && state.binding && !matchesPage(state.binding, describeSurface()))) startOver();
+    const revision = generation;
     // A new prompt ends whatever answer is being read aloud, at once.
     stopReading();
     const current = running(state);
@@ -205,8 +209,25 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
         ?? (mode === "identity" ? IDENTITY_CONTEXT : mode === "setup" ? SETUP_CONTEXT : undefined);
       const draftTarget = action === "draftChatReply" ? surfaceDraftTarget() : undefined;
       // A question limited to chosen sources must never include the open app.
-      const context = mode === "private" || sourceSelection || summaryRequest ? undefined : await captureContext(setup);
+      const fixed = !action || options?.refresh ? state.binding?.surface : undefined;
+      const context = mode === "private" || sourceSelection || summaryRequest ? undefined : await captureContext(setup, fixed);
       if (revision !== generation || (action && surfaceGeneration() !== checkedGeneration)) return;
+      let session = state.session ?? upcoming;
+      if (lookup) {
+        const source = summaryRequest ? attachments?.[0] : context;
+        if (!source) return;
+        session = await summarySession(source, chatSummary);
+        if (!session || revision !== generation) return;
+        try {
+          const kept = await readSession(session);
+          if (revision === generation) restore(kept);
+          return;
+        } catch (error) {
+          // A failed history read should never silently spend a model call.
+          if (!(error instanceof CapabilityRefusal) || error.code !== "not_found") throw error;
+        }
+        if (revision !== generation || (action && surfaceGeneration() !== checkedGeneration)) return;
+      }
       if (action === "referenceDocuments" && options?.documents) {
         if (!context) return;
         const [open] = context.resources;
@@ -229,13 +250,16 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
         ...(summaryRequest && { summarizeAttachment: true }),
         ...(sourceSelection && { sourceSelection }),
         ...(attachments ? { attachments: attachments.map((item) => item.id) } : {}),
-        ...(state.session ?? upcoming ? { session: state.session ?? upcoming } : {}),
+        ...(session ? { session } : {}),
+        ...(context && (state.binding || chatSummary) && { pinContext: true }),
         ...(context ? { context } : {}),
       });
       if (revision !== generation) return;
       upcoming = undefined;
       const startedRun: RunView = !run.attachments?.length && attachments ? { ...run, attachments } : run;
-      if (!state.turns.some(turn => turn.run.id === startedRun.id)) set({ session: startedRun.session, turns: [...state.turns, { run: startedRun, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(box && action === "bulletSlideText" && { bullets: true }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
+      if (mode === "regular" && !lookup) rememberPin(startedRun.session);
+      const binding = lookup ? historyBinding({ id: startedRun.session, turns: [startedRun] }, workspace()) : state.binding;
+      if (!state.turns.some(turn => turn.run.id === startedRun.id)) set({ session: startedRun.session, binding, turns: [...state.turns, { run: startedRun, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(box && action === "bulletSlideText" && { bullets: true }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
       follow(startedRun.id);
       return true;
     } catch (error) {
@@ -290,34 +314,66 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     set(mode === "private" ? { session: state.session, turns: [] } : { turns: [] });
   }
 
+  const workspace = () => currentSession()?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  const readSession = (id: string) => callCapability<SessionView>("copilot.session.read", { id, deferSourceAnswers: true });
+
+  function restore(kept: SessionView, before = state.turns) {
+    // A turn still going is replayed from its first event, so that its text is not shown twice.
+    const turns = kept.turns.map(turn => {
+      const current = mode === "private" || turn.sourceSelection?.length ? state.turns.find(each => each.run.id === turn.id) : undefined;
+      if (turn.sourceSelection?.length && ended(turn)) return current && ended(current.run) ? current : keptTurn(turn);
+      if (current && (!ended(turn) || ended(current.run) || following.has(turn.id))) return current;
+      // Reopening a run needs its earlier events, including a pending confirmation.
+      following.get(turn.id)?.close();
+      following.delete(turn.id);
+      return ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 };
+    });
+    // A typed or spoken turn may have been accepted while the private thread was reloading.
+    if (mode === "private") turns.push(...state.turns.filter(turn => !before.includes(turn) && !turns.some(each => each.run.id === turn.run.id)));
+    upcoming = undefined;
+    set({ session: kept.id, turns, ...(mode === "regular" && { binding: historyBinding(kept, workspace()) }), ...(mode === "private" && { pending: state.pending }) });
+    for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
+  }
+
+  function pin(binding?: Binding) {
+    if (mode !== "regular" || state.binding?.summary || state.pending || state.opening || running(state)) return;
+    if (state.session) rememberPin(state.session, state.turns.at(-1)?.run.id, binding);
+    set({ ...state, binding });
+  }
+
+  function refreshSummary(prompt: string) {
+    const binding = state.binding;
+    if (!binding?.summary || running(state) || state.pending) return;
+    if (binding.summary === "file") {
+      if (binding.file) return say(prompt, "text", undefined, undefined, { refresh: true, summarizeAttachment: true, attachments: [binding.file] });
+      return;
+    }
+    return say(prompt, "text", binding.summary, surfaceGeneration(), { refresh: true });
+  }
+
   /** Opens a conversation from the history, and follows its turn still going. */
   async function open(session: string) {
     if (mode !== "private") stopReading();
-    if (mode === "regular") { generation++; draft.current = undefined; }
+    if (mode === "regular") {
+      generation++;
+      draft.current = undefined;
+      upcoming = undefined;
+      // History closes immediately. Do not let a follow-up go to the previous conversation during the read.
+      set({ turns: [], opening: true });
+    }
     const revision = generation;
     const before = state.turns;
     try {
-      const kept = await callCapability<SessionView>("copilot.session.read", { id: session, deferSourceAnswers: true });
-      if (revision !== generation) return;
-      // A turn still going is replayed from its first event, so that its text is not shown twice.
-      const turns = kept.turns.map(turn => {
-        const current = mode === "private" || turn.sourceSelection?.length ? state.turns.find(each => each.run.id === turn.id) : undefined;
-        if (turn.sourceSelection?.length && ended(turn)) return current && ended(current.run) ? current : keptTurn(turn);
-        if (current && (!ended(turn) || ended(current.run) || following.has(turn.id))) return current;
-        return ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 };
-      });
-      // A typed or spoken turn may have been accepted while the private thread was reloading.
-      if (mode === "private") turns.push(...state.turns.filter(turn => !before.includes(turn) && !turns.some(each => each.run.id === turn.run.id)));
-      upcoming = undefined;
-      set({ session: kept.id, turns, ...(mode === "private" && { pending: state.pending }) });
-      for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
+      const kept = await readSession(session);
+      if (revision === generation) restore(kept, before);
     } catch (error) {
-      if (revision === generation) set({ ...state, error: messageOf(error) });
+      if (revision === generation) set({ ...state, opening: false, error: messageOf(error) });
     }
   }
 
   async function remove(session: string) {
     await callCapability("copilot.session.remove", { id: session });
+    rememberPin(session);
     if (state.session === session) startOver();
   }
 
@@ -329,7 +385,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     update(runId, turn => turn.proofreading === "review" ? { ...turn, proofreading: "dismissed" } : turn);
   }
   const dismissError = () => set({ ...state, error: undefined });
-  return { voiceOwner, draft, get generation() { return generation; }, useConversation, say, stop, answer, startOver, open, remove, uploadFolder, checkedAnswers, dismissError, dismissCorrections, discardSummary };
+  return { voiceOwner, draft, get generation() { return generation; }, useConversation, say, stop, answer, startOver, open, remove, pin, refreshSummary, uploadFolder, checkedAnswers, dismissError, dismissCorrections, discardSummary };
 }
 
 export const conversationStore = createConversationStore("regular");

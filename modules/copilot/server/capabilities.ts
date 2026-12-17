@@ -148,7 +148,12 @@ const run: JsonSchema = {
     attachments: { type: "array", items: runAttachment, description: "Drive files attached to this turn for on-demand tool reading or vision input." },
     prompt: { type: "string" }, input: { type: "string", enum: ["voice"], description: "voice when the person said the prompt; left out for a typed one." },
     answer: { type: "string", description: "The answer as far as it is written." }, target,
-    context: { type: "object", description: "What Copilot saw when the run started.", properties: { moduleId: { type: "string" }, surfaceId: { type: "string" }, providerId: { type: "string" }, identityProposal: identityProposalSchema, slideParagraphs: { type: "array", items: { type: "array", items: { type: "string" } } }, sight: { type: "string", enum: ["content", "file", "page"] }, note: { type: "string" }, resources: { type: "array", items: ref } } },
+    context: { type: "object", description: "What Copilot saw when the run started.", properties: {
+      pinned: { type: "object", required: ["name", "contentRefs"], properties: {
+        name: { type: "string" }, contentRefs: (contextEnvelopeSchema.properties as Record<string, JsonSchema>).contentRefs,
+        summary: { type: "string", enum: chatActions.filter(action => action !== "draftChatReply") },
+      } },
+      moduleId: { type: "string" }, surfaceId: { type: "string" }, providerId: { type: "string" }, identityProposal: identityProposalSchema, slideParagraphs: { type: "array", items: { type: "array", items: { type: "string" } } }, sight: { type: "string", enum: ["content", "file", "page"] }, note: { type: "string" }, resources: { type: "array", items: ref } } },
     profileVersion: { type: "string" }, provider: { type: "string" }, use: { type: "string" }, startedAt: { type: "number" }, endedAt: { type: "number" },
     flowDraft: { type: "string", description: "The private Flow draft saved for its owner to preview." },
     error: { type: "string" }, steps: { type: "array", items: step }, ask,
@@ -313,6 +318,7 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
           input: promptInput,
           session: { type: "string", maxLength: 100, description: "The conversation to continue, as an earlier run answered. An id the caller has no conversation by starts a new one under it, as an AG-UI thread does; left out, a new conversation starts." },
           context: contextEnvelopeSchema,
+          pinContext: { type: "boolean", description: "Keep checked source references with this turn for follow-ups, without saving selections or editor state." },
           slideAction: { type: "string", enum: [...slideActions], description: "Summarize the active slide, or suggest wording for its saved title or selected text box; bulletSlideText words each paragraph of the text box as one short bullet point. Each action reads only its chosen source and offers no editing tool." },
           sheetAction: { type: "string", enum: [...sheetActions], description: "Read only the active worksheet or selected cells. Workbook inventory and changes are excluded." },
           docAction: { type: "string", enum: [...docActions], description: "Summarize a single selected native document in Drive, or summarize or propose wording for the selected range in the editor. Proofread a saved editable passage with proofreadPassage. A completed run returns its proposed replacement, or an empty answer if it suggests no corrections. For referenceDocuments, name the open Docs or Smart Docs file followed by the additional documents, or use drive.documents on drive:selection with 2 to 20 native files and a matching whole office.doc.read reference for each, in order. Only those documents may be read. inlineDocumentSummary proposes a main-body summary at the acknowledged revision, excluding the accepted paragraph. An editor accepts it separately through office.doc.write with summary mode." },

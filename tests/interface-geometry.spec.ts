@@ -41,6 +41,56 @@ test("the Google Chat header keeps its settings symbol centered at the header si
   }
 });
 
+for (const route of ["chat", "files", "mail", "calendar", "doc"]) {
+  test(`U6: the Google assistant docks below the full-width ${route} header`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?pack=google#/${route}`);
+    const trigger = page.locator('header button[data-panel="copilot"]');
+    const header = page.locator("header").filter({ has: page.locator('button[data-panel="copilot"]') });
+    const panel = page.locator('aside[data-panel="copilot"]');
+    await expect(trigger).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const original = await box(header);
+    expect(original.width).toBe(1440);
+    const button = await box(trigger);
+    const expectDocked = async () => {
+      await expect.poll(async () => (await box(panel)).y).toBe(original.y + original.height);
+      expect(await box(header)).toEqual(original);
+      expect(await box(trigger)).toEqual(button);
+    };
+    await trigger.click();
+    await expectDocked();
+
+    if (route === "chat") {
+      const width = (await box(panel)).width;
+      const handle = await box(panel.getByRole("separator", { name: "Resize side panel" }));
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + 80);
+      await page.mouse.down();
+      await page.mouse.move(handle.x - 80, handle.y + 80);
+      await page.mouse.up();
+      expect((await box(panel)).width).toBeGreaterThan(width);
+      await expectDocked();
+    }
+
+    // A visible account menu can still be underneath the assistant. Exercise its close button.
+    await header.getByRole("button", { name: /^Account/ }).click();
+    await header.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(panel).toBeVisible();
+    if (route === "doc") {
+      const sort = await box(page.getByLabel("Sort options"));
+      expect(sort.x + sort.width).toBeLessThanOrEqual((await box(panel)).x);
+    }
+    if (route === "calendar" || route === "mail") {
+      await page.setViewportSize({ width: 950, height: 844 });
+      const wrapped = await box(header);
+      expect(wrapped.height).toBeGreaterThan(original.height);
+      await expect.poll(async () => (await box(panel)).y).toBe(wrapped.y + wrapped.height);
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await box(panel)).toMatchObject({ x: 0, y: 0, width: 390 });
+    }
+  });
+}
+
 test("resizing keeps the person card on screen and dismisses Drive menus anchored to a point", async ({ page }) => {
   await page.goto("/#/files");
   const modified = page.getByRole("button", { name: "Modified", exact: true });
@@ -166,28 +216,29 @@ for (const [pack, height] of [["google", 40], ["slack", 36]] as const) {
     }
   });
 
-  test(`${pack} group creation keeps fields spaced and stationary when an email replaces the slug`, async ({ page }) => {
+  test(`${pack} group creation keeps fields spaced and stationary while editing the optional email`, async ({ page }) => {
     await page.goto(`/?pack=${pack}#/groups`);
     await page.getByRole("button", { name: "Create group" }).click();
     const dialog = page.getByRole("dialog", { name: "Create group" });
     const email = dialog.getByLabel("Group email");
-    const slug = dialog.getByLabel("Email slug (optional)");
+    const nextStep = dialog.getByRole("button", { name: "Next", exact: true });
     const description = dialog.getByLabel("Description");
     for (const width of [1440, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect(slug).toBeVisible();
+      await expect(email).toBeVisible();
+      await dialog.getByLabel("Name", { exact: true }).fill("Research");
       await page.evaluate(() => document.fonts.ready);
       const field = await box(email);
-      const next = await box(dialog.locator("label").filter({ has: page.getByLabel("Email slug (optional)") }));
+      const next = await box(dialog.locator("label").filter({ has: page.getByLabel("Description") }));
       expect(next.y - field.y - field.height).toBeGreaterThanOrEqual(12);
       const before = await box(description);
       await email.fill("group@example.com");
-      await expect(slug).toBeDisabled();
+      await expect(nextStep).toBeEnabled();
       expect(await box(description)).toEqual(before);
       await email.clear();
-      await expect(slug).toBeEnabled();
+      await expect(nextStep).toBeEnabled();
       expect(await box(description)).toEqual(before);
-      await expectRow(["Cancel", "Create"].map(name => dialog.getByRole("button", { name, exact: true })), height);
+      await expectRow([dialog.getByRole("button", { name: "Cancel", exact: true }), nextStep], height);
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
   });

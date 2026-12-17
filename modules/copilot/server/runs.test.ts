@@ -6,7 +6,7 @@ import type { TaskView } from "@open-workspace/core/task";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { ProfileInEffect, RunEvent } from "@open-workspace/copilot-contracts";
+import { pinnedContext, samePinnedContent, type ProfileInEffect, type RunEvent } from "@open-workspace/copilot-contracts";
 import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
@@ -376,6 +376,57 @@ test("a page that stops following stops nothing; cancelling does, and takes back
   assert.equal(state.request?.state, "cancelled", "what nothing will run is taken back");
   assert.equal((await repository.run("default", started.id))?.steps[0].outcome, "declined");
   assert.equal(state.ran, 0);
+});
+
+test("a pin distinguishes sources within the same resource and ignores pagination", () => {
+  for (const [capability, key] of [["mail.thread.get", "message"], ["chat.message.list", "thread"], ["office.sheet.read", "sheetId"], ["office.slide.read", "slideId"]]) {
+    const ref = { resource: { workspace: ada.workspace, type: "drive.file", id: "item" }, capability, description: "Source" };
+    const pinned = [{ ...ref, input: { [key]: "first" } }];
+    assert.equal(samePinnedContent(pinned, [{ ...ref, input: { [key]: "first", cursor: "next" } }]), true);
+    assert.equal(samePinnedContent(pinned, [{ ...ref, input: { [key]: "second" } }]), false);
+    assert.equal(samePinnedContent(pinned, [{ ...ref, input: {} }]), false);
+  }
+});
+
+test("a Sites element selected at a draft offset cannot be pinned across revisions", () => {
+  const resource = { workspace: ada.workspace, type: "drive.file", id: "launch-site" };
+  const input = { site: resource.id, path: "index.html", start: 12, version: 7 };
+  assert.equal(pinnedContext({
+    contextId: "selection", moduleId: "sites", surfaceId: "site:launch-site", providerId: "sites.part",
+    sight: "content", note: "", resources: [{ ref: resource, may: { read: true, edit: true } }], refused: [],
+    contentRefs: [{ resource, capability: "sites.part.read", description: "Selected element", input }],
+  }), undefined);
+});
+
+test("a pinned thread keeps its address without drafts and checks access again on a follow-up", async () => {
+  const ref = { workspace: ada.workspace, type: "chat.conversation", id: "launch" };
+  const source = { resource: ref, capability: "chat.message.list", description: "Thread", input: { conversation: ref.id, thread: "schedule", forAssistant: true } };
+  const surface = {
+    schemaVersion: 1 as const, workspaceId: ada.workspace, moduleId: "chat", contextId: "thread-view", capturedAt: Date.now(),
+    surfaceId: "chat:thread", providerId: "chat.conversation", resources: [ref], viewState: { conversationName: "Launch", draft: "unsent" },
+    contentRefs: [{ ...source, input: { ...source.input, cursor: "page-one" } }],
+  };
+  let allowed = true;
+  const runs = createRuns({
+    repository: memoryCopilot(), registry: registry(), profiles, settings,
+    contexts: {
+      resolve: async () => ({
+        ...surface, sight: "content", note: "",
+        resources: allowed ? [{ ref, may: { read: true, edit: false } }] : [],
+        refused: allowed ? [] : [{ ref, reason: "not a member" }],
+      }),
+      revisionOf: async () => undefined,
+    },
+    provider: scripted(async () => ({ answer: "Thursday", state: "done" })),
+  });
+  const input = { prompt: "When?", context: surface, pinContext: true };
+  const started = await runs.start(input, ada);
+  assert.deepEqual(started.context?.pinned, { name: "Launch", contentRefs: [source] });
+  for await (const event of runs.follow(started.id, 0, ada, AbortSignal.timeout(5000))) {
+    if (event.type === "run.finished") break;
+  }
+  allowed = false;
+  await assert.rejects(runs.start({ ...input, session: started.session }, ada), { code: "forbidden" });
 });
 
 test("confirming a change validates the current target revision before the approved call is made again", async () => {

@@ -5,7 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { ancestorIdsOf } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  defaultGroupSettings, groupArchiveVisibilities, groupBusinessEvents, groupBusinessSettingKeys, groupJoinPolicies,
+  collaborationGroup, groupSubscriptions, type GroupPreference, type GroupSubscription, defaultGroupSettings, groupArchiveVisibilities, groupBusinessEvents, groupBusinessSettingKeys, groupJoinPolicies,
   groupJoinRequestStates, groupMemberCreationPolicies, groupModerationPolicies, groupModerationStates, groupPostPolicies,
   groupRoles, groupTopicStatuses, normalizeGroupSlug,
   type ExpandedGroupMember, type GroupDetail, type GroupJoinPolicy, type GroupJoinRequest, type GroupJoinRequestState,
@@ -28,6 +28,7 @@ import {
   assertNoGroupNestingDynamicCycle, findSelfJoinGroupInSubtree, isGroupReferencedByDynamicRule,
   syncDynamicGroups, transitiveGroupIdsAffectingLocks,
 } from "./dynamic-groups.ts";
+import { visibleDepartmentIdsFor } from "./departments.ts";
 import { groupSight } from "./people.ts";
 import type { OrganizationRepository } from "./repository.ts";
 
@@ -94,6 +95,7 @@ const groupDetailSchema: JsonSchema = {
   properties: {
     id: { type: "string" }, workspace: { type: "string" }, name: { type: "string" }, email: { type: "string" },
     description: { type: "string" }, createdAt: { type: "number" }, memberCount: { type: "number" },
+    departmentId: { type: "string" }, automatic: { type: "boolean" }, joinedAt: { type: "number" }, preference: { type: "object" },
     membershipLocked: { type: "boolean" },
     membershipLockSettings: { type: "array", items: { type: "string" } },
     settings: groupSettingsValuesSchema,
@@ -295,9 +297,18 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
   const requireOrgAdmin = (context: ExecutionContext) => {
     if (!isOrgAdmin(context)) throw new WorkspaceError("forbidden", "Only the organization's administrators can do this.");
   };
-  const requireGroup = async (store: OrganizationRepository, workspace: string, id: string): Promise<Group> => {
-    const found = await store.group(workspace, id);
-    if (!found) throw new WorkspaceError("not_found", "There is no such group in this organization.");
+  async function visibleDepartments(store: OrganizationRepository, context: ExecutionContext) {
+    if (isOrgAdmin(context)) return undefined;
+    const all = await store.departments(context.workspace, { includeArchived: true });
+    const read = () => visibleDepartmentIdsFor(store, configuration, context, all);
+    return store !== repository && repository.withTransactionReads ? repository.withTransactionReads(read) : read();
+  }
+  const requireGroup = async (store: OrganizationRepository, context: ExecutionContext, id: string, purpose: "collaboration" | "directory" | "admin" = "collaboration"): Promise<Group> => {
+    const found = await store.group(context.workspace, id);
+    if (found?.departmentId && (await visibleDepartments(store, context))?.has(found.departmentId) === false) {
+      throw new WorkspaceError("not_found", "There is no such group in this organization.");
+    }
+    if (!found || (purpose !== "admin" && found.policyOnly) || (purpose === "collaboration" && !collaborationGroup(found))) throw new WorkspaceError("not_found", "There is no such group in this organization.");
     return found;
   };
   const named = (value: unknown, what = "A name") => {
@@ -309,7 +320,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     if (isOrgAdmin(context)) return;
     const locks = await transitiveGroupLockSettings(store, configuration, workspace, groupId);
     if (locks.length > 0) {
-      throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
+      throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions.`);
     }
   };
   const requireNotDepartmentGroup = (group: Group, message = "Department groups are managed automatically from the department tree and cannot be edited manually.") => {
@@ -385,13 +396,17 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     return {
       id: found.id,
       workspace: found.workspace,
-      name: found.name,
+      name: found.kind === "department" ? found.name.replace(/ and below$/, "") : found.name,
+      ...(found.departmentId ? { departmentId: found.departmentId } : {}),
       ...(found.email ? { email: found.email } : {}),
       ...(found.description ? { description: found.description } : {}),
       createdAt: found.createdAt,
       memberCount: found.memberCount,
+      automatic: found.kind === "dynamic" || found.kind === "department",
+      preference: (await store.groupPreferences(context.workspace, found.id)).get(context.actor.id) ?? {},
+      ...(standing.directRole ? { joinedAt: await store.groupJoinedAt(context.workspace, found.id, context.actor.id) } : {}),
       membershipLocked: locks.length > 0,
-      ...(locks.length ? { membershipLockSettings: locks } : {}),
+      ...(locks.length && standing.orgAdmin ? { membershipLockSettings: locks } : {}),
       settings,
       ...(standing.directRole ? { myRole: standing.directRole } : {}),
       isMember: standing.isMember,
@@ -414,8 +429,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       expandGroupMembers(store, context.workspace, group.id),
     ]);
     const allGroupEmails = new Set(allGroups.map((g) => g.email?.trim().toLowerCase()).filter((e): e is string => Boolean(e)));
+    const preferences = await store.groupPreferences(context.workspace, group.id);
     const recipients = [...new Set(
-      expanded
+      expanded.filter(m => (preferences.get(m.userId)?.subscription ?? "each") === "each")
         .map((m) => m.email?.trim().toLowerCase())
         .filter((addr): addr is string => Boolean(addr && !allGroupEmails.has(addr))),
     )].sort().slice(0, MAX_GROUP_RECIPIENTS);
@@ -493,8 +509,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       let recipients: string[] = [];
       if (moderationState === "approved" && settings.distributionEnabled) {
         const members = await expandGroupMembers(repository, context.workspace, found.id);
+        const preferences = await repository.groupPreferences(context.workspace, found.id);
         recipients = [...new Set(
-          members
+          members.filter(m => (preferences.get(m.userId)?.subscription ?? "each") === "each")
             .map((m) => m.email?.trim().toLowerCase())
             .filter((e): e is string => Boolean(e && !allGroupEmails.has(e))),
         )].sort();
@@ -616,9 +633,69 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
   });
 
   const capabilities: Capability[] = [
+    capability<Record<string, never>>({
+      ...query, ...memberRead, id: "organization.group.creation",
+      acts: [{ act: "read", resource: "organization.group" }],
+      description: "Checks the active organization’s creation policy and returns whether this member can create collaboration groups.",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: { type: "object", properties: { allowed: { type: "boolean" } }, required: ["allowed"] },
+    }, async (_, context) => {
+      requireMember(context);
+      return { allowed: isOrgAdmin(context) || await configuration?.value<GroupMemberCreationPolicy>(
+        groupBusinessSettingKeys.memberCreation, placesOf(context.workspace)) !== "admins_only" };
+    }),
+    capability<{ id: string; subscription?: GroupSubscription; favorite?: boolean; visit?: boolean; topicId?: string; starred?: boolean }>({
+      ...command, ...memberWrite, id: "organization.group.preference.update", idempotent: true,
+      acts: [{ act: "read", resource: "organization.group" }],
+      description: "Save the caller's subscription, favorite, latest visit or conversation star for a visible collaboration group.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: {
+        id: { type: "string" }, subscription: { enum: [...groupSubscriptions] }, favorite: { type: "boolean" },
+        visit: { type: "boolean" }, topicId: { type: "string" }, starred: { type: "boolean" },
+      } },
+      output: { type: "object", properties: {
+        subscription: { enum: [...groupSubscriptions] }, favorite: { type: "boolean" }, lastVisit: { type: "number" },
+        starred: { type: "array", items: { type: "string" } }, digestSince: { type: "number" },
+      } },
+    }, async (input, context) => {
+      requireMember(context);
+      const { workspace, actor } = context;
+      const id = input.id;
+      return repository.atomically(async store => {
+        const group = await requireGroup(store, context, id);
+        const standing = await callerGroupStanding(store, context, id);
+        const settings = effectiveSettingsOf(await store.groupSettings(workspace, id));
+        if (!collaborationGroup(group) || (!settings.discoverable && !standing.isMember && !standing.orgAdmin)) {
+          throw new WorkspaceError("not_found", "There is no such group in this organization.");
+        }
+        const preference: GroupPreference = (await store.groupPreferences(workspace, id)).get(actor.id) ?? {};
+        if (input.subscription !== undefined) {
+          if (!standing.isMember || !group.email) throw new WorkspaceError("forbidden", "Only members of a mailing list can subscribe.");
+          if (input.subscription !== preference.subscription) preference.digestSince = Date.now();
+          preference.subscription = input.subscription;
+        }
+        if (input.favorite !== undefined) preference.favorite = input.favorite;
+        if (input.visit) preference.lastVisit = Date.now();
+        if (input.topicId && input.starred !== undefined) {
+          const topic = await store.groupTopic(workspace, id, input.topicId);
+          if (!topic || !canReadArchive(settings.archiveVisibility, standing) ||
+              (topic.moderationState !== "approved" && !standing.manages && topic.authorId !== actor.id)) {
+            throw new WorkspaceError("not_found", "There is no such conversation.");
+          }
+          const stars = new Set(preference.starred);
+          if (input.starred) stars.add(topic.id);
+          else stars.delete(topic.id);
+          preference.starred = [...stars];
+        }
+        await store.putGroupPreference(workspace, id, actor.id, preference);
+        await events?.publish(context, groupBusinessEvents.preferenceChanged.type, { groupId: id }, { subject: id });
+        return preference;
+      });
+    }),
     // 1. Create a group (member-owned or admin-owned, honoring `organization.groups.memberCreation`)
     capability<{
       name: string; email?: string; slug?: string; description?: string;
+      initialMembers?: { id: string; role: "member" | "manager" }[];
+      subscription?: GroupSubscription;
       settings?: Partial<GroupSettingsValues>;
     }>({
       ...command, ...memberWrite, id: "organization.group.create", idempotent: false,
@@ -629,6 +706,11 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         properties: {
           name: { type: "string", minLength: 1, maxLength: 160 },
           email: { type: "string", description: "Group email address (optional; overrides slug)." },
+          initialMembers: { type: "array", maxItems: MAX_GROUP_RECIPIENTS, items: {
+            type: "object", required: ["id", "role"], additionalProperties: false,
+            properties: { id: { type: "string" }, role: { enum: ["member", "manager"] } },
+          } },
+          subscription: { enum: [...groupSubscriptions] },
           slug: { type: "string", description: "Local-part slug used to build <slug>@<verified-domain> when email is omitted." },
           description: { type: "string", maxLength: 1000 },
           settings: groupSettingsValuesSchema,
@@ -676,6 +758,17 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           ...(input.description?.trim() ? { description: input.description.trim() } : {}),
         });
         await store.putGroupSettings(mergedSettings);
+        for (const member of input.initialMembers ?? []) {
+          if (member.id === context.actor.id) continue;
+          const person = await store.member(context.workspace, member.id);
+          if (!person || person.state !== "active" || person.role === "guest") {
+            throw new WorkspaceError("invalid_input", "Select active organization members.");
+          }
+          await store.addGroupMember(context.workspace, id, "user", member.id, member.role);
+          if (input.subscription && input.subscription !== "each") {
+            await store.putGroupPreference(context.workspace, id, member.id, { subscription: input.subscription, digestSince: now });
+          }
+        }
         // Creator becomes the group's business owner if they are an active member of this organization.
         if (context.actor.kind === "person" && await store.member(context.workspace, context.actor.id)) {
           await store.addGroupMember(context.workspace, id, "user", context.actor.id, "owner");
@@ -685,7 +778,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           groupId: id, name, ...(email ? { email } : {}), createdBy: context.actor.id,
         }, { subject: id });
       });
-      const created = await requireGroup(repository, context.workspace, id);
+      const created = await requireGroup(repository, context, id);
       return buildDetail(repository, context, created);
     }),
 
@@ -710,7 +803,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       ]);
       const orgAdmin = isOrgAdmin(context);
       const needle = (q ?? "").trim().toLowerCase();
-      const detailed = await Promise.all(allGroups.map((entry) => buildDetail(repository, context, entry, settingsMap)));
+      const visible = await visibleDepartments(repository, context);
+      const detailed = await Promise.all(allGroups.filter(group => collaborationGroup(group)
+        && (!group.departmentId || !visible || visible.has(group.departmentId))).map((entry) => buildDetail(repository, context, entry, settingsMap)));
       return detailed.filter((entry) => {
         if (!orgAdmin && !entry.isMember && !entry.settings.discoverable) return false;
         if (filter === "my_groups" && !entry.isMember) return false;
@@ -732,7 +827,8 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: groupDetailSchema,
     }, async ({ id }, context) => {
       requireMember(context);
-      const found = await requireGroup(repository, context.workspace, id);
+      const found = await requireGroup(repository, context, id);
+      if (!collaborationGroup(found)) throw new WorkspaceError("not_found", "There is no such group in this organization.");
       const detail = await buildDetail(repository, context, found);
       if (!isOrgAdmin(context) && !detail.isMember && !detail.settings.discoverable) {
         throw new WorkspaceError("not_found", "There is no such group in this organization.");
@@ -761,10 +857,13 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: groupDetailSchema,
     }, async (input, context) => {
       requireMember(context);
-      const found = await requireGroup(repository, context.workspace, input.id);
+      const found = await requireGroup(repository, context, input.id, "directory");
       const standing = await callerGroupStanding(repository, context, found.id);
       if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can change its settings.");
       if (found.kind === "department") {
+        if (input.email !== undefined && (!isOrgAdmin(context) || !found.includeDescendants)) {
+          throw new WorkspaceError("forbidden", "Only administrators can enable email on the department-wide group.");
+        }
         if (input.name !== undefined && named(input.name) !== found.name) {
           throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be renamed manually.");
         }
@@ -777,7 +876,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       }
       const locks = await transitiveGroupLockSettings(repository, configuration, context.workspace, found.id);
       if (!standing.orgAdmin && locks.length > 0 && input.settings?.joinPolicy === "open") {
-        throw new WorkspaceError("forbidden", `Cannot set open self-joining while this group's membership is locked by IT policy exceptions (${locks.join(", ")}).`);
+        throw new WorkspaceError("forbidden", `Cannot set open self-joining while this group's membership is locked by IT policy exceptions.`);
       }
       if (input.settings?.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
         const roleLocks = await transitiveAdminAssignmentsForGroup(repository, context.workspace, found.id);
@@ -833,7 +932,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           await events?.publish(context, groupBusinessEvents.groupSettingsChanged.type, { groupId: found.id, fields }, { subject: found.id });
         }
       });
-      return buildDetail(repository, context, await requireGroup(repository, context.workspace, found.id));
+      return buildDetail(repository, context, await requireGroup(repository, context, found.id, "directory"));
     }),
 
     // 5. Business-role member add (honors IT lock & cycle detection)
@@ -860,7 +959,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, kind, member, role }, context) => {
       requireMember(context);
       return repository.atomically(async (store) => {
-        const found = await requireGroup(store, context.workspace, id);
+        const found = await requireGroup(store, context, id, "directory");
         requireNotDepartmentGroup(found);
         requireNotDynamicGroup(found);
         const standing = await callerGroupStanding(store, context, id);
@@ -878,7 +977,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
             throw new WorkspaceError("forbidden", "This person is already a member of this group. Use organization.group.member.role.set to change their role.");
           }
         } else {
-          await requireGroup(store, context.workspace, member);
+          await requireGroup(store, context, member, "directory");
           if (!standing.orgAdmin) {
             const childStanding = await callerGroupStanding(store, context, member);
             if (!childStanding.manages) {
@@ -937,7 +1036,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, kind, member }, context) => {
       requireMember(context);
       return repository.atomically(async (store) => {
-        const found = await requireGroup(store, context.workspace, id);
+        const found = await requireGroup(store, context, id, "directory");
         requireNotDepartmentGroup(found);
         requireNotDynamicGroup(found);
         const standing = await callerGroupStanding(store, context, id);
@@ -984,7 +1083,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, userId, role }, context) => {
       requireMember(context);
       return repository.atomically(async (store) => {
-        const found = await requireGroup(store, context.workspace, id);
+        const found = await requireGroup(store, context, id, "directory");
         requireNotDepartmentGroup(found);
         requireNotDynamicGroup(found);
         const standing = await callerGroupStanding(store, context, id);
@@ -1028,7 +1127,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       },
     }, async ({ id }, context) => {
       requireMember(context);
-      const found = await requireGroup(repository, context.workspace, id);
+      const found = await requireGroup(repository, context, id, isOrgAdmin(context) ? "admin" : "directory");
       const standing = await callerGroupStanding(repository, context, id);
       if (!standing.manages && !await (await sightOfGroups(context)).members(id)) {
         throw new WorkspaceError("forbidden", "This organization shows a group's members only to the people in it and to administrators.");
@@ -1052,7 +1151,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       },
     }, async ({ id, message }, context) => {
       requireMember(context);
-      const found = await requireGroup(repository, context.workspace, id);
+      const found = await requireGroup(repository, context, id, "directory");
       requireNotDepartmentGroup(found);
       requireNotDynamicGroup(found);
       const standing = await callerGroupStanding(repository, context, id);
@@ -1109,7 +1208,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id }, context) => {
       requireMember(context);
       await repository.atomically(async (store) => {
-        await requireGroup(store, context.workspace, id);
+        await requireGroup(store, context, id, "directory");
         await requireMembershipMutable(store, context.workspace, id, context);
         if (!isOrgAdmin(context) && await isGroupReferencedByDynamicRule(store, context.workspace, id)) {
           throw new WorkspaceError("forbidden", "Cannot self-leave a group referenced by a dynamic group rule.");
@@ -1140,7 +1239,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: { type: "array", items: joinRequestSchema },
     }, async ({ id, state }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, id);
+      await requireGroup(repository, context, id);
       const standing = await callerGroupStanding(repository, context, id);
       if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can review join requests.");
       return repository.groupJoinRequests(context.workspace, id, state);
@@ -1160,7 +1259,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       requireMember(context);
       const now = Date.now();
       await repository.atomically(async (store) => {
-        const found = await requireGroup(store, context.workspace, groupId);
+        const found = await requireGroup(store, context, groupId);
         requireNotDepartmentGroup(found);
         requireNotDynamicGroup(found);
         const standing = await callerGroupStanding(store, context, groupId);
@@ -1217,7 +1316,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: { type: "array", items: topicSchema },
     }, async ({ groupId, status, moderationState, assigneeId, query: q }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, groupId);
+      await requireGroup(repository, context, groupId);
       const standing = await callerGroupStanding(repository, context, groupId);
       const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, groupId));
       if (!canReadArchive(settings.archiveVisibility, standing)) {
@@ -1247,7 +1346,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: { type: "object", required: ["topic", "posts"], properties: { topic: topicSchema, posts: { type: "array", items: postSchema } } },
     }, async ({ groupId, topicId }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, groupId);
+      await requireGroup(repository, context, groupId);
       const standing = await callerGroupStanding(repository, context, groupId);
       const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, groupId));
       if (!canReadArchive(settings.archiveVisibility, standing)) {
@@ -1282,7 +1381,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       },
     }, async ({ groupId, subject, body, source = "web", distribute = true }, context) => {
       requireMember(context);
-      const found = await requireGroup(repository, context.workspace, groupId);
+      const found = await requireGroup(repository, context, groupId);
       const standing = await callerGroupStanding(repository, context, groupId);
       const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, groupId));
       if (!canPostToGroup(settings.postPolicy, standing)) {
@@ -1304,7 +1403,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         });
         await store.putGroupPost({
           id: postId, workspace: context.workspace, groupId, topicId, authorId: context.actor.id,
-          body: cleanBody, source, moderationState, createdAt: now,
+          body: cleanBody, source, moderationState, createdAt: now, distribute: distribute && settings.distributionEnabled,
         });
         await events?.publish(context, groupBusinessEvents.groupTopicCreated.type, {
           groupId, topicId, subject: cleanSubject, moderationState, source,
@@ -1339,7 +1438,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       },
     }, async ({ groupId, topicId, body, source = "web", distribute = true }, context) => {
       requireMember(context);
-      const found = await requireGroup(repository, context.workspace, groupId);
+      const found = await requireGroup(repository, context, groupId);
       const standing = await callerGroupStanding(repository, context, groupId);
       const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, groupId));
       if (!canPostToGroup(settings.postPolicy, standing)) {
@@ -1359,7 +1458,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       await repository.atomically(async (store) => {
         await store.putGroupPost({
           id: postId, workspace: context.workspace, groupId, topicId, authorId: context.actor.id,
-          body: cleanBody, source, moderationState, createdAt: now,
+          body: cleanBody, source, moderationState, createdAt: now, distribute: distribute && settings.distributionEnabled,
         });
         if (moderationState === "approved") {
           await store.putGroupTopic({
@@ -1405,7 +1504,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       },
     }, async ({ groupId, targetKind, targetId, decision, reason }, context) => {
       requireMember(context);
-      const found = await requireGroup(repository, context.workspace, groupId);
+      const found = await requireGroup(repository, context, groupId);
       const standing = await callerGroupStanding(repository, context, groupId);
       if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can moderate messages.");
       const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, groupId));
@@ -1430,13 +1529,13 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
             if (post.moderationState === "pending") {
               await store.putGroupPost({
                 id: post.id, workspace: post.workspace, groupId: post.groupId, topicId: post.topicId,
-                authorId: post.authorId, body: post.body, source: post.source,
+                authorId: post.authorId, body: post.body, source: post.source, distribute: post.distribute,
                 moderationState: nextState, moderatedBy: context.actor.id, moderatedAt: now,
                 ...(decision === "reject" && reason?.trim() ? { rejectionReason: reason.trim() } : {}),
                 createdAt: post.createdAt,
               });
               if (decision === "approve" && !distributePayload) {
-                distributePayload = { topicId: topic.id, postId: post.id, subject: topic.subject, body: post.body };
+                if (post.distribute !== false) distributePayload = { topicId: topic.id, postId: post.id, subject: topic.subject, body: post.body };
               }
             }
           }
@@ -1446,7 +1545,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           const topic = await store.groupTopic(context.workspace, groupId, post.topicId);
           await store.putGroupPost({
             id: post.id, workspace: post.workspace, groupId: post.groupId, topicId: post.topicId,
-            authorId: post.authorId, body: post.body, source: post.source,
+            authorId: post.authorId, body: post.body, source: post.source, distribute: post.distribute,
             moderationState: nextState, moderatedBy: context.actor.id, moderatedAt: now,
             ...(decision === "reject" && reason?.trim() ? { rejectionReason: reason.trim() } : {}),
             createdAt: post.createdAt,
@@ -1461,7 +1560,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
               ...(topic.resolutionNote ? { resolutionNote: topic.resolutionNote } : {}),
               createdAt: topic.createdAt, updatedAt: now, lastPostAt: now,
             });
-            distributePayload = { topicId: topic.id, postId: post.id, subject: `Re: ${topic.subject}`, body: post.body };
+            if (post.distribute !== false) distributePayload = { topicId: topic.id, postId: post.id, subject: `Re: ${topic.subject}`, body: post.body };
           }
         }
         await events?.publish(context, groupBusinessEvents.groupModerationDecided.type, {
@@ -1494,7 +1593,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       requireMember(context);
       const now = Date.now();
       await repository.atomically(async (store) => {
-        await requireGroup(store, context.workspace, groupId);
+        await requireGroup(store, context, groupId);
         const settings = effectiveSettingsOf(await store.groupSettings(context.workspace, groupId));
         if (!settings.collaborativeInbox) {
           throw new WorkspaceError("precondition_failed", "Enable Collaborative Inbox in group settings before assigning or resolving conversations.");
@@ -1564,14 +1663,15 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, email }, context) => {
       requireMember(context);
       const found = id ? await repository.group(context.workspace, id) : email ? await repository.groupByEmail(context.workspace, email) : undefined;
-      if (!found) throw new WorkspaceError("not_found", "There is no such group in this organization.");
+      if (!found || !collaborationGroup(found) || (found.departmentId && (await visibleDepartments(repository, context))?.has(found.departmentId) === false)) throw new WorkspaceError("not_found", "There is no such group in this organization.");
       const standing = await callerGroupStanding(repository, context, found.id);
       if (!standing.manages && !await (await sightOfGroups(context)).members(found.id)) {
         throw new WorkspaceError("forbidden", "This organization shows a group's members only to the people in it and to administrators.");
       }
       const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, found.id));
       const expanded = await expandGroupMembers(repository, context.workspace, found.id);
-      const recipients = expanded
+      const preferences = await repository.groupPreferences(context.workspace, found.id);
+      const recipients = expanded.filter(m => (preferences.get(m.userId)?.subscription ?? "each") === "each")
         .filter((m): m is ExpandedGroupMember & { email: string } => Boolean(m.email))
         .map((m) => ({ userId: m.userId, name: m.name, email: m.email }));
       return {
@@ -1637,7 +1737,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       await repository.atomically(async (store) => {
         const existing = (await store.targetAudiences(context.workspace)).find((a) => a.name.toLowerCase() === name.toLowerCase());
         if (existing) throw new WorkspaceError("conflict", `A target audience named "${name}" already exists.`);
-        for (const gid of groupIds) await requireGroup(store, context.workspace, gid);
+        for (const gid of groupIds) await requireGroup(store, context, gid, "directory");
         for (const target of departmentTargets) {
           const dept = await store.department(context.workspace, target.departmentId);
           if (!dept || dept.state !== "active") throw new WorkspaceError("not_found", "One of the selected departments does not exist or is archived.");
@@ -1690,7 +1790,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         if (!entireOrganization && groupIds.length === 0 && departmentTargets.length === 0) {
           throw new WorkspaceError("invalid_input", "Choose at least one group, department, or Entire Organization for a target audience.");
         }
-        for (const gid of groupIds) await requireGroup(store, context.workspace, gid);
+        for (const gid of groupIds) await requireGroup(store, context, gid, "directory");
         for (const target of departmentTargets) {
           const dept = await store.department(context.workspace, target.departmentId);
           if (!dept || dept.state !== "active") throw new WorkspaceError("not_found", "One of the selected departments does not exist or is archived.");
@@ -1734,11 +1834,62 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
 
   return {
     capabilities,
+    async sendDigests(now: number) {
+      if (!mail) return;
+      for (const org of await repository.organizations()) {
+        const workspace = org.id;
+        if (mail.ready && !await mail.ready(workspace)) continue;
+        for (const group of await repository.groups(workspace)) {
+          if (!group.email || !collaborationGroup(group)) continue;
+          const settings = effectiveSettingsOf(await repository.groupSettings(workspace, group.id));
+          if (!settings.distributionEnabled) continue;
+          const due = [...await repository.groupPreferences(workspace, group.id)].filter(([, pref]) =>
+            (pref.subscription === "digest" || pref.subscription === "abridged") && pref.digestSince !== undefined &&
+            pref.digestSince + 86_400_000 <= now);
+          if (!due.length) continue;
+          const members = await expandGroupMembers(repository, workspace, group.id);
+          const topics = await repository.groupTopics(workspace, group.id);
+          for (const [user, pref] of due) {
+            const member = members.find(m => m.userId === user);
+            if (!member?.email || !canReadArchive(settings.archiveVisibility, { isMember: true, directRole: member.role, orgAdmin: false })) continue;
+            const since = Math.max(pref.digestSince!, await repository.groupJoinedAt(workspace, group.id, user) ?? 0);
+            const messages: string[] = [];
+            for (const topic of topics) {
+              if (topic.moderationState !== "approved" || topic.updatedAt < since) continue;
+              for (const post of await repository.groupPosts(workspace, group.id, topic.id)) {
+                const at = post.moderatedAt ?? post.createdAt;
+                if (post.distribute === false || post.moderationState !== "approved" || at < since || at >= now) continue;
+                const body = pref.subscription === "digest" ? post.body : post.body.split(/\r?\n/)[0].slice(0, 200);
+                messages.push(`${topic.subject} · ${post.authorName}\n${body}`);
+              }
+            }
+            // Claim this window once across workers. Never hold a database transaction over SMTP.
+            const advance = (from: number, to: number) => repository.atomically(async store => {
+              const current = (await store.groupPreferences(workspace, group.id)).get(user);
+              if (!current || current.digestSince !== from || current.subscription !== pref.subscription) return false;
+              if (!(await store.groupsOf(workspace, user)).includes(group.id)) return false;
+              await store.putGroupPreference(workspace, group.id, user, { ...current, digestSince: to });
+              return true;
+            });
+            if (await advance(pref.digestSince!, now) && messages.length) {
+              try {
+                await mail.send({ workspace, to: member.email, subject: `[${group.name}] · ${messages.length}`, text: messages.join("\n\n") });
+              } catch {
+                // Retry this recipient in the next window without delaying unrelated deliveries.
+                await advance(now, pref.digestSince!);
+              }
+            }
+          }
+        }
+      }
+    },
     expandGroupAddresses,
     deliverToGroup,
     groupMemberUsers: async (workspace: string, groupId: string) => (await expandGroupMembers(repository, workspace, groupId)).map((m) => m.userId),
     canSeeGroupMembers: async (context: ExecutionContext, groupId: string) => {
       if (context.role === "guest") return false;
+      const group = await repository.group(context.workspace, groupId);
+      if (!group || group.policyOnly || (group.departmentId && (await visibleDepartments(repository, context))?.has(group.departmentId) === false)) return false;
       const standing = await callerGroupStanding(repository, context, groupId);
       return standing.manages || (await (await sightOfGroups(context)).members(groupId));
     },

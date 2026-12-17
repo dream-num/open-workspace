@@ -182,6 +182,10 @@ export const sites: ServerModule = {
       await configuration.value<boolean>("sites.publicPublishing", placesOf(workspace)) ?? false;
     const bindings = makeBindings({ repository, drafts, access, documents, registry, memberships: services.find(MEMBERSHIPS), events, limits });
     const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, bindings, registry, publicPublishingAllowed, aiDisclosure: getAiDisclosure });
+    authorization.registerPublications?.(async workspace =>
+      (await served.publicSites(workspace)).map(site => ({
+        ...site, type: PUBLISHED_SITE, action: "view", related: { type: "drive.file", id: site.id },
+      })));
     services.provide(SITE_COVER_PAGES, siteCoverPages(repository, access, workspace => context.isOn(workspace)));
     const capabilities = siteCapabilities({
       repository, drafts, bindings, registry, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,

@@ -10,10 +10,11 @@ import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { ArrowDown, ArrowUp, Plus, X } from "@open-workspace/client-core/ui/icons";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 interface OrgMember { userId: string; name: string; email?: string; role: string; state: string }
-interface OrgGroup { id: string; name: string; kind?: string }
+interface OrgGroup { departmentId?: string; includeDescendants?: boolean; policyOnly?: boolean; id: string; name: string; kind?: string }
 interface OrgDepartment { id: string; name: string; displayPath?: string }
 
 interface DraftApprover {
@@ -40,6 +41,9 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
   const [targetKind, setTargetKind] = useState<FileApprovalTargetKind>("user");
   const [selectedUserId, setSelectedUserId] = useState("");
   const [selectedGroupId, setSelectedGroupId] = useState("");
+  const selectedGroup = groups.find(group => group.id === selectedGroupId);
+  const alternate = selectedGroup?.departmentId && groups.find(group => group.departmentId === selectedGroup.departmentId
+    && group.includeDescendants !== selectedGroup.includeDescendants);
   const [selectedDeptId, setSelectedDeptId] = useState("");
   const [requireAll, setRequireAll] = useState(false);
   const [externalEmail, setExternalEmail] = useState("");
@@ -58,7 +62,7 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
       .then((list) => { if (active) setMembers(list.filter((m) => m.state === "active")); })
       .catch(() => undefined);
     void callCapability<OrgGroup[]>("organization.group.list", {})
-      .then((list) => { if (active) setGroups(list); })
+      .then((list) => { if (active) setGroups(list.filter(group => !group.policyOnly)); })
       .catch(() => undefined);
     void callCapability<{ departments: OrgDepartment[] }>("organization.department.list", {})
       .then((res) => { if (active) setDepartments(res.departments ?? []); })
@@ -190,7 +194,7 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
             <option value="user">{t("drive.approvals.target.user")}</option>
             <option value="group">{t("drive.approvals.target.group")}</option>
             <option value="manager">{t("drive.approvals.target.manager")}</option>
-            <option value="department_head">{t("drive.approvals.target.departmentHead")}</option>
+            {departments.length > 0 && <option value="department_head">{t("drive.approvals.target.departmentHead")}</option>}
             <option value="external" disabled={!allowExternal}>{t("drive.approvals.target.external")}</option>
           </SelectControl>
 
@@ -201,7 +205,10 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
 
           {targetKind === "group" && <SelectControl aria-label={t("drive.approvals.selectGroup")} value={selectedGroupId} onChange={(e) => setSelectedGroupId(e.target.value)}>
             <option value="">{t("drive.approvals.selectGroupPlaceholder")}</option>
-            {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            {groups.filter(group => group.kind !== "department" || group.includeDescendants || group.id === selectedGroupId)
+              .filter(group => !selectedGroup?.departmentId || group.departmentId !== selectedGroup.departmentId || group.id === selectedGroupId)
+              .map(group => <option key={group.id} value={group.id}>{group.kind === "department"
+                ? group.name.replace(/ (?:and below|\(direct only\))$/, "") : group.name}</option>)}
           </SelectControl>}
 
           {targetKind === "department_head" && <SelectControl aria-label={t("drive.approvals.selectDepartment")} value={selectedDeptId} onChange={(e) => setSelectedDeptId(e.target.value)}>
@@ -221,6 +228,10 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
           </button>
         </div>
 
+        {targetKind === "group" && alternate && <label className="dr-approval-check">
+          <Checkbox checked={Boolean(selectedGroup?.includeDescendants)} onChange={() => setSelectedGroupId(alternate.id)}/>
+          {t("workspace.people.includeDepartments")}
+        </label>}
         {(targetKind === "group" || targetKind === "department_head") && (
           <label className="dr-approval-check">
             <input type="checkbox" checked={requireAll} onChange={(e) => setRequireAll(e.target.checked)}/>

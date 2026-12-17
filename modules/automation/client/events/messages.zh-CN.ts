@@ -561,6 +561,7 @@ export default {
   "flows.event.organization.department.policy.changed": "部门策略已更改",
   "flows.event.organization.directory.attribute.changed": "目录属性已更改",
   "flows.event.organization.directory.settings.changed": "目录设置已更改",
+  "flows.event.organization.group.preference.changed": "群组偏好设置已更改",
   "flows.event.organization.group.created": "群组已创建",
   "flows.event.organization.group.distributed": "群组已分发",
   "flows.event.organization.group.dynamic.changed": "动态群组已更改",

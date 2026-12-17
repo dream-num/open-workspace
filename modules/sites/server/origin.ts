@@ -673,7 +673,21 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     }
   });
 
-  return { onSiteOrigin, visitor };
+  async function publicSites(workspace: string) {
+    if (!await origin() || !await publicPublishingAllowed?.(workspace)) return [];
+    const sites = [];
+    for (const project of await repository.projects(workspace)) {
+      if (!project.release || !project.publicAccess) continue;
+      const current = await resolvePublicSite(project.id);
+      if (current?.project.workspace === workspace && current.project.id === project.id
+        && await drafts.version(workspace, project.id, current.release.version)) {
+        sites.push({ id: project.id, name: current.entry.name });
+      }
+    }
+    return sites;
+  }
+
+  return { onSiteOrigin, visitor, publicSites };
 }
 
 /** The language a frame was opened in, as its ticket keeps it, for a Site that still declares languages. */

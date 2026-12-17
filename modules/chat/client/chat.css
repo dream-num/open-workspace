@@ -1128,7 +1128,8 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-task-pending-row:first-child { border-top: 0; padding-top: 0; }
 .ch-task-pending-actions { display: flex; justify-content: flex-end; gap: 4px; }
 
-.ch-tasks, .ch-create-panel { flex: 0 0 50%; background: var(--ow-color-page); border: 0; container: chat-tasks / inline-size; }
+/* Keep the last form actions above an incoming notification, even at the end of a long survey. */
+.ch-tasks, .ch-create-panel { flex: 0 0 50%; padding-block-end: var(--ow-attention-height, 0px); background: var(--ow-color-page); border: 0; container: chat-tasks / inline-size; }
 .ch-tasks > header, .ch-create-panel > header { border: 0; padding-inline: 24px 12px; }
 .ch-tasks > header h2, .ch-create-panel > header h2 { font-weight: var(--ow-font-weight-medium); }
 .ch-tasks-pref { padding: 0 24px 16px; }
@@ -1166,6 +1167,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-task-date time.overdue { color: var(--ow-color-error); }
 .ch-tasks-done > button { margin: 8px 16px; }
 .ch-tasks-form { display: flex; flex-direction: column; gap: 10px; background: var(--ow-color-surface); margin: 8px; padding: 16px; border-radius: 16px; }
+.ch-tasks-form .ch-tasks-private { font-size: var(--ow-font-size-13); gap: 6px; }
 .ch-tasks-form-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ch-tasks-form-row > * { flex: 1; min-width: 120px; }
 .ch-tasks-form .dialog-actions, .ch-create-panel .dialog-actions { display: flex; justify-content: end; gap: 8px; }
@@ -1331,7 +1333,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   .ch-poll-vote-btn, .ch-async-actions button { min-height: 44px; }
 }
 
-/* BP33: Chat policies, per-conversation history badge, pending invitations, offline banner and summary panel. */
+/* BP33: Chat policies, per-conversation history badge, pending invitations and offline banner. */
 .ch-history-state { margin-inline-start: 6px; font-size: var(--ow-font-size-12); }
 .ch-chip.ch-history-state.on { height: var(--ow-control-height-20); padding: 0 6px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 75%, transparent); background: transparent; color: var(--ow-color-on-surface-variant); font-weight: var(--ow-font-weight-regular); }
 .ch-history-state.off { background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
@@ -1342,13 +1344,6 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-invitation-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--ow-font-size-13); }
 .ch-invitation-meta small { width: 100%; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-invitation-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.ch-summary-body { padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
-.ch-summary-points { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 10px; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
-.ch-summary-points p { margin: 0 0 4px; }
-.ch-summary-files { border-top: 1px solid var(--ow-color-outline-variant); padding-top: 10px; }
-.ch-summary-files h3 { margin: 0 0 6px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
-.ch-summary-files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.ch-summary-files li { display: flex; align-items: center; gap: 6px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
 .ch-policy-panel { margin-block: 20px; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
 .ch-policy-form { display: flex; flex-direction: column; gap: 14px; }
 .ch-policy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 14px 20px; align-items: end; }

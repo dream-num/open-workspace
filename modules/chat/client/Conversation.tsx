@@ -30,7 +30,6 @@ import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
   ArrowLeft, ChevronDown, ChevronRight, Clock3, Headphones, Video, Minus, PictureInPicture, FolderOpen, CircleCheck, LayoutGrid, LogOut, Maximize, MessageCircleReply, Phone, Pin, Search, Settings, Star, Trash2, Users, X,
 } from "@open-workspace/client-core/ui/icons";
-import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Children, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -41,7 +40,6 @@ import { chatApi, type Draft, type Page, type VoiceDraft } from "./api";
 import { lastReached, linkedPage, threadSummaries, timelineArrivals, type HistoryGap } from "./arrivals";
 import { CatchUpOffer } from "./CatchUp";
 import { Composer } from "./Composer";
-import { ConversationSummaryPanel } from "./ConversationSummary";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, ConversationCoverDialog, Dialog, EphemeralTimerDialog, formatEphemeralDuration, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { conversationHref, searchHref, useHomePane } from "./home-pane";
@@ -51,7 +49,7 @@ import { ConversationRules } from "./ForwardRules";
 import { ForwardDialog } from "./ForwardDialog";
 import { SpaceQuestion } from "./SpaceQuestion";
 import { SpaceAgentDialog, SpaceAgentEntry } from "./SpaceAgent";
-import { SpaceTasksPanel } from "./SpaceTasks";
+import { PersonalTaskPanel, SpaceTasksPanel } from "./SpaceTasks";
 import { ArrangeMeetingDialog } from "./SpaceMeeting";
 import { CreatePollDialog } from "./SpacePolls";
 import { CreateSurveyDialog } from "./SpaceSurveys";
@@ -215,10 +213,13 @@ interface RecalledDraft extends RecalledText {
   expiresAt: number;
 }
 
-export function Conversation({ calls, narrow, popup, onPopup, storage, initialView, summaryAvail, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
+export type ComposerTool = "tasks" | "poll" | "survey";
+
+export function Conversation({ calls, narrow, popup, onPopup, requestedTool, onExpandTool, storage, initialView, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
   calls: ReturnType<typeof useChatCalls>;
   popup?: { minimize(): void; close(): void }; onPopup?(): void;
-  narrow: boolean; initialView?: ConversationView; summaryAvail?: Availability;
+  requestedTool?: ComposerTool; onExpandTool(tool: ComposerTool): void;
+  narrow: boolean; initialView?: ConversationView;
   storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
   ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
   quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; onQuickReactionUnavailable?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
@@ -317,17 +318,21 @@ export function Conversation({ calls, narrow, popup, onPopup, storage, initialVi
   const taskMention = useRef<((person: ChatPerson, title: string) => void) | null>(null);
   const [addingTask, setAddingTask] = useState(false);
   const [dialog, setDialog] = useState<"apps" | "members" | "add" | "settings" | "cover" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "privacy" | "ephemeralTimers" | "endEphemeral">();
-  type Panel = "poll" | "survey" | "threads" | "files" | "tasks" | "pins" | "summary" | "members";
+  type Panel = ComposerTool | "threads" | "files" | "pins" | "members";
   const [panel, setPanel] = useState<Panel>();
   const [wide, setWide] = useState(false);
   const preview = inHome && !narrow;
   const compact = preview || !!popup;
   const side = compact ? undefined : panel;
-  function setSide(next?: Panel) {
+  function setSide(next?: Panel, addTask = false) {
     setWide(false);
-    setAddingTask(false);
+    setAddingTask(addTask);
     setPanel(next);
   }
+  function startTool(tool: ComposerTool) {
+    setSide(tool, tool === "tasks");
+  }
+  useLayoutEffect(() => { if (requestedTool) startTool(requestedTool); }, [requestedTool]);
   // A thread temporarily occupies the panel slot. Returning to the space restores its previous tool.
   useEffect(() => { if (compact) setSide(undefined); }, [compact]);
   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
@@ -1286,11 +1291,11 @@ export function Conversation({ calls, narrow, popup, onPopup, storage, initialVi
   const starLabel = t(view.starred ? "chat.unstar" : "chat.star");
   const pinLabel = t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation");
   const canUseTasks = hasTasks && view.kind === "space" && !view.encrypted;
-  const canCreate = !compact && view.kind !== "ephemeral" && view.may.post.allowed && !view.encrypted;
-  function createInPanel(kind: "tasks" | "poll" | "survey") {
-    setSide(kind);
-    setAddingTask(kind === "tasks");
-  }
+  const canCreate = view.kind !== "ephemeral" && view.may.post.allowed && !view.encrypted;
+  const canCreateTask = canCreate && hasTasks && !view.people.some(person => person.id === me && person.external);
+  const canCreateActivity = canCreate && (view.kind === "group" || view.kind === "space");
+  const createInPanel = compact || openThread ? onExpandTool : startTool;
+  const createTask = canCreateTask ? () => createInPanel("tasks") : undefined;
   function togglePanel(kind: Panel) {
     if (openThread) location.hash = conversationHref({ conversation: id }, inHome);
     setSide(side === kind && !openThread ? undefined : kind);
@@ -1435,7 +1440,6 @@ export function Conversation({ calls, narrow, popup, onPopup, storage, initialVi
           {canUseTasks && panelButton("tasks", t("chat.tasks.title"), <CircleCheck size={20}/>)}
           {panelButton("threads", t("chat.thread.viewAll"), <MessageCircleReply size={20} filled={side === "threads"}/>, t("chat.threads"))}
           {view.kind !== "self" && panelButton("pins", t("chat.board"), <Pin size={20} filled={side === "pins"}/>)}
-          {!view.encrypted && summaryAvail?.state === "ready" && panelButton("summary", t("chat.summary.action"), <AgentEntryMark size={20}/>, t("chat.panel.summary"))}
         </>}
         {!narrow && side && !openThread && <IconButton icon={Maximize} label={t(wide ? "chat.panel.restore" : "chat.panel.expand")} onClick={() => setWide(!wide)}/>}
         </>}
@@ -1503,7 +1507,7 @@ export function Conversation({ calls, narrow, popup, onPopup, storage, initialVi
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>
-          : <Composer meetingPicker={meetingPicker} appPicker={appPicker} taskMention={taskMention} canUseTasks={canUseTasks} onCreate={canCreate && !openThread ? createInPanel : undefined} activeSurface={!mainCovered && !loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/main`} conversation={view} me={me} people={memberList} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
+          : <Composer meetingPicker={meetingPicker} appPicker={appPicker} taskMention={taskMention} onCreateTask={createTask} onCreateActivity={canCreateActivity ? createInPanel : undefined} activeSurface={!mainCovered && !loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/main`} conversation={view} me={me} people={memberList} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === null ? undefined : current)}
               onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)} onNotice={showToast}
@@ -1549,7 +1553,7 @@ export function Conversation({ calls, narrow, popup, onPopup, storage, initialVi
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>
-          : <Composer meetingPicker={meetingPicker} appPicker={appPicker} activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
+          : <Composer meetingPicker={meetingPicker} appPicker={appPicker} onCreateTask={createTask} activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === openThread ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === openThread ? undefined : current)}
               onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)} onNotice={showToast}
@@ -1562,9 +1566,10 @@ export function Conversation({ calls, narrow, popup, onPopup, storage, initialVi
           if (narrow || wide) setSide(undefined);
           requestAnimationFrame(() => taskMention.current?.(person, title));
         } : undefined}/>}
-      {side === "poll" && canCreate && !openThread && <CreatePollDialog conversation={view} onClose={() => setSide(undefined)} onCreated={() => mainArrivals.current?.changed()}/>}
-      {side === "survey" && canCreate && !openThread && <CreateSurveyDialog conversation={view} onClose={() => setSide(undefined)} onCreated={() => mainArrivals.current?.changed()}/>}
-      {side === "summary" && !openThread && <ConversationSummaryPanel conversationId={view.id} onClose={() => setSide(undefined)}/>}
+      {side === "tasks" && canCreateTask && view.kind !== "space" && !openThread && <PersonalTaskPanel me={me}
+        onClose={() => setSide(undefined)} onCreated={() => { setSide(undefined); showToast(t("chat.addedToTasks")); }}/>}
+      {side === "poll" && canCreateActivity && !openThread && <CreatePollDialog conversation={view} onClose={() => setSide(undefined)} onCreated={() => mainArrivals.current?.changed()}/>}
+      {side === "survey" && canCreateActivity && !openThread && <CreateSurveyDialog conversation={view} onClose={() => setSide(undefined)} onCreated={() => mainArrivals.current?.changed()}/>}
       {side === "pins" && !openThread && <Board conversation={view} me={me} workspace={storage.workspace} onClose={() => setSide(undefined)}/>}
       {(side === "threads" || side === "files") && !openThread && <SidePanel inHome={inHome} kind={side} conversation={view} me={me} onBrowse={() => onBrowseThreads(id)} onClose={() => setSide(undefined)}/>}
     </div>

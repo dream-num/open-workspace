@@ -269,6 +269,7 @@ export const authorization: ServerModule = {
       repository,
       groupsOf: (workspace, userId) => memberships?.groupsOf(workspace, userId) ?? Promise.resolve([]),
       departmentsOf: (workspace, user) => memberships?.departmentChain?.(workspace, { user }) ?? Promise.resolve([]),
+      canGrantGroup: async (workspace, id) => !(await memberships?.groupInfo?.(workspace, id))?.policyOnly,
       isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       roleOf: async (workspace, userId) => memberships ? (await memberships.of(userId)).find((entry) => entry.id === workspace)?.role : "member",
       // A disabled account may still be given a role: it is refused at the door, and the role waits for it.
@@ -369,6 +370,8 @@ export const authorization: ServerModule = {
         memberships?.membersByAddress && (addresses => memberships.membersByAddress!(workspace, addresses))),
     });
     const review = createAccessReview({
+      engine: base,
+      protectedAmong: service.protectedAmong!,
       repository,
       memberships,
       orgRoles: () => services.find(ORGANIZATION_ROLES),

@@ -270,7 +270,7 @@ export function todoService(options: {
   /** The to-do and what the caller may do with it; not found when they may not see it. A person's agent is held to its own rules too. */
   async function reach(context: ExecutionContext, id: string, needed: TodoAccess = "read") {
     const record = await repository.todo(context.workspace, id);
-    if (!record || record.state === "dismissed" && record.owner !== context.actor.id) throw notFound();
+    if (!record || !visibleState(context, record)) throw notFound();
     const level = await levelOf(context, record);
     if (!level) throw notFound();
     if (context.actor.agent && authorization) await authorization.check(context, ref(context.workspace, TODO, id), needed === "read" ? "read" : "edit");
@@ -283,6 +283,15 @@ export function todoService(options: {
   if (authorization) {
     authorization.register({
       type: LIST,
+      reviewActions: ["read", "create_child", "manage_access"],
+      async reviewResources(context, id) {
+        if (id) {
+          const list = await listRecord(context.workspace, id);
+          return new Map(list ? [[id, list.title]] : []);
+        }
+        const reachable = await reachableLists(context);
+        return new Map(reachable.map(({ list }) => [list.id, list.title]));
+      },
       async resolve(workspace, ids) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
@@ -299,20 +308,56 @@ export function todoService(options: {
     });
     authorization.register({
       type: TODO,
+      reviewActions: ["read", "edit"],
+      async reviewCatalog(context, id, _departments, source, readable) {
+        const { workspace, actor } = context;
+        const candidates = id ? [await repository.todo(workspace, id)] : [
+          ...await repository.inLists(workspace, await readable(LIST)),
+          ...await repository.owned(workspace, actor.id),
+          ...await repository.involving(workspace, actor.id),
+        ];
+        const names = new Map<string, string>();
+        const origins = new Map<string, string>();
+        const placements = new Map<string, Placement>();
+        const lists = new Map<string, TodoListRecord>();
+        for (const record of candidates) {
+          if (!record || names.has(record.id) || !visibleState(context, record)) continue;
+          const list = lists.get(record.list) ?? await listRecord(workspace, record.list);
+          if (!list) continue;
+          lists.set(list.id, list);
+          const parent = await source(LIST, list.id);
+          const level = list.owner === actor.id && !spaceIdOfTodoList(list.id) ? "manage" : listLevelOf(parent.role);
+          placements.set(record.id, await itemPlacement(context, record, { list, level }));
+          names.set(record.id, record.title);
+          if (level) origins.set(record.id, list.title);
+        }
+        return { placements, names, origins };
+      },
       async resolve(workspace, ids, context) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
           const record = await repository.todo(workspace, id);
-          if (!record) continue;
-          const owner = record.parent ? (await repository.todo(workspace, record.parent))?.owner ?? record.owner : record.owner;
-          // Its role comes from the to-do's own rules, its owner's included: a placement with a boundary names no owner.
-          const level = await levelOf(context, record);
-          const role: Role | undefined = level === "manage" ? "manager" : level === "edit" ? "editor" : level === "read" ? "viewer" : undefined;
-          placed.set(id, { owner, parents: [], boundary: { id: `todos:${record.list}`, ...(role ? { role } : {}), actions: { trash: false, move: false, share: false } } });
+          if (record && visibleState(context, record)) placed.set(id, await itemPlacement(context, record));
         }
         return placed;
       },
     });
+  }
+
+  function visibleState(context: ExecutionContext, record: TodoRecord) {
+    return record.state !== "dismissed" || record.owner === context.actor.id;
+  }
+
+  async function itemPlacement(context: ExecutionContext, record: TodoRecord, checked?: { list: TodoListRecord; level?: ListAccess }): Promise<Placement> {
+    const holder = record.parent ? await repository.todo(record.workspace, record.parent) ?? record : record;
+    const level = await levelOf(context, record, checked);
+    const role: Role | undefined = level === "manage" ? "manager" : level === "edit" ? "editor" : level === "read" ? "viewer" : undefined;
+    const me = context.actor.id;
+    const assigned = holder.related.includes(me) || holder.assignedTo === me || holder.assignedBy === me;
+    return { owner: holder.owner, parents: [], boundary: {
+      id: `todos:${record.list}`, reviewSource: holder.owner === me ? "owner" : assigned ? "assignment" : "parent",
+      ...(role ? { role } : {}), actions: { trash: false, move: false, share: false },
+    } };
   }
 
   /* ---- To-dos as they are shown. ---- */

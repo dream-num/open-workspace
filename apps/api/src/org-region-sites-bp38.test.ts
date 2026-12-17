@@ -534,6 +534,13 @@ for (const engine of engines) {
     // 7. Anonymous POST /workspace-api/sites/public-frame works by address AND by customDomain!
     const frameByAddr = await inject("POST", "/workspace-api/sites/public-frame", { site: address });
     assert.equal(frameByAddr.status, 200, JSON.stringify(frameByAddr.body));
+    const publicAccess = async () => {
+      const review = await cap("authorization.review.resource", { type: "drive.file", id: site.id }, ada);
+      assert.equal(review.status, 200);
+      return (review.body as { publication?: { action: string; id: string } }[])
+        .some(row => row.publication?.action === "view" && row.publication.id === site.id);
+    };
+    assert.equal(await publicAccess(), true);
     const frame = frameByAddr.body as {
       url: string;
       info: { site: string; announcementBanner?: { enabled: boolean; message: string }; publicAccess?: boolean };
@@ -621,6 +628,7 @@ for (const engine of engines) {
     const afterUnpub = unpub.body as { site: string; previousRelease: string; unpublishedAt: number };
     assert.equal(afterUnpub.previousRelease, published.release.id);
     assert.ok(typeof afterUnpub.unpublishedAt === "number");
+    assert.equal(await publicAccess(), false);
 
     const siteAfterUnpub = (await cap("sites.project.get", { site: site.id }, ada)).body as { published: unknown; unpublishedAt: number | null };
     assert.equal(siteAfterUnpub.published, null);

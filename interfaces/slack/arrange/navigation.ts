@@ -33,8 +33,6 @@ const RAIL_PRIMARY = [
   "app:sites",
   "app:contacts",
 ] as const;
-/** Admin sits in the top-right utility bar for administrators rather than the rail or More overflow menu. */
-const TOP_BAR_ONLY = new Set(["app:admin"]);
 const DRIVE_VIEWS = new Set([
   "view:home", "view:projects", "view:files", "view:shared", "view:recent", "view:starred", "view:trash", "view:storage",
 ]);
@@ -43,7 +41,8 @@ const LAUNCHER_GROUP_ORDER = ["communication", "workspace", "more"];
 
 /** Picks primary workspace hubs pinned on the scrollable 70px left rail (Chat Home, Files, Mail, Calendar+Tasks, Meet, Flows, Forms, Sites, Contacts). */
 function pickRailIds(entries: readonly NavigationEntry[]): string[] {
-  const appsOnly = entries.filter((entry) => entry.type === "app" && !TOP_BAR_ONLY.has(entry.id));
+  // Admin stays in the utility bar and can also be pinned from More.
+  const appsOnly = entries.filter((entry) => entry.type === "app" && entry.id !== "app:admin");
   const preferred = pick(appsOnly, RAIL_PRIMARY);
   const chosen = new Set(preferred);
   const fill = appsOnly
@@ -56,7 +55,7 @@ function pickRailIds(entries: readonly NavigationEntry[]): string[] {
  * Slack pack navigation arrangement (docs/ui/slack/shell.md & docs/ui/slack/apps.md):
  * - `"rail"`: scrollable 70px left rail led by Chat Home (`app:chat`),
  *   Files/Drive (`app:drive`, covering all Office documents), Mail, Calendar (+ built-in Tasks), Meet, Flows, Forms,
- *   Sites, and Contacts. Admin moves to the top-right utility bar when permitted.
+ *   Sites, and Contacts. Administrators can pin Admin from More.
  * - `"launcher"` (Slack's `··· More` overflow menu): shows only remaining overflow non-document apps (e.g., Groups,
  *   Approvals, Decisions) plus organization links in a compact right-anchored list.
  * - `"drawer"`: groups file-making apps, page actions, and the home app cleanly.
@@ -74,7 +73,6 @@ export function navigation(place: NavigationPlace, entries: readonly NavigationE
     const appEntries = entries.filter(
       (entry) =>
         entry.type !== "link"
-        && !TOP_BAR_ONLY.has(entry.id)
         && !pinnedOnRail.has(entry.id)
         && entry.group !== "files"
         && !(entry.makesFiles && !entry.group),

@@ -101,6 +101,20 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
       await open(opened.id);
       await expect(summary).toBeVisible();
     } finally { pending.resolve(); }
+    // Both messages belong to the same mailbox. Pinning the first must exclude actions on the second.
+    await side.getByRole("button", { name: "Pin context" }).click();
+    const next = page.waitForResponse(response => response.url().endsWith("/copilot.context.resolve") &&
+      response.request().postDataJSON()?.context?.contentRefs?.[0]?.input?.message === otherId);
+    await open(otherId);
+    await expect(page.getByRole("heading", { name: "Unrelated project" })).toBeVisible();
+    await next;
+    await expect(summary).toHaveCount(0);
+    await expect(side.getByText("Prepare a reply in Drafts for me to review")).toHaveCount(0);
+    await side.getByRole("button", { name: "Unpin" }).click();
+    await expect(summary).toBeVisible();
+    await open(opened.id);
+    await expect(page.getByRole("heading", { name: "Project handoff" })).toBeVisible();
+    await expect(summary).toBeVisible();
     expect(await requests()).toEqual([]);
     const read = { toolCalls: [{ name: "mail_thread_get", arguments: target }] };
     const unrelated = { toolCalls: [{ name: "mail_thread_get", arguments: { mailbox: alice, message: otherId } }] };

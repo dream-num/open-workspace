@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AccessReviewByPersonResult, AccessReviewGrant } from "@open-workspace/core/access-review";
 import { toolName } from "@open-workspace/core/capability";
 import {
   CSV_IMPORT_MAX_BYTES, departmentCapabilities, mapScimDepartmentPath, SCIM_ENTERPRISE_USER_SCHEMA,
@@ -123,6 +124,63 @@ for (const engine of engines) {
     const salesDirectAfter = await ok<{ id: string }[]>("organization.group.members", { id: sales.directGroupId }, ada);
     assert.deepEqual(salesDirectAfter.map((m) => m.id), ["bob"], "direct-only group excludes sub-department member Carol");
     assert.equal((await capability("drive.file.read", { id: createdDoc.id }, carol)).status, 200, "DAT-10: Carol automatically gains access to file shared with Sales and below");
+
+    // A transfer previews loss of the inherited file grant, without changing the real membership.
+    const assignment = { primaryDepartmentId: null, secondaryDepartmentIds: [] };
+    const projected = await ok<{ entries: { resource: { id: string } }[] }>("authorization.review.byPerson", { userId: "carol", assignment }, ada);
+    assert.equal(projected.entries.some(row => row.resource.id === createdDoc.id), false);
+    const current = await ok<{ entries: { resource: { type: string; id: string } }[] }>("authorization.review.byPerson", { userId: "carol" }, ada);
+    const file = current.entries.find(row => row.resource.id === createdDoc.id)!.resource;
+    const grants = await ok<{ people: { userId: string }[] }[]>("authorization.review.resource", file, ada);
+    assert.ok(grants.some(grant => grant.people?.some(person => person.userId === "carol")));
+    assert.equal((await capability("authorization.review.resource", file, carol)).status, 403);
+
+    // Two independent paths survive a transfer or a revocation differently.
+    const child = await ok<{ id: string }>("drive.folder.create", { name: "East", folder: createdDoc.id }, ada);
+    const leaf = await ok<{ id: string }>("drive.folder.create", { name: "Reports", folder: child.id }, ada);
+    const direct = { kind: "user", id: "carol" };
+    await ok("drive.access.grant", { id: leaf.id, subject: direct, role: "commenter" }, ada);
+    const inspect = async (userId: string, preview = false) => {
+      const data = await ok<AccessReviewByPersonResult>("authorization.review.byPerson", {
+        userId, resourceType: "drive.file", ...(preview ? { assignment } : {}),
+      }, ada);
+      return data.entries.find(entry => entry.resource.id === leaf.id);
+    };
+    await ok("drive.access.settings.update", { id: createdDoc.id, key: "take_out", value: "manager", expectedVersion: 0 }, ada);
+    const owned = await inspect("ada");
+    assert.equal(owned?.owner, true);
+    assert.equal(owned?.role, "manager");
+    assert.ok(owned?.sources.some(source => source.via === "owner"));
+    const merged = await inspect("carol");
+    const csv = await ok<{ content: string }>("authorization.review.export", {
+      mode: "by_person", userId: "carol", resourceType: "drive.file", format: "csv",
+    }, ada);
+    assert.ok(csv.content.includes("effectiveRole"));
+    assert.ok(csv.content.includes("Sales Playbook Folder → East → Reports"));
+    assert.equal(merged?.role, "commenter");
+    assert.equal(merged?.actions?.edit?.allowed, false);
+    assert.equal(merged?.actions?.download?.limitedBy?.where, createdDoc.id);
+    assert.equal(merged?.limitNames?.[createdDoc.id], "Sales Playbook Folder");
+    const inherited = merged?.sources.find(source => source.via === "department_group");
+    assert.equal(inherited?.inheritedFrom?.id, createdDoc.id);
+    assert.deepEqual(inherited?.path, ["Sales Playbook Folder", "East", "Reports"]);
+    assert.equal((await inspect("carol", true))?.sources.length, 1);
+    const byLeaf = await ok<AccessReviewGrant[]>("authorization.review.resource", { type: "drive.file", id: leaf.id }, ada);
+    assert.ok(byLeaf.some(row => row.kind === "owner" && row.people?.some(person => person.userId === "ada" && person.owner)));
+    assert.ok(byLeaf.some(row => row.inheritedFrom?.id === createdDoc.id && row.people?.some(person => person.userId === "carol" && person.role === "commenter")));
+    await ok("drive.access.revoke", { id: leaf.id, subject: direct }, ada);
+    assert.equal((await inspect("carol"))?.role, "viewer");
+    assert.equal(await inspect("carol", true), undefined);
+    assert.equal((await capability("drive.file.read", { id: leaf.id }, carol)).status, 200);
+
+    // Regular users may subscribe to a published department group without managing its membership.
+    assert.equal((await capability("organization.group.get", { id: sales.groupId }, carol)).status, 404);
+    await ok("organization.group.settings.update", { id: sales.groupId, email: "sales-list@example.com" }, ada);
+    await ok("organization.group.preference.update", { id: sales.groupId, subscription: "none", favorite: true }, carol);
+    const saved = await ok<{ preference: { favorite: boolean }; joinedAt: number }>("organization.group.get", { id: sales.groupId }, carol);
+    assert.equal(saved.preference.favorite, true);
+    assert.ok(saved.joinedAt);
+    await ok("organization.group.settings.update", { id: sales.groupId, email: null }, ada);
 
     // Secondary department membership also feeds automatic department groups (DEP-008 / DEP-022).
     await ok(departmentCapabilities.setMemberDepartments.id, { userId: "dave", primaryDepartmentId: eng.id, secondaryDepartmentIds: [east.id] }, ada);

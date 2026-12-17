@@ -678,12 +678,12 @@ export default function Contacts({ app, route }: AppPageProps) {
           {section === "directory" && <>
             {directoryData.directoryRestricted && <p className="ct-banner">{t("contacts.directory.restricted")}</p>}
             <div className="ct-filters">
-              <label>{t("contacts.directory.department")}
+              {directoryData.departments.length > 0 && <label>{t("contacts.directory.department")}
                 <SelectControl aria-label={t("contacts.directory.department")} value={dirDepartmentId} onChange={e => setDirDepartmentId(e.target.value)}>
                   <option value="">{t("contacts.directory.allDepartments")}</option>
                   {directoryData.departments.map(dept => <option key={dept.id} value={dept.id}>{dept.displayPath}</option>)}
                 </SelectControl>
-              </label>
+              </label>}
               {dirDepartmentId && (
                 <label className="ct-inline-check">
                   <input
@@ -702,7 +702,7 @@ export default function Contacts({ app, route }: AppPageProps) {
               </label>
             </div>
             {directoryData.entries.length ? <div className="ct-table ct-dir-table">
-              <div className="ct-head"><b>{t("contacts.name")}</b><b>{t("contacts.email")}</b><b>{t("contacts.directory.department")}</b></div>
+              <div className="ct-head"><b>{t("contacts.name")}</b><b>{t("contacts.email")}</b>{directoryData.departments.length > 0 ? <b>{t("contacts.directory.department")}</b> : <b>{t("contacts.jobTitle")}</b>}</div>
               {directoryData.entries.map(entry => <div key={entry.id} className="ct-dir-row">
                 <span className="ct-name">
                   <Avatar user={entry} size={36} className="ct-avatar"/>

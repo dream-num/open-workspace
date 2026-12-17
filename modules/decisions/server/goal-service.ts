@@ -220,6 +220,15 @@ export function createDecisionGoalsService(options: DecisionGoalsServiceOptions)
   // Register Decision Goal inside the single unified authorization service (ADR 0076, ADR 0117).
   authorization?.register({
     type: DECISION_GOAL_RESOURCE_TYPE,
+    reviewActions: ["read", "comment", "edit", "manage_access"],
+    async reviewResources({ workspace }, id) {
+      if (id) {
+        const item = await goalsRepository.getGoal(workspace, id);
+        return new Map(item ? [[id, item.title]] : []);
+      }
+      const items = await goalsRepository.listGoals(workspace, { limit: Number.MAX_SAFE_INTEGER });
+      return new Map(items.map(item => [item.id, item.title]));
+    },
     async resolve(workspace, ids, context) {
       const placements = new Map<string, Placement>();
       for (const id of ids) {
@@ -243,7 +252,7 @@ export function createDecisionGoalsService(options: DecisionGoalsServiceOptions)
           placements.set(id, {
             owner: goal.ownerId,
             parents: [],
-            boundary: { id: goal.id, role: coreRoleForGoalRole(found.role) },
+            boundary: { id: goal.id, reviewSource: "participant", role: coreRoleForGoalRole(found.role) },
           });
           continue;
         }

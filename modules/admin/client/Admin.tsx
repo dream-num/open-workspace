@@ -274,7 +274,9 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
   const [lock, setLock] = useState(setting.own?.lock ?? "");
   const [error, setError] = useState<{ code: string; message: string }>();
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState<EffectiveSetting>();
+  const [preview, setPreview] = useState<EffectiveSetting & {
+    impact?: { evaluated: number; changed: number; sample: { name: string; before: EffectiveSetting; after: EffectiveSetting }[] };
+  }>();
   const [history, setHistory] = useState<StoredSettingState[]>();
   const [explanation, setExplanation] = useState<SettingExplanation>();
   const [showOrder, setShowOrder] = useState(false);
@@ -310,7 +312,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
     setBusy(true); setError(undefined);
     try {
       if (action === "preview") setPreview(await capability<EffectiveSetting>("admin.setting.preview", {
-        key: setting.key, ...targetParams, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace, ...draft(),
+        key: setting.key, ...targetParams, includeImpact: true, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace, ...draft(),
       }));
       else setHistory(await capability<StoredSettingState[]>("admin.setting.history", { key: setting.key, ...targetParams }));
     } catch (failure) {
@@ -446,9 +448,15 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
           <input className="ad-input" disabled={busy} value={lock} onChange={(event) => { setLock(event.target.value); setPreview(undefined); }}/>
         </label>}
         {setting.type === "secret" && <p className="ad-hint">{t("admin.secretHint")}</p>}
+        {preview?.impact && <div className="ad-hint" role="status">
+          <strong>{t("admin.policyImpact", { changed: preview.impact.changed, count: preview.impact.evaluated })}</strong>
+          {preview.impact.sample.map(({ name, before, after }, i) => <div key={i}>
+            {name} · {shown(setting, before.value, locale, t)} {before.locked?.reason} → {shown(setting, after.value, locale, t)} {after.locked?.reason}
+          </div>)}
+        </div>}
         {preview && <p role="status">{t("admin.previewValue", { value: shown(setting, preview.value, locale, t) })}</p>}
         <div className="ad-actions">
-          {(departmentId || groupId) && <button type="button" className="ad-button" disabled={busy} onClick={() => void inspect("preview")}>{t("admin.previewGroupPolicy")}</button>}
+          {(departmentId || groupId || (workspace && canLock && setting.type !== "secret")) && <button type="button" className="ad-button" disabled={busy} onClick={() => void inspect("preview")}>{t("admin.previewGroupPolicy")}</button>}
           <button type="button" className="ad-button" disabled={busy} onClick={() => setEditing(false)}>{t("admin.cancel")}</button>
           <button type="submit" className="ad-button primary" disabled={busy}>{t("admin.save")}</button>
         </div>

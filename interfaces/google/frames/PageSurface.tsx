@@ -7,7 +7,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { chooseInterfaceLocale, nextInterfaceLocale } from "@open-workspace/client-core/localization";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppDisplayName, AppsLauncher, appPath, ProductIcon } from "@open-workspace/client-core/shell";
-import { ShellBarFrame } from "./ShellBarFrame";
+import { PageBar, ShellBarFrame } from "./ShellBarFrame";
 
 /**
  * Google Workspace's page surface (U6): renders the inline top bar (either the standard `ShellBarFrame` or an
@@ -90,7 +90,7 @@ export function PageSurface({
     );
     const middleContent = barNavigation ?? barSearch ?? (chrome.barClassName === "ch-bar" ? <div/> : null);
     bar = (
-      <header className={chrome.barClassName}>
+      <PageBar className={chrome.barClassName}>
         {startContent}
         {middleContent}
         <div className={chrome.barEndClassName ?? "ph-bar-end"}>
@@ -106,7 +106,7 @@ export function PageSurface({
           {barAfterLauncher}
           {accountNode}
         </div>
-      </header>
+      </PageBar>
     );
   } else if (app) {
     const other = chrome?.language === false ? undefined : nextInterfaceLocale(locale);

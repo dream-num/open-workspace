@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import type { ChatPolicyView, ConversationView, RetentionSweepResult } from "@open-workspace/chat-contracts";
+import type { ChatPolicyView, ConversationSummary, ConversationView, RetentionSweepResult } from "@open-workspace/chat-contracts";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { turnOnWithDefaults } from "./support/features";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
@@ -311,11 +311,11 @@ test("CHT-BP-AT-11 and CHT-BP-AT-12: work offline with local draft persistence a
     });
     const spaceUrl = `${server.origin}/#/chat/c/${space.id}`;
 
-    // CHT-BP-AT-12: The header offers summaries once the organization configures a model and enables catch-up.
+    // The header no longer has a separate summary panel, regardless of the catch-up policy.
     await member.goto(spaceUrl);
     await expect(member.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
-    const sumBtnBefore = member.getByRole("button", { name: "Summarize conversation" });
-    await expect(sumBtnBefore).toHaveCount(0);
+    const sumBtn = member.getByRole("button", { name: "Summarize conversation" });
+    await expect(sumBtn).toHaveCount(0);
 
     // CHT-BP-AT-11: Go offline -> verify offline banner, draft persistence across reload, queued message delivered once on reconnect!
     await page.goto(spaceUrl);
@@ -385,19 +385,13 @@ test("CHT-BP-AT-11 and CHT-BP-AT-12: work offline with local draft persistence a
     await member.reload();
     await member.setViewportSize({ width: 800, height: 800 });
     await expect(member.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
-    const sumBtn = member.getByRole("button", { name: "Summarize conversation" });
-    await expect(sumBtn).toBeEnabled();
-    await sumBtn.click();
-
-    const summaryPanel = member.getByRole("complementary", { name: "Conversation summary" });
-    await expect(summaryPanel).toBeVisible();
-    await expect(summaryPanel).toContainText("Launch milestone confirmed for April 15 with budget 420k.");
-    await expect(summaryPanel).toContainText("Shared Spec");
-    await expect(summaryPanel).toContainText("1 attached file was omitted");
-    await expect(summaryPanel).not.toContainText("Private HR Notes");
-    await summaryPanel.getByRole("link", { name: "Message 1" }).click();
-    await expect(summaryPanel).toBeHidden();
-    await expect(member.locator(".ch-main .highlighted")).toBeInViewport();
+    await expect(sumBtn).toHaveCount(0);
+    await expect(member.getByRole("complementary", { name: "Conversation summary" })).toHaveCount(0);
+    // The programmatic capability still honors the caller's access. The assistant UI is covered in chat-assistant.spec.ts.
+    const summary = await callCap(member)<ConversationSummary>("chat.summary.create", { conversation: space.id, includeFiles: true });
+    expect(summary.points[0].text).toBe("Launch milestone confirmed for April 15 with budget 420k.");
+    expect(summary.includedFiles.map(file => file.name)).toEqual(["Shared Spec"]);
+    expect(summary.skippedFiles).toBe(1);
     await member.setViewportSize({ width: 1440, height: 900 });
     await expect(member.getByRole("region", { name: "Home", exact: true })).toBeVisible();
 

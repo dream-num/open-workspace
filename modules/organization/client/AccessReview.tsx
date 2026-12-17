@@ -1,3 +1,6 @@
+import type { AdminPageProps } from "@open-workspace/client-core/admin";
+import { AccessSource, EffectiveRole, Publications } from "./AccessDetails";
+import { MemberPolicies } from "./MemberPolicies";
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Download, Search, ShieldCheck } from "@open-workspace/client-core/ui/icons";
@@ -8,6 +11,7 @@ import {
   type AccessReviewBySubjectResult,
   type AccessReviewExportResult,
   type AccessReviewResource,
+  type AccessReviewGrant,
   type AccessReviewSubjectKind,
 } from "@open-workspace/core/access-review";
 import { adminPrivilegeIds, type AdminMeResult, type AdminRole } from "@open-workspace/core/admin-roles";
@@ -45,7 +49,17 @@ function ResourceId({ resource }: { resource: AccessReviewResource }) {
  *   active person who gains access through that subject.
  * - Export as OWASP formula-neutralized CSV or structured JSON for compliance audits.
  */
-export default function AccessReview() {
+export default function AccessReview({ route = "" }: AdminPageProps) {
+  const [kind, encoded] = route.split("/");
+  let target = "";
+  if (encoded) {
+    try { target = decodeURIComponent(encoded); } catch { /* Open the empty review form for an invalid bookmark. */ }
+  }
+  return <Review key={route} group={kind === "group" ? target : ""} person={kind === "person" ? target : ""}/>;
+}
+
+function Review({ group, person }: { group: string; person: string }) {
+  const [unrestricted, setUnrestricted] = useState(false);
   const t = useT();
   const refusal = useRefusal();
 
@@ -59,6 +73,7 @@ export default function AccessReview() {
     void capability<AdminMeResult>("admin.me")
       .then((me) => {
         if (!active) return;
+        setUnrestricted(me.isUnrestrictedAdmin);
         if (
           !me.isUnrestrictedAdmin
           && !me.privileges.includes(adminPrivilegeIds.adminRolesManage)
@@ -75,13 +90,13 @@ export default function AccessReview() {
     return () => { active = false; };
   }, []);
 
-  const [tab, setTab] = useState<"person" | "subject">("person");
-  const [selectedUserId, setSelectedUserId] = useState("");
+  const [tab, setTab] = useState<"person" | "subject" | "resource">(group ? "subject" : "person");
+  const [selectedUserId, setSelectedUserId] = useState(person);
   const [resourceKindFilter, setResourceKindFilter] = useState("");
   const [personResult, setPersonResult] = useState<AccessReviewByPersonResult | undefined>();
 
-  const [subjectKind, setSubjectKind] = useState<AccessReviewSubjectKind>("organization.role");
-  const [selectedSubjectId, setSelectedSubjectId] = useState("");
+  const [subjectKind, setSubjectKind] = useState<AccessReviewSubjectKind>(group ? "group" : "organization.role");
+  const [selectedSubjectId, setSelectedSubjectId] = useState(group);
   const [subjectResult, setSubjectResult] = useState<AccessReviewBySubjectResult | undefined>();
 
   const [loading, setLoading] = useState(false);
@@ -117,17 +132,19 @@ export default function AccessReview() {
     return adminRoleList.map((r) => ({ id: r.id, label: r.name }));
   }, [subjectKind, groups.answer, orgRoles.answer, activeDepartments, adminRoleList, t]);
 
-  const runPersonReview = async () => {
+  const runPersonReview = async (offset = 0) => {
     const userId = selectedUserId.trim();
     if (!userId) return;
     setLoading(true);
     setFailure("");
     try {
       const result = await capability<AccessReviewByPersonResult>("authorization.review.byPerson", {
-        userId,
+        userId, offset,
         ...(resourceKindFilter.trim() ? { resourceType: resourceKindFilter.trim() } : {}),
       });
-      setPersonResult(result);
+      setPersonResult(previous => previous && offset && previous.person.userId === result.person.userId
+        ? { ...result, entries: [...previous.entries, ...result.entries] }
+        : result);
     } catch (error) {
       setPersonResult(undefined);
       setFailure(refusal(error));
@@ -155,6 +172,11 @@ export default function AccessReview() {
     }
   };
 
+  useEffect(() => {
+    if (person) void runPersonReview();
+    else if (group) void runSubjectReview();
+  }, [person, group]);
+
   const runExport = async (format: "csv" | "json") => {
     setExporting(true);
     setFailure("");
@@ -171,7 +193,13 @@ export default function AccessReview() {
     }
   };
 
-  const canExport = tab === "person" ? Boolean(selectedUserId.trim()) : Boolean(selectedSubjectId.trim());
+  const [resource, setResource] = useState({ type: "", id: "" });
+  const inspectResource = (target: AccessReviewResource) => {
+    setResource({ type: target.type, id: target.id });
+    setTab("resource");
+    setFailure("");
+  };
+  const canExport = tab === "person" ? Boolean(selectedUserId.trim()) : tab === "subject" && Boolean(selectedSubjectId.trim());
 
   return <>
     <Heading title={t("organization.accessReview.title")} lead={t("organization.accessReview.lead")}>
@@ -204,10 +232,15 @@ export default function AccessReview() {
       >
         {t("organization.accessReview.tabSubject")}
       </button>
+      <button type="button" role="tab" className={`ad-button ${tab === "resource" ? "primary" : ""}`}
+        aria-selected={tab === "resource"} onClick={() => { setTab("resource"); setFailure(""); }}>
+        {t("organization.accessReview.byResource")}
+      </button>
     </div>
 
     <Failure text={failure}/>
 
+    {tab === "resource" && <ResourceReview initial={resource}/>}
     {tab === "person" && (
       <section className="og-card og-review-controls">
         <div className="og-orgchart-controls">
@@ -216,8 +249,9 @@ export default function AccessReview() {
             <SelectControl
               className="ad-input"
               aria-label={t("organization.accessReview.selectPerson")}
+              disabled={loading}
               value={selectedUserId}
-              onChange={(e) => setSelectedUserId(e.target.value)}
+              onChange={(e) => { setSelectedUserId(e.target.value); setPersonResult(undefined); }}
             >
               <option value="">{t("organization.accessReview.choosePerson")}</option>
               {activeMembers.map((member) => (
@@ -233,7 +267,8 @@ export default function AccessReview() {
               className="ad-input"
               value={resourceKindFilter}
               placeholder={t("organization.accessReview.filterResourceTypePlaceholder")}
-              onChange={(e) => setResourceKindFilter(e.target.value)}
+              disabled={loading}
+              onChange={(e) => { setResourceKindFilter(e.target.value); setPersonResult(undefined); }}
             />
           </label>
           <div className="og-review-run">
@@ -265,7 +300,7 @@ export default function AccessReview() {
                 setSubjectResult(undefined);
               }}
             >
-              {accessReviewSubjectKinds.map((kind) => (
+              {accessReviewSubjectKinds.filter(kind => kind !== "department" || activeDepartments.length > 0).map((kind) => (
                 <option key={kind} value={kind}>
                   {t(
                     kind === "group" ? "organization.accessReview.kind.group"
@@ -283,7 +318,7 @@ export default function AccessReview() {
               className="ad-input"
               aria-label={t("organization.accessReview.selectSubject")}
               value={selectedSubjectId}
-              onChange={(e) => setSelectedSubjectId(e.target.value)}
+              onChange={(e) => { setSelectedSubjectId(e.target.value); setSubjectResult(undefined); }}
             >
               <option value="">{t("organization.accessReview.chooseSubject")}</option>
               {subjectOptions.map((opt) => (
@@ -320,9 +355,51 @@ export default function AccessReview() {
             )}
             <span>{t("organization.accessReview.resourceCount", { count: personResult.totalResources })}</span>
             <span>{t("organization.accessReview.adminRoleCount", { count: personResult.adminRoles.length })}</span>
+            <span>{t("organization.accessReview.links")} ({personResult.publications?.length ?? 0})</span>
           </div>
         </div>
 
+        <section className="og-section">
+          <h2>{t("organization.accessReview.resourcesHeading")}</h2>
+          {personResult.entries.length === 0 ? (
+            <p className="ad-message">{t("organization.accessReview.noResources")}</p>
+          ) : (
+            <div className="og-table-wrap">
+              <table className="ad-table og-table og-effective" aria-label={t("organization.accessReview.resourcesHeading")}>
+                <thead><tr>
+                  <th>{t("organization.accessReview.resource")}</th>
+                  <th>{t("organization.accessReview.finalRole")}</th>
+                  <th>{t("organization.accessReview.explanation")}</th>
+                </tr></thead>
+                <tbody>
+                  {personResult.entries.map(entry => (
+                    <tr key={`${entry.resource.type}:${entry.resource.id}`}>
+                      <td>
+                        <button type="button" className="og-link" onClick={() => inspectResource(entry.resource)}>
+                          {entry.name || entry.resource.type}
+                        </button>
+                        <small>{entry.name && <>{entry.resource.type} · </>}<ResourceId resource={entry.resource}/></small>
+                      </td>
+                      <td>
+                        <EffectiveRole decision={entry} role={entry.role}/>
+                        {!entry.actions && <small>{t("organization.accessReview.grantOnly")} · {entry.appRoles.join(", ")}</small>}
+                      </td>
+                      <td><ul className="og-review-reasons">
+                        {entry.sources.map((source, index) => <AccessSource key={index} source={source}/>)}
+                      </ul></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {personResult.entries.length < personResult.totalResources &&
+            <button className="ad-button" type="button" onClick={() => void runPersonReview(personResult.entries.length)}>
+              {t("organization.accessReview.more", { count: personResult.entries.length, total: personResult.totalResources })}
+            </button>}
+        </section>
+        <Publications links={personResult.publications ?? []} inspect={inspectResource}/>
+        {unrestricted && <MemberPolicies key={personResult.person.userId} userId={personResult.person.userId}/>}
         {personResult.adminRoles.length > 0 && (
           <section className="og-section">
             <h2><ShieldCheck size={18}/>{" "}{t("organization.accessReview.adminRolesHeading")}</h2>
@@ -355,51 +432,6 @@ export default function AccessReview() {
           </section>
         )}
 
-        <section className="og-section">
-          <h2>{t("organization.accessReview.resourcesHeading")}</h2>
-          {personResult.entries.length === 0 ? (
-            <p className="ad-message">{t("organization.accessReview.noResources")}</p>
-          ) : (
-            <div className="og-table-wrap">
-              <table className="ad-table og-table" aria-label={t("organization.accessReview.resourcesHeading")}>
-                <thead>
-                  <tr>
-                    <th>{t("organization.accessReview.colResourceType")}</th>
-                    <th>{t("organization.accessReview.colResourceId")}</th>
-                    <th>{t("organization.accessReview.colRole")}</th>
-                    <th>{t("organization.accessReview.explanation")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {personResult.entries.map((entry) => (
-                    <tr key={`${entry.resource.type}:${entry.resource.id}`}>
-                      <td><code className="ad-code">{entry.resource.type}</code></td>
-                      <td><ResourceId resource={entry.resource} /></td>
-                      <td>
-                        <div className="og-chip-list">
-                          <span className="og-dept-badge primary">{entry.role}</span>
-                          {entry.appRoles.map((ar) => (
-                            <span key={ar} className="og-dept-badge">{ar}</span>
-                          ))}
-                        </div>
-                      </td>
-                      <td>
-                        <ul className="og-review-reasons">
-                          {entry.sources.map((src, idx) => (
-                            <li key={idx}>
-                              <span className="og-dept-badge">{src.via}</span>{" "}
-                              {src.explanation}
-                            </li>
-                          ))}
-                        </ul>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
       </div>
     )}
 
@@ -435,7 +467,7 @@ export default function AccessReview() {
                   {subjectResult.grants.map((grant, idx) => (
                     <tr key={`${grant.resource.type}:${grant.resource.id}:${idx}`}>
                       <td><code className="ad-code">{grant.resource.type}</code></td>
-                      <td><ResourceId resource={grant.resource} /></td>
+                      <td><button type="button" className="og-link" onClick={() => inspectResource(grant.resource)}><ResourceId resource={grant.resource} /></button></td>
                       <td>
                         <div className="og-chip-list">
                           <span className="og-dept-badge primary">{grant.role}</span>
@@ -484,4 +516,90 @@ export default function AccessReview() {
       </div>
     )}
   </>;
+}
+
+function ResourceReview({ initial }: { initial: { type: string; id: string } }) {
+  const t = useT();
+  const [type, setType] = useState(initial.type);
+  const [id, setId] = useState(initial.id);
+  const [query, setQuery] = useState(initial);
+  const [revision, setRevision] = useState(0);
+  return <section className="og-card">
+    <p className="og-hint">{t("organization.accessReview.explicit")}</p>
+    <form className="og-inline og-resource-query" onSubmit={e => { e.preventDefault(); setQuery({ type: type.trim(), id: id.trim() }); setRevision(r => r + 1); }}>
+      <label className="og-field">{t("organization.accessReview.colResourceType")}
+        <input className="ad-input" value={type} required onChange={e => setType(e.target.value)}/>
+      </label>
+      <label className="og-field">{t("organization.accessReview.colResourceId")}
+        <input className="ad-input" value={id} required onChange={e => setId(e.target.value)}/>
+      </label>
+      <button type="submit" disabled={!id.trim() || !type.trim()} className="ad-button primary">{t("organization.groups.access")}</button>
+    </form>
+    {query.type && query.id && <ResourceGrants key={revision} query={query}/>}
+  </section>;
+}
+
+function ResourceGrants({ query }: { query: { type: string; id: string } }) {
+  const t = useT();
+  const { answer, failure } = useAnswer<AccessReviewGrant[]>("authorization.review.resource", query);
+  if (failure) return <Failure text={failure}/>;
+  if (!answer) return <p role="status">{t("organization.loading")}</p>;
+  const grants = answer.filter(row => !row.publication);
+  const links = answer.flatMap(row => row.publication ? [row.publication] : []);
+  type Person = NonNullable<AccessReviewGrant["people"]>[number];
+  const people = new Map<string, { person: Person; sources: AccessReviewGrant[] }>();
+  for (const row of grants) {
+    for (const person of row.people ?? []) {
+      const entry = people.get(person.userId);
+      if (entry) entry.sources.push(row);
+      else people.set(person.userId, { person, sources: [row] });
+    }
+  }
+  function sourceLabel(row: AccessReviewGrant) {
+    if (row.kind === "owner") return t("organization.accessReview.owner");
+    if (row.kind === "creator") return t("organization.accessReview.via.creator");
+    if (row.kind === "members") return t("organization.accessReview.via.members");
+    if (row.kind === "organization") return t("organization.accessReview.via.organization");
+    if (row.kind === "parent") return t("organization.accessReview.via.parent") + " · " + row.name;
+    if (["membership", "participant", "assignment", "approver", "respondent"].includes(row.kind)) {
+      return t(`organization.accessReview.via.${row.kind}`);
+    }
+    if (row.kind === "user") return t(row.inheritedFrom ? "organization.accessReview.individual" : "organization.accessReview.via.direct");
+    if (row.kind === "container") return t("organization.accessReview.via.container") + " · " + row.name;
+    if (row.kind === "group") return t("organization.accessReview.via.group") + " · " + row.name;
+    return row.name || row.id;
+  }
+  const name = grants.find(row => row.resourceName)?.resourceName;
+  return <div className="og-section">
+    <h2>{name ?? query.type}</h2>
+    <p className="ad-hint">{name && <>{query.type} · </>}{query.id}</p>
+    {people.size > 0 ? <div className="og-table-wrap">
+      <table className="ad-table og-table og-effective" aria-label={t("organization.accessReview.peopleHeading")}>
+        <thead><tr>
+          <th>{t("organization.accessReview.selectPerson")}</th>
+          <th>{t("organization.accessReview.finalRole")}</th>
+          <th>{t("organization.accessReview.explanation")}</th>
+        </tr></thead>
+        <tbody>{[...people.values()].sort((a, b) => a.person.name.localeCompare(b.person.name)).map(({ person, sources }) =>
+          <tr key={person.userId}>
+            <td><a className="og-link" href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(person.userId)}`}>{person.name}</a></td>
+            <td>{person.role ? <EffectiveRole role={person.role} decision={person}/> : t("organization.accessReview.grantOnly")}</td>
+            <td><ul className="og-review-reasons">{sources.map((source, index) =>
+              <li key={index}>
+                {sourceLabel(source)}{source.kind !== "owner" && <> · {t(`workspace.share.role.${source.role}`)}</>}
+                {source.inheritedFrom && <small>{t("organization.accessReview.inherited")} · {source.path?.join(" → ") ?? source.inheritedFrom.name}</small>}
+              </li>)}</ul></td>
+          </tr>)}</tbody>
+      </table>
+    </div> : <p>{t("organization.accessReview.noPeople")}</p>}
+    <Publications links={links}/>
+    {grants.length > 0 && <section className="og-source-list">
+      <h2>{t("organization.accessReview.sources")}</h2>
+      {grants.map((row, index) => <details key={index}>
+        <summary>{sourceLabel(row)}{row.kind === "user" && ` · ${row.name}`}{row.inheritedFrom && ` · ${row.inheritedFrom.name}`}{row.kind !== "owner" && <> · {t(`workspace.share.role.${row.role}`)}</>} {row.people && `(${row.people.length})`}</summary>
+        <div className="og-chip-list">{row.people?.map(person => <a key={person.userId} className="og-dept-badge"
+          href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(person.userId)}`}>{person.name}</a>)}</div>
+      </details>)}
+    </section>}
+  </div>;
 }

@@ -80,6 +80,9 @@ export function memoryCalendar(): CalendarRepository {
     async businessCalendarVersions(workspace, calendar) {
       return [...state.versions.values()].filter((version) => version.workspace === workspace && version.calendar === calendar).sort((left, right) => right.version - left.version).map(copy);
     },
+    async publishedSchedules(workspace) {
+      return [...state.schedules.values()].filter(s => s.workspace === workspace && s.publicId).map(copy);
+    },
     async appointmentSchedules(workspace, calendar) {
       return [...state.schedules.values()].filter(s => s.workspace === workspace && s.calendar === calendar).sort((a,b) => a.id.localeCompare(b.id)).map(copy);
     },

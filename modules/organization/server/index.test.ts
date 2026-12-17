@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { membershipsOf, organizationCapabilities } from "./index.ts";
+import { createGroupsBusiness } from "./groups-business.ts";
 import { memoryOrganization } from "./memory.ts";
 
 /*
@@ -190,4 +191,46 @@ test("an invitation is answered only by the person at its verified address", asy
   await assert.rejects(memberships.answer({ user: person("u-grace"), emailVerified: false }, invitation.id, true, 10), /not for your verified address/);
   assert.deepEqual(await memberships.answer({ user: person("u-grace"), emailVerified: true }, invitation.id, true, 10), { id: made.id, name: "Studio", role: "member" });
   await assert.rejects(memberships.answer({ user: person("u-grace"), emailVerified: true }, invitation.id, true, 10), /expired/);
+});
+
+test("daily group digests honor subscriptions, delivery flags, membership and recipient retries", async () => {
+  const { repository, memberships, registry, as } = setup();
+  for (const id of ["u-ada", "u-grace", "u-eve"]) await admitted(memberships, id);
+  const mail: { to: string; text: string }[] = [];
+  let retry = true;
+  const groups = createGroupsBusiness({ repository, mail: {
+    async send({ to, text }) {
+      if (retry && to === "ada@example.com") {
+        retry = false;
+        throw Error("Temporary failure");
+      }
+      mail.push({ to, text });
+    },
+  } });
+  registry.register(groups.capabilities);
+  const admin = as("u-ada", "default", "owner", true);
+  const { id } = await registry.execute("organization.group.create", { name: "Team", email: "team@example.com" }, admin) as { id: string };
+  for (const user of ["u-grace", "u-eve"]) {
+    await registry.execute("organization.group.member.add", { id, kind: "user", member: user }, admin);
+  }
+  for (const user of ["u-ada", "u-grace", "u-eve"]) {
+    await registry.execute("organization.group.preference.update", { id, subscription: user === "u-grace" ? "abridged" : "digest" },
+      user === "u-ada" ? admin : as(user, "default", "member"));
+  }
+  for (const distribute of [true, false]) {
+    await registry.execute("organization.group.topic.create", {
+      groupId: id, subject: distribute ? "News" : "Archive only", body: "First line\nFull details", distribute,
+    }, admin);
+  }
+  await registry.execute("organization.group.member.remove", { id, kind: "user", member: "u-eve" }, admin);
+  const tomorrow = Date.now() + 86_400_001;
+  await groups.sendDigests(tomorrow);
+  assert.deepEqual(mail.map(message => message.to), ["grace@example.com"]);
+  assert.match(mail[0].text, /First line/);
+  assert.doesNotMatch(mail[0].text, /Full details|Archive only/);
+  await groups.sendDigests(tomorrow + 1);
+  await groups.sendDigests(tomorrow + 2);
+  assert.deepEqual(mail.map(message => message.to), ["grace@example.com", "ada@example.com"]);
+  assert.match(mail[1].text, /Full details/);
+  assert.doesNotMatch(mail[1].text, /Archive only/);
 });

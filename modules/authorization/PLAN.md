@@ -122,3 +122,7 @@ The [containment table](../../platform/server-core/DESIGN.md#grant-containment) 
 - [x] Check explicit Calendar attendees against named or organization audiences. AP3 owns the remaining act-specific recipient checks.
 
 - [x] [CA9](../../docs/decisions/0115-space-owned-agents.md) A subject provider may attest one viewer subject for an appointed reader. A service receives no human groups or organization membership.
+
+## BP57. Access review (review stage)
+
+- [x] Resolve person and resource reviews with the active reader, including inherited roles, protected parts, supported operations and separate public links. See `tests/groups-business.spec.ts` and `tests/groups-workspace.spec.ts`.

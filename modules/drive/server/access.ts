@@ -148,8 +148,8 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
   mountRefusal?: (file: OwnedFile) => WorkspaceError,
   /** Which ids are the organization's service accounts, which a shared drive counts as its own members (K6). */
   serviceAccounts?: ServiceAccounts) {
-  async function placements(caller: Caller, catalog: OwnedFile[], store = repository, fullCatalog = false) {
-    const placed = await placedInDrives(caller, catalog, store);
+  async function placements(caller: Caller, catalog: OwnedFile[], store = repository, fullCatalog = false, departments?: string[]) {
+    const placed = await placedInDrives(caller, catalog, store, departments);
     for (const file of catalog) {
       // A mount keeps no place of its own in a Drive: its line replaces whatever the folders above would give.
       if (file.source) placed.set(file.id, { owner: file.owner, parents: placed.get(file.id)?.parents ?? [], boundary: { ...mountBoundary(file, caller), ...(mountRefusal ? { refusal: () => mountRefusal(file) } : {}) } });
@@ -215,11 +215,11 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     }
     return placed;
   }
-  async function placedInDrives(caller: Caller, catalog: OwnedFile[], store: FilesRepository) {
+  async function placedInDrives(caller: Caller, catalog: OwnedFile[], store: FilesRepository, departments?: string[]) {
     if (!catalog.some((file) => file.kind === "project")) return placementsOf(catalog);
     const rawDrives = await store.teamDrives(caller.workspace, caller.user);
     const drives = new Map(rawDrives.map((drive) => [drive.id, drive]));
-    let departmentChainPromise: Promise<string[]> | undefined;
+    let departmentChainPromise = departments && Promise.resolve(departments);
     const getDepartmentChain = () => {
       if (!departmentChainPromise) {
         departmentChainPromise = caller.context && memberships?.departmentChain
@@ -301,6 +301,16 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
 
   authorization?.register({
     type: FILE,
+    reviewActions: actions,
+    async reviewCatalog(context, id, departments) {
+      const { workspace, actor } = context;
+      const catalog = await repository.catalog(workspace, id ? [id] : undefined);
+      const names = new Map(catalog.map(file => [file.id, file.name]));
+      const all = await placements({ workspace, user: actor.id, context }, catalog, repository, !id, departments);
+      if (!id) return { placements: all, names };
+      const placement = all.get(id);
+      return { placements: new Map(placement ? [[id, placement]] : []), names, readerIndependent: !placement?.boundary && !placement?.restrictions };
+    },
     async resolve(workspace, ids, context) {
       const all = await placements({ workspace, user: context.actor.id, context }, await repository.catalog(workspace, ids));
       return new Map(ids.filter((id) => all.has(id)).map((id) => [id, all.get(id)!]));

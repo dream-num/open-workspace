@@ -1,4 +1,5 @@
 export default {
+  "approvals.target.group": "Group approvers",
   "approvals.draft.title": "Title",
   "approvals.draft.amount": "Amount",
   "approvals.draft.details": "Details",

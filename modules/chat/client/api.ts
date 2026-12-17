@@ -1,6 +1,6 @@
 import type {
   ChatEmoji, ChatEmojiList, MessageClip, ThreadFilters, ThreadListInput,
-  CatchUp, ChatInvitationView, ChatPolicyView, ChatSectionView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView, EphemeralPolicy,
+  CatchUp, ChatInvitationView, ChatPolicyView, ChatSectionView, DigestDelivery, DigestFrequency, DigestView, EphemeralPolicy,
   ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, HistoryToggleRole, InactiveMemberView, MessageTakeBackMode, PinView,
   RemoveMessageResult, RetentionSweepResult, SearchMessageType, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
@@ -187,9 +187,6 @@ export const chatApi = {
     linkPreviewCacheMinutes: number;
   }>) => callCapability<ChatPolicyView>("chat.policy.update", input),
   retentionSweep: (dryRun = false) => callCapability<RetentionSweepResult>("chat.retention.sweep", { dryRun }),
-  summarize: (conversation: string, options: { thread?: string; limit?: number; includeFiles?: boolean } = {}) =>
-    callCapability<ConversationSummary>("chat.summary.create", { conversation, ...options }),
-  summaryAvailability: () => chatApi.availabilityOf(capability("chat.summary.create")),
   update: (input: { conversation: string; name?: string; description?: string; settings?: Partial<SpaceSettings>; discoverable?: boolean; allowsGuests?: boolean; space?: boolean }) =>
     callCapability<ConversationView>("chat.conversation.update", input),
   setAvatar: (conversation: string, content: string) =>
@@ -311,7 +308,7 @@ export const chatApi = {
   spaceTodos: (conversation: string) => callCapability<SpaceTodoBoardView>("chat.todos.board", { conversation }),
   setSpaceTodoPreferences: (conversation: string, remindInPrivate: boolean) =>
     callCapability<{ conversation: string; remindInPrivate: boolean }>("chat.todos.preferences.set", { conversation, remindInPrivate }),
-  createSpaceTodo: (input: { list: string; title: string; notes?: string; due?: string; proposed?: boolean }) =>
+  createTodo: (input: { list?: string; title: string; notes?: string; due?: string; proposed?: boolean }) =>
     callCapability<SpaceTodoBoardItem>("todos.item.create", input),
   updateSpaceTodo: (item: string, changes: { title: string; notes: string; due?: string | null; expectedVersion: number }) =>
     callCapability<SpaceTodoBoardItem>("todos.item.update", { item, ...changes }),

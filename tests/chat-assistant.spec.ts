@@ -103,6 +103,13 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     await script([read(secret.id), wrongThread, read(room.id), { text: JSON.stringify({ context: source, latest: source }) }]);
     await panel.getByText("Summarize this Chat conversation", { exact: true }).click();
     await expect(panel.locator(".cp-text").last()).toHaveText(source);
+    const sessions = await call("copilot.session.list", { limit: 1 });
+    expect(sessions).toMatchObject([{ title: "Chat summary · Launch" }]);
+    const saved = await call("copilot.session.read", { id: sessions[0].id });
+    expect(saved.turns[0].context.pinned).toMatchObject({
+      name: "Launch", summary: "summarizeChat", contentRefs: [{ input: { conversation: room.id, forAssistant: true } }],
+    });
+    await expect(panel.getByRole("button", { name: "Summarize again" })).toBeVisible();
     const turns = await requests();
     expect(turns).toHaveLength(4);
     expect(JSON.stringify(turns[2].messages)).toContain("Only the open Chat conversation or thread");
@@ -264,6 +271,16 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
   }
 });
 
+function driveUpload(page: Page, api: string) {
+  return async (name: string, mediaType: string, data: Buffer) => {
+    const created = await page.request.post(api + "files", { data: { kind: "upload", name, mediaType, parentId: null, size: data.length } });
+    expect(created.status()).toBe(201);
+    const { id } = await created.json();
+    expect((await page.request.put(api + "files/" + id + "/bytes", { data })).status()).toBe(200);
+    return id;
+  };
+}
+
 test("CHAT-134, COP-03: a Chat card opens separately and immediately summarizes only its Drive file", async ({ page }) => {
   test.setTimeout(150_000);
   const key = randomUUID();
@@ -290,13 +307,7 @@ test("CHAT-134, COP-03: a Chat card opens separately and immediately summarizes 
     expect(response.status(), id + ": " + (response.ok() ? "" : await response.text())).toBe(200);
     return response.json();
   };
-  const upload = async (name: string, mediaType: string, data: Buffer) => {
-    const created = await page.request.post(api + "files", { data: { kind: "upload", name, mediaType, parentId: null, size: data.length } });
-    expect(created.status()).toBe(201);
-    const { id } = await created.json();
-    expect((await page.request.put(api + "files/" + id + "/bytes", { data })).status()).toBe(200);
-    return id;
-  };
+  const upload = driveUpload(page, api);
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
@@ -413,6 +424,272 @@ test("CHAT-134, COP-03: a Chat card opens separately and immediately summarizes 
     expect(log.filter((row: { path: string }) => row.path === "/v1/chat/completions")).toEqual([]);
   } finally {
     ocr.close();
+    try { await server.stop(); } finally { await Promise.allSettled([model.close(), matrix.close()]); }
+  }
+});
+
+test("CHAT-134, COP-03: reopen separate Chat and file summaries and follow up in both packs", async ({ page }, info) => {
+  test.setTimeout(150_000);
+  const key = randomUUID();
+  const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
+  const port = await matrix.listen(0);
+  const server = await freshServer(WITH_AI + ",chat,knowledge", "embedded", {
+    WORKSPACE_CHAT_MATRIX_URL: `http://127.0.0.1:${port}`, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
+  });
+  const model = await startModelStub();
+  const control = `http://127.0.0.1:${model.port}/stub/`;
+  const call = async (id: string, input: object = {}) => {
+    const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input });
+    expect(response.status(), id + ": " + (response.ok() ? "" : await response.text())).toBe(200);
+    return response.json();
+  };
+  const script = (text: string) => page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ text }] } });
+  const panel = page.locator(".cp-panel");
+  const upload = driveUpload(page, server.origin + "/workspace-api/");
+  const history = panel.getByRole("button", { name: "历史对话", exact: true });
+  const open = () => page.locator('button[data-panel="copilot"]').click();
+  const capture = async (name: string) => {
+    const path = info.outputPath(name + ".png");
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path, animations: "disabled" });
+    await info.attach(name, { path, contentType: "image/png" });
+  };
+  try {
+    await page.goto(server.link);
+    await makeAdministrator(page);
+    await expect(page.getByRole("heading", { name: "A model that works" })).toBeVisible();
+    const connection = await call("models.connection.create", { preset: "openai-compatible", name: "Assistant", address: model.url, key: STUB_KEY });
+    await call("models.connection.test", { id: connection.id });
+    await call("models.default.set", { kind: "chat", model: { connection: connection.id, model: "gpt-4.1" } });
+    await turnOnWithDefaults(call, ["copilot.assistant", "drive.ai", "chat.catchUp"]);
+    const prefs = await call("localization.preferences.get");
+    await call("localization.preferences.update", { changes: {
+      uiLocale: { value: "zh-CN", expectedVersion: prefs.preferences.uiLocale.version },
+      formatLocale: { value: "zh-CN", expectedVersion: prefs.preferences.formatLocale.version },
+    } });
+    const starts: { session?: string; context?: { resources: { id: string }[]; contentRefs?: { input: { thread?: string } }[] } }[] = [];
+    page.on("request", request => {
+      if (request.url().endsWith("/copilot.run.start") || request.url().endsWith("/chat.summary.create")) starts.push(request.postDataJSON());
+    });
+    for (const pack of ["google", "slack"]) {
+      const name = pack === "google" ? "春季发布会" : "产品体验日";
+      const room = await call("chat.conversation.create", { kind: "space", name, people: [] });
+      const plan = "周四下午三点在二号会议室彩排。";
+      const update = "请各组提前十分钟到场，带上演示设备。";
+      const brief = "演示顺序为新品介绍、现场体验和观众问答。";
+      const filename = name + "流程.md";
+      const file = await upload(filename, "text/markdown", Buffer.from("# " + name + "\n\n" + brief));
+      const root = await call("chat.message.send", { conversation: room.id, text: plan });
+      await call("chat.message.send", { conversation: room.id, text: update, files: [file] });
+      const messageIds = async () => (await call("chat.message.list", { conversation: room.id })).messages.map((message: { id: string }) => message.id);
+      const beforeSummary = await messageIds();
+      await page.goto(server.origin + "/?pack=" + pack + "#/chat/c/" + room.id);
+      if (pack === "slack") await expect(page.getByTestId("slack-topbar")).toBeVisible();
+      const fileButton = page.getByTestId("resource-card").getByRole("button", { name: "总结此文件" });
+      await expect(fileButton).toBeVisible();
+      await expect(page.getByRole("button", { name: "总结会话", exact: true })).toHaveCount(0);
+      const original = starts.length;
+      await open();
+      const summarize = panel.getByText("总结当前会话", { exact: true });
+      const draftReply = panel.getByText("起草聊天回复，供我审阅", { exact: true });
+      await expect(summarize).toBeVisible();
+      await expect(draftReply).toBeVisible();
+      await capture(pack + "-summary-actions");
+      expect(starts).toHaveLength(original);
+      await script(JSON.stringify({ context: plan, latest: update }));
+      await summarize.click();
+      await expect(panel.locator(".cp-text")).toContainText(update, { timeout: 15000 });
+      await expect(draftReply).toBeVisible();
+      await capture(pack + "-summary-chat");
+      const chatId = starts.at(-1)?.session;
+      expect(chatId).toBeTruthy();
+      await script(brief);
+      await fileButton.click();
+      await expect(panel.locator(".cp-text")).toHaveText(brief, { timeout: 15000 });
+      await expect(draftReply).toHaveCount(0);
+      await expect(panel.locator(".cp-turn-att-card")).toHaveAttribute("href", "#/file/" + file);
+      await capture(pack + "-summary-file");
+      const fileId = starts.at(-1)?.session;
+      expect(fileId).toBeTruthy();
+      expect(fileId).not.toBe(chatId);
+      expect(starts).toHaveLength(original + 2);
+      await page.reload();
+      await expect(fileButton).toBeVisible();
+      await open();
+      const summaries = [
+        { kind: "file", title: "文件总结 · " + filename, evidence: brief, other: update, prompt: "最后一个环节是什么？", reply: "最后一个环节是观众问答。" },
+        { kind: "chat", title: "会话总结 · " + name, evidence: update, other: brief, prompt: "最晚几点到场？", reply: "周四下午两点五十分到二号会议室。" },
+      ];
+      const entry = (title: string) => panel.locator(".cp-history-open").filter({ hasText: title });
+      for (const item of summaries) {
+        const before = starts.length;
+        await history.click();
+        for (const summary of summaries) await expect(entry(summary.title)).toBeVisible();
+        if (item.kind === "file") await capture(pack + "-summary-history");
+        await entry(item.title).click();
+        await expect(panel.locator(".cp-text")).toContainText(item.evidence);
+        expect(starts).toHaveLength(before);
+        await page.request.post(control + "reset");
+        await script(item.reply);
+        await panel.locator(".cp-composer textarea").fill(item.prompt);
+        await panel.locator(".cp-send").click();
+        await expect(panel.locator(".cp-text").last()).toHaveText(item.reply, { timeout: 15000 });
+        const requests = (await (await page.request.get(control + "requests")).json()).filter((row: { path: string }) => row.path === "/v1/chat/completions");
+        const messages = JSON.stringify(requests.at(-1).messages);
+        expect(messages).toContain(item.evidence);
+        expect(messages).not.toContain(item.other);
+        expect(starts.at(-1)?.session).toBe(item.kind === "file" ? fileId : chatId);
+        expect(starts.at(-1)?.context?.resources[0].id).toBe(item.kind === "file" ? file : room.id);
+        await capture(pack + "-" + item.kind + "-followup");
+      }
+      await history.click();
+      const resume = Promise.withResolvers<void>();
+      await page.route("**/capabilities/copilot.session.read", async route => { await resume.promise; await route.continue(); }, { times: 1 });
+      try {
+        await entry(summaries[0].title).click();
+        await expect(panel.locator(".cp-history-empty[role=status]")).toBeVisible();
+        await expect(panel.locator(".cp-text, .cp-composer textarea")).toHaveCount(0);
+      } finally {
+        resume.resolve();
+      }
+      await expect(panel.locator(".cp-text")).toHaveText([brief, summaries[0].reply]);
+      expect(starts).toHaveLength(original + 4);
+      expect(await messageIds()).toEqual(beforeSummary);
+
+      const answers = panel.locator(".cp-text");
+      const sourceBar = panel.locator(".cp-source-bar");
+      const refresh = panel.getByRole("button", { name: "重新总结" });
+      const fresh = panel.getByRole("button", { name: "新对话", exact: true });
+      const navigate = (id: string, thread?: string) => page.evaluate(hash => { location.hash = hash; }, "#/chat/c/" + id + (thread ? "/t/" + thread : ""));
+      const ask = async (question: string, answer: string) => {
+        await script(answer);
+        await panel.locator(".cp-composer textarea").fill(question);
+        await panel.locator(".cp-send").click();
+        await expect(answers.last()).toHaveText(answer, { timeout: 15000 });
+      };
+      await fresh.click();
+      await summarize.click();
+      await expect(answers.last()).toHaveText(summaries[1].reply);
+      await expect(sourceBar).toContainText("已固定 · " + name);
+      expect(starts).toHaveLength(original + 4);
+      const change = "地点改到三号会议室，时间不变。";
+      await call("chat.message.send", { conversation: room.id, text: change });
+      await script(JSON.stringify({ context: plan, latest: change }));
+      await refresh.click();
+      await expect(answers.last()).toContainText(change);
+      expect(starts.at(-1)?.session).toBe(chatId);
+      await capture(pack + "-chat-refresh");
+
+      const other = await call("chat.conversation.create", { kind: "space", name: "活动筹备 · " + name, people: [] });
+      await call("chat.message.send", { conversation: other.id, text: "请查阅活动流程。", files: [file] });
+      await navigate(other.id);
+      await expect(page.getByText("请查阅活动流程。").first()).toBeVisible();
+      await fileButton.click();
+      await expect(answers).toHaveText([brief, summaries[0].reply]);
+      expect(starts).toHaveLength(original + 5);
+      const revised = "这份流程安排了三个环节，最后是观众问答。";
+      await script(revised);
+      await refresh.click();
+      await expect(answers.last()).toHaveText(revised);
+      expect(starts.at(-1)?.session).toBe(fileId);
+      await capture(pack + "-file-refresh");
+
+      await fresh.click();
+      await expect(sourceBar).toContainText("跟随页面 · " + other.name);
+      await ask("打开的是哪个群？", other.name);
+      expect(starts.at(-1)?.context?.resources[0].id).toBe(other.id);
+      await navigate(room.id);
+      await expect(sourceBar).toContainText("跟随页面 · " + name);
+      await ask("这个群在哪里彩排？", "在三号会议室。");
+      expect(starts.at(-1)?.context?.resources[0].id).toBe(room.id);
+      await capture(pack + "-page-follow");
+      await sourceBar.getByRole("button", { name: "固定上下文" }).click();
+      // Switching conversations before sending another turn must keep the local pin.
+      await history.click();
+      await entry("打开的是哪个群？").first().click();
+      await expect(sourceBar).toContainText("已固定 · " + name);
+      await navigate(other.id);
+      await expect(page.getByText("请查阅活动流程。").first()).toBeVisible();
+      await expect(sourceBar).toContainText("已固定 · " + name);
+      await expect(draftReply).toHaveCount(0);
+      await ask("彩排时间有调整吗？", "没有调整，仍是周四下午三点。");
+      expect(starts.at(-1)?.context?.resources[0].id).toBe(room.id);
+      await capture(pack + "-page-pinned");
+      await history.click();
+      await entry("打开的是哪个群？").first().click();
+      await expect(sourceBar).toContainText("已固定 · " + name);
+      await sourceBar.getByRole("button", { name: "取消固定" }).click();
+      await history.click();
+      await entry("打开的是哪个群？").first().click();
+      await expect(sourceBar).toContainText("跟随页面 · " + other.name);
+      await expect(draftReply).toBeVisible();
+      await ask("现在看的是哪个群？", other.name);
+      expect(starts.at(-1)?.context?.resources[0].id).toBe(other.id);
+
+      const reply = "请安排专人检查话筒。";
+      await call("chat.message.send", { conversation: room.id, thread: root.id, text: reply });
+      await fresh.click();
+      await navigate(room.id, root.id);
+      await expect(sourceBar).toContainText(name + " · 话题");
+      const summarizeThread = panel.getByText("总结当前话题", { exact: true });
+      await script(JSON.stringify({ context: plan, latest: reply }));
+      await summarizeThread.click();
+      await expect(answers.last()).toContainText(reply);
+      const threadId = starts.at(-1)?.session;
+      expect(threadId).toBeTruthy();
+      expect(threadId).not.toBe(chatId);
+      const beforeReopen = starts.length;
+      await fresh.click();
+      await summarizeThread.click();
+      await expect(answers.last()).toContainText(reply);
+      expect(starts).toHaveLength(beforeReopen);
+      await capture(pack + "-thread-reopen");
+      await navigate(other.id);
+      await expect(page.getByText("请查阅活动流程。").first()).toBeVisible();
+      await ask("还要检查什么？", "需要检查话筒。");
+      expect(starts.at(-1)?.context?.contentRefs?.[0].input.thread).toBe(root.id);
+      await script(JSON.stringify({ context: plan, latest: reply }));
+      await refresh.click();
+      await expect(answers).toHaveCount(3);
+      expect(starts.at(-1)?.session).toBe(threadId);
+      expect(starts.at(-1)?.context?.contentRefs?.[0].input.thread).toBe(root.id);
+      await history.click();
+      await expect(entry("话题总结 · " + name)).toHaveCount(1);
+      await expect(entry(summaries[0].title)).toHaveCount(1);
+      await expect(entry(summaries[1].title)).toHaveCount(1);
+      await capture(pack + "-reuse-history");
+
+      if (pack === "slack") {
+        // Neither display names nor the parent conversation alone identify a source.
+        await entry("话题总结 · " + name).click();
+        await expect(answers).toHaveCount(3);
+        const twin = await call("chat.conversation.create", { kind: "space", name, people: [] });
+        const agenda = "周五下午四点在礼堂开幕。";
+        await call("chat.message.send", { conversation: twin.id, text: agenda });
+        await fresh.click();
+        await navigate(twin.id);
+        await expect(page.getByText(agenda, { exact: true })).toBeVisible();
+        await expect(sourceBar).toContainText("跟随页面 · " + name);
+        await script(JSON.stringify({ context: agenda, latest: agenda }));
+        await summarize.click();
+        await expect(answers.last()).toContainText(agenda);
+        expect(starts.at(-1)?.session).not.toBe(chatId);
+        expect(starts.at(-1)?.context?.resources[0].id).toBe(twin.id);
+
+        const second = await call("chat.message.send", { conversation: room.id, text: "在哪里签到？" });
+        const location = "请到服务台签到。";
+        await call("chat.message.send", { conversation: room.id, thread: second.id, text: location });
+        await fresh.click();
+        await navigate(room.id, second.id);
+        await expect(sourceBar).toContainText(name + " · 话题");
+        await script(JSON.stringify({ context: "在哪里签到？", latest: location }));
+        await summarizeThread.click();
+        await expect(answers.last()).toContainText(location);
+        expect(starts.at(-1)?.session).not.toBe(threadId);
+        expect(starts.at(-1)?.context?.contentRefs?.[0].input.thread).toBe(second.id);
+      }
+    }
+  } finally {
     try { await server.stop(); } finally { await Promise.allSettled([model.close(), matrix.close()]); }
   }
 });

@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeE
 import { join } from "node:path";
 import { API } from "@open-workspace/core/api";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { appointmentIdSchema, appointmentMeetingType, appointmentSchemas, type AppointmentSlot, type BookingChallengePayload, type BookingChallengeSubmission, type GuestBookingInput, type GuestBookingReceipt, type ManagedBooking, type PrivateBooking, type PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
 import { writeItip } from "@open-workspace/intl/icalendar";
@@ -314,6 +314,21 @@ export function publicBookings({ repository, time, tasks, memberships, addresses
 
   return {
     book, manage, recipient,
+    async publicPages(workspace: string) {
+      if (!await isOn(workspace)) return [];
+      const pages = [];
+      for (const record of await repository.publishedSchedules(workspace)) {
+        if (!record.publicId) continue;
+        try {
+          const { schedule } = await active(repository, record.publicId, workspace);
+          pages.push({ type: "calendar.bookingpage", id: schedule.id, name: schedule.title, action: "book" as const,
+            related: { type: "calendar.calendar", id: schedule.calendar } });
+        } catch (error) {
+          if (!isWorkspaceError(error) || error.code !== "not_found") throw error;
+        }
+      }
+      return pages;
+    },
     async page(publicId: string, date: PlainDate, viewerZone: TimeZoneId, requestId: string, workspace?: string, gridStart?: PlainDate): Promise<PublicAppointmentPage> {
       const { schedule } = await active(repository, publicId, workspace);
       if (!await isOn(schedule.workspace)) throw missing();

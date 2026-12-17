@@ -4,7 +4,7 @@ import { isDescendantPath, rewriteSubtreePath, type AdminScope, type Department,
 import type { DirectoryAttributeDefinition } from "@open-workspace/core/directory-admin";
 import type { DynamicGroupRuleRecord, MemberCustomAttribute } from "@open-workspace/core/dynamic-groups";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { GroupJoinRequest, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
+import type { GroupPreference, GroupJoinRequest, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type { OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder } from "@open-workspace/core/org-roles";
 import type { Group, GroupMember, Invitation, InvitationDestination, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
 import type { AppliedStarterPack } from "@open-workspace/core/starter-packs";
@@ -33,7 +33,8 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     domains: new Map<string, OrganizationDomain>(),
     trustedDomains: new Map<string, TrustedDomain & { workspace: string }>(),
     groups: new Map<string, Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">>(),
-    groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string; role: GroupRole }>(),
+    groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string; role: GroupRole; joinedAt?: number }>(),
+    preferences: new Map<string, Map<string, GroupPreference>>(),
     groupSettings: new Map<string, GroupSettings>(),
     groupTopics: new Map<string, Omit<GroupTopic, "authorName" | "authorEmail" | "assigneeName" | "postCount">>(),
     groupPosts: new Map<string, Omit<GroupPost, "authorName" | "authorEmail">>(),
@@ -346,6 +347,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       if (state.groups.get(id)?.workspace !== workspace) return;
       state.groups.delete(id);
       state.dynamicGroupRules.delete(id);
+      state.preferences.delete(key(workspace, id));
       state.groupSettings.delete(key(workspace, id));
       for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "group" && scope.principalId === id) state.adminScopes.delete(at);
       for (const [at, assignment] of state.adminRoleAssignments) if (assignment.workspaceId === workspace && assignment.principalKind === "group" && assignment.principalId === id) state.adminRoleAssignments.delete(at);
@@ -369,7 +371,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
         if (role !== undefined && kind === "user") state.groupMembers.set(key(id, kind, memberId), { ...existing, role });
         return;
       }
-      state.groupMembers.set(key(id, kind, memberId), { workspace, group: id, kind, id: memberId, role: kind === "user" ? (role ?? "member") : "member" });
+      state.groupMembers.set(key(id, kind, memberId), { workspace, group: id, kind, id: memberId, joinedAt: Date.now(), role: kind === "user" ? (role ?? "member") : "member" });
     },
     setGroupMemberRole: async (workspace, id, userId, role) => {
       const existing = state.groupMembers.get(key(id, "user", userId));
@@ -386,11 +388,13 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     },
     setGroupUserMembers: async (workspace, id, userIds) => {
       if (state.groups.get(id)?.workspace !== workspace) return;
+      const remaining = new Set(userIds);
       for (const [at, entry] of state.groupMembers) {
-        if (entry.workspace === workspace && entry.group === id) state.groupMembers.delete(at);
+        if (entry.workspace !== workspace || entry.group !== id) continue;
+        if (entry.kind !== "user" || !remaining.delete(entry.id)) state.groupMembers.delete(at);
       }
-      for (const userId of userIds) {
-        state.groupMembers.set(key(id, "user", userId), { workspace, group: id, kind: "user", id: userId, role: "member" });
+      for (const userId of remaining) {
+        state.groupMembers.set(key(id, "user", userId), { workspace, group: id, kind: "user", id: userId, role: "member", joinedAt: Date.now() });
       }
     },
     allGroupMemberEdges: async (workspace) => [...state.groupMembers.values()]
@@ -424,6 +428,17 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     removeMemberCustomAttribute: async (workspace, userId, attrKey) => state.memberCustomAttributes.delete(key(workspace, userId, attrKey.toLowerCase())),
     groupsOf: async (workspace, userId) => holding(workspace, "user", userId),
     groupsHolding: async (workspace, id) => holding(workspace, "group", id),
+    groupPreferences: async (workspace, group) => structuredClone(state.preferences.get(key(workspace, group)) ?? new Map()),
+    putGroupPreference: async (workspace, group, user, preference) => {
+      const at = key(workspace, group);
+      const prefs = state.preferences.get(at) ?? new Map();
+      prefs.set(user, structuredClone(preference));
+      state.preferences.set(at, prefs);
+    },
+    groupJoinedAt: async (workspace, group, user) => {
+      const member = state.groupMembers.get(key(group, "user", user));
+      return member?.workspace === workspace ? member.joinedAt : undefined;
+    },
     groupSettings: async (workspace, groupId) => {
       const found = state.groupSettings.get(key(workspace, groupId));
       return found && structuredClone(found);

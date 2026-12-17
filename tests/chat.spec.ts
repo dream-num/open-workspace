@@ -340,12 +340,7 @@ test("CHAT-122: switching back and reloading reuse an authorized timeline until 
   const original = await call<Message>(katherine, "chat.message.send", { conversation: first.id, text: "Original draft" });
   await call(katherine, "chat.message.send", { conversation: first.id, text: "Keep this preview" });
   await call(katherine, "chat.message.send", { conversation: second.id, text: "Other conversation" });
-  const summary = grace.waitForResponse(response => response.url().startsWith(api("capabilities?availability=")) &&
-    decodeURIComponent(response.url()).includes("chat.summary.create"));
   await openConversation(grace, first.id);
-  const statuses = await (await summary).json() as { id: string; availability: object }[];
-  expect(statuses.some(entry => entry.id === "chat.summary.create")).toBe(true);
-  for (const status of statuses) expect(Object.keys(status).sort()).toEqual(["availability", "id"]);
   await expect(message(timeline(grace), original.text)).toBeVisible();
   const switchTo = (room: Conversation) => chatNav(grace).getByRole("link", { name: room.name }).click();
   const pendingMentions = api("capabilities/notifications.mention.pending");
@@ -373,7 +368,7 @@ test("CHAT-122: switching back and reloading reuse an authorized timeline until 
     const catalogs = await grace.evaluate(url => performance.getEntriesByType("resource")
       .map(entry => decodeURIComponent(entry.name)).filter(name => name === url || name.startsWith(url + "?")), api("capabilities"));
     expect(catalogs).not.toContain(api("capabilities"));
-    expect(catalogs.filter(url => url.includes("chat.summary.create"))).toHaveLength(1);
+    expect(catalogs.filter(url => url.includes("chat.summary.create"))).toHaveLength(0);
     requests.length = 0;
     // A full page load loses the in-memory copy. IndexedDB still needs the reader's current revision.
     await grace.reload();

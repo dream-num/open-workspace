@@ -31,7 +31,7 @@ test("Slack rail starts with Chat Home, Files, Mail, Calendar, Meet, Flows, Form
   );
 });
 
-test("Slack More overflow launcher omits rail-pinned hubs, top-bar Admin, and Office docs, keeping overflow tools and org links", () => {
+test("Slack More offers Admin when permitted, overflow tools and org links", () => {
   const entries: NavigationEntry[] = [
     { id: "app:chat", type: "app", group: "communication" },
     { id: "app:drive", type: "app", home: true, group: "files" },
@@ -53,7 +53,7 @@ test("Slack More overflow launcher omits rail-pinned hubs, top-bar Admin, and Of
   ];
   const groups = navigationGroups(placeNavigation(navigation("launcher", entries), entries).entries)
     .map((group) => group.map((entry) => entry.id));
-  assert.deepEqual(groups, [["app:groups", "app:tasks"], ["app:approvals", "app:decisions"], ["link:0"]]);
+  assert.deepEqual(groups, [["app:groups", "app:tasks"], ["app:approvals", "app:decisions"], ["app:admin"], ["link:0"]]);
 });
 
 test("Slack Files sidebar places Office product homes right below primary file views", () => {

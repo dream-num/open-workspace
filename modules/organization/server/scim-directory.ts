@@ -406,6 +406,7 @@ export function createScimDirectory(options: {
         await store.putGroup({
           id: existing.id,
           workspace,
+          policyOnly: existing.policyOnly,
           name: input.name?.trim() || existing.name,
           ...(existing.email ? { email: existing.email } : {}),
           ...(input.description !== undefined ? { description: input.description } : existing.description ? { description: existing.description } : {}),

@@ -16,12 +16,12 @@ export default function TargetAudiences(_props: AdminPageProps) {
   const reader = useReader();
   const audiences = useAnswer<TargetAudience[]>("organization.audience.list");
   const groups = useAnswer<Group[]>("organization.group.list");
-  const departments = useAnswer<Department[]>("organization.department.list");
+  const departments = useAnswer<{ departments: Department[] }>("organization.department.list");
   const [editing, setEditing] = useState<TargetAudience | "new" | null>(null);
   const [deleting, setDeleting] = useState<TargetAudience | null>(null);
 
   const groupName = (id: string) => groups.answer?.find((g) => g.id === id)?.name ?? id;
-  const deptName = (id: string) => departments.answer?.find((d) => d.id === id)?.name ?? id;
+  const deptName = (id: string) => departments.answer?.departments.find((d) => d.id === id)?.name ?? id;
 
   return <>
     <Heading title={t("organization.audiences.title")} lead={t("organization.audiences.lead")}>
@@ -70,8 +70,8 @@ export default function TargetAudiences(_props: AdminPageProps) {
 
     {editing && <AudienceDialog
       audience={editing === "new" ? undefined : editing}
-      groups={groups.answer ?? []}
-      departments={departments.answer ?? []}
+      groups={groups.answer?.filter(group => !group.policyOnly && group.kind !== "department") ?? []}
+      departments={departments.answer?.departments ?? []}
       onClose={() => setEditing(null)}
       onSaved={() => { setEditing(null); audiences.reload(); }}
     />}
@@ -101,6 +101,7 @@ function AudienceDialog({
   const [selectedGroups, setSelectedGroups] = useState<string[]>(audience?.groupIds ?? []);
   const [selectedDepartments, setSelectedDepartments] = useState<string[]>(audience?.departmentTargets.map((d) => d.departmentId) ?? []);
 
+  const [direct, setDirect] = useState(audience?.departmentTargets.filter(target => !target.includeDescendants).map(target => target.departmentId) ?? []);
   const toggleGroup = (id: string) => setSelectedGroups((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   const toggleDept = (id: string) => setSelectedDepartments((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   const valid = Boolean(name.trim()) && (entireOrganization || selectedGroups.length > 0 || selectedDepartments.length > 0);
@@ -118,7 +119,7 @@ function AudienceDialog({
         entireOrganization,
         isDefault,
         groupIds: selectedGroups,
-        departmentTargets: selectedDepartments.map((departmentId) => ({ departmentId, includeDescendants: true })),
+        departmentTargets: selectedDepartments.map((departmentId) => ({ departmentId, includeDescendants: !direct.includes(departmentId) })),
       };
       return (audience
         ? capability("organization.audience.update", payload)
@@ -141,10 +142,15 @@ function AudienceDialog({
     {departments.length > 0 && <fieldset className="og-dept-fieldset">
       <legend>{t("organization.audiences.selectDepartments")}</legend>
       <div className="og-dept-checklist">
-        {departments.map((d) => <label key={d.id} className="og-check">
+        {departments.map((d) => <div key={d.id}><label className="og-check">
           <input type="checkbox" checked={selectedDepartments.includes(d.id)} onChange={() => toggleDept(d.id)}/>
           <span>{d.displayPath ?? d.name}</span>
-        </label>)}
+        </label>
+        {selectedDepartments.includes(d.id) && <label className="og-check">
+          <input type="checkbox" checked={!direct.includes(d.id)} onChange={() => setDirect(previous =>
+            previous.includes(d.id) ? previous.filter(id => id !== d.id) : [...previous, d.id])}/>
+          {t("workspace.people.includeDepartments")}
+        </label>}</div>)}
       </div>
     </fieldset>}
   </FormDialog>;

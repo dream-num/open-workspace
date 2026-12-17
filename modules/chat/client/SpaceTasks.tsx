@@ -3,6 +3,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { Check, CircleCheck, EllipsisVertical, MessageSquare, Trash2, ChevronDown, ChevronRight, Clock3, Link as LinkIcon, Lock, X } from "@open-workspace/client-core/ui/icons";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -144,7 +145,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
         const saved = item
           ? await chatApi.updateSpaceTodo(item.id, { title, notes, expectedVersion: item.version,
             ...(due !== (item.due?.date ?? "") && { due: due || null }) })
-          : await chatApi.createSpaceTodo({ list, title, notes, ...(due && { due }), ...(to !== me && { proposed: true }) });
+          : await chatApi.createTodo({ list, title, notes, ...(due && { due }), ...(to !== me && { proposed: true }) });
         cancelEditor();
         if (to !== me) await chatApi.assignTodo(saved.id, to);
       })}/>;
@@ -211,8 +212,39 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
   </aside>;
 }
 
+export function PersonalTaskPanel({ me, onClose, onCreated }: {
+  me: string; onClose(): void; onCreated(): void;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save(title: string, notes: string, due: string) {
+    setBusy(true);
+    setError("");
+    try {
+      // Omitting the list selects the caller's primary list. No conversation content is copied or posted.
+      await chatApi.createTodo({ title, notes, ...(due && { due }) });
+      onCreated();
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+  return <aside className="ch-side ch-tasks" aria-label={t("chat.tasks.new")}>
+    <header>
+      <h2>{t("chat.tasks.new")}</h2>
+      <a className="ch-tasks-open-all" href="#/tasks">{t("chat.tasks.openInTasks")}</a>
+      <IconButton icon={X} label={t("chat.close")} disabled={busy} onClick={onClose}/>
+    </header>
+    <div className="ch-tasks-body">
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <TaskEditor me={me} busy={busy} cancel={onClose} save={save}/>
+    </div>
+  </aside>;
+}
+
 function TaskEditor({ item, people, me, busy, cancel, save }: {
-  item?: SpaceTodoBoardItem; people: ChatPerson[]; me: string; busy: boolean;
+  item?: SpaceTodoBoardItem; people?: ChatPerson[]; me: string; busy: boolean;
   cancel(): void; save(title: string, notes: string, due: string, to: string): void;
 }) {
   const t = useT();
@@ -225,16 +257,17 @@ function TaskEditor({ item, people, me, busy, cancel, save }: {
     if (title.trim() && !busy) save(title.trim(), notes.trim(), due, to);
   }
   return <form className="ch-tasks-form" onSubmit={submit}>
+    {!people && <small className="ch-tasks-private"><Lock size={16}/>{t("chat.tasks.personalHint")}</small>}
     <input className="ch-tasks-input" autoFocus required value={title} maxLength={1024} disabled={busy}
-      aria-label={t("chat.tasks.addPlaceholder")} placeholder={t("chat.tasks.column")} onChange={(event) => setTitle(event.target.value)}/>
+      aria-label={t(people ? "chat.tasks.addPlaceholder" : "chat.tasks.column")} placeholder={t("chat.tasks.column")} onChange={(event) => setTitle(event.target.value)}/>
     <textarea aria-label={t("chat.tasks.notes")} placeholder={t("chat.tasks.notes")} rows={2} value={notes} disabled={busy} onChange={event => setNotes(event.target.value)}/>
     <div className="ch-tasks-form-row">
       <input type="date" className="ch-tasks-date" value={due} disabled={busy} aria-label={t("chat.tasks.dueDate")} onChange={event => setDue(event.target.value)}/>
-      <SelectControl aria-label={t("chat.tasks.assign")} value={to} onChange={event => setTo(event.target.value)} disabled={busy}>
+      {people && <SelectControl aria-label={t("chat.tasks.assign")} value={to} onChange={event => setTo(event.target.value)} disabled={busy}>
         <option value={me}>{t("chat.tasks.mine")}</option>
         {people.filter(person => person.id !== me && !person.external).map(person =>
           <option key={person.id} value={person.id}>{person.name}</option>)}
-      </SelectControl>
+      </SelectControl>}
     </div>
     {to !== me && <small>{t("chat.tasks.assignHint")}</small>}
     <div className="dialog-actions">

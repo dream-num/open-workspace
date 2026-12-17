@@ -1,3 +1,4 @@
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -87,6 +88,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
   const locale = useLocale();
   const starters = useMemo(() => originals.map((item) => localizeStarter(item, locale)), [originals, locale]);
 
+  const [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [roles, setRoles] = useState<OrgRoleOption[]>([]);
   const [editing, setEditing] = useState(false);
@@ -98,6 +100,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
   const [openedStarter, setOpenedStarter] = useState("");
 
   useEffect(() => {
+    void approvalsApi.listGroups().then(items => setGroups(items.filter(item => !item.policyOnly)));
     void Promise.all([approvalsApi.listDepartments(), approvalsApi.listOrgRoles()]).then(([d, r]) => {
       setDepartments(d.departments ?? []);
       setRoles(r.roles ?? []);
@@ -485,7 +488,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                   <input type="text" value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })} />
                 </label>
               )}
-              <label className="ap-field" style={{ flex: 1 }}>
+              {(departments.length > 0 || draft.scopeDepartmentId) && <label className="ap-field" style={{ flex: 1 }}>
                 <span>{t("approvals.designer.scopeDepartment")}</span>
                 <SelectControl
                   value={draft.scopeDepartmentId}
@@ -499,7 +502,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                     </option>
                   ))}
                 </SelectControl>
-              </label>
+              </label>}
             </div>
             <label className="ap-field">
               <span>{t("approvals.designer.description")}</span>
@@ -907,6 +910,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                               kind: "manager_chain",
                               stopRule: { kind: "until_approval_limit", source: "manager_chain", currency: draft.formSchema.defaultCurrency || "USD" },
                             });
+                          else if (kind === "group") updateTarget(idx, { kind: "group", groupId: "" });
                           else if (kind === "department_head") updateTarget(idx, { kind: "department_head" });
                           else if (kind === "role") updateTarget(idx, { kind: "role", roleId: roles[0]?.id ?? "finance-head" });
                           else if (kind === "template_admins") updateTarget(idx, { kind: "template_admins" });
@@ -915,7 +919,8 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                       >
                         <option value="manager">{t("approvals.target.manager")}</option>
                         <option value="manager_chain">{t("approvals.target.manager_chain")}</option>
-                        <option value="department_head">{t("approvals.target.department_head")}</option>
+                        {(departments.length > 0 || node.target.kind === "department_head") && <option value="department_head">{t("approvals.target.department_head")}</option>}
+                        <option value="group">{t("approvals.target.group")}</option>
                         <option value="role">{t("approvals.target.role")}</option>
                         <option value="template_admins">{t("approvals.target.template_admins")}</option>
                       </SelectControl>
@@ -929,6 +934,11 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                     </button>
                   </div>
 
+                  {node.target.kind === "group" && <div className="ap-field">
+                    <PeoplePicker kinds={["group"]} label={t("approvals.target.group")}
+                      onPick={entry => updateTarget(idx, { kind: "group", groupId: entry.id })}/>
+                    {node.target.groupId && <span>{groups.find(group => node.target.kind === "group" && group.id === node.target.groupId)?.name ?? node.target.groupId}</span>}
+                  </div>}
                   {node.target.kind === "manager_chain" && (
                     <div className="ap-row">
                       <label className="ap-field" style={{ flex: 1 }}>
@@ -951,7 +961,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                         >
                           <option value="levels">{t("approvals.stopRule.levels")}</option>
                           <option value="until_title_or_role">{t("approvals.stopRule.until_title_or_role")}</option>
-                          <option value="until_department_level">{t("approvals.stopRule.until_department_level")}</option>
+                          {(departments.length > 0 || node.target.stopRule.kind === "until_department_level") && <option value="until_department_level">{t("approvals.stopRule.until_department_level")}</option>}
                           <option value="until_approval_limit">{t("approvals.stopRule.until_approval_limit")}</option>
                         </SelectControl>
                       </label>

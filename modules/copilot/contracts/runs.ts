@@ -148,7 +148,13 @@ export interface RunView {
   answer: string;
   target?: RunTarget;
   /** What Copilot saw when the run started. */
-  context?: Pick<ResolvedContext, "moduleId" | "surfaceId" | "providerId" | "sight" | "note"> & { resources: ResourceRef[]; identityProposal?: IdentityProposal; slideParagraphs?: string[][] };
+  context?: Pick<ResolvedContext, "moduleId" | "surfaceId" | "providerId" | "sight" | "note"> & {
+    resources: ResourceRef[];
+    identityProposal?: IdentityProposal;
+    slideParagraphs?: string[][];
+    /** A fixed source is a reference, never a saved copy of the selection or editor state. */
+    pinned?: { name: string; contentRefs: ContentRef[]; summary?: Exclude<ChatAction, "draftChatReply"> };
+  };
   /** The version of the profile in effect the run used. */
   profileVersion: string;
   /** The agent provider that ran it, and the use of a model it asked for. */
@@ -202,6 +208,41 @@ export type MailAction = typeof mailActions[number];
 /** Chat shortcuts read only the chosen timeline or thread. A reply stays with its author until they choose to send it. */
 export const chatActions = ["summarizeChat", "summarizeUnreadChat", "summarizeChatWithDocuments", "draftChatReply"] as const;
 export type ChatAction = typeof chatActions[number];
+
+const pinnedIdentifiers = ["id", "conversation", "thread", "mailbox", "message", "sheetId", "slideId", "path", "decision"];
+
+/** A single resource can contain several messages, threads, sheets or slides. */
+export function samePinnedContent(pinned: ContentRef[] = [], current: ContentRef[] = []) {
+  return pinned.length === current.length && pinned.every((ref, index) => {
+    const other = current[index];
+    return ref.capability === other.capability && pinnedIdentifiers.every(key => ref.input[key] === other.input[key]);
+  });
+}
+
+/** Only keep identifiers for future reads. A selection, a draft or a revision belongs to one visit. */
+export function pinnedContext(context: ResolvedContext, action?: ChatAction) {
+  const main = context.resources[0];
+  if (!main || context.resources.length !== 1 || context.refused.length || main.protected || !main.may.read || context.moduleId === "admin") return;
+  // A selected HTML element is addressed by its offset in a specific draft revision.
+  if (context.providerId === "sites.part") return;
+  if (context.moduleId === "chat" && !context.contentRefs.some(ref => ref.capability === "chat.message.list")) return;
+  const view = context.viewState;
+  const chatName = context.moduleId === "chat" && view && typeof view === "object" && "conversationName" in view
+    ? view.conversationName : undefined;
+  const name = typeof chatName === "string" && chatName.trim() ? chatName : main.name || main.ref.id;
+  const contentRefs = context.contentRefs.map(({ resource, capability, description, input }) => {
+    const ids: Record<string, unknown> = {};
+    for (const key of pinnedIdentifiers) {
+      if (typeof input[key] === "string") ids[key] = input[key];
+    }
+    if (capability === "chat.message.list") {
+      ids.forAssistant = true;
+      if (input.unreadOnly === true) ids.unreadOnly = true;
+    }
+    return { resource, capability, description, input: ids };
+  });
+  return { name, contentRefs, ...(action && action !== "draftChatReply" ? { summary: action } : {}) };
+}
 
 /** `bulletSlideText` rewords the selected text box as one short bullet per paragraph, which become bullets when applied (BP19). */
 export const slideActions = ["summarizeSlide", "suggestSlideTitle", "reviseSlideText", "bulletSlideText"] as const;
@@ -420,6 +461,8 @@ export interface StartRun {
   /** The conversation to continue; one the caller does not have yet starts under this id. Left out, a new one starts. */
   session?: string;
   context?: ContextEnvelope;
+  /** Remember this turn's checked resource references for follow-ups from other pages. */
+  pinContext?: boolean;
   /** Skills of the caller's to apply, by id, as the composer's @ chose them (WA6); `@name` in the prompt names them too. */
   skills?: string[];
   /** Drive file ids attached to this turn (max 10): read on demand by tools, and raster images sent to vision models. */

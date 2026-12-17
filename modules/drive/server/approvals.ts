@@ -641,7 +641,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       if (!memberships?.groupExists || !memberships.groupMemberUsers) {
         throw new WorkspaceError("not_configured", "Organization groups are not available.");
       }
-      if (!await memberships.groupExists(workspace, groupId)) {
+      if (!await memberships.groupExists(workspace, groupId) || (await memberships.groupInfo?.(workspace, groupId))?.policyOnly) {
         throw new WorkspaceError("not_found", "There is no such group in this organization.");
       }
       if (caller.context && memberships.canSeeGroupMembers && !await memberships.canSeeGroupMembers(caller.context, groupId)) {

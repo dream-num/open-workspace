@@ -1,4 +1,5 @@
 import { CHAT_SECTION_MAX_NAME, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy, type HistoryGrant, type HistoryMode } from "@open-workspace/chat-contracts";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { composing } from "@open-workspace/client-core/text";
@@ -53,13 +54,26 @@ export function PeopleField({ chosen, onChange, exclude = [], label, allowExtern
   const [active, setActive] = useState(0);
   const [externalNotice, setExternalNotice] = useState("");
   const { results, loading, failed, more } = usePeopleSearch(query.trim() || undefined, {
-    kinds: ["person"], sources: allowExternal ? ["directory", "contact", "other", "external"] : ["directory"],
+    kinds: ["person", "group"], sources: allowExternal ? ["directory", "contact", "other", "external", "group"] : ["directory", "group"],
     exclude: [...exclude, ...chosen.map(entry => entry.id)],
   });
-  const found = chatSuggestions(results, allowExternal, chosen.flatMap(person => person.email ? [person.email] : []));
+  const found: PickerEntry[] = [...chatSuggestions(results.filter(entry => entry.kind === "person"), allowExternal,
+    chosen.flatMap(person => person.email ? [person.email] : [])), ...results.filter(entry => entry.kind === "group")];
+  const [expanding, setExpanding] = useState(false);
   useEffect(() => setActive(0), [results]);
 
   const pick = (entry: PickerEntry) => {
+    if (expanding) return;
+    if (entry.kind === "group") {
+      setExpanding(true);
+      void callCapability<{ members: { userId: string; name: string }[] }>("organization.group.members.expanded", { id: entry.id })
+        .then(({ members }) => {
+          const skip = new Set([...exclude, ...chosen.map(person => person.id)]);
+          onChange([...chosen, ...members.filter(m => !skip.has(m.userId)).map(m => ({ id: m.userId, name: m.name }))]);
+          setQuery("");
+        }, cause => setExternalNotice(errorText(cause))).finally(() => setExpanding(false));
+      return;
+    }
     const candidate = entry as ChatPickerEntry;
     if (!candidate.userId) {
       setExternalNotice(t("chat.inviteExternalFirst", { name: candidate.name, email: candidate.email ?? "" }));
@@ -97,7 +111,7 @@ export function PeopleField({ chosen, onChange, exclude = [], label, allowExtern
     <div className="ch-people-chosen">
       {chosen.map((person) => <span key={person.id} className="ch-chip person"><Avatar person={person} size={20}/>{person.name}{person.external && <External/>}
         <button type="button" aria-label={t("chat.removePerson", { name: person.name })} onClick={() => onChange(chosen.filter((entry) => entry.id !== person.id))}><X size={14}/></button></span>)}
-      <input aria-label={label} placeholder={label} value={query} onChange={(event) => { setQuery(event.target.value); setExternalNotice(""); }} onKeyDown={onKeyDown} autoFocus/>
+      <input disabled={expanding} aria-label={label} placeholder={label} value={query} onChange={(event) => { setQuery(event.target.value); setExternalNotice(""); }} onKeyDown={onKeyDown} autoFocus/>
     </div>
     {externalNotice && <p className="ch-warning" role="status">{externalNotice}</p>}
     {query.trim() && <PeopleList

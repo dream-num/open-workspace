@@ -395,7 +395,9 @@ export default function Users() {
               {member.reading && <small className="og-reading">{member.reading}</small>}</span>
             {(self || reader.administers) && member.state === "active" && <button type="button" className="ad-button og-icon" title={t("organization.users.setReading")}
               aria-label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}><PenLine size={16}/></button>}</span></td>
-          <td data-label={t("organization.email")}>{member.email ?? "—"}</td>
+          <td data-label={t("organization.email")}>{member.email ?? "—"}
+            {reader.administers && member.state === "active" && <div><a className="og-link" href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(member.userId)}`}>{t("organization.groups.access")}</a></div>}
+          </td>
           <td data-label={t("organization.role")}>{reader.administers && !locked
             ? <SelectControl className="ad-input og-select" aria-label={t("organization.roleOf", { name: member.name })} value={member.role}
               onChange={(event) => change(member, { role: event.target.value as WorkspaceRole })}>

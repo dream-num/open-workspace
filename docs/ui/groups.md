@@ -1,6 +1,6 @@
 # Google Groups, as a reference
 
-This application has groups in its directory ([modules/organization](../../modules/organization/README.md)): an administrator makes them in Admin › Directory › Groups, and they are used to share, to invite, to mention and to set rules for their members. It has no app where people open a group. Google has one, Groups, in the launcher. This page records what that app is for, so that the owner can decide whether anything of it is wanted. Nothing here is built or planned.
+The Groups app and [Admin directory](admin.md#directory) share one [organization directory](../../modules/organization/README.md). The measurements below describe the Google reference.
 
 Read on 2026-11-23 in the owner's Business Plus test organization ([references.md](references.md), rule 7), in a window 1770×1033 CSS pixels, on the group made earlier for measuring. Nothing was posted and no setting was saved.
 
@@ -38,4 +38,6 @@ A group in Google Groups is an address that reaches its members, with the conver
 
 ## What this application has today
 
-Groups as the directory has them: made and managed in Admin, with members and roles ([admin.md](admin.md#directory)), and used wherever people are chosen. For people a group shows as a card wherever it is named (PEO-009 of the [requirements on people and mentions](../requirements-people-and-mentions.md)), not as an app. None of the three things under "What it is for" exists here. A group's address, the conversations kept under it and the shared inbox would belong to mail ([modules/mail](../../modules/mail/README.md)); finding and joining groups to the directory people already see.
+The Groups app lets people find and join collaboration groups, set subscriptions, read conversations and triage a collaborative inbox. Admin separates membership maintained by a department and assignments used for policy. A workspace without departments needs no additional tree.
+
+In Admin, Access review shows a person's effective role, sources and a disclosure for the operations the app supports. Selecting a resource opens the same calculation across active members. A grant to a group remains visible in the subject view even when another rule prevents access. Public links appear separately, without credentials. The action list uses 5 px vertical padding per row. At 760 px and below the table stacks into records with 5 px by 12 px cell padding. Both interface packs use the same results. Slack also offers Admin in More to authorized users who want it in their rail.

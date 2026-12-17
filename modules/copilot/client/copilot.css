@@ -44,6 +44,14 @@
 p.cp-context::before { content: ""; flex: 0 0 auto; width: 6px; height: 6px; border-radius: var(--ow-radius-circle); background: var(--ow-color-outline); }
 p.cp-context[data-sight="content"]::before { background: var(--ow-color-primary); }
 p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-variant); }
+.cp-source-bar { display: flex; align-items: center; margin: 0 16px 8px; gap: 8px; }
+.cp-source-bar .cp-context { min-width: 0; flex: 1; margin: 0; }
+.cp-source-bar .cp-context span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cp-source-bar button { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; min-height: 32px; padding: 0 10px;
+  background: var(--ow-color-surface-container-low); color: var(--ow-color-primary); border: 0; border-radius: var(--ow-radius-8);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); cursor: pointer; }
+.cp-source-bar button:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
+.cp-source-bar button:disabled { opacity: 0.5; cursor: default; }
 .cp-source-list { display: block; flex-shrink: 0; }
 .cp-source-list summary { cursor: pointer; }
 .cp-source-list ul { max-height: 10rem; overflow: auto; overflow-wrap: anywhere; margin-block: 6px 0; margin-inline: 0; padding-inline-start: 18px; }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyProofreadEdits, parsedCondense, parsedProofread, proofreadDocument, proofreadMessages, wordCount } from "./docs-ai.ts";
+import { applyProofreadEdits, checkedAcceptedEdits, parsedCondense, parsedProofread, proofreadDocument, proofreadMessages, wordCount } from "./docs-ai.ts";
 
 test("long reviews recheck empty results and apply only local, figure-preserving edits in source order", async () => {
   const text = "The shiping fee is 25. " + "A complete sentence. ".repeat(800) + "Keep the ordr.";
@@ -19,7 +19,25 @@ test("long reviews recheck empty results and apply only local, figure-preserving
   assert.deepEqual(result.suggestions.map(s => [s.id, s.original]), [["s-1", "shiping"], ["s-2", "ordr"]]);
 });
 
-test("short reviews and accepted passages need no retry", async () => {
+test("accepting a second-pass edit targets the reviewed passage even when another batch contains the same word", async () => {
+  const text = "She reads Polish well. " + Array.from({ length: 760 }, (_, i) => "Sentence " + i + ". ").join("") + "We should Polish the car.";
+  let reads = 0;
+  const result = await proofreadDocument(text, async part => ({
+    suggestions: part.includes("the car") && ++reads === 2 ? [{ original: "Polish", replacement: "polish" }] : [],
+  }));
+  assert.equal(result.correctedText, text.replace("should Polish", "should polish"));
+  assert.equal(applyProofreadEdits(text, checkedAcceptedEdits(result.suggestions)), result.correctedText);
+});
+
+test("a passage filling the entire review budget still fits a second pass", async () => {
+  for (const text of ["a".repeat(9000), "\u8bed".repeat(1699)]) {
+    const result = await proofreadDocument(text, async () => ({ suggestions: [] }));
+    assert.equal(result.correctedText, text);
+    assert.equal(result.changed, false);
+  }
+});
+
+test("short reviews need no retry", async () => {
   let reads = 0;
   await proofreadDocument("Already correct.", async () => { reads++; return { suggestions: [] }; });
   assert.equal(reads, 1);

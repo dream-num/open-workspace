@@ -145,9 +145,26 @@ export function parsedProofread(answer: unknown, originalText: string): {
   };
 }
 
+// Accepted edits use the first literal match. Anchor a repeated phrase to the
+// reviewed passage so accepting one suggestion cannot silently edit another.
+function anchoredEdit(text: string, part: string, edit: ProofreadSuggestion) {
+  const { original, replacement } = edit;
+  if (text.indexOf(original) === text.lastIndexOf(original)) return edit;
+  const at = part.indexOf(original);
+  if (at !== part.lastIndexOf(original)) return;
+  for (const width of [8, 24, 64, 128]) {
+    const left = part.slice(Math.max(0, at - width), at).trimStart();
+    const right = part.slice(at + original.length, at + original.length + width).trimEnd();
+    const phrase = left + original + right;
+    if (/\p{Cs}/u.test(phrase) || text.indexOf(phrase) !== text.lastIndexOf(phrase)) continue;
+    return { ...edit, original: phrase, replacement: left + replacement + right };
+  }
+}
+
 /** Keep review calls sequential so every pass goes through the caller's authorization check. */
 export async function proofreadDocument(text: string, review: (part: string) => Promise<unknown>) {
-  const parts = textParts(text, 2800);
+  const budget = 2800;
+  const parts = textParts(text, budget);
   const checked = new Map<string, ReturnType<typeof parsedProofread>>();
   const unchecked = new Map<string, string[]>();
   for (const part of new Set(parts)) {
@@ -162,7 +179,8 @@ export async function proofreadDocument(text: string, review: (part: string) => 
 
   // An empty or rejected result can hide a miss. Give untouched passages one
   // independent look in a different grouping, retaining their source boundaries.
-  for (const group of modelBatches([...unchecked.keys()].reverse(), 2800, sample => sample)) {
+  // modelBatches charges a separator per record. join only inserts one between records.
+  for (const group of modelBatches([...unchecked.keys()].reverse(), budget + 1, sample => sample)) {
     const answer = await review(group.join("\n"));
     for (const sample of group) {
       const { suggestions } = parsedProofread(answer, sample);
@@ -173,16 +191,19 @@ export async function proofreadDocument(text: string, review: (part: string) => 
   }
 
   const suggestions: ProofreadSuggestion[] = [];
-  const corrections: string[] = [];
+  let correctedText = text;
   for (const part of parts) {
-    const parsed = checked.get(part)!;
-    for (const item of parsed.suggestions) suggestions.push({ ...item, id: "s-" + (suggestions.length + 1) });
-    corrections.push(parsed.correctedText);
+    for (const item of checked.get(part)!.suggestions) {
+      const edit = parts.length === 1 ? item : anchoredEdit(text, part, item);
+      if (!edit || !correctedText.includes(edit.original)) continue;
+      if (parts.length > 1 && correctedText.indexOf(edit.original) !== correctedText.lastIndexOf(edit.original)) continue;
+      suggestions.push({ ...edit, id: "s-" + (suggestions.length + 1) });
+      correctedText = applyProofreadEdits(correctedText, [edit]);
+    }
     if (suggestions.length > MAX_SUGGESTIONS) {
       throw new WorkspaceError("invalid_input", "Too many corrections. Select a shorter passage.");
     }
   }
-  const correctedText = corrections.join("");
   return { suggestions, correctedText, changed: correctedText !== text };
 }
 

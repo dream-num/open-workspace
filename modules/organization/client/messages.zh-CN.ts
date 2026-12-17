@@ -40,7 +40,7 @@ export default {
   "organization.accessReview.limit.role": "角色限制",
   "organization.accessReview.limit.policy": "策略限制",
   "organization.accessReview.limit.setting": "共享设置",
-  "organization.accessReview.limit.drive": "共享云端硬盘规则",
+  "organization.accessReview.limit.drive": "资源访问规则",
   "organization.accessReview.limit.part": "受保护内容",
   "organization.accessReview.limit.agent": "智能体规则",
   "organization.accessReview.action.read": "查看",

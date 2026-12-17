@@ -64,7 +64,7 @@ function reviewActions(data: ReviewResult, id: string) {
 function limitNames(data: ReviewResult, id: string) {
   const names = new Map<string, string>();
   for (const { limitedBy } of Object.values(data.decisions.get(id)!.actions)) {
-    if (!limitedBy?.where || (limitedBy.kind !== "setting" && limitedBy.kind !== "drive")) continue;
+    if (!limitedBy?.where || limitedBy.where === id || (limitedBy.kind !== "setting" && limitedBy.kind !== "drive")) continue;
     const name = data.names.get(limitedBy.where);
     if (name) names.set(limitedBy.where, name);
   }

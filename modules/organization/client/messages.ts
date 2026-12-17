@@ -40,7 +40,7 @@ export default {
   "organization.accessReview.limit.role": "Role",
   "organization.accessReview.limit.policy": "Policy",
   "organization.accessReview.limit.setting": "Sharing settings",
-  "organization.accessReview.limit.drive": "Shared drive rules",
+  "organization.accessReview.limit.drive": "Resource access rules",
   "organization.accessReview.limit.part": "Protected content",
   "organization.accessReview.limit.agent": "Agent rules",
   "organization.accessReview.action.read": "View",

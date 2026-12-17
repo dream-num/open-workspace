@@ -557,6 +557,10 @@ test("Access review follows list membership, protected ranges, space membership 
       const row = table.getByRole("row").filter({ hasText: type }).filter({ has: admin.getByRole("button", { name, exact: true }) });
       await expect(row.locator(".og-review-role")).toContainText(role);
       await row.getByText("View actions").click();
+      if (type === "forms.response") {
+        await expect(row).toContainText("Resource access rules");
+        await expect(row).not.toContainText("Inherited from");
+      }
       await row.scrollIntoViewIfNeeded();
       if (process.env.GOUT) await admin.screenshot({ animations: "disabled", path: `${process.env.GOUT}/screens/${process.env.WORKSPACE_E2E_PACK}/${capture}.png` });
       await row.getByRole("button", { name, exact: true }).click();
@@ -661,5 +665,38 @@ test("Access review follows list membership, protected ranges, space membership 
     await call(admin, "calendar.access.remove", { calendar, subject: guest });
     expect(await access(writer.page)).toBeUndefined();
     expect(await entry(writer.id, "calendar.freebusy", calendar)).toBeUndefined();
+
+    // A consulted participant can contribute to the decision, but cannot change its governance.
+    const decision = await create("decisions.decision.create", {
+      question: "Select a date", deciderIds: [reader.id], consultedIds: [writer.id],
+    });
+    const updated = await call<{ question: string }>(writer.page, "decisions.decision.update", {
+      id: decision.id, question: "Select a delivery date",
+    });
+    expect(updated.question).toBe("Select a delivery date");
+    await denied(writer.page, "decisions.decision.update", { id: decision.id, deciderIds: [writer.id] });
+    await denied(outside.page, "decisions.decision.get", { id: decision.id });
+    expect((await entry(writer.id, "decisions.decision", decision.id))?.actions?.edit?.allowed).toBe(true);
+    expect(await entry(outside.id, "decisions.decision", decision.id)).toBeUndefined();
+    await show(writer.id, "decisions.decision", updated.question, "Commenter", "50-decision");
+
+    const form = await create("forms.form.create", {
+      title: "Delivery survey",
+      sections: [{ id: "s1", title: "Details", order: 0, nextAction: { kind: "submit" } }],
+      questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Topic", required: true }],
+      publishing: { collectIdentity: "verified", limitOneResponse: false, allowEditAfterSubmit: false, anonymousInternal: false },
+    });
+    await call(admin, "forms.form.publish", { id: form.id, audience: { kind: "organization" } });
+    const { response } = await call<{ response: { id: string } }>(writer.page, "forms.response.submit", {
+      formId: form.id, answers: { q1: "Private response text" },
+    });
+    await call(writer.page, "forms.response.get", { id: response.id });
+    await denied(outside.page, "forms.response.get", { id: response.id });
+    await denied(writer.page, "forms.response.delete", { id: response.id });
+    const own = await entry(writer.id, "forms.response", response.id);
+    expect(own?.actions?.delete?.allowed).toBe(false);
+    expect(own?.limitNames?.[response.id]).toBeUndefined();
+    expect(await entry(outside.id, "forms.response", response.id)).toBeUndefined();
+    await show(writer.id, "forms.response", "Delivery survey", "Viewer", "51-response");
   });
 });

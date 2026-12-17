@@ -65,7 +65,11 @@ In OWS, **View all threads** uses the same double speech bubble as **Reply in th
 
 In desktop Chrome, Google Chat measured 32×32 CSS pixels for the pop-up action and 40×40 for Shared, Thread, Board and Close. The selected Board pill was 87.4×40 and the sampled Spaces section was 220×84. The selected label follows the icon. The light reference uses blue for threads, lilac for files and peach for Board.
 
-Open Workspace uses 40px desktop actions with content-sized labels. The thread filters start 12px below the divider. Tools share one panel, with a control to use the full conversation area. Narrow headers keep icons and accessible names. A desktop pop-up reuses the timeline and composer in the lower right, up to 420×620px with 24px end and 12px bottom offsets. The last three sizes are workspace choices. Only one pop-up is open in Chat at a time. Minimizing removes the timeline from read tracking. Restoring or expanding reloads the same saved draft (CHAT-010, CHAT-031).
+Open Workspace uses 40px desktop actions with content-sized labels. The thread filters start 12px below the header. Narrow headers keep icons and accessible names. A desktop pop-up reuses the timeline and composer in the lower right, up to 420×620px with 24px end and 12px bottom offsets. The last three sizes are workspace choices. Only one pop-up is open in Chat at a time. Minimizing removes the timeline from read tracking. Restoring or expanding reloads the same saved draft (CHAT-010, CHAT-031).
+
+[Conversation tools](../../tests/chat-space-todos.spec.ts) follow the half-width Tasks reference. In Chrome at 1440×850 with the Google drawer open, People, Shared files, Tasks, Threads and Board each occupied 584px of the 1168px conversation. Expand and Restore switch between outward and inward corners on the same 40px button. Switching tools keeps the width. Closing resets it. An individual thread and the timeline each measured 578px with a 12px gap. At 390px each tool covered the timeline and the size button was absent.
+
+The tools share 16px content gutters. Below 540px, reply counts move under the thread preview. At 900px of panel width, names and details occupy separate columns and Board places pins beside resources. Shared files fit as many columns as can hold a 320px card, with one flexible column on smaller screens.
 
 The 2560px-wide Google Chat reference shows approximately 848px of centered messages and composer content, even with the task panel open. The workspace caps the column at 896px including 24px gutters on each side. The header still spans the conversation. The management dialog is at most 900 × 660px. Its pages cover the avatar, settings, agent, apps and integrations, and chat history as applicable.
 
@@ -361,7 +365,7 @@ Measured in Chrome on the production build (`tests/chat-space-management.spec.ts
 | Part | Desktop (1440 × 900) | Phone (390 × 844) | Notes |
 | --- | --- | --- | --- |
 | Pinned messages button (header) | 40 × 40 px | 40 × 40 px | Matches the other 40px header tool buttons (`Bookmark` icon), hidden in the conversation with oneself |
-| Pinned messages side panel (`.ch-side`) | 360 × 755 px | 390 × 687 px | Opens when pinning a message or pressing Pinned messages; shows each pin with sender, excerpt, date, optional "Pinned by agent" mark and Unpin for managers |
+| Pinned messages side panel (`.ch-side`) | 50% of the conversation | Full width | Opens when pinning a message or pressing Pinned messages; shows each pin with sender, excerpt, date, optional "Pinned by agent" mark and Unpin for managers |
 | Space governance actions (`.ch-governance-actions`) | 78 × 40 px (Approve button) | 78 × 48 px (Approve button) | Rendered only for space managers inside "About this agent"; uses 48px minimum touch targets below 600px |
 
 Space rules & welcome sits inside "Agent for this space" and "About this agent" as numbered rule inputs with an "Add a rule" text button, a Welcome greeting input and a Where to start textarea. Managed-mode rules lists each governed act beside a select ("Do", "Propose", "Off"); permanent `never` acts (`chat.member.remove`, `chat.conversation.update`) render disabled with "Never by agent". In Browse spaces, a discoverable space with **Require manager approval to join** shows **Request to join**, which becomes a **Request sent** chip once requested.

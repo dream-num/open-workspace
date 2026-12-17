@@ -744,12 +744,14 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-note { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 
 /* A thread beside the timeline, and the panels of threads and files */
-.ch-thread, .ch-side { flex: 0 0 400px; min-width: 0; display: flex; flex-direction: column; border-inline-start: 1px solid var(--ow-color-divider-subtle); background: var(--ow-color-surface); }
-.ch-side { flex-basis: 360px; }
+.ch-thread, .ch-side { flex: 0 0 50%; min-width: 0; display: flex; flex-direction: column; background: var(--ow-color-surface); }
+/* Keep the last row and form actions above incoming notifications. */
+.ch-side { padding-block-end: var(--ow-attention-height, 0px); background: var(--ow-color-page); container: chat-side / inline-size; }
 .ch-thread > header, .ch-side > header { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; height: var(--ow-control-height-64); padding-block: 0; padding-inline: 12px 16px; border-bottom: 1px solid var(--ow-color-divider-subtle); }
 .ch-thread > header > div { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
-.ch-side > header > h2 { flex: 1; min-width: 0; }
 .ch-thread h2, .ch-side h2 { font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.ch-side > header { border: 0; padding-inline: 24px 12px; }
+.ch-side > header > h2 { flex: 1; min-width: 0; font-weight: var(--ow-font-weight-medium); }
 .ch-thread > header > div > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .ch-follow { display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .ch-follow.on { background: var(--ow-color-secondary-container); border-color: transparent; color: var(--ow-color-on-secondary-container); }
@@ -757,12 +759,27 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px; }
 .ch-filters button { height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: transparent; }
 .ch-filters button[aria-selected="true"] { background: var(--ow-color-secondary-container); border-color: transparent; }
-.ch-side ul { flex: 1; margin: 0; padding: 0 12px 12px; overflow-y: auto; list-style: none; }
-.ch-side li { padding: 6px 0; }
-.ch-side li > a { display: flex; gap: 10px; padding: 8px; border-radius: var(--ow-radius-8); }
-.ch-side li > a:hover { background: var(--ow-color-state-hover); }
-.ch-side:where(:not(.ch-tasks)) li span { display: flex; flex-direction: column; min-width: 0; }
+.ch-side > :is(.ch-filters, .ch-member-actions) { padding: 12px 16px; gap: 8px; }
+.ch-side > ul { margin: 0 16px 16px; padding: 4px 0; list-style: none; overflow-y: auto; border-radius: var(--ow-radius-20); background: var(--ow-color-surface-container); }
+.ch-person, .ch-side-threads li > a { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.ch-side > ul:not(.ch-side-files) > li + li { border-top: 1px solid var(--ow-color-divider-subtle); }
+.ch-side-threads li > a:hover, .ch-pin-row > a:hover { background: var(--ow-color-state-hover); }
+.ch-side-info { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
+.ch-side-info strong { font-weight: var(--ow-font-weight-medium); }
 .ch-side small { color: var(--ow-color-on-surface-variant); }
+.ch-side > .ch-side-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; padding: 0; border-radius: 0; background: transparent; }
+.ch-side-files li { min-width: 0; overflow-wrap: anywhere; }
+.ch-side-files li > small { display: block; margin: 6px 8px 0; }
+.ch-side-files .ch-empty { grid-column: 1 / -1; }
+.ch-side-files .ch-rc-wrap, .ch-side-files .ow-rc { max-width: none; }
+@container chat-side (width >= 900px) {
+  .ch-side > ul .ch-side-info { display: grid; grid-template-columns: 25cqi minmax(0, 1fr); align-items: center; gap: 12px; }
+  .ch-side > ul .ch-side-info small { font-size: var(--ow-font-size-14); }
+}
+@container chat-side (width < 540px) {
+  .ch-side-threads li > a { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 4px; }
+  .ch-side-threads li > a > small { grid-column: 2; }
+}
 .ch-unavailable { align-items: center; justify-content: center; gap: 12px; padding: 32px; text-align: center; }
 .ch-unavailable h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
 .ch-unavailable a { color: var(--ow-color-primary); }
@@ -822,7 +839,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 @media (min-width: 900px) {
   .ch-conversation.with-thread {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 400px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: auto minmax(0, 1fr);
     column-gap: 12px;
     background: transparent;
@@ -839,7 +856,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
     border-start-start-radius: var(--ow-radius-28);
     border-start-end-radius: var(--ow-radius-28);
   }
-  .ch-conversation.with-thread .ch-conversation-tools { gap: 0; }
+  .ch-conversation.with-thread .ch-conversation-tools { margin-inline-start: auto; gap: 0; flex-wrap: wrap; max-width: 100%; }
   .ch-conversation.with-thread .ch-conversation-tools .ch-icon-button,
   .ch-conversation.with-thread .ch-conversation-tools .popover-trigger { width: 34px; height: 34px; }
   .ch-conversation.with-thread .ch-main {
@@ -1128,10 +1145,6 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-task-pending-row:first-child { border-top: 0; padding-top: 0; }
 .ch-task-pending-actions { display: flex; justify-content: flex-end; gap: 4px; }
 
-/* Keep the last form actions above an incoming notification, even at the end of a long survey. */
-.ch-tasks, .ch-create-panel { flex: 0 0 50%; padding-block-end: var(--ow-attention-height, 0px); background: var(--ow-color-page); border: 0; container: chat-tasks / inline-size; }
-.ch-tasks > header, .ch-create-panel > header { border: 0; padding-inline: 24px 12px; }
-.ch-tasks > header h2, .ch-create-panel > header h2 { font-weight: var(--ow-font-weight-medium); }
 .ch-tasks-pref { padding: 0 24px 16px; }
 .ch-tasks-list, .ch-tasks-done { background: var(--ow-color-surface-container); border-radius: 20px; overflow: hidden; }
 .ch-tasks-pending, .ch-tasks-list { margin-block-end: 12px; }
@@ -1176,7 +1189,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   border-radius: 10px; padding: 8px 12px; font: inherit; background: var(--ow-color-surface); color: inherit;
 }
 .ch-tasks-form textarea { resize: vertical; }
-@container chat-tasks (width < 540px) {
+@container chat-side (width < 540px) {
   .ch-task-row { grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; padding: 12px; }
   .ch-task-headings { display: none; }
   .ch-task-info { grid-column: 2 / 4; }
@@ -1282,7 +1295,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 }
 .ch-governance-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .ch-pin-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.ch-pin-row > a { flex: 1; min-width: 0; }
+.ch-pin-row > a { flex: 1; min-width: 0; display: flex; gap: 10px; padding: 8px; border-radius: var(--ow-radius-8); }
 /* Asynchronous work in a space (CA7): polls and anonymous surveys. */
 .ch-async-card { flex-direction: column; align-items: stretch; max-width: 460px; padding: 12px; gap: 10px; }
 .ch-async-head { display: flex; align-items: flex-start; gap: 10px; }
@@ -2316,9 +2329,11 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   .ch-conversation-head .ch-tool[aria-pressed="true"] { padding-inline: 8px; }
   .ch-conversation-tools .ch-icon-button { width: 40px; }
 }
-@media (min-width: 900px) and (max-width: 1220px) {
-  .ch-conversation.with-thread > .ch-conversation-head { flex-wrap: wrap; height: auto; padding-block: 8px; }
+@media (min-width: 900px) {
+  .ch-conversation.with-thread > .ch-conversation-head, .ch-conversation.with-thread .ch-thread > header { flex-wrap: wrap; height: auto; min-height: calc(var(--ow-control-height-64) + 1px); padding-block: 6px; }
   .ch-conversation.with-thread .ch-conversation-title { flex-basis: 14ch; }
+  .ch-conversation.with-thread .ch-thread > header > div { flex-basis: 10ch; }
+  .ch-conversation.with-thread .ch-thread .ch-follow { margin-inline-start: auto; }
 }
 
 /* Keep the list in the drawer while its complete roster floats above the surrounding sections. */
@@ -2361,17 +2376,20 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-popup .ch-timeline { padding-inline: 12px; }
 
 /* The Board keeps the original message link beside its shared resources. */
-.ch-side.ch-board { background: var(--ow-color-page); }
-.ch-side.ch-board:not(:only-child) { flex-basis: clamp(360px, 42%, 760px); }
-.ch-board-content { flex: 1; overflow: auto; padding: 12px; overflow-wrap: anywhere; }
-.ch-board-content details { margin-bottom: 4px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-container); padding: 14px; }
-.ch-board-content summary, .ch-person, .ch-suggestion { display: flex; align-items: center; gap: 10px; }
+.ch-board-content { flex: 1; overflow: auto; padding: 0 16px 16px; overflow-wrap: anywhere; display: grid; align-content: start; align-items: start; gap: 12px; }
+.ch-board-content details { min-width: 0; border-radius: var(--ow-radius-20); background: var(--ow-color-surface-container); padding: 16px; }
+@container chat-side (width >= 900px) {
+  .ch-board-content { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ch-board-content > :not(details) { grid-column: 1 / -1; }
+}
+.ch-board-content summary, .ch-suggestion { display: flex; align-items: center; gap: 10px; }
 .ch-board-content summary { justify-content: space-between; font-weight: var(--ow-font-weight-medium); cursor: pointer; }
 .ch-board-content details[open] summary svg { transform: rotate(180deg); }
 .ch-board-content h3 { font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); margin-block: 12px 6px; }
-.ch-member-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; }
+.ch-member-actions { display: flex; flex-wrap: wrap; }
 .ch-board-content .ow-ui-btn { margin-block: 8px; align-self: flex-start; }
-.ch-board-content ul { padding: 0; overflow: visible; }
+.ch-board-content ul { list-style: none; margin: 0; padding: 0; }
+.ch-board-content li { padding: 6px 0; }
 .ch-board-empty { display: grid; justify-items: center; gap: 8px; text-align: center; color: var(--ow-color-on-surface-variant); padding: 28px 12px; }
 .ch-board-empty svg { color: var(--ow-color-primary); margin-bottom: 6px; }
 .ch-board-content small { line-height: 1.5; }
@@ -2380,8 +2398,6 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-suggestion:hover { background: var(--ow-color-state-hover); }
 .ch-suggestion span { flex: 1; }
 .ch-resource { padding: 10px; margin-top: 8px; background: var(--ow-color-surface); border-radius: var(--ow-radius-12); }
-.ch-person { overflow-wrap: anywhere; }
-.ch-person > span { flex: 1; }
 /* Reserve the same space as the last two shortcuts throughout a drag so drop targets never jump. */
 .ch-drawer[data-dragging="true"] > .ch-shortcut:not([href="#/chat"]) { display: none; }
 .ch-create-drop { box-sizing: border-box; flex: none; height: calc(2 * var(--ow-control-height-40) + 2px); }

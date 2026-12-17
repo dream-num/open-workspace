@@ -36,7 +36,11 @@ export function MemberPanel({ conversation, onAdd, addReason, onManage, onClose 
     </div>
     {error && <p role="alert" className="ch-error">{error}</p>}
     <ul>{members?.map(member => <li className="ch-person" key={member.id}>
-      <Avatar person={member} size={32}/><span>{member.name}{member.external && <External/>}<small>{member.email}</small></span>
+      <Avatar person={member} size={32}/>
+      <span className="ch-side-info">
+        <strong>{member.name}{member.external && <External/>}</strong>
+        <small>{member.email}</small>
+      </span>
       {member.role === "manager" && <small>{t("chat.manager")}</small>}
     </li>)}</ul>
   </aside>;
@@ -118,7 +122,7 @@ export function Board({ conversation, workspace, me, onClose }: {
     return <li key={pin.message} className="ch-pin-row">
       <a href={conversationHref({ conversation: id, thread: pin.thread, message: pin.message }, inHome)} onClick={onClose}>
         <Avatar person={pin.sender} size={28}/>
-        <span><strong><AuthorName author={pin.sender}/></strong>
+        <span className="ch-side-info"><strong><AuthorName author={pin.sender}/></strong>
           <small>{pin.text.slice(0, 160) || pin.files?.[0].name || t("chat.attachment")}</small>
           {pin.note && <small>{pin.note}</small>}
           <small>{displayDate(pin.pinnedAt, locale, { month: "short", day: "numeric" })}{pin.byAgent ? ` · ${t("chat.pin.byAgent")}` : ""}</small>

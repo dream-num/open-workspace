@@ -52,6 +52,57 @@ async function call<T>(page: Page, name: string, data: object): Promise<T> {
   return response.json();
 }
 
+test("CHAT-022, CHAT-045: space tools share the Tasks split and restore it after expansion", async ({ page }) => {
+  await page.context().addCookies([{ name: "ow_session", value: sessions.ada, url: origin, httpOnly: true }]);
+  const space = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Product review", people: ["grace", "bob"] });
+  const root = await call<ChatMessage>(page, "chat.message.send", { conversation: space.id, text: "Can we share the new designs?" });
+  await call(page, "chat.message.send", { conversation: space.id, thread: root.id, text: "Ready for review" });
+  await call(page, "chat.message.pin", { conversation: space.id, message: root.id });
+  await page.goto(origin + "/#/chat/c/" + space.id);
+  const room = page.getByRole("region", { name: space.name, exact: true });
+  const tool = (name: string) => room.locator(".ch-conversation-head").getByRole("button", { name, exact: true });
+  const side = room.locator(".ch-side");
+  const main = room.locator(".ch-main");
+  const width = async (element: typeof room) => element.evaluate(node => node.getBoundingClientRect().width);
+  for (const name of ["Tasks", "View members", "Shared files", "View all threads", "Board"]) {
+    await tool(name).click();
+    await expect(tool(name)).toHaveAttribute("aria-pressed", "true");
+    await expect(side).toBeVisible();
+    expect(await width(side)).toBeCloseTo(await width(room) / 2, 0);
+    expect(await width(main)).toBeCloseTo(await width(side), 0);
+  }
+  const sections = side.locator("details");
+  await expect(sections).toHaveCount(2);
+  const columns = () => sections.evaluateAll(nodes => nodes[0].getBoundingClientRect().top === nodes[1].getBoundingClientRect().top);
+  expect(await columns()).toBe(false);
+  const expand = tool("Expand panel");
+  const restore = tool("Restore panel");
+  const icon = await expand.locator("svg path").getAttribute("d");
+  await expand.click();
+  await expect(restore).toHaveAttribute("aria-expanded", "true");
+  await expect(restore.locator("svg path")).not.toHaveAttribute("d", icon!);
+  await expect(main).toBeHidden();
+  expect(await width(side)).toBeCloseTo(await width(room), 0);
+  expect(await columns()).toBe(true);
+  await tool("View all threads").click();
+  expect(await width(side)).toBeCloseTo(await width(room), 0);
+  await restore.click();
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expect(expand.locator("svg path")).toHaveAttribute("d", icon!);
+  expect(await width(side)).toBeCloseTo(await width(main), 0);
+  await side.getByRole("link", { name: /Can we share/ }).click();
+  const thread = room.locator(".ch-thread");
+  await expect(thread).toContainText("Ready for review");
+  expect(await width(thread)).toBeCloseTo(await width(main), 0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await thread.getByRole("link", { name: "Close thread" }).click();
+  await expect(side).toBeVisible();
+  await expect(expand).toBeHidden();
+  expect(await width(side)).toBeCloseTo(await width(room), 0);
+  expect(await side.locator("ul").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`HAT-84, HAT-85, HAT-86: space task board, commitment proposal, thread reminder card, and owner-only completion at ${viewport.width}x${viewport.height}`, async ({ browser, page }) => {
     const bob = await browser.newPage({ viewport });

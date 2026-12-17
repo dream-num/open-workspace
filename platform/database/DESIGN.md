@@ -199,3 +199,5 @@ Migration 856 widens the connection kind check on both databases. PostgreSQL rep
 
 - How a transaction can write to the domain repositories of two modules
 - Whether the workspace's tables move into a schema of their own in PostgreSQL, as the SDK's are in `collaboration`
+
+A dedicated Live PostgreSQL role with a budget of at least four reserves one third, rounded down, for foreground primary reads. Active delivery can borrow an idle regular connection. Transactions and refreshes use only the remaining regular pool. Diagnostics and shutdown account for both pools.

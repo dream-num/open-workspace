@@ -37,7 +37,10 @@ export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, part
   return async (on: Queryable, partition: string, key: K): Promise<T> => {
     const live = checkingLiveCredentials.getStore();
     if (on !== primary) return run(on, partition, [key]);
-    let batch = pending.get(partition);
+    // A weighted config read must not inherit the background caller's
+    // pool just because that caller opened the collection window first.
+    const window = (live === "audience" ? "a" : live === "delivery" ? "d" : live === "refresh" ? "r" : "o") + partition;
+    let batch = pending.get(window);
     if (batch?.keys.has(key)) return batch.rows;
     // A page is one snapshot. Bound the combined work without splitting a
     // caller's page across two statements or attaching to a started query.
@@ -50,12 +53,12 @@ export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, part
       // A single-page sweep starts together. On dedicated shards, readers
       // completing separate session and membership lookups arrive across
       // poll callbacks even on an idle connection. Collect the short tail.
-      const dedicated = live === "refresh" || live === "delivery";
+      const dedicated = live === "refresh" || live === "delivery" || live === "audience";
       const quiet = pool.outstanding < busyBatches && !primary.congested?.();
       const ready = live === true && quiet ? Promise.resolve() : new Promise<void>(resolve => {
         // A remote primary may already be reading this partition while the
         // rest of the pool is idle. Group the next wave, never reuse that read.
-        if (!dedicated && quiet && !reading.has(partition)) {
+        if (!dedicated && quiet && !reading.has(window)) {
           setImmediate(resolve);
           return;
         }
@@ -67,24 +70,24 @@ export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, part
       });
       pool.outstanding++;
       const rows = ready.then(async () => {
-        if (pending.get(partition)?.keys === keys) pending.delete(partition);
-        reading.set(partition, (reading.get(partition) ?? 0) + 1);
+        if (pending.get(window)?.keys === keys) pending.delete(window);
+        reading.set(window, (reading.get(window) ?? 0) + 1);
         try {
           return await run(on, partition, [...keys]);
         } finally {
-          const left = reading.get(partition)! - 1;
-          if (left) reading.set(partition, left);
-          else reading.delete(partition);
+          const left = reading.get(window)! - 1;
+          if (left) reading.set(window, left);
+          else reading.delete(window);
           pool.outstanding--;
         }
       });
       batch = { keys, rows, size: 0, flush };
-      pending.set(partition, batch);
+      pending.set(window, batch);
     }
     batch.keys.add(key);
     batch.size += size;
     if (batch.size >= limit) {
-      pending.delete(partition);
+      pending.delete(window);
       batch.flush?.();
     }
     return batch.rows;

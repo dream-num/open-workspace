@@ -372,12 +372,12 @@ function within<T>(work: Promise<T>, milliseconds: number): Promise<T> {
  * call waits for the primary while it fails over, and `self` this machine's id in the cluster's roster.
  */
 export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
-  directory: string; url?: string; replicaUrl?: string; pool?: number; failoverWait?: number; self?: string;
+  directory: string; url?: string; replicaUrl?: string; pool?: number; liveDelivery?: boolean; failoverWait?: number; self?: string;
 }): Promise<WorkspaceDatabase> {
   if (kind === "postgres") {
     if (!options.url) throw new Error("PostgreSQL needs the address of its database.");
     const database = await openPostgres(options.url, workspaceMigrations, {
-      ...(options.pool ? { max: options.pool } : {}), ...(options.replicaUrl ? { replica: options.replicaUrl } : {}),
+      ...(options.pool ? { max: options.pool } : {}), ...(options.liveDelivery ? { liveDelivery: true } : {}), ...(options.replicaUrl ? { replica: options.replicaUrl } : {}),
       ...(options.failoverWait !== undefined ? { failoverWait: options.failoverWait } : {}), ...(options.self ? { self: options.self } : {}),
     });
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
@@ -392,7 +392,12 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
       async ping() {
         await within(database.pool.query("SELECT 1"), PING_TIMEOUT);
       },
-      pool: () => ({ open: database.pool.totalCount, idle: database.pool.idleCount, waiting: database.pool.waitingCount, max: database.pool.options.max ?? options.pool ?? 10 }),
+      pool: () => ({
+        open: database.pool.totalCount + (database.deliveryPool?.totalCount ?? 0),
+        idle: database.pool.idleCount + (database.deliveryPool?.idleCount ?? 0),
+        waiting: database.pool.waitingCount + (database.deliveryPool?.waitingCount ?? 0),
+        max: options.pool ?? 10,
+      }),
       async close() {
         await (await collaboration?.catch(() => undefined))?.close();
         await database.close();

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
+import { checkingLiveCredentials } from "@open-workspace/server-core/identity";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Migration } from "../schema/migration.ts";
 
@@ -76,6 +77,8 @@ export interface PostgresOptions {
   beforeMigrate?: (client: pg.PoolClient) => Promise<void>;
   /** The connections this process keeps, at most. */
   max?: number;
+  /** Carved out of max only in a dedicated Live process. */
+  liveDelivery?: boolean;
   /** A read replica's address, for the reads repositories name as ones that may be late. */
   replica?: string;
   /** How long a call waits for the primary while it fails over, in milliseconds. */
@@ -94,6 +97,7 @@ export interface PostgresDatabase {
   readonly kind: "postgres";
   /** The connections to the primary. The SDK's adapters take the same pool. */
   readonly pool: pg.Pool;
+  readonly deliveryPool?: pg.Pool;
   /** Statements outside every transaction, on the primary, waiting through a failover for it. */
   readonly primary: Queryable;
   /** Reads that may be late: the replica when there is one and it answers, the primary otherwise. */
@@ -142,16 +146,23 @@ const unsent = (error: unknown) => {
  * lost may or may not have been kept, so it is refused as one to try again. The pool's own `query` sends it, which
  * gives back a connection that failed rather than keeping it.
  */
-function waiting(pool: pg.Pool, failoverWait: number): Queryable {
+function waiting(pool: pg.Pool, failoverWait: number, reserved?: pg.Pool): Queryable {
+  // Background checks cannot take the last delivery connection. A burst
+  // of readers can still use idle capacity on the regular primary.
+  function target() {
+    const lane = checkingLiveCredentials.getStore();
+    if (!reserved || (lane !== "delivery" && lane !== "audience")) return pool;
+    return reserved.idleCount || reserved.totalCount < reserved.options.max! || !pool.idleCount ? reserved : pool;
+  }
   return {
     // Writers and the SDK share this pool with primary read collectors.
-    congested: () => pool.waitingCount > 0,
+    congested: () => target().waitingCount > 0,
     async query(text: string, values?: unknown[]) {
       const deadline = performance.now() + failoverWait;
       const read = /^\s*SELECT\b/i.test(text) && !/\bFOR\s+(UPDATE|SHARE|NO KEY|KEY)\b/i.test(text);
       for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
         try {
-          return await pool.query(text, values);
+          return await target().query(text, values);
         } catch (error) {
           const again = lostPrimary(error) && (unsent(error) || readOnly(error) || read);
           if (!again || performance.now() >= deadline) throw translated(error);
@@ -193,7 +204,9 @@ async function checkRemovals(client: pg.PoolClient, step: Migration, self: strin
 }
 
 export async function openPostgres(url: string, migrations: Migration[], options: PostgresOptions = {}): Promise<PostgresDatabase> {
-  const max = options.max ?? 10;
+  const budget = options.max ?? 10;
+  const reserved = options.liveDelivery && budget >= 4 ? Math.floor(budget / 3) : 0;
+  const max = budget - reserved;
   const failoverWait = options.failoverWait ?? 60_000;
   const unnamedParts = options.unnamedParts ?? "refuse";
   // Bounded, and nothing kept on a connection between transactions: a connection is dropped after a while, so that
@@ -229,7 +242,9 @@ export async function openPostgres(url: string, migrations: Migration[], options
   }
   const replica = options.replica ? new pg.Pool({ connectionString: options.replica, ...settings, connectionTimeoutMillis: 2_000 }) : undefined;
   replica?.on("error", () => {});
-  const primary = waiting(pool, failoverWait);
+  const deliveryPool = reserved ? new pg.Pool({ connectionString: url, ...settings, max: reserved }) : undefined;
+  deliveryPool?.on("error", () => {});
+  const primary = waiting(pool, failoverWait, deliveryPool);
   // A replica that failed is left alone for a while, and its reads are the primary's meanwhile.
   let replicaRestsUntil = 0;
   const late: Queryable = !replica ? primary : {
@@ -257,7 +272,7 @@ export async function openPostgres(url: string, migrations: Migration[], options
   let drained: (() => void) | undefined;
   let closing: Promise<void> | undefined;
   return {
-    kind: "postgres", pool, primary, late, failoverWait, unnamedParts,
+    kind: "postgres", pool, ...(deliveryPool ? { deliveryPool } : {}), primary, late, failoverWait, unnamedParts,
     async withWriter(work, exclusivePart, serial) {
       if (closing) throw new Error("The PostgreSQL database is closing.");
       const part = exclusivePart ? waitingForPart.get(exclusivePart) ?? { active: 0, waiting: [] } : undefined;
@@ -287,7 +302,7 @@ export async function openPostgres(url: string, migrations: Migration[], options
     close() {
       if (closing) return closing;
       const finished = writers ? new Promise<void>(resolve => { drained = resolve; }) : Promise.resolve();
-      closing = finished.then(() => Promise.all([pool.end(), replica?.end()])).then(() => undefined);
+      closing = finished.then(() => Promise.all([pool.end(), deliveryPool?.end(), replica?.end()])).then(() => undefined);
       return closing;
     },
   };

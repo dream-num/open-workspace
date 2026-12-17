@@ -71,6 +71,21 @@ async function fresh(options: PostgresOptions = {}) {
   return database;
 }
 
+test("RT1: a dedicated Live primary serves foreground reads while every regular slot is busy", { timeout: 30000 }, async () => {
+  const database = await fresh({ max: 4, liveDelivery: true });
+  assert.equal(database.pool.options.max, 3);
+  assert.equal(database.deliveryPool?.options.max, 1);
+  const held = await Promise.all(Array.from({ length: 3 }, () => database.pool.connect()));
+  try {
+    const result = await checkingLiveCredentials.run("delivery", () => database.primary.query("SELECT 42 AS n"));
+    assert.equal(result.rows[0].n, 42);
+    assert.equal(database.deliveryPool?.idleCount, 1);
+    assert.equal(database.pool.idleCount, 0);
+  } finally {
+    for (const connection of held) connection.release();
+  }
+});
+
 test("live credential batches preserve expiry, membership and fresh revocation reads", async () => {
   const database = await fresh();
   const accounts = postgresAccounts(database);

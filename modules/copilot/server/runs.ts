@@ -283,9 +283,12 @@ function namedSkill(choice: Choice, id: string) {
 
 function linkedFlows(choice: Choice) {
   const linked = choice?.applied.filter(skill => skill.flows?.length) ?? [];
+  const selected = linked.filter(skill => namedSkill(choice, skill.id));
+  const single = selected.length === 1 && selected[0].flows?.length === 1 ? selected[0] : undefined;
   return {
+    ...(single && { binding: { skill: single.id, flow: single.flows![0] } }),
     skillFlows: linked.flatMap(skill => skill.flows ?? []),
-    namedFlow: linked.some(skill => namedSkill(choice, skill.id)),
+    namedFlow: selected.length > 0,
   };
 }
 
@@ -298,6 +301,7 @@ interface Live {
   lookupSheet?: { name: string; id?: string };
   skillFlows?: SkillFlow[];
   namedFlow?: boolean;
+  binding?: { skill: string; flow: SkillFlow };
   queuedFlows?: Set<string>;
   base: ExecutionContext;
   mention?: AgentRunRequest;
@@ -1101,6 +1105,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           // What the agent may do during this call is read before it, outside any module's transaction (WA1). The
           // same holds again after its person approved it, for what may have changed while they decided.
           const ready = async () => {
+            if (live.binding && linkedTool(entry)) {
+              const { skill, flow } = live.binding;
+              const current = await options.skills?.forRun(context, "", [skill]);
+              const active = current?.applied.find(item => item.id === skill);
+              if (!active?.flows?.some(link => link.id === flow.id && link.revision === flow.revision)) {
+                throw new WorkspaceError("forbidden", (await copilotMessages(context))("copilot.flow.version"));
+              }
+            }
             if (live.self) await options.agents?.prepare(context);
             // Arguments to the next reader may quote an earlier record. Check that record before sending them.
             const evidence = answerSources(live.record);
@@ -1638,6 +1650,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   async function checkAction(live: Live, tool: AgentTool, input: unknown): Promise<GateAnswer | undefined> {
     if (live.stopping) return { allow: false, outcome: "refused", reason: "The run was stopped." };
     // Check the exact arguments before a background proposal can be kept for later approval.
+    if (live.binding && (tool.capability === "automation.flow.run" || tool.capability === "automation.flow.get")) {
+      const args = input as { id?: string; revision?: number; manualRevision?: number };
+      const { id, revision } = live.binding.flow;
+      const requested = tool.capability === "automation.flow.get" ? args?.revision : args?.manualRevision;
+      if (args?.id !== id || requested !== revision) {
+        return { allow: false, outcome: "refused", reason: (await copilotMessages(live.base))("copilot.flow.version") };
+      }
+    }
     if (tool.capability === "automation.flow.run" && live.skillFlows?.length) {
       const run = input as { id?: string; manualRevision?: number; mode?: string };
       const links = live.skillFlows.filter(link => link.id === run?.id);
@@ -2450,7 +2470,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           await currentCitations(evidence, registry, await sourceCaller(record, context));
         };
         live.agent = provider.start({
-          system, ...(sourceRead && { sourceRead }),
+          system, ...(sourceRead && { sourceRead }), ...(linkedDiscovery && live.binding && { linkedFlow: live.binding.flow }),
           // A normal conversation acquires evidence only after the first successful search.
           get authorizeSources() { return answerSources(record) ? authorize : undefined; },
           get linkEvidence() { return live.linkEvidence; },

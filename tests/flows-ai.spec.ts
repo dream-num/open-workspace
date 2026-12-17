@@ -406,8 +406,8 @@ test("Studio links an enabled manual flow to a skill and Copilot runs it with na
   await script([
     { toolCalls: [{ name: "read_workspace_context", arguments: { source: "skills" } }] },
     { toolCalls: [{ name: "read_workspace_context", arguments: { source: "skill/" + skill.id } }] },
-    { toolCalls: [{ name: "automation_flow_get", arguments: { id: flow.id, revision: flow.draftRevision } }] },
-    { toolCalls: [{ name: "automation_flow_run", arguments: { id: flow.id, mode: "live", manualRevision: flow.draftRevision, input: { topic: "Budget" } } }] },
+    { toolCalls: [{ name: "automation_flow_get", arguments: {} }] },
+    { toolCalls: [{ name: "automation_flow_run", arguments: { mode: "live", input: { topic: "Budget" } } }] },
     { say: "Queued the team digest." },
   ]);
   await composer.fill(`@${name} Budget`);

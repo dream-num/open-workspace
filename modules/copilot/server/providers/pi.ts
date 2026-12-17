@@ -46,6 +46,21 @@ function toolArguments(name: string, input: unknown): JsonObject {
   return (input && typeof input === "object" ? input : {}) as JsonObject;
 }
 
+// The wire only needs the business inputs. Restore the bound fields before pi validates
+// and gates the complete request. Never repair an explicitly conflicting target.
+function linkedTool(tool: ToolDefinition): ToolDefinition {
+  if (tool.name === "automation_flow_get") return {
+    ...tool, description: "Inspect the selected skill's linked flow and its input fields. Its ID and revision are already bound.",
+    input: { type: "object", properties: {}, additionalProperties: false },
+  };
+  if (tool.name !== "automation_flow_run") return tool;
+  const properties = tool.input.properties as Record<string, unknown>;
+  return {
+    ...tool, description: "Queue the selected skill's linked flow once. Supply mode and the named input fields. ID and revision are bound.",
+    input: { type: "object", required: ["mode"], additionalProperties: false, properties: { mode: properties.mode, input: properties.input } },
+  };
+}
+
 function textParagraphs(value: unknown): value is string[][] {
   return Array.isArray(value) && value.every(line => Array.isArray(line) && line.every(text => typeof text === "string"));
 }
@@ -128,7 +143,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources" | "searchReadback">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources" | "searchReadback" | "linkedFlow">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
@@ -189,7 +204,8 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         const proposal = reads.length ? requestedProposal : undefined;
         const conversationSummary = source?.summarizeConversation && reads.length > 0 && !needsAttachments;
         const plan = task.searchReadback && !modelCalls ? searchPlan(tools.map(tool => tool.name)) : undefined;
-        const offered = plan ? [plan] : needsSource ? tools.filter(tool => tool.name === source.name) : documents ? [] : tools;
+        const offered = plan ? [plan] : needsSource ? tools.filter(tool => tool.name === source.name) : documents ? [] :
+          task.linkedFlow ? tools.map(linkedTool) : tools;
         if (proposal === "chatReply") messages.push({ role: "user", content: "In the text field write only my reply to the last message. Respond to the sender in my own words using details of what they said." });
         if (proposal === "inlineSummary") {
           const read = transcript.messages.find(entry => entry.role === "toolResult" && entry.toolCallId === reads.at(-1));
@@ -357,7 +373,11 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         const written = text as TextContent | undefined;
         if (written) stream.push({ type: "text_end", contentIndex: partial.content.indexOf(written), content: written.text, partial });
         for (const call of calls) {
-          const toolCall: PiToolCall = { type: "toolCall", id: call.id, name: call.name, arguments: toolArguments(call.name, call.input) };
+          let args = toolArguments(call.name, call.input);
+          const link = task.linkedFlow;
+          if (link && call.name === "automation_flow_get") args = { id: link.id, revision: link.revision, ...args };
+          if (link && call.name === "automation_flow_run") args = { id: link.id, manualRevision: link.revision, ...args };
+          const toolCall: PiToolCall = { type: "toolCall", id: call.id, name: call.name, arguments: args };
           partial.content.push(toolCall);
           const at = partial.content.length - 1;
           stream.push({ type: "toolcall_start", contentIndex: at, partial });

@@ -73,6 +73,8 @@ export interface AgentTask {
   linkEvidence?: ReadonlySet<string>;
   /** A plain multi-source lookup can publish quotes once every requested search succeeded. */
   searchReadback?(): string | undefined;
+  /** Only a uniquely linked, explicitly selected Studio skill can supply these identifiers. */
+  linkedFlow?: { id: string; revision: number };
   /** An explicit app shortcut needs this authorized read before publishing an answer. */
   sourceRead?: {
     name: string;

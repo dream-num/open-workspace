@@ -331,7 +331,12 @@ copilotScenario("a linked flow reports only a real dispatch and waits for its pe
   const failed = await submit({});
   assert.equal(failed.state, "failed");
   assert.deepEqual(await list(), []);
-  const accepted = await submit({ id: flow.id, mode: "live", manualRevision: flow.draftRevision });
+  for (const args of [{ id: "unlinked" }, { manualRevision: flow.draftRevision + 1 }]) {
+    const refused = await submit({ mode: "live", ...args });
+    assert.equal(refused.state, "failed");
+    assert.deepEqual(await list(), []);
+  }
+  const accepted = await submit({ mode: "live" });
   assert.equal(accepted.state, "done");
   assert.match(accepted.answer, /queued/i);
   const [started] = await list();

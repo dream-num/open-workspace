@@ -16,6 +16,7 @@ import type { GenerateInput, ModelService } from "@open-workspace/server-core/mo
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import type { AgentProvider, AgentRun, AgentTask, AgentTool } from "./agent.ts";
+import { eventEvidence, reviewDecisions } from "./business-review.ts";
 import type { Contexts } from "./context.ts";
 import { approvalSetting, createFlowAgents, noteRepeat, repeatedWeekly } from "./flows.ts";
 import { memoryCopilot } from "./memory.ts";
@@ -362,4 +363,13 @@ test("a quoted blocker can only propose a manual inspection of one current task 
   assert.deepEqual(await inspect([{ ...current, state: "done" }]), []);
   assert.deepEqual(await inspect([{ ...current, owner: { id: "other" } }]), []);
   assert.deepEqual(await inspect([current, { ...current, id: "b" }]), []);
+});
+
+test("review evidence retains qualifications and only a complete classification selects a change", () => {
+  assert.equal(eventEvidence("Warehouse: power restored, no support needed."), "power restored, no support needed.");
+  assert.equal(eventEvidence('{"title":"Status","description":"The queue has cleared."}'), "The queue has cleared.");
+  assert.equal(eventEvidence('{"description":"Incomplete'), "");
+  assert.equal(reviewDecisions({ decisions: ["review"] }, 2), undefined);
+  assert.equal(reviewDecisions({ decisions: ["review", "publish"] }, 2), undefined);
+  assert.equal(reviewDecisions({ act: true, blocker: "Invented" }, 1), undefined);
 });

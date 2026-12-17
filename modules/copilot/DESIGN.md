@@ -6,7 +6,7 @@ When drafting a Chat reply, the provider reads the selected conversation through
 
 ## Private review proposals
 
-At the **notice** and **prepare** stages a structured risk takes precedence. The ordinary wake sorter may return an exact excerpt in the same model call. A quote must occur in one current event and match one open task assigned to or owned by the person. The agent checks the graph sample and reopens tasks through their product capability. Truncated samples, ambiguous matches and lost access yield no semantic suggestion. The server selects the entity and builds a manual read-only inspection. Text returned by a model cannot supply IDs, start a schedule or authorize a write.
+At the **notice** and **prepare** stages a structured risk takes precedence. The wake sorter returns one label per change in input order. The server separates ordinary tasks from review and ignore decisions. A review needs no second model turn. Multiple concurrent blockers cannot select an arbitrary target. The server extracts evidence from the selected event. It must occur in one current event and match one open task assigned to or owned by the person. The agent checks the graph sample and reopens tasks through their product capability. Truncated samples, ambiguous matches and lost access yield no semantic suggestion. The server selects the entity and builds a manual read-only inspection. Text returned by a model cannot supply IDs, start a schedule or authorize a write.
 
 The existing proposal path keeps the request private and remembers the decision. Approval saves an inactive draft. The Agent page reopens evidence on demand with the viewer's current grants. It stores no task title in the workflow.
 

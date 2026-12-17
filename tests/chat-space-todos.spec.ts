@@ -234,6 +234,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
       if (viewport.width === 1440) {
         await bob.goto(href + "?pane=home");
+        // Let the desktop Home preview close Tasks before the narrow view can toggle it again.
+        await expect(bob.getByRole("region", { name: "Home", exact: true })).toBeVisible();
+        await expect(bobPanel).toBeHidden();
         await bob.setViewportSize({ width: 800, height: 800 });
         const tasks = bob.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true });
         await tasks.click();
@@ -254,6 +257,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(gracePanel.getByRole("button", { name: /Mark .*send the quote.* done/i })).toBeDisabled();
       if (viewport.width === 1440) {
         await grace.goto(href + "?pane=home");
+        await expect(grace.getByRole("region", { name: "Home", exact: true })).toBeVisible();
+        await expect(gracePanel).toBeHidden();
         await grace.setViewportSize({ width: 800, height: 800 });
         await grace.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
         await gracePanel.getByRole("link", { name: "Thread", exact: true }).click();

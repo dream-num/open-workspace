@@ -44,6 +44,8 @@ R10's installed-app and physical-device checks are tracked in the [native call g
 
 ## MN1, done
 
+The follow-up in [decision 0121](../../docs/decisions/0121-notification-feeds.md) shares a delivery across app views. Test paging, revocation and out-of-order reads in `apps/api/src/mention-delay.test.ts`. Exercise the installed and disabled states in `tests/notification-feeds.spec.ts`, and open the targets in `tests/office-mentions.spec.ts` and `tests/office-comment-navigation.spec.ts`.
+
 Mentions told after the organization's delay and undone before it ([decision 0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 2 and 3; issue #1290). The acceptance scenarios of the [roadmap's row](../../docs/roadmap.md#one-drive-and-one-set-of-people), each with the test that holds it:
 
 | Scenario | Test |

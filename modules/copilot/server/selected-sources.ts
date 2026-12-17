@@ -24,7 +24,7 @@ const MAX_PROOFS = 60;
 const PAGE_SIZE = 10;
 
 export function selectedSources(record: StoredRun): SelectedRunSources | undefined {
-  return record.context && "sourceSelection" in record.context ? record.context : undefined;
+  return record.context && "sourceSelection" in record.context && !record.context.searchPassages ? record.context : undefined;
 }
 
 /** Evidence is used to reopen answers. Only an explicit selection restricts which tools can be called. */
@@ -129,7 +129,9 @@ export function rememberSearch(record: StoredRun, capability: string, output: un
   if (hits.some(hit => !hit?.id || !hit.revision || hit.resource?.workspace !== record.workspace)) throw unavailable();
   const saved = record.context?.searchPassages ?? [];
   rememberEvidence(saved, hits);
-  record.context = { ...record.context, searchPassages: saved };
+  // Older nodes recognize only selected-source evidence. An empty selection with no
+  // verifiable citations makes them withhold the answer, even before a downgrade.
+  record.context = { ...record.context, sourceSelection: [], connections: [], passages: [], searchPassages: saved };
 }
 
 function evidenceDigest(hit: KnowledgePassage) {

@@ -50,7 +50,7 @@ import { flowProposal, savedFlow } from "./flow-proposal.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
-import { answerSources, currentCitations, newSelection, rememberConnection, rememberPassages, rememberSearch, requireSelected, scopedQuery, selectedAccount, selectedSources, sourceSearch, sourceUnavailable, workspaceTypes } from "./selected-sources.ts";
+import { answerSources, currentCitations, newSelection, rememberConnection, rememberPassages, rememberSearch, requireSelected, scopedQuery, selectedAccount, selectedSources, sourceSearch, sourceUnavailable, workspaceTypes, type SelectedRunSources } from "./selected-sources.ts";
 import { ordinaryDocumentContext, referencedDocuments, selectedDocument, selectedDriveDocument, selectedInlineDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
@@ -531,7 +531,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const attachments = recordAttachments(record);
     const cleanContext = context && "providerId" in context
       ? (() => {
-          const { attachments: _storedAttachments, searchPassages: _evidence, ...editorContext } = context;
+          const stored: typeof context & Partial<SelectedRunSources> = context;
+          const { attachments: _storedAttachments, searchPassages: _evidence, sourceSelection: _selection,
+            connections: _connections, passages: _passages, ...editorContext } = stored;
           return structuredClone(editorContext);
         })()
       : undefined;

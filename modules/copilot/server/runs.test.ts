@@ -596,6 +596,10 @@ for (const lookup of [
   assert.equal(complete.answer, passage.text);
   assert.equal(complete.sourceSelection, undefined);
   assert.deepEqual(complete.sourceCitations, [{ kind: "workspace", passage }]);
+  const stored = (await repository.run(ada.workspace, complete.id))?.context;
+  assert.ok(stored && "sourceSelection" in stored && stored.searchPassages?.length);
+  assert.deepEqual([stored.sourceSelection, stored.connections, stored.passages], [[], [], []],
+    "a reader that only understands explicit selections cannot verify or replay the answer");
   const reopened = createRuns(options);
   t.after(() => reopened.close());
   const [deferred] = (await reopened.session(complete.session, ada, true)).turns;

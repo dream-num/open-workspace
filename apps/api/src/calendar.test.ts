@@ -474,9 +474,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await http("calendar.access.share", { calendar: "primary:grace", subject: { kind: "user", id: "hedy" }, level: "read" });
     const reading = await list({ ...day, calendars: ["primary:grace"], timeZone: NEW_YORK }, hedy);
     assert.deepEqual(reading.map((entry) => [entry.title, entry.hidden ?? false]), [["", true], ["Dentist", false], ["Lunch maybe", false]]);
-    const reviewedEvent = async () => (await http<AccessReviewByPersonResult>("authorization.review.byPerson", {
+    const reviewedEvent = async (id = review.id) => (await http<AccessReviewByPersonResult>("authorization.review.byPerson", {
       userId: "hedy", resourceType: "calendar.event",
-    }, hedy)).entries.find(entry => entry.resource.id === review.id);
+    }, hedy)).entries.find(entry => entry.resource.id === id);
     const busyOnly = await reviewedEvent();
     assert.equal(busyOnly?.readScope, "availability");
     assert.equal(busyOnly?.actions?.list_access?.allowed, false);
@@ -484,6 +484,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(!JSON.stringify(busyOnly).includes("Salary review"));
     const privately = await http<EventView>("calendar.event.get", { event: review.id }, hedy);
     assert.deepEqual([privately.hidden, privately.title, privately.description, privately.attachments], [true, "", undefined, []]);
+
+    // Being invited to one occurrence cannot disclose the private series to a calendar reader.
+    const series = await mcp<EventView>("calendar.event.create", {
+      title: "Private series", visibility: "private", recurrence: "FREQ=WEEKLY;BYDAY=MO",
+      time: { kind: "zoned", start: "2026-10-26T09:00", end: "2026-10-26T10:00", timeZone: NEW_YORK },
+    });
+    const event = await store.event("default", series.id);
+    assert.ok(event);
+    await store.putEvent({ ...event, occurrences: [{ recurrenceId: "2026-11-02T09:00:00", attendees: ["hedy"] }] });
+    assert.equal((await http<EventView>("calendar.event.get", { event: series.id }, hedy)).hidden, true);
+    assert.equal((await reviewedEvent(series.id))?.readScope, "availability");
     await http("calendar.access.share", { calendar: "primary:grace", subject: { kind: "user", id: "hedy" }, level: "write" });
     assert.equal((await reviewedEvent())?.actions?.edit?.allowed, true);
     assert.equal((await http<EventView>("calendar.event.get", { event: review.id }, hedy)).title, "Salary review");

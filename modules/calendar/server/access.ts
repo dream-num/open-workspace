@@ -62,8 +62,8 @@ export function guestActions(context: ExecutionContext, event: EventRecord) {
 }
 
 function eventPlacement(context: ExecutionContext, event: EventRecord, role?: Role): Placement {
-  const invited = inviteesOf(event).includes(context.actor.id);
-  if (!role && invited) role = "viewer";
+  const invited = !role && inviteesOf(event).includes(context.actor.id);
+  if (invited) role = "viewer";
   const hidden = hidesDetails(event, { level: levelOfRole(role), invited }, context.actor.id);
   const guest = guestActions(context, event);
   const reader = role === "viewer" || role === "commenter";

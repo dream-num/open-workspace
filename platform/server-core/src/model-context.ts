@@ -65,3 +65,25 @@ export function textParts(text: string, limit = materialBudget): string[] {
   if (part || !parts.length) parts.push(part);
   return parts;
 }
+
+/** For evidence-only uses, allocate space across sources before serializing. Preserve the source index. */
+export function excerpts(values: readonly string[], query = "", limit = materialBudget) {
+  if (values.reduce((total, value) => total + textCost(value), 0) <= limit) return values;
+  const terms = [...new Set(query.toLowerCase().match(/[a-z0-9]{3,}|[\u3400-\u9fff]{2}/g))].slice(0, 32);
+  const size = Math.max(8, Math.floor(limit / values.length) - 6);
+  return values.map(value => {
+    if (textCost(value) <= size) return value;
+    const parts = textParts(value, size);
+    let best = parts[0];
+    let score = 0;
+    for (const part of parts) {
+      const lower = part.toLowerCase();
+      const matches = terms.filter(term => lower.includes(term)).length;
+      if (matches > score) {
+        best = part;
+        score = matches;
+      }
+    }
+    return "[excerpt] " + best;
+  });
+}

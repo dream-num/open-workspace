@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyProofreadEdits, parsedCondense, parsedProofread, wordCount } from "./docs-ai.ts";
+import { applyProofreadEdits, parsedCondense, parsedProofread, proofreadMessages, wordCount } from "./docs-ai.ts";
 
 test("proofreading rejects invented figures and paragraph rewrites while retaining a local correction", () => {
   const original = "The shiping rate is 2.5%. The team is meeting on Friday.";
@@ -13,6 +13,13 @@ test("proofreading rejects invented figures and paragraph rewrites while retaini
   ] }, original);
   assert.equal(result.correctedText, original.replace("shiping", "shipping"));
   assert.equal(result.suggestions.length, 1);
+});
+
+test("a partial phrase at a page boundary cannot duplicate a completion at the first match", () => {
+  const source = "The project timeline. The project time";
+  const parsed = parsedProofread({ suggestions: [{ original: "project time", replacement: "project timeline" }] }, source);
+  assert.equal(parsed.correctedText, source);
+  assert.deepEqual(parsed.suggestions, []);
 });
 
 test("wordCount counts English words and CJK characters", () => {
@@ -52,4 +59,13 @@ test("parsedCondense returns validated heading and paragraph blocks with plain t
   assert.ok(result);
   assert.equal(result.blocks.length, 2);
   assert.equal(result.text, "## Summary\nEast Bridge passed inspection and reopens Monday.");
+});
+
+test("a repeated paragraph cannot crowd out the typo or change the source used by the editor", () => {
+  const repeated = "Forecast pending. ".repeat(100);
+  const text = "Billng. " + repeated + "Tail";
+  const messages = proofreadMessages({ name: "Q4", text });
+  assert.match(JSON.stringify(messages), /Billng\. Forecast pending\. Tail/);
+  const result = parsedProofread({ suggestions: [{ original: "Billng", replacement: "Billing" }] }, text);
+  assert.equal(result.correctedText, "Billing. " + repeated + "Tail");
 });

@@ -720,6 +720,15 @@ const mentionHolds = (big: string) => `
   );
 `;
 
+const spaceGroups = `
+  CREATE TABLE chat_space_groups (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL,
+    record TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id),
+    FOREIGN KEY (workspace_id, conversation_id) REFERENCES chat_conversations (workspace_id, id) ON DELETE CASCADE
+  );`;
+
 const chatHuddle = "ALTER TABLE chat_conversations ADD COLUMN active_huddle TEXT;";
 const chatConversationAvatar = `
   ALTER TABLE chat_conversations ADD COLUMN avatar_key TEXT;
@@ -792,10 +801,11 @@ export const chatMigrations: Migration[] = [
   { id: 850, name: "chat: share read receipts separately from private read positions", sqlite: readReceipts("INTEGER"), postgres: readReceipts("BIGINT") },
   { id: 851, name: "chat: bound unread mention probes to one conversation", sqlite: conversationMentions, postgres: conversationMentions },
   { id: 857, name: "chat: active huddle on a conversation", sqlite: chatHuddle, postgres: chatHuddle },
+  { id: 859, name: "chat: source-aware group membership in spaces", sqlite: spaceGroups, postgres: spaceGroups },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
-export const chatTables = ["chat_emojis", "chat_mention_holds", "chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads", "chat_receipt_preferences",
+export const chatTables = ["chat_emojis", "chat_mention_holds", "chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_space_groups", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads", "chat_receipt_preferences",
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
   "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings", "chat_pins", "chat_welcome_pending", "chat_agent_flags", "chat_agent_inactive",
   "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts", "chat_invitations",
@@ -1192,6 +1202,21 @@ export function insertNotifications(workspace: string, batch: Positioned<StoredN
 }
 
 export const chatStatements: ChatStatements = {
+  *spaceGroups(workspace, conversation) {
+    const rows = yield conversation === undefined
+      ? q("SELECT record FROM chat_space_groups WHERE workspace_id = ?", workspace)
+      : q("SELECT record FROM chat_space_groups WHERE workspace_id = ? AND conversation_id = ?", workspace, conversation);
+    return rows.map(row => JSON.parse(String(row.record)));
+  },
+  *putSpaceGroups(entry) {
+    if (!entry.links.length && !entry.removing.length) {
+      yield q("DELETE FROM chat_space_groups WHERE workspace_id = ? AND conversation_id = ?", entry.workspace, entry.conversation);
+      return;
+    }
+    yield q(`INSERT INTO chat_space_groups (workspace_id, conversation_id, record) VALUES (?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id) DO UPDATE SET record = excluded.record`,
+    entry.workspace, entry.conversation, JSON.stringify(entry));
+  },
   *pins(workspace, conversation) {
     return (yield q("SELECT * FROM chat_pins WHERE workspace_id = ? AND conversation_id = ? ORDER BY pinned_at DESC, message_id ASC", workspace, conversation)).map(pinRow);
   },

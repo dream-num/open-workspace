@@ -23,6 +23,16 @@ export interface StoredEphemeralConfig {
   unreadSeconds: number;
 }
 
+/** Last reconciled source sets. People outside managed retain their independent Chat membership. */
+export interface StoredSpaceGroups {
+  workspace: string;
+  conversation: string;
+  revision: number;
+  links: (import("@open-workspace/core/groups").GroupSpaceSettings & { groupId: string; users: string[] })[];
+  managed: string[];
+  removing: string[];
+}
+
 export interface StoredConversation {
   workspace: string;
   id: string;
@@ -815,6 +825,8 @@ export interface ChatRepository {
   conversationByRoom(workspace: string, room: string): Promise<StoredConversation | undefined>;
   /** The direct message of two people, by its key. */
   direct(workspace: string, key: string): Promise<StoredConversation | undefined>;
+  spaceGroups(workspace: string, conversation?: string): Promise<StoredSpaceGroups[]>;
+  putSpaceGroups(entry: StoredSpaceGroups): Promise<void>;
   putConversation(entry: StoredConversation): Promise<void>;
   setDepartment(workspace: string, conversation: string, department: string | null): Promise<void>;
   setHuddle(workspace: string, conversation: string, call: string | null): Promise<void>;

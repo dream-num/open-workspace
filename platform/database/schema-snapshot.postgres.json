@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 858,
-  "migrationCount": 356,
+  "lastMigrationId": 859,
+  "migrationCount": 357,
   "migrations": {
     "1": {
       "name": "files",
@@ -1426,9 +1426,13 @@
     "858": {
       "name": "group purpose, personal subscriptions and membership dates",
       "sha256": "ce16a8e77efbf87f9cd21df5d201b2cebbb824504a06294153845cd0834d4479"
+    },
+    "859": {
+      "name": "chat: source-aware group membership in spaces",
+      "sha256": "6056ef592060473183facfe59acf01602f919e943fdccdebde022c9efd2f864e"
     }
   },
-  "migrationsHash": "16322230afd1dc13c70f23915b6a2c03cfbb6a88f039e01725d302b183f94bef",
+  "migrationsHash": "eeee886195e2f23584e4034b2ac41ece1b6919fb96e476949c214a2374d59a0b",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -14634,6 +14638,63 @@
           "unique": true
         }
       },
+      "primaryKey": [
+        "workspace_id",
+        "conversation_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "chat_space_groups": {
+      "columns": {
+        "conversation_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "record": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "conversation_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "chat_conversations",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
       "primaryKey": [
         "workspace_id",
         "conversation_id"

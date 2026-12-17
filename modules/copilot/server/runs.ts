@@ -287,6 +287,7 @@ interface Live {
   record: StoredRun;
   contextSources?: ContextSources;
   linkEvidence?: Set<string>;
+  incompleteRead?: boolean;
   searchQuotes?: Map<string, string | undefined>;
   lookupSheet?: { name: string; id?: string };
   skillFlows?: SkillFlow[];
@@ -1143,6 +1144,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           const output = entry.id === "office.document.export" && selected.some(item => item.entry.id === "workspace.task.get")
             ? await officeCopy(live, result, signal) : result;
+          // A provider can report a failed tool in a successful transport envelope.
+          // Reject it before recording a receipt, preview or citation.
+          if ((entry.id === "automation.connection.read" || entry.id === "automation.datanode.read") &&
+            output && typeof output === "object" && (("failed" in output && output.failed === true) || ("isError" in output && output.isError === true))) {
+            throw new WorkspaceError("unavailable", "The outside operation failed.");
+          }
           if (sources) {
             if (as?.selected) {
               const evidence = rememberConnection(sources, as.selected, as.operation, given, output);
@@ -1264,14 +1271,17 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           return { text: clip(serialized, TOOL_TEXT), isError: false };
         } catch (error) {
           forgetTaskReads(live.record);
+          if (error instanceof Proposed) return { text: sources ? sourceUnavailable : error.message, isError: true };
+          if (entry.id === "automation.connection.read" || entry.id === "automation.datanode.read") {
+            live.incompleteRead = true;
+            return { text: sources ? sourceUnavailable : (await copilotMessages(live.base))("copilot.lookup.operation"), isError: true, incompleteSource: true };
+          }
           if (sources) return { text: sourceUnavailable, isError: true };
-          if (error instanceof Proposed) return { text: error.message, isError: true };
           const text = isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
           if (live.background && entry.effect !== "none") {
             await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "failed", source: live.background.source, run: live.record.id, ...(request ? { request } : {}), reason: text }).catch(() => undefined);
           }
-          const failedRead = entry.id === "automation.connection.read" || entry.id === "automation.datanode.read";
-          return { text, isError: true, ...(failedRead && { incompleteSource: true as const }) };
+          return { text, isError: true };
         }
       },
     });
@@ -1795,6 +1805,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   async function finish(live: Live, result: { answer: string; state: "done" | "failed" | "cancelled"; error?: string }) {
     const { record } = live;
     const sources = answerSources(record);
+    // A provider may return a draft even after a tool signalled incomplete evidence.
+    if (live.incompleteRead && result.state !== "cancelled" && !live.stopping) {
+      result = { state: "failed", answer: "", error: (await copilotMessages(live.base))("copilot.lookup.operation") };
+    }
     if (sources) {
       if (result.state === "done" && !live.stopping) {
         try {
@@ -1822,7 +1836,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if ((live.skillFlows?.length || calls.length) && result.answer) emit(live, { type: "text.done", message: randomUUID(), text: result.answer });
     }
     const finalState = live.stopping && result.state !== "failed" ? "cancelled" : result.state;
-    const failedEvidence = finalState === "failed" && record.steps.some(step =>
+    const failedEvidence = live.incompleteRead || finalState === "failed" && record.steps.some(step =>
       step.outcome !== "done" && (step.capability === "automation.connection.read" || step.capability === "automation.datanode.read"));
     const finalAnswer = failedEvidence ? "" : sources ? result.answer : result.answer || answerOf(live);
     const finishedAt = now();

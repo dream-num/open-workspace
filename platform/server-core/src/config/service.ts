@@ -62,7 +62,10 @@ export interface ConfigurationService extends ConfigReader {
   /** Read one snapshot across the supplied places. A restricted reader accepts only the named keys. */
   snapshot(at: ConfigContext, keys?: readonly string[]): Promise<ConfigReader>;
   /** Checks a change as `change` would and says what it would bring about, without keeping it. */
-  preview(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest): Promise<EffectiveSetting>;
+  preview(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, evaluateAt?: ConfigContext): Promise<EffectiveSetting>;
+  inspectMember?(key: string, at: ConfigContext, projection: { departments: string[]; groups: string[] }): Promise<{
+    effective: EffectiveSetting; trace: { layer: string; value?: unknown; lock?: string; departmentId?: string; groups?: string[] }[];
+  }>;
   change(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, context?: ExecutionContext): Promise<StoredSettingState>;
   changeMany(scope: ConfigScope, at: ConfigContext, requests: ReadonlyArray<ChangeRequest & { key: string }>, context?: ExecutionContext): Promise<ChangedSetting[]>;
   /** Validate and publish a module's changes while its configuration transaction is still open. */
@@ -181,6 +184,7 @@ export function createConfiguration(options: {
     changedAt?: number;
     departmentId?: string;
     groups?: string[];
+    candidates?: { id: string; value?: ConfigValue; lock?: string; rank?: number }[];
     groupRank?: number;
     lockGroupId?: string;
   }
@@ -268,6 +272,9 @@ export function createConfiguration(options: {
         const withValue = storedGroups.filter((entry): entry is { id: string; value: ConfigValue; lock?: string; changedAt: number } => entry.value !== undefined);
         const order = !definition.floor && at.organization ? (await orderLookup(at.organization, definition.key))?.groupIds ?? [] : [];
 
+        group.candidates = storedGroups.map(({ id, value, lock }) => ({
+          id, value, lock, rank: order.includes(id) ? order.indexOf(id) + 1 : undefined,
+        }));
         if (!definition.floor && order.length > 0 && withValue.length > 0) {
           let winner: { id: string; value: ConfigValue; lock?: string; changedAt: number } | undefined;
           let bestRank = Number.POSITIVE_INFINITY;
@@ -631,7 +638,16 @@ export function createConfiguration(options: {
       // The deployment's secrets come from its environment as they are; the stored ones are references.
       return last.layer === "file" || last.layer === "environment" ? String(last.value) : secrets.read(String(last.value));
     },
-    async preview(key, scope, at, request) {
+    async inspectMember(key, at, projection) {
+      const definition = known(key);
+      if (definition.type === "secret") throw new WorkspaceError("forbidden", "Secret settings cannot be inspected.");
+      const lookup = async () => projection.groups;
+      const deptLookup = async () => projection.departments;
+      const trace = await layers(definition, at, undefined, repository, lookup, deptLookup);
+      const effective = await readerOf(repository, lookup, deptLookup).resolve(key, at);
+      return { effective, trace };
+    },
+    async preview(key, scope, at, request, evaluateAt) {
       const { id, definition, value } = await plan(key, scope, at, request);
       const current = await ownValue(repository, definition, scope, at);
       const proposed: StoredSetting = {
@@ -640,7 +656,7 @@ export function createConfiguration(options: {
         changedAt: now(), changedBy: request.actor, version: (current?.version ?? 0) + 1,
       };
       return readerOf({ get: (layer, target, setting) => layer === scope && target === id && setting === key
-        ? Promise.resolve(proposed) : repository.get(layer, target, setting) }).resolve(key, at);
+        ? Promise.resolve(proposed) : repository.get(layer, target, setting) }).resolve(key, evaluateAt ?? at);
     },
     async change(key, scope, at, request, context) {
       const [changed] = await service.changeMany(scope, at, [{ ...request, key }], context);

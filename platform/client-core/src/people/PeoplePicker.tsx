@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useMemo, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
   fromDirectoryEntry, type AddressBookCard, type AddressBookEntry, type AddressBookKind, type AddressBookSource,
 } from "@open-workspace/core/address-book";
@@ -27,6 +27,7 @@ export type PickerEntry = Omit<DirectoryEntry, "kind" | "rank"> & Partial<Omit<A
   source?: AddressBookSource;
   rank?: AddressBookEntry["rank"];
   detail?: string;
+  departmentChoice?: { direct: boolean; toggle: () => void };
 };
 
 export interface PeopleQuery {
@@ -68,6 +69,8 @@ const empty = { results: [] as PickerEntry[], more: false, failed: false, member
 
 /** Results belong to one query and session, including during the debounce interval. */
 export function usePeopleSearch(query: string | undefined, { kinds, sources, includeContacts, includeLabels, among, exclude, resolveContacts }: PeopleQuery) {
+  const t = useT();
+  const [direct, setDirect] = useState<string[]>([]);
   const scope = sessionScope(useSession());
   const key = JSON.stringify([scope, query, kinds, sources, includeContacts, includeLabels, among, exclude, resolveContacts]);
   const [answer, setAnswer] = useState<typeof empty & { key: string }>();
@@ -107,15 +110,42 @@ export function usePeopleSearch(query: string | undefined, { kinds, sources, inc
         });
         const results = available.slice(0, 20);
         const members = resolveContacts ? await membersForContacts(results, signal) : empty.members;
-        if (!signal.aborted) setAnswer({ key, results, more: found.more || available.length > results.length, failed: false, members });
+        if (!signal.aborted) setAnswer({ key, results: ordered(results), more: found.more || available.length > results.length, failed: false, members });
       } catch {
         if (!signal.aborted) setAnswer({ ...empty, key, failed: true });
       }
     }, WAIT);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [key]);
-  if (query === undefined || answer?.key !== key) return { ...empty, loading: query !== undefined };
-  return { ...answer, loading: false };
+  return useMemo(() => {
+    if (query === undefined || answer?.key !== key) return { ...empty, loading: query !== undefined };
+    // Keep both server-authorized IDs together. Never fabricate a second, potentially hidden target.
+    const pair = new Map<string, { direct?: PickerEntry; subtree?: PickerEntry }>();
+    for (const entry of answer.results) {
+      if (entry.kind !== "group" || !entry.id.startsWith("dept-group:")) continue;
+      const [prefix, id, depth] = entry.id.split(":");
+      if (!prefix || !id || (depth !== "direct" && depth !== "subtree")) continue;
+      pair.set(id, { ...pair.get(id), [depth]: entry });
+    }
+    if (!pair.size) return { ...answer, loading: false };
+    const results: PickerEntry[] = [];
+    for (const entry of answer.results) {
+      const id = entry.id.split(":")[1];
+      const department = entry.kind === "group" && entry.id.startsWith("dept-group:") ? pair.get(id) : undefined;
+      if (!department) { results.push(entry); continue; }
+      if (department.subtree && entry === department.direct) continue;
+      const onlyDirect = !department.subtree || (Boolean(department.direct) && direct.includes(id));
+      const choice = onlyDirect ? department.direct! : department.subtree!;
+      const name = choice.name.replace(/ (?:and below|\(direct only\))$/, "");
+      results.push({
+        ...choice, name: t(onlyDirect ? "workspace.people.departmentDirect" : "workspace.people.departmentSubtree", { department: name }),
+        ...(department.direct && department.subtree ? { departmentChoice: {
+          direct: onlyDirect, toggle: () => setDirect(previous => previous.includes(id) ? previous.filter(key => key !== id) : [...previous, id]),
+        } } : {}),
+      });
+    }
+    return { ...answer, results, loading: false };
+  }, [answer, key, query, direct, t]);
 }
 
 /** Directory members use the workspace fallback. Departed/erased members render in grayscale (OFF2). */
@@ -156,6 +186,13 @@ const SECTIONS: { kind: AddressBookKind; heading: string }[] = [
   { kind: "agent", heading: "workspace.people.agents" },
 ];
 
+export function DepartmentScope({ choice }: { choice: NonNullable<PickerEntry["departmentChoice"]> }) {
+  const t = useT();
+  return <label className="pp-detail" onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }} onClick={e => e.stopPropagation()}>
+    <input type="checkbox" checked={!choice.direct} onChange={choice.toggle}/> {t("workspace.people.includeDepartments")}
+  </label>;
+}
+
 /** The list itself, a listbox whose active option the field that owns it names. */
 export function PeopleList({ id, label, results, active, loading, failed, more, showSourceBadge, onPick, onActive }: {
   id: string; label: string; results: PickerEntry[]; active: number; loading?: boolean; failed?: boolean; more?: boolean;
@@ -181,6 +218,7 @@ export function PeopleList({ id, label, results, active, loading, failed, more, 
             <span className="pp-name">{entry.name}</span>
             {showSourceBadge && entry.source && <span className={`pp-badge source-${entry.source}`}>{t(`workspace.people.source.${entry.source}`)}</span>}
           </span>
+          {entry.departmentChoice && <DepartmentScope choice={entry.departmentChoice}/>}
           {detail(entry) && <span className="pp-detail">{detail(entry)}</span>}
         </span>
       </li>);

@@ -13,7 +13,7 @@ import type { WorkspaceFile } from "../model";
 import { errorText, Modal } from "../shell";
 import { filesChanged } from "../storage";
 import { PersonName } from "../people/PersonCard";
-import { useDirectoryEntries, usePeopleSearch } from "../people/PeoplePicker";
+import { DepartmentScope, type PickerEntry, useDirectoryEntries, usePeopleSearch } from "../people/PeoplePicker";
 import { composing, embedded } from "../text";
 import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, ShieldCheck, Tag, Users, X } from "../ui/icons";
 import { loadSkinPart } from "../interface";
@@ -185,7 +185,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
   const { results: addressSuggestions, members: memberByEmail, loading, failed } = usePeopleSearch(canShare && needle ? needle : undefined, {
     sources: ["directory", "group", "label", "contact", "other", "external"], resolveContacts: true,
   });
-  type ShareSuggestion = Person & { source?: AddressBookEntry["source"] | "role"; memberUserIds?: string[]; memberCount?: number; externalContact?: boolean };
+  type ShareSuggestion = Person & { departmentChoice?: PickerEntry["departmentChoice"]; source?: AddressBookEntry["source"] | "role"; memberUserIds?: string[]; memberCount?: number; externalContact?: boolean };
   const matchingOrgRoles: ShareSuggestion[] = needle
     ? orgRoles
         .filter((entry) => !granted.has(`${ORGANIZATION_ROLE_SUBJECT}:${entry.id}`) && !picked.some((chosen) => chosen.kind === ORGANIZATION_ROLE_SUBJECT && chosen.id === entry.id))
@@ -212,7 +212,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
     }
     if (entry.kind === "group") {
       if (granted.has(`group:${entry.id}`) || picked.some((c) => c.kind === "group" && c.id === entry.id)) return [];
-      return [{ kind: "group", id: entry.id, name: entry.name, email: entry.email, source: "group", memberCount: entry.memberCount }];
+      return [{ kind: "group", departmentChoice: entry.departmentChoice, id: entry.id, name: entry.name, email: entry.email, source: "group", memberCount: entry.memberCount }];
     }
     if (entry.kind === "label" && entry.memberUserIds?.length) {
       const addable = entry.memberUserIds.filter((uid) => uid !== access?.owner && !granted.has(`user:${uid}`) && !picked.some((c) => c.kind === "user" && c.id === uid));
@@ -339,6 +339,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
           {entry.kind === "user" && entry.source !== "label" ? memberAvatar(entry.id, entry.name) : <span className="sh-avatar" aria-hidden>{entry.source === "label" ? <Tag size={16}/> : entry.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={18}/> : <Users size={18}/>}</span>}
           <span className="sh-who">
             <span className="pp-name-row"><strong>{entry.name}</strong>{entry.source && <span className={`pp-badge source-${entry.source}`}>{t(`workspace.people.source.${entry.source}`)}</span>}</span>
+            {entry.departmentChoice && <DepartmentScope choice={entry.departmentChoice}/>}
             {entry.email && <small>{entry.email}</small>}
             {entry.source === "label" && entry.memberCount !== undefined && <small>{t("workspace.people.labelContacts", { count: entry.memberCount })}</small>}
           </span>

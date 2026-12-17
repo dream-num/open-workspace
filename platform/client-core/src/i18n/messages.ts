@@ -907,6 +907,7 @@ export default {
   "workspace.people.members": "{count, plural, one {# member} other {# members}}",
   "workspace.people.guest": "Guest",
   "workspace.people.people": "People",
+  "workspace.people.includeDepartments": "Include subdepartments",
   "workspace.people.departmentHeads": "Department heads",
   "workspace.people.departmentMembers": "Direct members",
   "workspace.people.children": "Subdepartments",

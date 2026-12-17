@@ -909,6 +909,7 @@ export default {
   "workspace.people.members": "{count, plural, other {# 位成员}}",
   "workspace.people.guest": "访客",
   "workspace.people.people": "人员",
+  "workspace.people.includeDepartments": "包含下级部门",
   "workspace.people.departmentHeads": "部门负责人",
   "workspace.people.departmentMembers": "直属成员",
   "workspace.people.children": "下级部门",

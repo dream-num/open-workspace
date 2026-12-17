@@ -352,11 +352,11 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     async putGroup(on, entry) {
       await on.query(`
-        INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at, kind, department_id, include_descendants) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at, kind, department_id, include_descendants, policy_only) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, description = excluded.description,
-          kind = excluded.kind, department_id = excluded.department_id, include_descendants = excluded.include_descendants
+          policy_only = excluded.policy_only, kind = excluded.kind, department_id = excluded.department_id, include_descendants = excluded.include_descendants
         WHERE workspace_groups.workspace_id = excluded.workspace_id
-      `, [entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt, entry.kind ?? "standard", entry.departmentId ?? null, entry.includeDescendants === false ? 0 : 1]);
+      `, [entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt, entry.kind ?? "standard", entry.departmentId ?? null, entry.includeDescendants === false ? 0 : 1, entry.policyOnly ? 1 : 0]);
     },
     async removeGroup(on, workspace, id) {
       await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'group' AND principal_id = $2", [workspace, id]);
@@ -376,15 +376,15 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     async addGroupMember(on, workspace, id, kind, memberId, role) {
       if (role !== undefined && kind === "user") {
         await on.query(`
-          INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id, role) VALUES ($1, $2, $3, $4, $5)
+          INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id, role, joined_at) VALUES ($1, $2, $3, $4, $5, $6)
           ON CONFLICT (group_id, member_kind, member_id) DO UPDATE SET role = excluded.role
           WHERE workspace_group_members.workspace_id = excluded.workspace_id
-        `, [workspace, id, kind, memberId, role]);
+        `, [workspace, id, kind, memberId, role, Date.now()]);
       } else {
         await on.query(`
-          INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id, role) VALUES ($1, $2, $3, $4, 'member')
+          INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id, role, joined_at) VALUES ($1, $2, $3, $4, 'member', $5)
           ON CONFLICT (group_id, member_kind, member_id) DO NOTHING
-        `, [workspace, id, kind, memberId]);
+        `, [workspace, id, kind, memberId, Date.now()]);
       }
     },
     setGroupMemberRole: async (on, workspace, id, userId, role) => ((await on.query(
@@ -402,16 +402,30 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       await on.query("DELETE FROM workspace_group_members WHERE workspace_id = $1 AND group_id = $2 AND member_kind = $3 AND member_id = $4", [workspace, id, kind, memberId]);
     },
     async setGroupUserMembers(on, workspace, id, userIds) {
-      await on.query("DELETE FROM workspace_group_members WHERE workspace_id = $1 AND group_id = $2", [workspace, id]);
+      await on.query(`DELETE FROM workspace_group_members WHERE workspace_id = $1 AND group_id = $2
+        AND (member_kind <> 'user' OR member_id <> ALL($3::text[]))`, [workspace, id, userIds]);
       for (const userId of userIds) {
         await on.query(
-          "INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id) VALUES ($1, $2, 'user', $3) ON CONFLICT (group_id, member_kind, member_id) DO NOTHING",
-          [workspace, id, userId],
+          "INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id, joined_at) VALUES ($1, $2, 'user', $3, $4) ON CONFLICT (group_id, member_kind, member_id) DO NOTHING",
+          [workspace, id, userId, Date.now()],
         );
       }
     },
     groupsOf: async (on, workspace, userId) => (await groups(on, workspace, userId))?.slice() ?? [],
     groupsHolding: async (on, workspace, id) => (await on.query<{ id: string }>(holding("member_kind = 'group'"), [workspace, id])).rows.map((row) => row.id),
+    groupPreferences: async (on, workspace, group) => new Map((await on.query<{ user_id: string; preferences: string }>(
+      "SELECT user_id, preferences FROM workspace_group_preferences WHERE workspace_id = $1 AND group_id = $2", [workspace, group],
+    )).rows.map(row => [row.user_id, JSON.parse(row.preferences)])),
+    async putGroupPreference(on, workspace, group, user, preference) {
+      await on.query(`INSERT INTO workspace_group_preferences (workspace_id, group_id, user_id, preferences) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (workspace_id, group_id, user_id) DO UPDATE SET preferences = excluded.preferences`, [workspace, group, user, JSON.stringify(preference)]);
+    },
+    groupJoinedAt: async (on, workspace, group, user) => {
+      const value = (await on.query<{ joined_at: string | null }>(
+        "SELECT joined_at FROM workspace_group_members WHERE workspace_id = $1 AND group_id = $2 AND member_id = $3 AND member_kind = 'user'", [workspace, group, user],
+      )).rows[0]?.joined_at;
+      return value ? Number(value) : undefined;
+    },
     groupSettings: async (on, workspace, groupId) => {
       const [row] = (await on.query<GroupSettingsRow>("SELECT * FROM workspace_group_settings WHERE workspace_id = $1 AND group_id = $2", [workspace, groupId])).rows;
       return row && groupSettingsRow(row);
@@ -486,15 +500,15 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     async putGroupPost(on, entry) {
       await on.query(`
-        INSERT INTO workspace_group_posts (id, workspace_id, group_id, topic_id, author_id, body, source, moderation_state, moderated_by, moderated_at, rejection_reason, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        INSERT INTO workspace_group_posts (id, workspace_id, group_id, topic_id, author_id, body, source, moderation_state, moderated_by, moderated_at, rejection_reason, created_at, distribute)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         ON CONFLICT (id) DO UPDATE SET
           moderation_state = excluded.moderation_state, moderated_by = excluded.moderated_by,
           moderated_at = excluded.moderated_at, rejection_reason = excluded.rejection_reason
         WHERE workspace_group_posts.workspace_id = excluded.workspace_id
       `, [
         entry.id, entry.workspace, entry.groupId, entry.topicId, entry.authorId, entry.body, entry.source,
-        entry.moderationState, entry.moderatedBy ?? null, entry.moderatedAt ?? null, entry.rejectionReason ?? null, entry.createdAt,
+        entry.moderationState, entry.moderatedBy ?? null, entry.moderatedAt ?? null, entry.rejectionReason ?? null, entry.createdAt, entry.distribute === false ? 0 : 1,
       ]);
     },
     hasApprovedGroupPost: async (on, workspace, groupId, userId) => (await on.query(
@@ -1186,6 +1200,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         ],
       );
     },
-  }, { lock: "organization", reads: ["config"], readJoins: ["member", "members", "reportIds", "licensedSeats", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
+  }, { lock: "organization", reads: ["config"], readJoins: ["member", "members", "reportIds", "licensedSeats", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupPreferences", "groupJoinedAt", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

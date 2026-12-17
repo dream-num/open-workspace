@@ -71,7 +71,25 @@ export const defaultGroupSettings: GroupSettingsValues = {
   distributionEnabled: true,
 };
 
+export const groupSubscriptions = ["each", "digest", "abridged", "none"] as const;
+export type GroupSubscription = (typeof groupSubscriptions)[number];
+export interface GroupPreference {
+  subscription?: GroupSubscription;
+  favorite?: boolean;
+  lastVisit?: number;
+  starred?: string[];
+  digestSince?: number;
+}
+
+export function collaborationGroup(group: { kind?: string; policyOnly?: boolean; email?: string; includeDescendants?: boolean }) {
+  return !group.policyOnly && (group.kind !== "department" || Boolean(group.includeDescendants && group.email));
+}
+
 export interface GroupDetail {
+  preference?: GroupPreference;
+  joinedAt?: number;
+  automatic?: boolean;
+  departmentId?: string;
   id: string;
   workspace: string;
   name: string;
@@ -121,6 +139,7 @@ export interface GroupTopic {
 }
 
 export interface GroupPost {
+  distribute?: boolean;
   id: string;
   workspace: string;
   groupId: string;
@@ -171,6 +190,11 @@ export interface TargetAudience {
 }
 
 export const groupBusinessEvents = {
+  preferenceChanged: {
+    type: "organization.group.preference.changed", resource: "organization.group", version: 1,
+    description: "A member changed private group preferences. Preference values remain private.",
+    data: { type: "object", properties: { groupId: { type: "string" } }, required: ["groupId"] },
+  },
   groupCreated: {
     type: "organization.group.created",
     version: 1,

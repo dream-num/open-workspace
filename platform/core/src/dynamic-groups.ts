@@ -784,6 +784,7 @@ export const dynamicGroupCapabilities = {
       additionalProperties: false,
       required: ["name"],
       properties: {
+        policyOnly: { type: "boolean" },
         name: { type: "string", minLength: 1, maxLength: 120, description: "Display name of the dynamic group." },
         email: { type: "string", maxLength: 200, description: "Optional email address for the dynamic group." },
         description: { type: "string", maxLength: 500, description: "Optional description of the dynamic group." },

@@ -493,7 +493,24 @@ const departedMembersColumns = (time: "INTEGER" | "BIGINT") => `
   CREATE INDEX memberships_workspace_state ON memberships (workspace_id, state);
 `;
 
+const groupPreferences = (time: "INTEGER" | "BIGINT") => `
+  ALTER TABLE workspace_group_posts ADD COLUMN distribute INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE workspace_groups ADD COLUMN policy_only INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workspace_group_members ADD COLUMN joined_at ${time};
+  CREATE TABLE workspace_group_preferences (
+    workspace_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    preferences TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, group_id, user_id),
+    FOREIGN KEY (workspace_id, group_id) REFERENCES workspace_groups (workspace_id, id) ON DELETE CASCADE
+  );
+`;
+
 export const organizationMigrations: Migration[] = [{
+  id: 858, name: "group purpose, personal subscriptions and membership dates",
+  sqlite: groupPreferences("INTEGER"), postgres: groupPreferences("BIGINT"),
+}, {
   id: 5,
   name: "organizations",
   sqlite: tables("INTEGER") + firstOrganization("CAST(strftime('%s', 'now') AS INTEGER) * 1000"),
@@ -700,6 +717,7 @@ export const adminScopeRow = (row: AdminScopeRow): AdminScope => ({
 });
 
 export interface GroupRow {
+  policy_only?: number;
   id: string; workspace_id: string; name: string; email: string | null; description: string | null; created_at: number; member_count: number;
   kind?: string | null; department_id?: string | null; include_descendants?: number | null;
   rule_expression?: string | null; last_evaluated_at?: number | null;
@@ -709,6 +727,7 @@ export const groupRow = (row: GroupRow): Group => {
   return {
     id: row.id, workspace: row.workspace_id, name: row.name, ...(row.email ? { email: row.email } : {}),
     ...(row.description ? { description: row.description } : {}), createdAt: Number(row.created_at), memberCount: Number(row.member_count),
+    ...(row.policy_only ? { policyOnly: true } : {}),
     ...(kind === "department"
       ? {
           kind,
@@ -831,12 +850,14 @@ export const groupTopicRow = (row: GroupTopicRow): GroupTopic => ({
 });
 
 export interface GroupPostRow {
+  distribute: number;
   id: string; workspace_id: string; group_id: string; topic_id: string; author_id: string;
   author_name: string | null; author_email: string | null;
   body: string; source: string; moderation_state: string;
   moderated_by: string | null; moderated_at: number | null; rejection_reason: string | null; created_at: number;
 }
 export const groupPostRow = (row: GroupPostRow): GroupPost => ({
+  distribute: Boolean(row.distribute),
   id: row.id, workspace: row.workspace_id, groupId: row.group_id, topicId: row.topic_id,
   authorId: row.author_id, authorName: row.author_name ?? row.author_id, ...(row.author_email ? { authorEmail: row.author_email } : {}),
   body: row.body, source: row.source === "email" ? "email" : "web",

@@ -38,6 +38,8 @@ function calendar(database: PostgresDatabase, reads: string[]) {
         ON CONFLICT(workspace_id,event_id,person_id) DO UPDATE SET minutes=excluded.minutes, selection=excluded.selection`, [workspace, event, reminder.person, reminder.minutes, reminder.selection]);
     },
     async removeReminder(on, workspace, event, person) { await on.query("DELETE FROM calendar_event_reminders WHERE workspace_id=$1 AND event_id=$2 AND person_id=$3", [workspace, event, person]); },
+    publishedSchedules: async (on, workspace) =>
+      (await on.query<{data: string}>("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=$1 AND public_id IS NOT NULL ORDER BY id", [workspace])).rows.map(r => JSON.parse(r.data)),
     appointmentSchedules: async (on, workspace, calendar) =>
       (await on.query<{data: string}>("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=$1 AND calendar_id=$2 ORDER BY id", [workspace, calendar])).rows.map(r => JSON.parse(r.data)),
     async appointmentSchedule(on, workspace, id) {

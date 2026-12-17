@@ -1,8 +1,21 @@
-import { roles, type Role } from "./access.ts";
+import { actions, roles, type AccessExplanation, type Role } from "./access.ts";
 import { escapeCsvCell } from "./admin-reports.ts";
 import { adminRoleScopeKinds, type AdminRoleScopeKind } from "./admin-roles.ts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import { adminScopeTargetSchema, type AdminScopeTarget } from "./departments.ts";
+
+export interface DepartmentAssignment {
+  primaryDepartmentId: string | null;
+  secondaryDepartmentIds: string[];
+}
+
+export const assignmentSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["primaryDepartmentId", "secondaryDepartmentIds"],
+  properties: {
+    primaryDepartmentId: { type: ["string", "null"], minLength: 1 },
+    secondaryDepartmentIds: { type: "array", maxItems: 100, items: { type: "string", minLength: 1 } },
+  },
+};
 
 /*
  * Cross-app Access Review contracts (BP57 Step D; Part A.3.4, A.3.5; ROL-BP-AT-06):
@@ -24,7 +37,11 @@ export const accessReviewViaKinds = [
   "organization_role",
   "audience",
   "members",
+  "organization",
   "module_subject",
+  "owner",
+  "container",
+  "creator",
 ] as const;
 export type AccessReviewViaKind = (typeof accessReviewViaKinds)[number];
 
@@ -36,7 +53,20 @@ export const accessReviewSubjectKinds = [
 ] as const;
 export type AccessReviewSubjectKind = (typeof accessReviewSubjectKinds)[number];
 
+const publicationActions = ["view", "view_closed_form", "respond", "book"] as const;
+
+/** A public surface is separate from all signed-in grants. Never include a URL, token or visitor identity. */
+export interface ReviewPublication {
+  type: string;
+  id: string;
+  name: string;
+  action: (typeof publicationActions)[number];
+  related?: { type: string; id: string };
+}
+
 export interface AccessReviewSource {
+  inheritedFrom?: { id: string; name: string };
+  path?: string[];
   via: AccessReviewViaKind;
   role: Role;
   subjectKind: string;
@@ -63,7 +93,28 @@ export interface AccessReviewResource {
   part?: { name: string; parent: { type: string; id: string } };
 }
 
-export interface AccessReviewResourceEntry {
+export interface AccessReviewDecision {
+  name?: string;
+  owner?: boolean;
+  actions?: AccessExplanation["actions"];
+  /** Folder or drive names for the restrictions in actions. */
+  limitNames?: Record<string, string>;
+  protected?: boolean;
+}
+
+export interface AccessReviewGrant extends AccessReviewDecision {
+  kind: string;
+  id: string;
+  role: Role;
+  name: string;
+  resourceName?: string;
+  inheritedFrom?: { id: string; name: string };
+  path?: string[];
+  publication?: ReviewPublication;
+  people?: (AccessReviewDecision & { userId: string; name: string; role?: Role })[];
+}
+
+export interface AccessReviewResourceEntry extends AccessReviewDecision {
   resource: AccessReviewResource;
   role: Role;
   /** App-specific role names mapped from `role` for `resource.type` via module `resourceRoles`. */
@@ -101,6 +152,7 @@ export interface AccessReviewByPersonResult {
   entries: AccessReviewResourceEntry[];
   adminRoles: AccessReviewAdminRoleEntry[];
   totalResources: number;
+  publications?: ReviewPublication[];
 }
 
 export interface AccessReviewSubjectGrant {
@@ -155,7 +207,7 @@ const partOf = ({ part }: AccessReviewResource) => (part ? `${part.name ? `"${pa
 export function formatByPersonReviewCsv(result: AccessReviewByPersonResult): { csv: string; rowCount: number } {
   const header = [
     "userId", "personName", "email", "category", "resourceType", "resourceId",
-    "coreRole", "appRoles", "via", "subjectKind", "subjectName", "explanation", "part",
+    "coreRole", "appRoles", "via", "subjectKind", "subjectName", "explanation", "part", "resourceName", "effectiveRole", "owner", "inheritedFrom", "allowedActions", "protected",
   ].map(escapeCsvCell).join(",");
   const lines: string[] = [header];
   for (const entry of result.entries) {
@@ -174,8 +226,20 @@ export function formatByPersonReviewCsv(result: AccessReviewByPersonResult): { c
         source.subjectName ?? source.subjectId ?? "",
         source.explanation,
         partOf(entry.resource),
+        entry.name ?? "",
+        entry.role,
+        entry.owner ? "yes" : "",
+        source.inheritedFrom?.id ?? "",
+        entry.actions ? actions.filter(action => entry.actions?.[action].allowed).join("; ") : "",
+        entry.protected ? "yes" : "",
       ].map(escapeCsvCell).join(","));
     }
+  }
+  for (const publication of result.publications ?? []) {
+    lines.push([
+      result.person.userId, result.person.name, result.person.email ?? "", "public_link", publication.type,
+      publication.id, "", "", "public_link", "", "", "Anyone with the link", "", publication.name, "", "", "", publication.action, "",
+    ].map(escapeCsvCell).join(","));
   }
   for (const adminRole of result.adminRoles) {
     lines.push([
@@ -191,7 +255,7 @@ export function formatByPersonReviewCsv(result: AccessReviewByPersonResult): { c
       "admin.role",
       adminRole.roleName,
       adminRole.explanation,
-      "",
+      "", "", "", "", "", "", "",
     ].map(escapeCsvCell).join(","));
   }
   return { csv: lines.join("\r\n"), rowCount: lines.length - 1 };
@@ -243,12 +307,35 @@ export function formatBySubjectReviewCsv(result: AccessReviewBySubjectResult): {
 
 // JSON Schemas & Capabilities
 
+const inheritedFromSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["id", "name"],
+  properties: { id: { type: "string" }, name: { type: "string" } },
+};
+
+const publicationSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["type", "id", "name", "action"],
+  properties: {
+    type: { type: "string" }, id: { type: "string" }, name: { type: "string" }, action: { enum: [...publicationActions] },
+    related: { type: "object", additionalProperties: false, required: ["type", "id"], properties: { type: { type: "string" }, id: { type: "string" } } },
+  },
+};
+
+const decisionProperties = {
+  name: { type: "string" }, owner: { type: "boolean" }, protected: { type: "boolean" },
+  limitNames: { type: "object", additionalProperties: { type: "string" } },
+  actions: { type: "object", additionalProperties: false, properties: Object.fromEntries(actions.map(action => [action, {
+    type: "object", required: ["allowed"], properties: { allowed: { type: "boolean" }, limitedBy: { type: "object" } },
+  }])) },
+} satisfies Record<string, JsonSchema>;
+
 const accessReviewSourceSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
   required: ["via", "role", "subjectKind", "chain", "explanation", "grantedBy", "grantedAt"],
   properties: {
     via: { enum: [...accessReviewViaKinds] },
+    inheritedFrom: inheritedFromSchema,
+    path: { type: "array", items: { type: "string" } },
     role: { enum: [...roles] },
     subjectKind: { type: "string" },
     subjectId: { type: "string" },
@@ -289,6 +376,7 @@ const accessReviewResourceEntrySchema: JsonSchema = {
   additionalProperties: false,
   required: ["resource", "role", "appRoles", "sources"],
   properties: {
+    ...decisionProperties,
     resource: accessReviewResourceSchema,
     role: { enum: [...roles] },
     appRoles: { type: "array", items: { type: "string" } },
@@ -336,6 +424,7 @@ const accessReviewByPersonSchema: JsonSchema = {
       },
     },
     entries: { type: "array", items: accessReviewResourceEntrySchema },
+    publications: { type: "array", items: publicationSchema },
     adminRoles: { type: "array", items: accessReviewAdminRoleEntrySchema },
     totalResources: { type: "integer", minimum: 0 },
   },
@@ -427,11 +516,35 @@ export const accessReviewCapabilities = {
       required: ["userId"],
       properties: {
         userId: { type: "string", minLength: 1, description: "Organization member user id to review." },
+        assignment: assignmentSchema,
+        offset: { type: "integer", minimum: 0 },
         resourceType: { type: "string", minLength: 1, description: "Optional resource type filter (e.g. drive.file, drive.folder, chat.conversation)." },
         limit: { type: "integer", minimum: 1, maximum: 2000, description: "Optional maximum number of resource entries to return (default 500)." },
       },
     },
     output: accessReviewByPersonSchema,
+  },
+  byResource: {
+    ...adminBase,
+    id: "authorization.review.resource",
+    kind: "query",
+    effect: "none",
+    idempotent: true,
+    requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: AUTHORIZATION_REVIEW_RESOURCE }],
+    description: "Reviews direct and inherited grants, ownership, effective member roles and separately available public surfaces for a resource in this organization. Requires access review permission.",
+    input: {
+      type: "object", additionalProperties: false, required: ["type", "id"],
+      properties: { type: { type: "string", minLength: 1 }, id: { type: "string", minLength: 1 } },
+    },
+    output: { type: "array", items: { type: "object", properties: {
+      kind: { type: "string" }, id: { type: "string" }, name: { type: "string" }, role: { type: "string" },
+      resourceName: { type: "string" }, inheritedFrom: inheritedFromSchema, path: { type: "array", items: { type: "string" } },
+      publication: publicationSchema,
+      people: { type: "array", items: { type: "object", properties: {
+        ...decisionProperties, userId: { type: "string" }, role: { enum: [...roles] },
+      } } },
+    } } },
   },
   bySubject: {
     ...adminBase,

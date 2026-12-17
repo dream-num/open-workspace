@@ -83,6 +83,8 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
     saveReminder: (workspace, event, reminder) => void sql(`INSERT INTO calendar_event_reminders(workspace_id,event_id,person_id,minutes,selection) VALUES(?,?,?,?,?)
       ON CONFLICT(workspace_id,event_id,person_id) DO UPDATE SET minutes=excluded.minutes, selection=excluded.selection`).run(workspace, event, reminder.person, reminder.minutes, reminder.selection),
     removeReminder: (workspace, event, person) => void sql("DELETE FROM calendar_event_reminders WHERE workspace_id=? AND event_id=? AND person_id=?").run(workspace, event, person),
+    publishedSchedules: workspace => sql("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=? AND public_id IS NOT NULL ORDER BY id")
+      .all(workspace).map(r => JSON.parse((r as { data: string }).data)),
     appointmentSchedules: (workspace, calendar) => sql("SELECT data FROM calendar_appointment_schedules WHERE workspace_id=? AND calendar_id=? ORDER BY id")
       .all(workspace, calendar).map(r => JSON.parse((r as { data: string }).data)),
     appointmentSchedule: (workspace, id) => {

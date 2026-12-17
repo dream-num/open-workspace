@@ -78,7 +78,24 @@ export interface SubjectProvider {
   exists(workspace: string, id: string): Promise<boolean>;
 }
 
+export interface ReviewCatalog {
+  /** Safe to reuse only when neither the placement nor its restrictions depend on the reader. */
+  readerIndependent?: boolean;
+  /** This resolver uses a boundary to represent organization-wide reading while retaining individual ownership. */
+  organizationRead?: boolean;
+  /** Names of source resources when an app derives its access from another catalog. */
+  origins?: Map<string, string>;
+  placements: Map<string, Placement>;
+  names: Map<string, string>;
+}
+
+/** Only internal, stable ids and display names. Never pass link credentials to an auditor. */
+export type ReviewPublications = (workspace: string) => Promise<import("@open-workspace/core/access-review").ReviewPublication[]>;
+
 export interface ResourceResolver {
+  /** The same placements used for ordinary checks. Pass an id for a single resource with its ancestor names. */
+  reviewCatalog?(context: ExecutionContext, id: string | undefined, departments: string[] | undefined,
+    source: (type: string, id: string) => Promise<{ name?: string; owner?: string; capabilities?: FileCapabilities }>): Promise<ReviewCatalog>;
   /** `<module>.<type>`, such as `drive.file`. */
   type: string;
   /** The placement of each of these resources of the organization that exists. */
@@ -126,6 +143,7 @@ export interface Authorization {
   /** The caller supplies the parent grant's organization. Test the item's act, lifetime and current resource placement. */
   grantCovers?(context: ExecutionContext, grant: GrantItem, workspace: string, act: string, target: ResourceRef): Promise<boolean>;
   register(resolver: ResourceResolver): void;
+  registerPublications?(read: ReviewPublications): void;
   /** Checks may join an existing workspace transaction through this scope when the provider supports it. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
   /** Check the sources and apply a related set of grant and revoke operations in one access transaction. */

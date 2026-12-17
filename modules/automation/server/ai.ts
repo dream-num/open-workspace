@@ -1,4 +1,4 @@
-import { textCost, textParts } from "@open-workspace/server-core/models";
+import { compactEvidence, textCost, textParts } from "@open-workspace/server-core/models";
 import { sourceAuthorization } from "./addressed-goals.ts";
 import { createHash } from "node:crypto";
 import { Ajv } from "ajv";
@@ -150,6 +150,9 @@ export function startAi(options: AiOptions) {
     // A Flow step has no tools. Read the material in order and carry forward only task-specific evidence.
     if (material && textCost(material) > 6000) {
       if (material.length > MATERIAL_LIMIT) throw new WorkspaceError("invalid_input", "Limit the material to a smaller range or time interval.");
+      material = compactEvidence(material);
+    }
+    if (material && textCost(material) > 6000) {
       const parts = textParts(material, 5500);
       let notes = "";
       for (const part of parts) {

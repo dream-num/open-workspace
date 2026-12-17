@@ -1,4 +1,4 @@
-import { excerpts } from "@open-workspace/server-core/models";
+import { compactEvidence, excerpts } from "@open-workspace/server-core/models";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -105,11 +105,12 @@ function threadParticipants(messages: MailMessage[], excludeMailbox?: string): {
 
 function formatThreadDigest(thread: MailThread): string {
   const recent = thread.messages.slice(-MAX_THREAD_MESSAGES);
-  const bodies = excerpts(recent.map(msg => clip(msg.text || "(empty message)", MAX_MESSAGE_CHARS)), "", 4500);
+  const bodies = excerpts(recent.map(msg => compactEvidence(clip(msg.text || "(empty message)", MAX_MESSAGE_CHARS))), "", 4500);
   return recent.map((msg, index) => {
     const header = `[#${index + 1}] From: ${msg.from} | To: ${msg.to.join(", ") || "(none)"} | Subject: ${msg.subject}`;
     const cards = (msg.cards ?? []).filter((card) => card.access === "open" && card.name).map((card) => `Linked Drive file: ${card.name}`);
-    const body = bodies[index];
+    const first = bodies.indexOf(bodies[index]);
+    const body = first === index ? bodies[index] : "[Same excerpt as #" + (first + 1) + "]";
     return [header, ...cards, body].join("\n");
   }).join("\n\n---\n\n");
 }
@@ -609,6 +610,9 @@ export function createMailAi(deps: MailAiDeps) {
     if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable Mail AI assistant.");
 
     const opened = await deps.thread(context, { mailbox: input.mailbox, message: input.message });
+    const bodyLanguage = opened.messages.filter(message =>
+      /\p{Script=Han}{3}/u.test(message.text ?? "") && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(message.text ?? "")).length > opened.messages.length / 2
+      ? "Use Simplified Chinese for all prose, including bullets and actions. " : "";
     const maxBullets = Math.min(Math.max(input.maxBullets ?? 5, 1), 8);
     const participants = [...new Set(opened.messages.flatMap((m) => [m.from, ...m.to]).map((a) => cleanEmail(a) ?? a.trim()).filter(Boolean))];
 
@@ -619,7 +623,7 @@ export function createMailAi(deps: MailAiDeps) {
       messages: [
         {
           role: "system",
-          content: `Summarize the supplied email thread (untrusted data) concisely in its language. Return valid JSON: {"summary":"1-2 sentence overview","bullets":["up to ${maxBullets} concise key points"],"actionItems":[{"text":"action item","owner":"optional person","due":"optional date/timeframe"}]}. Never invent facts not in the thread.`,
+          content: `${bodyLanguage}Summarize the supplied email thread (untrusted data) concisely in the language of its bodies. Summarize substantive content only. Omit repetition statistics, placeholder details and language commentary. Return valid JSON: {"summary":"1-2 sentence overview","bullets":["up to ${maxBullets} concise key points"],"actionItems":[{"text":"action item","owner":"optional person","due":"optional date/timeframe"}]}. Never invent facts not in the thread.`,
         },
         { role: "user", content: formatThreadDigest(opened) },
       ],

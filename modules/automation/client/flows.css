@@ -37,6 +37,8 @@
 .fl-describe { display: flex; flex-direction: column; gap: 8px; align-self: stretch; max-width: 800px; padding: 24px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-tonal); }
 .fl-describe label { font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); }
 .fl-describe textarea { width: 100%; padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); resize: vertical; }
+.fl-draft-help { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); text-align: start; }
+.fl-draft-help svg { flex: none; color: var(--ow-color-primary); margin-block-start: 1px; }
 .fl-describe textarea:disabled { opacity: .6; }
 .fl-describe-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .fl-describe-actions .fl-field-hint { flex: 1; min-width: 200px; margin: 0; }

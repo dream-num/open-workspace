@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { turnOff, turnOnWithDefaults } from "./support/features";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { resetPreferences, setLanguage } from "./support/localization";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -104,6 +105,31 @@ test("FAT-02: Ada describes a flow and its flowchart appears: the mail starter, 
   // Drafting this flow started no run and sent no message.
   expect(await capability(request, "automation.run.list", { format: "document", flow: flow.id })).toEqual([]);
   expect(await chatTexts(request, "finance")).toEqual(previousMessages);
+});
+
+test("an unavailable start prompts for clarification in the current language without saving a flow", async ({ page, request }) => {
+  for (const [locale, description, help] of [
+    ["en-US", "Daily at 27:80 list notes", "When should this flow run?"],
+    ["zh-CN", "每天 27:80 列出笔记", "什么时候运行？"],
+  ]) {
+    await setLanguage(request, locale);
+    try {
+      await page.goto("/#/flows");
+      await page.reload();
+      const form = page.locator("form.fl-describe");
+      const prompt = form.getByRole("textbox");
+      await prompt.fill(description);
+      await form.locator('button[type="submit"]').click();
+      await expect(form.getByRole("alert")).toContainText(help);
+      await expect(prompt).toHaveValue(description);
+      await expect(prompt).toBeFocused();
+      await prompt.fill("Daily at 09:30 list notes");
+      await expect(form.getByRole("alert")).toHaveCount(0);
+      expect(await capability(request, "automation.flow.list", { format: "document" })).toEqual([]);
+    } finally {
+      await resetPreferences({ request });
+    }
+  }
 });
 
 test("where no model serves it, describing a flow is shown disabled with the reason", async ({ page, request }) => {

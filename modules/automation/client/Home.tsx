@@ -53,6 +53,22 @@ export function useCreateFlow(setProblem: (message: string) => void) {
 /** A template's words in the reader's language: its English is the server's, its translations the catalog's, by its id. */
 const templateText = (template: FlowTemplate, part: string, english: string) => translateText(`flows.template.${template.id}.${part}`, english);
 
+const draftHelp = {
+  source: "flows.describe.source",
+  target: "flows.describe.target",
+  state: "flows.describe.state",
+  action: "flows.describe.action",
+  schedule: "flows.describe.schedule",
+  binding: "flows.describe.binding",
+  starter: "flows.describe.starter",
+} as const;
+
+function clarification(error: unknown) {
+  if (!(error instanceof CapabilityRefusal) || error.code !== "precondition_failed") return;
+  const key = (error.detail as { draftNeeds?: unknown } | undefined)?.draftNeeds;
+  if (typeof key === "string" && Object.hasOwn(draftHelp, key)) return draftHelp[key as keyof typeof draftHelp];
+}
+
 /**
  * Discover (FLW-010), after Workspace Studio's: a box to describe a flow in words, the way to start from scratch, and
  * the templates by what they are for. A described flow is drafted by a model as a proposal, saved here as a flow that
@@ -68,6 +84,7 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
   const locale = useLocale();
   const offered = useLoaded(() => api.discover(), [locale]);
   const [words, setWords] = useState("");
+  const [help, setHelp] = useState<ReturnType<typeof clarification>>();
   const [drafting, setDrafting] = useState(false);
   const [starting, setStarting] = useState("");
   const [category, setCategory] = useState<string>();
@@ -78,6 +95,7 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
   const describe = async () => {
     if (!words.trim() || drafting) return;
     setDrafting(true);
+    setHelp(undefined);
     setProblem("");
     try {
       const proposal = await api.draft(words.trim());
@@ -85,7 +103,11 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
       open(`#/flows/f/${flow.id}`);
     } catch (error) {
       const code = error instanceof CapabilityRefusal ? error.code : "";
-      if (code === "not_enabled") setProblem(t("flows.describe.disabled"));
+      const correction = clarification(error);
+      if (correction) {
+        setHelp(correction);
+        requestAnimationFrame(() => prompt.current?.focus());
+      } else if (code === "not_enabled") setProblem(t("flows.describe.disabled"));
       else if (code === "not_configured") setProblem(t("flows.describe.unavailable"));
       else if (code === "rate_limited" || code === "unavailable") setProblem(t("flows.describe.busy"));
       else if (code === "forbidden") setProblem(t("flows.describe.forbidden"));
@@ -127,15 +149,16 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
       <form className="fl-describe" aria-busy={drafting} aria-label={t("flows.describe.title")} onSubmit={(event) => { event.preventDefault(); void describe(); }}>
         <label htmlFor={id}>{t("flows.describe.title")}</label>
         <textarea ref={prompt} id={id} rows={compact ? 2 : 1} maxLength={4000} value={words} placeholder={t("flows.describe.placeholder")} disabled={!ready || drafting}
-          aria-describedby={`${id}-note`} onKeyDown={(event) => {
+          aria-invalid={help ? true : undefined} aria-describedby={help ? `${id}-help` : `${id}-note`} onKeyDown={(event) => {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); void describe(); }
-          }} onChange={(event) => setWords(event.target.value)}/>
+          }} onChange={(event) => { setHelp(undefined); setWords(event.target.value); }}/>
+        {help && <div id={`${id}-help`} role="alert" className="fl-draft-help"><CircleAlert size={18}/><span>{t(help)}</span></div>}
         <div className="fl-describe-actions">
           <p id={`${id}-note`} className="fl-field-hint">{drafts && !ready ? t(drafts.state === "not_enabled" ? "flows.describe.disabled" : "flows.describe.unavailable") : t("flows.describe.note")}</p>
           <button type="submit" className="fl-button primary fl-describe-create" disabled={!ready || drafting || !words.trim()}>
             <AgentEntryMark size={18}/>{drafting ? t("flows.describe.creating") : t("flows.describe.create")}</button>
         </div>
-        {!compact && ready && !drafting && <div className="fl-prompt-examples">
+        {!compact && !help && ready && !drafting && <div className="fl-prompt-examples">
           {["summary", "meeting", "schedule"].map((example) => <button type="button" className="fl-example" key={example}
             onClick={() => { setWords(t(`flows.example.${example}`)); prompt.current?.focus(); }}>{t(`flows.example.${example}Label`)}</button>)}
         </div>}

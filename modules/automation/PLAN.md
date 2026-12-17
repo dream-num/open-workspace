@@ -4,7 +4,9 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## Contextual reviews
 
-`server/draft.test.ts` checks catalog ranking, typed bindings, effect checks, permission fallback, model input isolation the subject and reason of a reminder, declared states, ambiguous mappings and entity-specific conditions. `server/durable.test.ts` covers external events before activation and revocation between admission and dispatch, plus expired risks after a wait. Both database engines verify a saved mapping and reject edited filters and disabled connections. `apps/api/src/knowledge-business-context.test.ts` verifies that the template disappears when proactive help is off and an explicitly enabled review stops creating tasks once work is complete.
+`server/draft.test.ts` checks catalog ranking, typed bindings, effect checks, permission fallback, model input isolation, the subject and reason of a reminder, declared states, ambiguous mappings and entity-specific conditions. `server/durable.test.ts` covers external events before activation and revocation between admission and dispatch, plus expired risks after a wait. Both database engines verify a saved mapping and reject edited filters and disabled connections. `apps/api/src/knowledge-business-context.test.ts` verifies that the template disappears when proactive help is off and an explicitly enabled review stops creating tasks once work is complete.
+
+F2 (FLW-010, FAT-02) also checks local schedules, structured references, event fields, branch visibility and the difference between personal and named graph reads in `server/draft.test.ts`. `tests/flows-ai.spec.ts` checks a correction in both languages, the retained input and the absence of a saved flow.
 
 ## W7: One automation
 

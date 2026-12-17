@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modelBatches } from "@open-workspace/server-core/models";
 import {
-  aiCellMessages, checkedSheetCanvas, checkedSheetEdits, checkedSheetPlan, expandRangeCells, layoutSheetCanvas,
+  aiCellEvalSchema, aiCellMessages, checkedSheetCanvas, checkedSheetEdits, checkedSheetPlan, expandRangeCells, layoutSheetCanvas,
   parseAiFormula, parsedAiCellAnswers, parseRangeBounds, sanitizeAiCellValue,
 } from "./sheets-ai.ts";
 
@@ -70,6 +70,10 @@ test("all fifty long cell prompts survive as complete JSON and answers must matc
   const groups = modelBatches(tasks, 8000);
   assert.ok(groups.length > 1);
   const sent = groups.flatMap(batch => {
+    const results = aiCellEvalSchema(batch).properties.results;
+    assert.equal(results.minItems, batch.length);
+    assert.equal(results.maxItems, batch.length);
+    assert.deepEqual(results.items.properties.cell.enum, batch.map(task => task.cell));
     const message = aiCellMessages("Sheet1", batch, "check")[1];
     return JSON.parse(String(message.content).split("\n")[2]).tasks;
   });

@@ -301,7 +301,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
     for (const tasks of modelBatches(collected.tasks, 8000)) {
       const answer = await models.generate({
         use: SHEET_AI_USE,
-        output: aiCellEvalSchema,
+        output: aiCellEvalSchema(tasks),
         maxOutputTokens: Math.min(4_000, 128 * tasks.length + 256),
         authorize,
         messages: aiCellMessages(collected.sheet, tasks),

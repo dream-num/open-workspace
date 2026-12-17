@@ -244,21 +244,24 @@ export function createLiveHub(options: {
   let stopListening: (() => void) | undefined;
   type IdentityCheck = { principal: Principal | undefined; checkedAt: number };
   const confirming = new Map<string, Promise<IdentityCheck>>();
-  const waiting = new Set<() => void>();
-  // A single page serializes every network round trip on a remote primary.
-  // Only overlap separate pages. Keep the read size, freshness deadline and
-  // in-flight deduplication per credential independent of this window.
+  type Start = (background: boolean) => void;
+  const foreground = new Map<string, Start>();
+  const refreshes = new Map<string, Start>();
   const pages = Math.max(1, Math.min(4, Math.floor(options.credentialPages ?? 1)));
   const credentialWindow = CREDENTIAL_BATCH * pages;
+  // Keep a page available for a delivery or replay even when a sweep has
+  // thousands of credentials to renew. A single-page hub keeps its old bound.
+  const refreshLimit = Math.max(CREDENTIAL_BATCH, credentialWindow - CREDENTIAL_BATCH);
   let identifying = 0;
+  let refreshing = 0;
   let refill: NodeJS.Immediate | undefined;
   let tail: NodeJS.Timeout | undefined;
+
   function scheduleCredentials() {
-    if (!waiting.size || refill) return;
-    // Avoid issuing a new primary statement for every remote completion.
-    // Full pages start on the next turn. A partial page never waits for a
-    // blocked credential to return before it can use a vacant slot.
-    if (pages > 1 && credentialWindow - identifying < CREDENTIAL_BATCH && waiting.size >= CREDENTIAL_BATCH) {
+    if (refill || identifying >= credentialWindow) return;
+    if (!foreground.size && (!refreshes.size || refreshing >= refreshLimit)) return;
+    const available = credentialWindow - identifying;
+    if (!foreground.size && refreshes.size >= CREDENTIAL_BATCH && available < CREDENTIAL_BATCH && pages > 1) {
       tail ??= setTimeout(refillCredentials, 4);
       return;
     }
@@ -267,47 +270,77 @@ export function createLiveHub(options: {
     refill = setImmediate(refillCredentials);
   }
 
-  // A lookup finishing in its own IO callback used to start another lookup alone. Refill
-  // together on the next turn so the primary can answer the waiting credentials in bulk.
-  function refillCredentials() {
-    refill = undefined;
-    tail = undefined;
-    for (const start of waiting) {
-      if (identifying >= credentialWindow) break;
-      waiting.delete(start);
-      start();
+  function admit(queue: Map<string, Start>, count: number) {
+    for (const [key, start] of queue) {
+      if (count-- <= 0) break;
+      queue.delete(key);
+      start(queue === refreshes);
     }
   }
 
-  // Delivery and the periodic sweep share the same in-flight identity check and admission limit.
-  function confirm(connection: Connection) {
-    const pending = confirming.get(connection.credentials);
-    if (pending) return pending;
+  function refillCredentials() {
+    refill = undefined;
+    tail = undefined;
+    // Under sustained traffic reserve progress for revocation checks as
+    // well. A queued credential can move lanes, an active one never restarts.
+    if (pages > 1 && refreshing < CREDENTIAL_BATCH) {
+      admit(refreshes, Math.min(CREDENTIAL_BATCH - refreshing, credentialWindow - identifying));
+    }
+    admit(foreground, credentialWindow - identifying);
+    admit(refreshes, Math.min(refreshLimit - refreshing, credentialWindow - identifying));
+  }
+
+  function confirm(connection: Connection, sweep = false) {
+    const key = connection.credentials;
+    if (pages === 1) sweep = false;
+    const pending = confirming.get(key);
+    if (pending) {
+      const queued = !sweep && refreshes.get(key);
+      if (queued) {
+        refreshes.delete(key);
+        foreground.set(key, queued);
+        scheduleCredentials();
+      }
+      return pending;
+    }
+    const enqueuedAt = delivery.hasSubscribers ? now() : 0;
     const check = new Promise<IdentityCheck>((resolve, reject) => {
       const timeout = setTimeout(() => {
-        if (waiting.delete(start)) confirming.delete(connection.credentials);
+        if (foreground.delete(key) || refreshes.delete(key)) confirming.delete(key);
         reject(new Error("The live credential check timed out."));
       }, LIVE_PING_SECONDS * 1000);
       timeout.unref();
-      function start() {
+      function start(background: boolean) {
         identifying++;
+        if (background) refreshing++;
         const checkedAt = now();
-        if (delivery.hasSubscribers) observe("identify", connection, undefined, waiting.size);
-        // Even after a timeout, keep the actual lookup's slot until the provider returns.
-        void checkingLiveCredentials.run(true, async () => connection.again()).then(
+        if (delivery.hasSubscribers) {
+          observe("identify", connection, undefined, foreground.size + refreshes.size);
+          observe(background ? "refreshWait" : "deliveryWait", connection, undefined, checkedAt - enqueuedAt);
+        }
+        // A timed-out provider retains its slot until its actual work ends.
+        const lane = pages === 1 ? true : background ? "refresh" : "delivery";
+        void checkingLiveCredentials.run(lane, async () => connection.again()).then(
           principal => resolve({ principal, checkedAt }), reject,
         ).finally(() => {
           if (delivery.hasSubscribers) observe("identified", connection, undefined, now() - checkedAt);
           clearTimeout(timeout);
-          confirming.delete(connection.credentials);
+          confirming.delete(key);
+          if (background) refreshing--;
           identifying--;
           scheduleCredentials();
         });
       }
-      if (identifying < credentialWindow && !waiting.size) start();
-      else waiting.add(start);
+      if (identifying < credentialWindow && (sweep
+        ? !refreshes.size && !foreground.size && refreshing < refreshLimit
+        : !foreground.size && !refreshes.size)) {
+        start(sweep);
+      } else {
+        (sweep ? refreshes : foreground).set(key, start);
+        scheduleCredentials();
+      }
     });
-    confirming.set(connection.credentials, check);
+    confirming.set(key, check);
     return check;
   }
 
@@ -1018,7 +1051,7 @@ export function createLiveHub(options: {
       }
       async function refresh(group: Connection[]) {
         try {
-          const { principal, checkedAt } = await confirm(group[0]);
+          const { principal, checkedAt } = await confirm(group[0], true);
           for (const connection of group) applyIdentity(connection, principal, checkedAt);
         } catch (error) {
           log(error);

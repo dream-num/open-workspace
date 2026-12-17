@@ -633,7 +633,7 @@ test("live rechecks bound concurrent identity work and keep going past a slow cr
   }
 });
 
-test("RT1: a dedicated Live hub overlaps at most four credential pages and shares duplicate lookups", async t => {
+test("RT1: a dedicated Live sweep reserves one of four pages and shares duplicate lookups", async t => {
   const { hub } = workspace({ credentialPages: 12 });
   let resume!: () => void;
   const gate = new Promise<void>(resolve => { resume = resolve; });
@@ -649,10 +649,46 @@ test("RT1: a dedicated Live hub overlaps at most four credential pages and share
     } });
   }
   const round = hub.recheck();
-  await t.waitFor(() => assert.equal(started, 512));
+  await t.waitFor(() => assert.equal(started, 384));
   resume();
   await round;
   assert.equal(started, 513);
+});
+
+test("RT1: a blocked sweep promotes a waiting reader without duplicating its credential", async t => {
+  let time = 0;
+  const { hub, readable, publish } = workspace({ credentialPages: 2, now: () => time });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.after(() => { release(); hub.close(); });
+  let checked = 0;
+  for (let i = 0; i < 256; i++) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), { channel: "page", credentials: String(i), async again() {
+      checked++;
+      await held;
+      return principal;
+    } });
+  }
+  const end = peer();
+  const principal = person("ada");
+  let reads = 0;
+  const reader = hub.open(principal, end, { channel: "page", credentials: "ada", async again() {
+    reads++;
+    return principal;
+  } });
+  reader!.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  readable.add("ada:n1");
+  time = 5_001;
+  const sweep = hub.recheck();
+  assert.equal(checked, 128);
+  await publish("ada", "notes.note.added", "first", "n1");
+  await t.waitFor(() => assert.deepEqual(end.events(), ["first"]));
+  assert.equal(checked, 128);
+  release();
+  await sweep;
+  assert.equal(checked, 256);
+  assert.equal(reads, 1);
 });
 
 test("expired live and replay readers wait and are checked again after a saturated recheck", async () => {

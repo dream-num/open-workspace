@@ -166,28 +166,29 @@ for (const [pack, height] of [["google", 40], ["slack", 36]] as const) {
     }
   });
 
-  test(`${pack} group creation keeps fields spaced and stationary when an email replaces the slug`, async ({ page }) => {
+  test(`${pack} group creation keeps fields spaced and stationary while editing the optional email`, async ({ page }) => {
     await page.goto(`/?pack=${pack}#/groups`);
     await page.getByRole("button", { name: "Create group" }).click();
     const dialog = page.getByRole("dialog", { name: "Create group" });
     const email = dialog.getByLabel("Group email");
-    const slug = dialog.getByLabel("Email slug (optional)");
+    const nextStep = dialog.getByRole("button", { name: "Next", exact: true });
     const description = dialog.getByLabel("Description");
     for (const width of [1440, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect(slug).toBeVisible();
+      await expect(email).toBeVisible();
+      await dialog.getByLabel("Name", { exact: true }).fill("Research");
       await page.evaluate(() => document.fonts.ready);
       const field = await box(email);
-      const next = await box(dialog.locator("label").filter({ has: page.getByLabel("Email slug (optional)") }));
+      const next = await box(dialog.locator("label").filter({ has: page.getByLabel("Description") }));
       expect(next.y - field.y - field.height).toBeGreaterThanOrEqual(12);
       const before = await box(description);
       await email.fill("group@example.com");
-      await expect(slug).toBeDisabled();
+      await expect(nextStep).toBeEnabled();
       expect(await box(description)).toEqual(before);
       await email.clear();
-      await expect(slug).toBeEnabled();
+      await expect(nextStep).toBeEnabled();
       expect(await box(description)).toEqual(before);
-      await expectRow(["Cancel", "Create"].map(name => dialog.getByRole("button", { name, exact: true })), height);
+      await expectRow([dialog.getByRole("button", { name: "Cancel", exact: true }), nextStep], height);
       expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
   });

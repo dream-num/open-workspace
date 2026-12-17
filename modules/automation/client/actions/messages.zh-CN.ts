@@ -956,6 +956,8 @@ export default {
   "flows.actionDescription.organization.directory.profile.update": "修改成员在员工目录中的姓名读音、职位等个人资料。",
   "flows.actionDescription.organization.directory.settings.get": "查看组织对员工目录的展示和管理设置。",
   "flows.actionDescription.organization.group.browse": "查找本人已加入或有权发现的群组。",
+  "flows.actionDescription.organization.group.creation": "检查当前组织的设置是否允许此成员创建协作群组。",
+  "flows.actionDescription.organization.group.preference.update": "更新群组的订阅方式、收藏状态、最近访问记录或会话星标。",
   "flows.actionDescription.organization.group.create": "为团队讨论或邮件分发创建群组，设置名称和群组地址。",
   "flows.actionDescription.organization.group.get": "查看群组资料、加入规则、管理员锁定状态和本人角色。",
   "flows.actionDescription.organization.group.join": "直接加入开放群组，或向需要审批的群组提交申请。",

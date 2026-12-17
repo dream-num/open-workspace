@@ -959,7 +959,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, kind, member, role }, context) => {
       requireMember(context);
       return repository.atomically(async (store) => {
-        const found = await requireGroup(store, context, id);
+        const found = await requireGroup(store, context, id, "directory");
         requireNotDepartmentGroup(found);
         requireNotDynamicGroup(found);
         const standing = await callerGroupStanding(store, context, id);
@@ -977,7 +977,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
             throw new WorkspaceError("forbidden", "This person is already a member of this group. Use organization.group.member.role.set to change their role.");
           }
         } else {
-          await requireGroup(store, context, member);
+          await requireGroup(store, context, member, "directory");
           if (!standing.orgAdmin) {
             const childStanding = await callerGroupStanding(store, context, member);
             if (!childStanding.manages) {
@@ -1036,7 +1036,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, kind, member }, context) => {
       requireMember(context);
       return repository.atomically(async (store) => {
-        const found = await requireGroup(store, context, id);
+        const found = await requireGroup(store, context, id, "directory");
         requireNotDepartmentGroup(found);
         requireNotDynamicGroup(found);
         const standing = await callerGroupStanding(store, context, id);
@@ -1083,7 +1083,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id, userId, role }, context) => {
       requireMember(context);
       return repository.atomically(async (store) => {
-        const found = await requireGroup(store, context, id);
+        const found = await requireGroup(store, context, id, "directory");
         requireNotDepartmentGroup(found);
         requireNotDynamicGroup(found);
         const standing = await callerGroupStanding(store, context, id);
@@ -1151,7 +1151,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       },
     }, async ({ id, message }, context) => {
       requireMember(context);
-      const found = await requireGroup(repository, context, id);
+      const found = await requireGroup(repository, context, id, "directory");
       requireNotDepartmentGroup(found);
       requireNotDynamicGroup(found);
       const standing = await callerGroupStanding(repository, context, id);
@@ -1208,7 +1208,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }, async ({ id }, context) => {
       requireMember(context);
       await repository.atomically(async (store) => {
-        await requireGroup(store, context, id);
+        await requireGroup(store, context, id, "directory");
         await requireMembershipMutable(store, context.workspace, id, context);
         if (!isOrgAdmin(context) && await isGroupReferencedByDynamicRule(store, context.workspace, id)) {
           throw new WorkspaceError("forbidden", "Cannot self-leave a group referenced by a dynamic group rule.");

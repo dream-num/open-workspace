@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { UnitAction, UniverType } from "@univerjs/protocol";
+import type { AccessReviewResourceEntry } from "@open-workspace/core/access-review";
 import { routes } from "@open-workspace/core/api";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
 import { world } from "./protected-parts.testing.ts";
@@ -115,7 +116,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(why.body.passes, false);
     assert.deepEqual([why.body.actions.edit.allowed, why.body.actions.edit.limitedBy?.kind], [false, "part"], JSON.stringify(why.body));
     const reviewed = (await capability("authorization.review.byPerson", { userId: "ada", resourceType: "office.part" }, olga)).body;
-    assert.deepEqual(reviewed.entries.map(({ resource }: { resource: object }) => resource), [{ type: "office.part", id: inDrive.body.id, part: { name: "Totals", parent: { type: "drive.file", id: shared } } }]);
+    // The owner reaches the original part too, even without an explicit grant.
+    const parts = new Map<string, AccessReviewResourceEntry>(
+      reviewed.entries.map((entry: AccessReviewResourceEntry) => [entry.resource.id, entry]),
+    );
+    assert.equal(reviewed.entries.length, 2);
+    assert.deepEqual(parts.get(inDrive.body.id)?.resource, { type: "office.part", id: inDrive.body.id, part: { name: "Totals", parent: { type: "drive.file", id: shared } } });
+    assert.deepEqual(parts.get(made.body.id)?.resource, { type: "office.part", id: made.body.id, part: { name: "Totals", parent: { type: "drive.file", id: sheet.id } } });
+    assert.equal(parts.get(made.body.id)?.owner, true);
+    assert.equal(parts.get(made.body.id)?.actions?.edit?.allowed, true);
     // Asked for, the request reaches who protected the part and the drive's managers.
     const asked = await capability("office.part.request", { file: shared, part: inDrive.body.id }, bob);
     assert.equal(asked.status, 200, JSON.stringify(asked.body));

@@ -419,7 +419,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
     try {
       // 1. Groups App & Chat App
       await hedy.goto(`${ACCOUNTS_PAGE}/#/groups`);
-      await expect(hedy.getByRole("heading", { name: "Groups", exact: true })).toBeVisible();
+      await expect(hedy.getByRole("heading", { name: /^My groups\b/ })).toBeVisible();
       await assertNoOverflowOrRawKeys(hedy, "#/groups");
 
       await hedy.goto(`${ACCOUNTS_PAGE}/#/chat`);

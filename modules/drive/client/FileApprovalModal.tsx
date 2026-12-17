@@ -10,6 +10,7 @@ import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { ArrowDown, ArrowUp, Plus, X } from "@open-workspace/client-core/ui/icons";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 interface OrgMember { userId: string; name: string; email?: string; role: string; state: string }
@@ -227,8 +228,8 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
           </button>
         </div>
 
-        {targetKind === "group" && alternate && <label>
-          <input type="checkbox" checked={Boolean(selectedGroup?.includeDescendants)} onChange={() => setSelectedGroupId(alternate.id)}/>
+        {targetKind === "group" && alternate && <label className="dr-approval-check">
+          <Checkbox checked={Boolean(selectedGroup?.includeDescendants)} onChange={() => setSelectedGroupId(alternate.id)}/>
           {t("workspace.people.includeDepartments")}
         </label>}
         {(targetKind === "group" || targetKind === "department_head") && (

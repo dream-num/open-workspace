@@ -56,12 +56,16 @@ export default function GroupsApp({ app, route }: AppPageProps) {
   }, [session?.principal?.workspace?.id]);
   useEffect(() => { setSearch(""); }, [id]);
   const icons = [Users, Clock3, Building, Folder, Star];
+  const selectView = (next: View) => { setView(next); setSearch(""); setDrawer(false); };
+  const create = canCreate && <button className="grp-compose" onClick={() => { setCreating(true); setDrawer(false); }}>
+    <Plus size={24}/>{t("organization.groups.create")}
+  </button>;
   const navigation = <nav className="grp-nav" aria-label={t("organization.groups.app.title")}>
-    {canCreate && <button className="grp-compose" onClick={() => { setCreating(true); setDrawer(false); }}><Plus size={26}/>{t("organization.groups.create")}</button>}
+    {create}
     {views.map((entry, i) => {
       const Icon = icons[i];
       return <a key={entry} href="#/groups" aria-current={!id && entry === view ? "page" : undefined}
-        onClick={() => { setView(entry); setSearch(""); setDrawer(false); }}>
+        onClick={() => selectView(entry)}>
         <Icon size={20}/>{t(`organization.groups.app.filter.${entry}`)}
       </a>;
     })}
@@ -82,6 +86,13 @@ export default function GroupsApp({ app, route }: AppPageProps) {
       }}/>}
     </>}>
     <main className="grp-main">
+      {!id && !drawer && <div className="grp-compact-nav">
+        {create}
+        <div className="grp-tabs" role="group" aria-label={t("organization.groups.app.filterLabel")}>
+          {views.map(entry => <button key={entry} className={view === entry ? "grp-tab active" : "grp-tab"}
+            aria-pressed={view === entry} onClick={() => selectView(entry)}>{t(`organization.groups.app.filter.${entry}`)}</button>)}
+        </div>
+      </div>}
       {id ? <GroupDetailView key={id + destination + topic} id={id} destination={destination} topic={topic} search={search}/>
         : <AllGroupsView key={view} view={view} query={search}/>}
     </main>
@@ -171,7 +182,7 @@ function AllGroupsView({ query, view }: { query: string; view: View }) {
     {notice && <p className="grp-notice" role="status">{notice}</p>}
     {!groups && !error && <p role="status">{t("organization.loading")}</p>}
     {groups && !(view === "stars" ? shownStars.length : rows.length) && <div className="grp-empty" role="status">
-      <Users size={40}/>{t(view === "stars" ? "organization.groups.app.noTopics" : "organization.groups.app.empty")}
+      <Users size={48}/>{t(view === "stars" ? "organization.groups.app.noTopics" : "organization.groups.app.empty")}
     </div>}
     {view === "stars" ? shownStars.map(topic => <div key={topic.id} className="grp-row-end grp-star-row">
       <Favorite active select={() => void act(() => updatePreference(topic.groupId, { topicId: topic.id, starred: false }))}/>
@@ -259,8 +270,8 @@ function CreateGroupModal({ onClose, onCreated }: { onClose: () => void; onCreat
       {error && <p className="grp-alert" role="alert">{error}</p>}
       {step === 1 && <>
       <label className="grp-field">{t("organization.name")}<input value={name} onChange={(e) => setName(e.target.value)} autoFocus required/></label>
-      <label className="grp-field">{t("organization.groups.address")}<input type="email" placeholder={t("organization.groups.app.emailPlaceholder")} value={email} onChange={(e) => setEmail(e.target.value)}/></label>
-      {!email && <span className="grp-meta">{t("organization.groups.noMail")}</span>}
+      <label className="grp-field">{t("organization.groups.address")}<input type="email" aria-describedby={titleId + "-address"} placeholder={t("organization.groups.app.emailPlaceholder")} value={email} onChange={(e) => setEmail(e.target.value)}/></label>
+      <p className="grp-meta" id={titleId + "-address"}>{t("organization.groups.noMail")}</p>
       <label className="grp-field">{t("organization.description")}<textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)}/></label>
       </>}
       {step === 2 && <>

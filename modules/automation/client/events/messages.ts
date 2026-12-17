@@ -561,6 +561,7 @@ export default {
   "flows.event.organization.department.policy.changed": "Department policy changed",
   "flows.event.organization.directory.attribute.changed": "Directory attribute changed",
   "flows.event.organization.directory.settings.changed": "Directory settings changed",
+  "flows.event.organization.group.preference.changed": "Group preferences changed",
   "flows.event.organization.group.created": "Group created",
   "flows.event.organization.group.distributed": "Group distributed",
   "flows.event.organization.group.dynamic.changed": "Dynamic group changed",

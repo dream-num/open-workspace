@@ -684,8 +684,9 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-rec-status:empty { display: none; }
 /* Keep the live region mounted across recording, review and delivery. On wide fields it fills the space
    between the timer and actions, or between the idle voice picker and Send after delivery. */
-@container (min-width: 560px) {
-  .ch-tools :is(.ow-voice-meter, .ch-rec-meter, .ch-rec .ch-voice-bars) { flex: 0 0 190px; }
+@container chat-field (min-width: 500px) {
+  /* Let the waveform give up space first when a thread shares the conversation. */
+  .ch-tools :is(.ow-voice-meter, .ch-rec-meter, .ch-rec .ch-voice-bars) { flex: 0 0 min(190px, 100cqi - 370px); }
   .ch-tools .ow-voice-time, .ch-rec-time { margin-inline-end: 0; }
   .ch-tools .ow-voice-status, .ch-rec-status { order: 1; flex: 1 1 0; min-width: 0; padding: 0 8px; }
   .ch-voice-tools :is(.ch-rec-time, .ow-voice-time) ~ button, .ch-tools > .ch-send { order: 2; }

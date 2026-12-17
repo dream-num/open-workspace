@@ -100,6 +100,8 @@ export interface AccessReviewResource {
 }
 
 export interface AccessReviewDecision {
+  /** Reading can expose availability while withholding the underlying details. */
+  readScope?: "availability";
   name?: string;
   owner?: boolean;
   actions?: Partial<AccessExplanation["actions"]>;
@@ -327,7 +329,7 @@ const publicationSchema: JsonSchema = {
 };
 
 const decisionProperties = {
-  name: { type: "string" }, owner: { type: "boolean" }, protected: { type: "boolean" },
+  readScope: { enum: ["availability"] }, name: { type: "string" }, owner: { type: "boolean" }, protected: { type: "boolean" },
   limitNames: { type: "object", additionalProperties: { type: "string" } },
   actions: { type: "object", additionalProperties: false, properties: Object.fromEntries(actions.map(action => [action, {
     type: "object", required: ["allowed"], properties: { allowed: { type: "boolean" }, limitedBy: { type: "object" } },

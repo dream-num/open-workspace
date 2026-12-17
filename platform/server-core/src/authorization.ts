@@ -19,6 +19,8 @@ import { token } from "./module.ts";
 export interface AccessBoundary {
   id: string;
   role?: Role;
+  /** A read that reveals availability while withholding the resource's details. */
+  readScope?: "availability";
   /** Why the container supplied this role. It never grants access on its own. */
   reviewSource?: "owner" | "membership" | "participant" | "assignment" | "approver" | "respondent" | "organization" | "parent";
   /** The caller is outside the container's policy, even if an old file grant still exists. */

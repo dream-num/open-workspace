@@ -5,6 +5,8 @@ import actions from "./actions/messages.zh-CN.ts";
 export default {
   ...actions,
   "workspace.emoji": "表情符号",
+  "workspace.capability.admin.setting.member": "查看成员的生效设置",
+  "workspace.capability.authorization.review.resource": "查看资源的最终权限",
   "workspace.capability.admin.setting.change": "更改管理设置",
   "workspace.capability.approvals.request.decide": "处理审批请求",
   "workspace.capability.ask_for_plan": "审核操作计划",
@@ -60,6 +62,8 @@ export default {
   "workspace.capability.office.slide.read": "阅读演示文稿",
   "workspace.capability.office.worktree.merge": "合并草稿",
   "workspace.capability.office.worktree.submit": "提交草稿供审核",
+  "workspace.capability.organization.group.creation": "检查群组创建权限",
+  "workspace.capability.organization.group.preference.update": "更新群组订阅和偏好设置",
   "workspace.capability.organization.group.save": "保存群组",
   "workspace.capability.organization.invitation.create": "邀请成员",
   "workspace.capability.organization.member.list": "查看组织成员",

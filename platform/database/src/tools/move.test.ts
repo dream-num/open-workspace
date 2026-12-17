@@ -1220,6 +1220,10 @@ async function seeded() {
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
     settings: { membersMayAdd: false, everyone: "managers" }, createdBy: "u-ada", createdAt: now, changedAt: now, lastPosition: 1, lastActivityAt: now, version: 1,
   });
+  await chat.putSpaceGroups({
+    workspace: "default", conversation: "studio", revision: 2, managed: [], removing: [],
+    links: [{ groupId: "sales", mode: "incremental", add: true, remove: false, users: ["u-ada"] }],
+  });
   await chat.putInvitation({
     workspace: "default", id: "inv-move-1", conversation: "studio", user: "u-grace", invitedBy: "u-ada", role: "member",
     history: { mode: "all" }, state: "pending", createdAt: now,
@@ -1801,7 +1805,7 @@ function expectedTables() {
     { table: "meet_attendee_agents", rows: 1 }, { table: "meet_attendee_notes", rows: 1 },
     { table: "meet_external_invites", rows: 1 }, { table: "meet_user_preferences", rows: 1 },
     { table: "chat_emojis", rows: 1 }, { table: "chat_mention_holds", rows: 0 }, { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
-    { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
+    { table: "chat_conversations", rows: 1 }, { table: "chat_space_groups", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
     { table: "chat_receipt_preferences", rows: 1 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
@@ -2091,6 +2095,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await chatMoved.conversation("default", "studio"), await chatBefore.conversation("default", "studio"));
   assert.equal((await chatMoved.conversation("default", "studio"))?.historyEnabled, false);
   assert.deepEqual(await chatMoved.invitationsForUser("default", "u-grace", "pending"), await chatBefore.invitationsForUser("default", "u-grace", "pending"));
+  assert.deepEqual(await chatMoved.spaceGroups("default", "studio"), await chatBefore.spaceGroups("default", "studio"));
   assert.deepEqual(await chatMoved.member("default", "studio", "u-ada"), await chatBefore.member("default", "studio", "u-ada"));
   assert.deepEqual(await chatMoved.message("default", "report"), await chatBefore.message("default", "report"));
   const movedChatRules = postgresChat(target);

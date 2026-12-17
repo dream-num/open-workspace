@@ -177,7 +177,7 @@ export interface AttentionEngineOptions {
   capabilities?: () => CapabilityRegistry | undefined;
   /** Returns the 32-byte server key used to HMAC-sign server-originated executable attention actions. */
   actionSigningKey?: () => Buffer;
-  assertCanHandOver: (context: ExecutionContext, notification: StoredNotification, delegate: string) => Promise<void>;
+  assertCanHandOver: (context: ExecutionContext, notification: StoredNotification, delegate: string, kind: string) => Promise<void>;
   renderNotifications: (workspace: string, stored: StoredNotification[], user: string) => Promise<Map<string, NotificationView>>;
   notifySystem: (context: ExecutionContext, request: NotificationRequest, options?: { push?: boolean }) => Promise<{ told: string[]; ids: string[] }>;
   now?: () => number;
@@ -1208,7 +1208,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         }
         const delegateUserId = input.delegateUserId!;
         if (!origNotif) throw new WorkspaceError("not_found", "No such attention item of yours.");
-        await options.assertCanHandOver(context, origNotif, delegateUserId);
+        await options.assertCanHandOver(context, origNotif, delegateUserId, item.kind);
         const trustedActions = verifiedActionsForPropagation(item);
 
         // Atomically claim the transition before creating the delegated notification so concurrent calls cannot double-hand-over.

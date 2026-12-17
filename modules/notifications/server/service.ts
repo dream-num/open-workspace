@@ -15,7 +15,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Identity } from "@open-workspace/server-core/identity";
 import { productLocalization, type LocalizationService } from "@open-workspace/server-core/localization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { Notifications } from "@open-workspace/server-core/notifications";
+import type { HandoverCheck, Notifications } from "@open-workspace/server-core/notifications";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { Requests } from "@open-workspace/server-core/requests";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
@@ -134,7 +134,7 @@ export interface NotificationsService extends Notifications {
   /** Attaches the Part K attention engine once constructed. */
   attachAttention?(hook: NotificationAttentionHook): void;
   /** Handing over attention does not grant the delegate access to a resource. */
-  assertCanHandOver(context: ExecutionContext, notification: StoredNotification, delegate: string): Promise<void>;
+  assertCanHandOver(context: ExecutionContext, notification: StoredNotification, delegate: string, kind: string): Promise<void>;
   /** Renders stored notifications in one recipient's language and time zone, keyed by notification id. */
   renderNotifications?(workspace: string, stored: StoredNotification[], user: string): Promise<Map<string, NotificationView>>;
 }
@@ -183,6 +183,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
   const log = options.log ?? (() => {});
   const providers = new Map(options.providers.map((provider) => [provider.service, provider]));
   const sources = new Set<string>();
+  const handoverChecks = new Map<string, HandoverCheck>();
   const swept = new Map<string, number>();
   let attentionHook: NotificationAttentionHook | undefined;
 
@@ -538,9 +539,11 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     async recordAttentionReaction(workspace, userId, kind, reaction) {
       await attentionHook?.recordReaction?.(workspace, userId, kind, reaction);
     },
-    async assertCanHandOver(context, notification, delegate) {
+    registerHandoverCheck(kind, check) { handoverChecks.set(kind, check); },
+    async assertCanHandOver(context, notification, delegate, kind) {
       const blocked = await blockedTargets(context.workspace, [{ ...notification, user: delegate }]);
-      if (blocked.has(notification.id)) {
+      const check = handoverChecks.get(kind);
+      if (blocked.has(notification.id) || (check && (!notification.resource || !await check(context.workspace, notification.resource, delegate)))) {
         throw new WorkspaceError("forbidden", renderer.text({ id: "notifications.delegateNeedsAccess" }, await readerOf(context), new Map()));
       }
     },

@@ -2,7 +2,7 @@
 export default {
   "notifications.fileShared": "{actor}与你共享了文件或文件夹",
   "notifications.commentReply": "{actor}回复了你的评论",
-  "notifications.delegateNeedsAccess": "无法转交。请选择已有访问权限的同事。",
+  "notifications.delegateNeedsAccess": "无法转交。请选择有权处理此事项的同事。",
   "notifications.unavailable": "暂时无法显示通知详情。",
   "notifications.someone": "有人",
   "notifications.time.origin": "{time}（{origin}）",

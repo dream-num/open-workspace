@@ -3,7 +3,7 @@
 export default {
   "notifications.fileShared": "{actor} shared a file or folder with you",
   "notifications.commentReply": "{actor} replied to your comment",
-  "notifications.delegateNeedsAccess": "Choose a colleague who already has access before handing this over.",
+  "notifications.delegateNeedsAccess": "Choose a colleague who has permission to handle this item.",
   "notifications.unavailable": "Notification details are unavailable.",
   "notifications.someone": "Someone",
   "notifications.time.origin": "{time} ({origin})",

@@ -216,9 +216,9 @@ test("Revoking a task hides its decision data on every attention surface and pre
   readers.add("ada");
   assert.equal((await engine.get(ada, id)).item.account, "Private notes");
   const handover = { id, actionId: "hand_over", delegateUserId: "grace", via: "panel" } as const;
-  await assert.rejects(engine.act(ada, handover), { code: "forbidden", message: /already has access/ });
+  await assert.rejects(engine.act(ada, handover), { code: "forbidden", message: /has permission to handle/ });
   const localization = deriveContext({ uiLocale: "zh-CN", formatLocale: "zh-CN", timeZone: "Asia/Shanghai" }).context;
-  await assert.rejects(engine.act({ ...ada, localization }, handover), { code: "forbidden", message: "无法转交。请选择已有访问权限的同事。" });
+  await assert.rejects(engine.act({ ...ada, localization }, handover), { code: "forbidden", message: "无法转交。请选择有权处理此事项的同事。" });
   assert.equal((await engine.list(ada, { status: "todo" })).items[0].id, id);
   readers.add("grace");
   await engine.act(ada, handover);

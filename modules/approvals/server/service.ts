@@ -1419,6 +1419,20 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     return starterText(slug, `node.${id}`, step.label, context.localization?.uiLocale);
   }
 
+  function assignedNow(request: StoredApprovalRequest, steps: StoredApprovalStep[], actorId: string) {
+    const active = steps.find(step => step.status === "active");
+    return Boolean(request.status === "pending" && active && active.assignedUserIds.includes(actorId)
+      && actorId !== request.requesterId && !active.decisions.some(d => d.userId === actorId && d.decision === "approved"));
+  }
+
+  // A copy recipient may read the request but cannot take over its decision.
+  notifications?.registerHandoverCheck?.("approvals.request.assigned", async (workspace, resource, delegate) => {
+    if (resource.type !== APPROVAL_REQUEST_RESOURCE) return false;
+    const request = await repository.getRequest(workspace, resource.id);
+    if (!request) return false;
+    return assignedNow(request, await repository.listSteps(workspace, request.id), delegate);
+  });
+
   async function buildRequestDetail(
     context: ExecutionContext,
     request: StoredApprovalRequest,
@@ -1447,14 +1461,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         : undefined;
 
     const actorId = context.actor.id;
-    const activeStep = steps.find((s) => s.status === "active");
-    const isAssignedNow = Boolean(
-      request.status === "pending" &&
-        activeStep &&
-        activeStep.assignedUserIds.includes(actorId) &&
-        actorId !== request.requesterId &&
-        !activeStep.decisions.some((d) => d.userId === actorId && d.decision === "approved"),
-    );
+    const isAssignedNow = assignedNow(request, steps, actorId);
     const isTemplateAdmin = Boolean(template?.templateAdminIds.includes(actorId));
     const isRequester = request.requesterId === actorId;
 

@@ -4,6 +4,7 @@ import { PostgresS3DatabaseAdapter } from "@univerjs-pro/collaboration-database-
 import { PostgresFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-postgres";
 import { PostgresHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-postgres";
 import { PostgresWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-database-postgres";
+import pg from "pg";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import { commentLayout } from "../comment-schema.ts";
 import { univerFileBlobs, univerPrefix, type CollaborationObjects } from "../objects.ts";
@@ -21,6 +22,31 @@ import { checklistPool, type PostgresDatabase } from "./database.ts";
  * PostgreSQL, and says so; one whose blocks are objects cannot start without that store.
  */
 export async function postgresCollaboration(database: PostgresDatabase, objects?: CollaborationObjects): Promise<CollaborationStorage & { close(): Promise<void> }> {
+  // Two roles may be the first users of the SDK at the same time. Even
+  // CREATE SCHEMA IF NOT EXISTS can race on pg_namespace. Serialize the
+  // entire component check, including the SDK's own independent commits.
+  const pool = database.pool;
+  const single = pool.options.max === 1 ? new pg.Client(pool.options) : undefined;
+  if (single) await single.connect();
+  const lease = single ? undefined : await pool.connect();
+  const guard = single ?? lease!;
+  let discard = false;
+  try {
+    await guard.query("BEGIN");
+    await guard.query("SELECT pg_advisory_xact_lock($1)", [7_317_003]);
+    const storage = await openComponents(database, objects);
+    await guard.query("COMMIT");
+    return storage;
+  } catch (error) {
+    await guard.query("ROLLBACK").catch(() => { discard = true; });
+    throw error;
+  } finally {
+    lease?.release(discard);
+    await single?.end();
+  }
+}
+
+async function openComponents(database: PostgresDatabase, objects?: CollaborationObjects): Promise<CollaborationStorage & { close(): Promise<void> }> {
   const { pool } = database;
   const existing = (await pool.query<{ found: string | null }>("SELECT to_regclass('collaboration.schema_versions')::text AS found")).rows[0].found;
   const components = existing ? (await pool.query<{ component: string }>("SELECT component FROM collaboration.schema_versions")).rows.map((row) => row.component) : [];

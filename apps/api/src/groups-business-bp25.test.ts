@@ -101,6 +101,7 @@ for (const engine of engines) {
 
     // === 1. Member-owned distribution list & creation policy ===
     // Default policy is "members": Grace creates a member-owned group via MCP and becomes its owner!
+    assert.deepEqual(await tool(graceApp.headers, "organization.group.creation", {}), { allowed: true });
     const product = await tool<GroupDetail>(graceApp.headers, "organization.group.create", {
       name: "Product Forum",
       slug: "product-forum",
@@ -117,6 +118,8 @@ for (const engine of engines) {
 
     // Org admin restricts group creation to admins_only -> member creation refused, org admin still allowed.
     await ok("admin.setting.change", { key: "organization.groups.memberCreation", value: "admins_only", expectedVersion: 0 }, ada);
+    assert.deepEqual(await tool(bobApp.headers, "organization.group.creation", {}), { allowed: false });
+    assert.deepEqual(await ok("organization.group.creation", {}, ada), { allowed: true });
     await failStatus("organization.group.create", { name: "Blocked Member Group" }, bob, 403, "member creation blocked by policy");
     await toolError(bobApp.headers, "organization.group.create", { name: "Blocked MCP Group" });
 
@@ -165,7 +168,10 @@ for (const engine of engines) {
     const detail = await ok<GroupDetail>("organization.group.get", { id: engAll.id }, bob);
     assert.equal(detail.preference?.favorite, true);
     assert.equal(detail.isMember, true);
-    await ok("organization.group.preference.update", { id: engAll.id, subscription: "each" }, bob);
+    await tool(bobApp.headers, "organization.group.preference.update", { id: engAll.id, subscription: "each" });
+    const restored = await ok<GroupDetail>("organization.group.get", { id: engAll.id }, bob);
+    assert.equal(restored.preference?.subscription, "each");
+    assert.equal(restored.preference?.favorite, true);
 
     // === 3. Self-service joining (open, ask, invited_only) & business role hierarchy ===
     // Bob requests to join Grace's `product` group (joinPolicy: "ask").

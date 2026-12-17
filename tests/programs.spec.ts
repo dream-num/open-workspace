@@ -49,7 +49,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "workspace_request_list", "workspace_request_get", "workspace_request_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_welcome_get", "organization_invitation_arrival", "organization_invitation_enter", "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
-    "organization_group_create", "organization_group_browse", "organization_group_get", "organization_group_settings_update",
+    "organization_group_creation", "organization_group_create", "organization_group_browse", "organization_group_get",
+    "organization_group_settings_update", "organization_group_preference_update",
     "organization_group_member_add", "organization_group_member_remove", "organization_group_member_role_set", "organization_group_members_expanded",
     "organization_group_join", "organization_group_leave", "organization_group_joinrequest_list", "organization_group_joinrequest_decide",
     "organization_group_topic_list", "organization_group_topic_get", "organization_group_topic_create", "organization_group_post_create",

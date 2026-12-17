@@ -94,19 +94,22 @@ export function AuthorName({ author }: { author: ChatAuthor }) {
   return <>{author.name}{author.kind === "app" && !author.platform && !author.personalAgent && <span className="ch-app-label" data-testid={author.organizationAgent ? "chat-ai-badge" : undefined}>{t(author.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")}</span>}</>;
 }
 
+/** Builds a DirectoryCard fallback for a Chat person so PersonCard opens cleanly even before or without directory indexing (OFF2). */
+export function personCardOf(person: ChatPerson): DirectoryCard {
+  return {
+    kind: "person",
+    id: person.id,
+    name: person.name,
+    ...(person.email ? { email: person.email } : {}),
+    ...(person.picture ? { picture: person.picture } : {}),
+    ...(person.external ? { guest: true as const } : {}),
+    ...(person.state ? { memberState: person.state } : {}),
+  };
+}
+
 /** Builds a DirectoryCard fallback for a Chat message sender so PersonCard opens cleanly even without Copilot directory indexing (OFF2). */
 function senderCardOf(sender: ChatAuthor): DirectoryCard | undefined {
-  if (sender.kind === "person") {
-    return {
-      kind: "person",
-      id: sender.id,
-      name: sender.name,
-      ...(sender.email ? { email: sender.email } : {}),
-      ...(sender.picture ? { picture: sender.picture } : {}),
-      ...(sender.external ? { guest: true as const } : {}),
-      ...(sender.state ? { memberState: sender.state } : {}),
-    };
-  }
+  if (sender.kind === "person") return personCardOf(sender);
   if (sender.personalAgent || sender.organizationAgent || sender.spaceAgent) {
     return {
       kind: "agent",

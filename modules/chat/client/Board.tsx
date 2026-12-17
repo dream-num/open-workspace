@@ -4,6 +4,7 @@ import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { displayDate } from "@open-workspace/client-core/model";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
@@ -13,7 +14,7 @@ import { chatApi, type Member } from "./api";
 import { ConversationFileAccess, MemberSources } from "./Dialogs";
 import { conversationHref, useHomePane } from "./home-pane";
 import { messageId } from "./local";
-import { AuthorName, Avatar, Card, External } from "./Message";
+import { AuthorName, Avatar, Card, External, personCardOf } from "./Message";
 import { MessageText } from "./Text";
 
 const membershipEvents = ["conversation.changed", "member.added", "member.removed", "member.changed"].map(name => "chat." + name);
@@ -43,13 +44,15 @@ export function MemberPanel({ conversation, onAdd, addReason, onManage, onClose 
     </div>
     {error && <p role="alert" className="ch-error">{error}</p>}
     <ul>{members?.map(member => <li className="ch-person" key={member.id}>
-      <Avatar person={member} size={32}/>
-      <span className="ch-side-info">
-        <strong>{member.name}{member.external && <External/>}</strong>
-        <small>{member.email}</small>
-        <MemberSources sources={member.sources}/>
-      </span>
-      {member.role === "manager" && <small>{t("chat.manager")}</small>}
+      <PersonName fitViewport defer id={member.id} entry={member} fallbackCard={personCardOf(member)} className="ch-person-card">
+        <Avatar person={member} size={32}/>
+        <span className="ch-side-info">
+          <strong>{member.name}{member.external && <External/>}</strong>
+          <small>{member.email}</small>
+          <MemberSources sources={member.sources}/>
+        </span>
+        {member.role === "manager" && <small>{t("chat.manager")}</small>}
+      </PersonName>
     </li>)}</ul>
   </aside>;
 }

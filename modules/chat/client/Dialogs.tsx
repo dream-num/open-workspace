@@ -4,31 +4,32 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { composing } from "@open-workspace/client-core/text";
 import { PeopleList, usePeopleSearch, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { RecipientPicker } from "@open-workspace/client-core/people/RecipientPicker";
 import type { Recipient } from "@open-workspace/core/recipient";
 import { FileAccessDialog } from "@open-workspace/client-core/files/FileAccessDialog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import type { FileAccessCheck } from "@open-workspace/core/file-sending";
 import { X } from "@open-workspace/client-core/ui/icons";
-import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { chatApi, openRecipient, type FileCheck, type Member } from "./api";
 import { ConversationCoverEditor } from "./ConversationCoverEditor";
-import { Avatar, External } from "./Message";
+import { Avatar, External, personCardOf } from "./Message";
 import { SpaceAgentMember } from "./SpaceAgent";
 import { chatExternalPolicy, chatSuggestions, type ChatPickerEntry } from "./people";
 
 /* The dialogs of Chat, in the arrangement of Google Chat's: a title, the fields, and text buttons on the right. */
 
-export function Dialog({ title, onClose, children, wide, navigation, className = "" }: { navigation?: ReactNode; title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
+export function Dialog({ title, onClose, children, wide, navigation, className = "", focus }: { navigation?: ReactNode; title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; className?: string; focus?: RefObject<HTMLElement | null> }) {
   const id = useMemo(() => `ch-dialog-${Math.random().toString(36).slice(2)}`, []);
-  if (navigation) return <Modal className="ch-dialog ch-manage" labelledBy={id} onClose={onClose}>
+  if (navigation) return <Modal className="ch-dialog ch-manage" labelledBy={id} onClose={onClose} focus={focus}>
     {navigation}
     <section className={`ch-manage-page ${className}`}>
       <h2 id={id}>{title}</h2>
       {children}
     </section>
   </Modal>;
-  return <Modal className={`ch-dialog ${wide ? "wide" : ""} ${className}`} labelledBy={id} onClose={onClose}>
+  return <Modal className={`ch-dialog ${wide ? "wide" : ""} ${className}`} labelledBy={id} onClose={onClose} focus={focus}>
     <h2 id={id}>{title}</h2>
     {children}
   </Modal>;
@@ -294,6 +295,7 @@ export function MemberSources({ sources }: { sources?: Member["sources"] }) {
 
 export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }: { conversation: ConversationView; me: string; onClose: () => void; onChanged: () => void; onAgent?: () => void }) {
   const t = useT();
+  const doneButton = useRef<HTMLButtonElement>(null);
   const [members, setMembers] = useState<Member[]>();
   const [error, setError] = useState("");
   const load = () => void chatApi.members(conversation.id).then(setMembers, (failure) => setError(errorText(failure)));
@@ -302,17 +304,19 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
     setError("");
     try { await work(); load(); onChanged(); } catch (failure) { setError(errorText(failure)); }
   };
-  return <Dialog title={t("chat.members", { count: members?.length ?? conversation.memberCount })} onClose={onClose} wide>
+  return <Dialog title={t("chat.members", { count: members?.length ?? conversation.memberCount })} onClose={onClose} wide className="ch-members-dialog" focus={doneButton}>
     {/* The space's agent is listed apart from the people, first, as the space's agent (AGH-203). */}
     {conversation.agent && <ul className="ch-members ch-agent-members" aria-label={t("chat.spaceAgent.member")}>
       <SpaceAgentMember agent={conversation.agent} onOpen={() => onAgent?.()}/>
     </ul>}
     <ul className="ch-members" aria-label={t("chat.people")}>
       {(members ?? []).map((member) => <li key={member.id}>
-        <Avatar person={member} size={32}/>
-        <span className="ch-member-name"><strong>{member.name}{member.id === me ? ` ${t("chat.youMark")}` : ""}</strong>{member.email && <small>{member.email}</small>}
-          <MemberSources sources={member.sources}/>
-        </span>
+        <PersonName fitViewport defer id={member.id} entry={member} fallbackCard={personCardOf(member)} className="ch-member-person">
+          <Avatar person={member} size={32}/>
+          <span className="ch-member-name"><strong>{member.name}{member.id === me ? ` ${t("chat.youMark")}` : ""}</strong>{member.email && <small>{member.email}</small>}
+            <MemberSources sources={member.sources}/>
+          </span>
+        </PersonName>
         {member.external && <External/>}
         {member.role === "manager" && <span className="ch-chip">{t("chat.manager")}</span>}
         {conversation.may.manageRoles.allowed && member.id !== me && !member.external && <button type="button" className="text-button"
@@ -323,7 +327,7 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
       </li>)}
     </ul>
     {error && <p className="ch-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.done")}</button></div>
+    <div className="dialog-actions"><button ref={doneButton} type="button" className="text-button" onClick={onClose}>{t("chat.done")}</button></div>
   </Dialog>;
 }
 

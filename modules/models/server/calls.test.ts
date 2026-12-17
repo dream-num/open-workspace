@@ -311,6 +311,14 @@ test("a use takes the model confirmed for it and never its kind's default; one t
   assert.deepEqual(await service.available("knowledge.embedding", context), { state: "ready" });
   const vectors = await service.embed({ use: "knowledge.embedding", values: ["agenda", "minutes"] }, context);
   assert.deepEqual(vectors.embeddings, [[6, 3, 1], [7, 3, 1]]);
+  let checks = 0;
+  const paged = await service.embed({
+    use: "knowledge.embedding", values: ["a".repeat(12000), "b".repeat(11000)], includeSource: true,
+    authorize: async () => { checks++; },
+  }, context);
+  assert.deepEqual(paged.embeddings.map(row => row[0]), [12000, 11000]);
+  assert.equal(paged.source?.model, "text-embedding-3-small");
+  assert.equal(checks, 2);
 
   await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 2, changedAt: 2, changedBy: "ada" });
   const off = await service.available("minutes.summary", context);

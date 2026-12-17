@@ -333,9 +333,11 @@ export const meet: ServerModule = {
         attachments: [{ type: MEETING_ORIGIN, id: meeting.id }],
       }, { ...caller, idempotencyKey: "meet.calendar:" + meeting.id });
     }
+    const timeService = services.find(TIME);
     const service = createMeetService({
       documents: () => services.find(DOCUMENTS), resourceLinks: () => services.find(RESOURCE_LINKS),
-      repository, calls, attendance: services.find(CALL_ATTENDANCE), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
+      repository, calls, attendance: services.find(CALL_ATTENDANCE), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: timeService,
+      now: timeService ? () => epochMilliseconds(timeService.now()) : Date.now,
       trustedDomains: () => services.find(TRUSTED_DOMAINS),
       calendar: {
         available: () => Boolean(services.find(CALL_EVENTS)),
@@ -507,7 +509,6 @@ export const meet: ServerModule = {
     });
     calls.origin(interaction.breakoutRules);
     notifications?.catalog("meet", meetAfterMeetingNotificationTexts);
-    const timeService = services.find(TIME);
     const afterMeeting = createMeetAfterMeeting({
       repository,
       calls,

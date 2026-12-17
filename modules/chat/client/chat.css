@@ -218,10 +218,10 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-home .ch-row { align-items: flex-start; padding: 10px; border-radius: var(--ow-radius-12); }
 .ch-home .ch-rows > li { position: relative; }
 .ch-home-actions { display: flex; align-items: center; position: absolute; inset-inline-end: 6px; inset-block: 0; }
-.ch-home-actions > button:is(.ch-icon-button, .ow-ui-icon-btn) { width: 32px; height: var(--ow-control-height-32); }
+.ch-home-actions > button.ow-ui-icon-btn { width: 32px; height: var(--ow-control-height-32); }
 .ch-home-actions .ch-nav-more { position: relative; inset: auto; opacity: 1; }
 .ch-home li:has(.ch-home-actions) .ch-row { padding-inline-end: 70px; }
-.ch-home li:has(.ch-home-actions > :nth-child(3)) .ch-row { padding-inline-end: 102px; }
+.ch-home li:has(.ch-home-actions > .ch-icon-button) .ch-row { padding-inline-end: 110px; }
 @media (hover: hover) {
   .ch-home li:not(:hover, :focus-within, :has(.popover.open)) .ch-home-actions { opacity: 0; pointer-events: none; }
   .ch-home .ch-rows li:not(:hover, :focus-within, :has(.popover.open)) .ch-row { padding-inline-end: 10px; }

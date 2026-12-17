@@ -13,7 +13,11 @@ import { token } from "./module.ts";
  * Called inside a repository's `atomically`, a notification is kept with that change or not at all, as an event is:
  * nothing here reads another module's store.
  */
+export type HandoverCheck = (workspace: string, resource: { type: string; id: string }, delegate: string) => Promise<boolean>;
+
 export interface Notifications {
+  /** The owner of a decision kind may require more than read access to take it over. */
+  registerHandoverCheck?(kind: string, check: HandoverCheck): void;
   /** Whether this workspace can receive notifications from the installed provider. */
   available?(workspace: string): Promise<boolean>;
   /**

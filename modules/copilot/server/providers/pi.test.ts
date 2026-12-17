@@ -503,13 +503,16 @@ test("a lookup discloses matching schemas on the next call only and keeps the ex
   ]);
   const { hooks, after } = recorder();
   const other = { ...sheetRead, name: "mail_draft_save", capability: "mail.draft.save", description: "Save a private draft." };
-  const task = { system: "S", history: [], prompt: "Read my cells", use: "copilot.chat", maxTurns: 3, context, initialTools: [] };
+  const task = { system: "S", history: [], prompt: "Read my cells", use: "copilot.chat", maxTurns: 3, context, initialTools: [], contextSources: {} };
   const provider = piProvider(models);
   const run = await provider.start(task, [other, sheetRead], hooks).done;
   assert.equal(run.state, "done");
   assert.deepEqual(asked[0].tools?.map(tool => tool.name), ["find_workspace_tools"]);
   assert.deepEqual(asked[1].tools?.map(tool => tool.name), ["office_sheet_read", "find_workspace_tools"]);
   assert.deepEqual(asked[1].tools?.[0].input, sheetRead.input);
+  assert.deepEqual(asked[1].messages.at(-1), { role: "tool", content: [
+    { type: "tool-result", id: "find", name: "find_workspace_tools", output: JSON.stringify({ available: ["office_sheet_read"] }) },
+  ] });
   assert.doesNotMatch(JSON.stringify(asked), /mail_draft_save|private draft/);
   assert.deepEqual(after, ["office.sheet.read:ok"]);
   await provider.start(task, [other, sheetRead], hooks).done;

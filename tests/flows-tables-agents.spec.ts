@@ -1,3 +1,4 @@
+import { chooseEvent } from "./support/flow-starter";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { SERVER, startEmpty } from "./support/workspace";
 
@@ -38,7 +39,7 @@ test.describe("Tables and agents in Flows", () => {
     await page.locator('[data-pointer="starter"]').click();
     const panel = page.getByRole("complementary", { name: "Step" });
     for (const type of ["chat.reaction.added", "chat.reaction.removed"]) {
-      await panel.getByLabel("Starts").selectOption(type);
+      await chooseEvent(page, type);
       await panel.getByLabel("Reaction emoji (optional)").fill("👍");
       await expect.poll(async () => {
         const current = await capability<{ definition: { schedule?: { on: { one: { with: { type: string; data?: { emoji?: string } } } } } } }>(request, "automation.flow.get", { id: flow.id });
@@ -56,7 +57,7 @@ test.describe("Tables and agents in Flows", () => {
     await page.goto(`/#/flows/f/${flow.id}`);
     await page.locator('[data-pointer="starter"]').click();
     const panel = page.getByRole("complementary", { name: "Step" });
-    await panel.getByLabel("Starts").selectOption("files.folder.item.edited");
+    await chooseEvent(page, "files.folder.item.edited");
     await panel.getByRole("button", { name: "Choose folder from Drive" }).click();
     const picker = page.getByRole("dialog", { name: "Choose folder from Drive" });
     await picker.getByRole("option", { name: /Invoices/ }).click();
@@ -72,7 +73,7 @@ test.describe("Tables and agents in Flows", () => {
     await page.goto(`/#/flows/f/${flow.id}`);
     await page.locator('[data-pointer="starter"]').click();
     const panel = page.getByRole("complementary", { name: "Step" });
-    await panel.getByRole("combobox", { name: "Starts" }).selectOption("office.sheet.range.changed");
+    await chooseEvent(page, "office.sheet.range.changed");
     await panel.getByLabel("Spreadsheet").fill(target.file);
     await panel.getByRole("button", { name: "Open" }).click();
     await panel.getByLabel("Worksheet").selectOption(target.sheet);
@@ -92,7 +93,7 @@ test.describe("Tables and agents in Flows", () => {
     await page.goto(`/#/flows/f/${flow.id}`);
     await page.locator('[data-pointer="starter"]').click();
     const panel = page.getByRole("complementary", { name: "Step" });
-    await panel.getByRole("combobox", { name: "Starts" }).selectOption("automation.table.record.added");
+    await chooseEvent(page, "automation.table.record.added");
     await expect(panel.getByText("The flow starts once for each record added to the table after it is turned on, read as you.")).toBeVisible();
     // The spreadsheet by its id, then its table or named range by name: what the flow keeps are ids.
     await panel.getByLabel("Spreadsheet").fill(target.file);
@@ -152,7 +153,7 @@ test.describe("Tables and agents in Flows", () => {
     await expect.poll(async () => (await capability<{ definition: { document: { metadata?: { agent?: unknown } } } }>(request, "automation.flow.get", { id: flow.id })).definition.document.metadata?.agent)
       .toEqual({ offered: true, description: "Quotes an order of furniture." });
     // A flow that starts on an event is not offered: the choice is a manual flow's alone.
-    await panel.getByRole("combobox", { name: "Starts" }).selectOption("automation.table.record.added");
+    await chooseEvent(page, "automation.table.record.added");
     await expect(panel.getByRole("checkbox", { name: "Other agents may start this flow over A2A" })).toHaveCount(0);
   });
 });

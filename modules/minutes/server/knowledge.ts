@@ -30,7 +30,7 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
   }
   const revision = (row: MeetingSummaryRecord) => String(row.revision);
   return {
-    module: "minutes",
+    module: "minutes", projectionVersion: "graph-1",
     followThrough,
     events: ["minutes.summary.ready", "minutes.summary.edited", "transcription.transcript.ready", "transcription.transcript.corrected", "recording.recording.deleted"],
     async affected(event) {
@@ -90,7 +90,9 @@ export function minutesPassages(store: MeetingSummaryRepository, reader: Meeting
         if (point.edited) updatedAt = Math.max(updatedAt, point.edited.at);
         passages.push({ key, text: point.text, language: transcript.language || "und", anchor: anchor(citation) });
       }
-      return { resource, places: [meeting], passages, confirmedSpeech, updatedAt, revision: revision(row), extraction: { subject: { type: "Meeting", resource: meeting }, points } };
+      return { resource, places: [meeting], passages, confirmedSpeech, updatedAt, revision: revision(row),
+        links: [{ subject: "Document", relation: "followsFrom", target: { type: "Meeting", resource: meeting } }],
+        extraction: { subject: { type: "Meeting", resource: meeting }, points } };
     },
     async readableRevisions(context, resources, mode) {
       const readable = new Map<string, string | undefined>();

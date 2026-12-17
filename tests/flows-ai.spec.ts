@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { turnOff, turnOnWithDefaults } from "./support/features";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { resetPreferences, setLanguage } from "./support/localization";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -106,6 +107,33 @@ test("FAT-02: Ada describes a flow and its flowchart appears: the mail starter, 
   expect(await chatTexts(request, "finance")).toEqual(previousMessages);
 });
 
+test("an unavailable start prompts for clarification in the current language without saving a flow", async ({ page, request }) => {
+  for (const [locale, description, help] of [
+    ["en-US", "Daily at 27:80 list notes", "When should this flow run?"],
+    ["zh-CN", "每天 27:80 列出笔记", "什么时候运行？"],
+    ["en-US", "List knowledge facts valid on 2025-02-29", "For a historical lookup"],
+    ["zh-CN", "查询知识库中 2025-02-29 有效的事实", "历史查询只读取工作区内保留的记录"],
+  ]) {
+    await setLanguage(request, locale);
+    try {
+      await page.goto("/#/flows");
+      await page.reload();
+      const form = page.locator("form.fl-describe");
+      const prompt = form.getByRole("textbox");
+      await prompt.fill(description);
+      await form.locator('button[type="submit"]').click();
+      await expect(form.getByRole("alert")).toContainText(help);
+      await expect(prompt).toHaveValue(description);
+      await expect(prompt).toBeFocused();
+      await prompt.fill("Daily at 09:30 list notes");
+      await expect(form.getByRole("alert")).toHaveCount(0);
+      expect(await capability(request, "automation.flow.list", { format: "document" })).toEqual([]);
+    } finally {
+      await resetPreferences({ request });
+    }
+  }
+});
+
 test("where no model serves it, describing a flow is shown disabled with the reason", async ({ page, request }) => {
   await use(request, "automation.draft", false);
   try {
@@ -123,7 +151,7 @@ test("Studio keeps the same rail across Flows, Skills, Approvals, Connections an
   await page.goto("/#/flows/mine");
   const rail = page.getByRole("navigation", { name: "Studio", exact: true });
   const link = (name: string) => rail.getByRole("link", { name, exact: true });
-  await expect(rail.getByRole("link")).toHaveText(["Discover", "Flows", "Skills", "Awaiting me", "Connections"]);
+  await expect(rail.getByRole("link")).toHaveText(["Discover", "Flows", "Capability library", "Skills", "Awaiting me", "Connections"]);
   await page.getByRole("navigation", { name: "Flows" }).getByRole("link", { name: "Activity" }).click();
   await expect(link("Flows")).toHaveAttribute("aria-current", "page");
   await link("Skills").click();
@@ -229,6 +257,54 @@ test("a template becomes a flow that is off, opened as its flowchart", async ({ 
   await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
   const [flow] = await capability<Flow[]>(request, "automation.flow.list", { format: "document" });
   expect(flow.enabled).toBe(false);
+});
+
+test("Studio suggests a step only on request, keeps private inputs local and falls back on an unknown answer", async ({ page, request }) => {
+  const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+    document: head("local", "Private title"), schedule: { on: { one: { with: { type: "mail.message.arrived" } } } }, do: [],
+  } });
+  const goal = "Split into two paths";
+  await script([{ suggestions: [{ id: "unknown", reason: "Missing" }] }, { suggestions: [{ id: "checkIf", reason: "Choose a path." }] }]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/#/flows/f/${flow.id}`);
+  await page.getByRole("button", { name: "Choose a step" }).click();
+  const picker = page.getByRole("dialog", { name: "Add a step" });
+  await picker.getByRole("button", { name: "Suggest with AI" }).click();
+  await picker.getByRole("textbox", { name: "What should the next step do?" }).fill(goal);
+  expect(await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()).toEqual([]);
+  const submitted = page.waitForRequest(item => item.url().endsWith("/automation.step.suggest"));
+  const submit = picker.getByRole("button", { name: "Suggest", exact: true });
+  await submit.click();
+  expect((await submitted).postDataJSON()).toEqual({ goal, starter: "mail.message.arrived", previous: [] });
+  await expect(picker.getByRole("status").filter({ hasText: "No AI match" })).toBeVisible();
+  await expect(picker.getByRole("region", { name: "Suggested next steps" })).toBeVisible();
+  await submit.click();
+  const result = picker.getByRole("region", { name: "AI suggestions" });
+  await expect(result).toContainText("Choose a path.");
+  await expect(result.locator(".fl-option-title")).toHaveText(["Check if"]);
+  await result.getByRole("button", { name: /^Check if/ }).click();
+  await expect(picker).toHaveCount(0);
+});
+
+test("Studio suggests available AI steps without calling a model and respects the administrator's switch", async ({ page, request }) => {
+  const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+    document: head("mail", "Incoming mail"), schedule: { on: { one: { with: { type: "mail.message.arrived" } } } }, do: [],
+  } });
+  await page.goto(`/#/flows/f/${flow.id}`);
+  const choose = page.getByRole("button", { name: "Choose a step" });
+  const suggested = page.getByRole("region", { name: "Suggested next steps" });
+  await choose.click();
+  await expect(suggested.locator(".fl-option-title")).toHaveText(["Summarize", "Extract", "Check if"]);
+  await expect(page.getByRole("dialog").getByRole("button", { name: /^Summarize/ })).toHaveCount(1);
+  await use(request, "automation.step", false);
+  try {
+    await page.reload();
+    await choose.click();
+    await expect(suggested.locator(".fl-option-title")).toHaveText(["Check if", "Add a record"]);
+    expect(await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()).toEqual([]);
+  } finally {
+    await use(request, "automation.step", true);
+  }
 });
 
 test("FAT-15: the picker offers the AI steps by name, and not the one whose feature an administrator turned off", async ({ page, request }) => {

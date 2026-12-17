@@ -135,6 +135,11 @@ export function ontologyOf(manifests: readonly Pick<ModuleManifest, "id" | "know
       const on = declaring.filter(manifest => !off.has(manifest.id));
       const facts = on.flatMap(manifest => manifest.knowledge?.facts ?? []);
       const resources = new Map<string, Set<string>>();
+      const lifecycle = new Map<string, Set<string>>();
+      for (const binding of on.flatMap(manifest => manifest.knowledge?.bindings ?? [])) {
+        resources.set(binding.type, (resources.get(binding.type) ?? new Set()).add(binding.resource));
+        lifecycle.set(binding.type, new Set([...lifecycle.get(binding.type) ?? [], ...binding.events]));
+      }
       const events = new Map<string, Set<string>>();
       for (const fact of facts) {
         for (const relation of fact.relations) {
@@ -151,6 +156,7 @@ export function ontologyOf(manifests: readonly Pick<ModuleManifest, "id" | "know
           id: entry.id, module, ...(display ? { moduleDisplay: display } : {}), description: entry.description, ...(entry.sameAs ? { sameAs: entry.sameAs } : {}), ...(entry.kindOf ? { kindOf: entry.kindOf } : {}),
           properties: (entry.properties ?? []).map(property => ({ id: property.id, description: property.description, ...(property.sameAs ? { sameAs: property.sameAs } : {}) })),
           resources: [...resources.get(entry.id) ?? []].sort(),
+          ...(lifecycle.has(entry.id) && { lifecycle: [...lifecycle.get(entry.id)!].sort() }),
         };
       };
       const relation = (module: string, entry: OntologyRelation): DescribedRelation => {

@@ -1,4 +1,6 @@
 export default {
+  "copilot.flow.inspectTitle": "Inspect related work for a possible blocker",
+  "copilot.flow.inspectReason": "An open task may need your attention. Run this manually to inspect related work you can still access. It makes no changes.",
   "copilot.context.unavailable": "The pinned source is no longer available.",
   "copilot.history.fileSummary": "File summary · {name}",
   "copilot.history.chatSummary": "Chat summary · {name}",

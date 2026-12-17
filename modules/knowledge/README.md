@@ -66,7 +66,32 @@ For a cited meeting decision or action, `knowledge.entity.get` and `knowledge.en
 
 **Bitemporal knowledge, conflicts and erasure (BP68, U.1–U.8).** Facts, graph provenance, and indexed document passages carry both valid time (`validFrom`/`validTo`) and record time (`recordedAt`/`supersededAt`) in migrations 685–687 (`knowledge_facts`, `knowledge_passage_versions`, `knowledge_conflicts`, plus additive columns on `knowledge_provenance`, `knowledge_passages`, and `pending_changes`). Corrections close `supersededAt` and append a new row rather than overwriting history. `knowledge.search`, `knowledge.answer`, `knowledge.entity.{get,search,related}`, and `knowledge.facts.list` accept optional `asOf` and `knownAt` timestamps while keeping "true now, as known now" as the default; `knowledge.fact.history` lists every recorded version of a fact. Historical queries always enforce the caller's current access to the underlying sources ([decision 0081](../../docs/decisions/0081-bitemporal-knowledge-access.md)) and report explicitly when a requested historical document version is no longer retained. When two sources assert differing values over overlapping valid time, both values remain visible and cited in answers until resolved via `knowledge.conflict.resolve` (or the **Conflicts** queue in **Admin › Apps › Knowledge**), emitting `knowledge.conflict.raised` / `knowledge.conflict.resolved` and routing P2 attention items to the entity type's KG3 owner or knowledge administrators. Personal erasure (`knowledge.person.erase` and `models.learning.erasure.request` via `KNOWLEDGE_ERASURE_PORT`) physically removes every bitemporal version about or attributed to the person and records a content-free audit entry. `BITEMPORAL_KNOWLEDGE_PORT` lets M.4 sandbox replays query as of `knownAt: caseTimestamp`, and N.6 pending-change decision records capture `knownAt`.
 
+For **review**, an explicit business subject name on a newly recorded fact can be found by `knowledge.facts.list` at the matching time. Search uses the name recorded with that version and the caller's current source access. Earlier versions without this field remain searchable by their existing keys, values and evidence. This does not backfill a name from today's directory.
+
 **Forward-only decision evidence extraction (BP92, `Z.17 E.7`, `E.16`; `DEC-BP-107`, `DEC-BP-116`).** Extraction is OFF by default for every `(placeKey, sourceKind)` across Office comments, chat messages, mail, transcript segments, and meeting minutes (`evidence_extraction_places`, `evidence_extraction_runs`, `evidence_extraction_batches` in migrations `750`–`751`). Enabling a place via `knowledge.extraction.evidence.configure` stamps `enabledAt` strictly from the server clock (refusing caller-supplied/backdated timestamps); re-enabling after disabling advances `enabledAt` forward. On every `knowledge.extraction.evidence.run`, items with `sourceTimestamp < enabledAt` are skipped before any model call (zero retroactive history mining). Eligible items are verified against live KG1 indexing and source read rights and processed strictly through the declared `"knowledge.evidence_extract"` model use (`MODEL_SERVICE_PORT`; cleanly returning `skipped_no_model` / `not_configured` with zero errors when no model is configured under `P.3`). Proposed items enter Decisions strictly as `assertion: "inferred"` with `basis`, `confidence`, and PROV-O `extraction_run` provenance via `DECISION_EVIDENCE_PORT.addEvidence` (never incrementing `independentConfirmations` or counting as anyone's position), unmatched items propose draft decisions with `requiresConfirmation: true` and `sourcePath: "model"` via `DECISION_SOURCE_PORT.propose`, and notifications collapse into one Part K `decisions.extraction.batched` attention item per decision owner per batch window via `DECISION_EXTRACTION_INTAKE_PORT`.
+
+## Business context for Studio and Workspace Agent
+
+In **Admin → Knowledge → Organization ontology mappings**, add an entity type and expand **Business terms and connections**. Give it the words people use, the states an observation can report, and the subset that merits review. An alias already in the draft or published mapping suppresses the matching recurring-topic suggestion. Administrators still review suggestions, preview a draft, publish it and can restore an older version.
+
+For a CRM opportunity, an example entry in the mapping draft is
+
+```json
+{
+  "id": "org.Opportunity",
+  "kind": "type",
+  "source": "Customer",
+  "description": "A sales opportunity tracked in the connected CRM.",
+  "aliases": ["Deal", "Sales pipeline"],
+  "states": ["Open", "Blocked", "Won"],
+  "watchStates": ["Blocked"],
+  "outside": { "connectionId": "<Studio connection ID>", "recordType": "Opportunity" }
+}
+```
+
+Use the actual Studio connection or connector ID and the exact record type. A flow or integration records a pointer with `automation.externalRef.upsert` and can update the observed status with `automation.externalRef.refreshStatus`. The organization publishes the mapping once per connection and record type. A disabled or missing connection, a missing grant, an unreadable linked decision or no visible observation leaves the outside type out of discovery. Searching makes no remote request. A status is an observation at the returned time and may be stale. Use the source connector to verify current fields before acting.
+
+Use `knowledge.graph.context` over HTTP, MCP (`knowledge_graph_context`), CLI or as a flow step. Pass a short `query`, an `entity` ID, an ontology `type` or an event in `starter`. A type or starter alone explores the vocabulary. A query can quote a record name. With no arguments a person sees a sample of owned and assigned work and watched observations. The result includes visible sources, relations, risk reasons and candidate operations. Sample counts cover just this response. Discovery considers up to 500 recent reference rows and the personal check examines up to eight tasks and eight outside entities. Do not use it as a complete report or an escalation rule.
 
 ## Plan
 
@@ -74,4 +99,4 @@ For a cited meeting decision or action, `knowledge.entity.get` and `knowledge.en
 | --- | --- | --- |
 | BP75, BP83, BP84 | Bitemporal precedent grounding (`BP75`), decision watch conditions and `Project` logs (`BP83`), and `Policy` bitemporal lookup (`BP84`) | planned |
 | BP92 | Forward-only evidence extraction across Office comments, chat, mail, transcripts, and minutes (`Z.17 E.7`, `E.16`) | done |
-| KG5 | Outside types: record types declared by connections, mapped to one ontology type each, outside records as entities without copies, imports resolved through the same mappings ([KNO-040 to KNO-046](../../docs/requirements-knowledge.md#25-outside-types)) | planned |
+| KG5 | Outside types: record types declared by connections, mapped to one ontology type each, outside records as entities without copies, imports resolved through the same mappings ([KNO-040 to KNO-046](../../docs/requirements-knowledge.md#25-outside-types)) | in progress. Published mappings, connector-gated reference entities and contextual reads work. Connection field declarations and process imports remain open. |

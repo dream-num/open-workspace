@@ -13,6 +13,19 @@ test("Admin previews, publishes and restores an organization ontology mapping", 
   await editor.getByLabel("Organization term").fill("org.Report");
   await editor.getByLabel("Source term").selectOption("Document");
   await editor.getByLabel("Meaning").fill("A reviewed report.");
+  await editor.getByText("Business terms and connections").click();
+  await editor.getByLabel("Aliases").fill("Briefing, Summary");
+  await editor.getByLabel("Business states").fill("Draft, Final");
+  await editor.getByLabel("States to watch").fill("Review");
+  await expect(editor.getByRole("alert")).toContainText("Review");
+  await expect(editor.getByRole("button", { name: "Save mapping draft" })).toBeDisabled();
+  await editor.getByLabel("States to watch").fill("Draft");
+  const outside = editor.getByLabel("Map records from a Studio connection");
+  await outside.check();
+  await editor.getByLabel("Studio connection ID").fill("crm-demo");
+  await editor.getByLabel("Record type in that system").fill("Account");
+  await outside.uncheck();
+  await expect(editor.getByLabel("Studio connection ID")).toHaveCount(0);
   await editor.getByRole("button", { name: "Map a field" }).click();
   await editor.getByRole("textbox", { name: "Field name", exact: true }).fill("subject");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
@@ -40,6 +53,46 @@ test("Admin previews, publishes and restores an organization ontology mapping", 
   await expect(catalog.getByText("A reviewed report.")).toBeVisible();
   await page.reload();
   await expect(editor.getByLabel("Meaning")).toHaveValue("A reviewed report.");
+  await editor.getByText("Business terms and connections").click();
+  await expect(editor.getByLabel("Aliases")).toHaveValue("Briefing, Summary");
+  await expect(editor.getByLabel("States to watch")).toHaveValue("Draft");
+  await editor.getByRole("button", { name: "Add relation" }).click();
+  await editor.getByLabel("Organization term").fill("org.precedes");
+  await editor.getByLabel("Meaning").fill("Happens earlier.");
+  await editor.getByLabel("Find a term").fill("Briefing");
+  await editor.getByRole("button", { name: /org.Report/ }).click();
+  await expect(editor.getByLabel("Meaning")).toHaveValue("A reviewed report.");
+  await editor.getByLabel("Find a term").clear();
+  await editor.getByRole("button", { name: /org.precedes/ }).click();
+  await editor.getByRole("button", { name: "Remove term" }).click();
+  await editor.getByRole("button", { name: "Confirm removal" }).click();
+  await expect(editor.getByLabel("Organization term")).toHaveValue("org.Report");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => editor.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test("Studio offers a private graph review and opens it as an inactive draft", async ({ page, request }) => {
+  const call = async (id: string, data: object) => {
+    const response = await request.post(SERVER + "/workspace-api/capabilities/" + id, { data });
+    expect(response.status()).toBe(200);
+    return response.json();
+  };
+  const task = await call("todos.item.create", { title: "Private renewal", due: "2020-05-03" });
+  try {
+    await expect.poll(async () => (await call("knowledge.graph.context", {})).risks.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.goto("/#/flows");
+    const featured = page.getByRole("region", { name: "Featured templates" });
+    await expect(featured.getByRole("heading", { name: "Review work that needs attention" })).toBeVisible();
+    await expect(featured).not.toContainText("Private renewal");
+    await expect(featured.getByText("Mondays at 9 AM")).toBeVisible();
+    await expect(featured.getByText("Starts off")).toBeVisible();
+    await featured.getByRole("button", { name: "Use template", exact: true }).click();
+    await expect(page).toHaveURL(/#\/flows\/f\//);
+    const flows = await call("automation.flow.list", { format: "document" });
+    expect(flows.find((flow: { id: string }) => page.url().includes(flow.id))?.enabled).toBe(false);
+  } finally {
+    await call("todos.item.complete", { item: task.id });
+  }
 });
 
 test("Admin controls indexing for a Drive folder and the organization without opening its content", async ({ page, request }) => {

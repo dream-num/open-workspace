@@ -4,6 +4,12 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 When drafting a Chat reply, the provider reads the selected conversation through the ordinary permission checks, then asks for only the reply body. The resulting text belongs to the person until they send it from Chat.
 
+## Private review proposals
+
+At the **notice** and **prepare** stages a structured risk takes precedence. The wake sorter returns one label per change in input order. The server separates ordinary tasks from review and ignore decisions. A review needs no second model turn. Multiple concurrent blockers cannot select an arbitrary target. The server extracts evidence from the selected event. It must occur in one current event and match one open task assigned to or owned by the person. The agent checks the graph sample and reopens tasks through their product capability. Truncated samples, ambiguous matches and lost access yield no semantic suggestion. The server selects the entity and builds a manual read-only inspection. Text returned by a model cannot supply IDs, start a schedule or authorize a write.
+
+The existing proposal path keeps the request private and remembers the decision. Approval saves an inactive draft. The Agent page reopens evidence on demand with the viewer's current grants. It stores no task title in the workflow.
+
 ## Shape
 
 - `contracts/` (`@open-workspace/copilot-contracts`): `profile.ts`, the profile and its `agent.md` form, read item by item with what is wrong reported; `runs.ts`, the resolved context, sessions, runs, steps, asks, the run events, what a provider supports, the runs port `CopilotRuns` with its handle `COPILOT_RUNS`, the route of a run's events, how a prompt was given (`promptInputs`) and the name of the voice use (`COPILOT_VOICE_USE`); `speech.ts`, the name of the speech use (`COPILOT_SPEECH_USE`), what a voice reads of an answer (`spokenText`), a person's choice and an answer as audio.

@@ -112,6 +112,45 @@ const byName = (view: FlowRunView) => Object.fromEntries(view.steps.map((step) =
 type Findings = { findings: { severity: string; code: string; message: string; pointer?: string }[] };
 const DESCRIPTION = "when a mail with an invoice arrives, extract the amount and due date, add a row to the Invoices sheet, and tell me in Chat if it is over 1,000";
 
+scenario("a model cannot turn a result or an excluded file into a document step (FAT-02)", async (context, database) => {
+  const { call, connect, mcp, ok } = await server(context, database);
+  await connect();
+  const plan = {
+    name: "Summary", starter: { kind: "manual", values: [{ name: "notes", type: "string" }] },
+    steps: [
+      { kind: "step", name: "summarize", function: "automation.ai.summarize", input: { text: "${ $workflow.input.notes }" } },
+      { kind: "step", name: "save", function: "automation.ai.document", input: { name: "Summary", instructions: "Format", material: "${ $context.summarize.summary }" } },
+    ],
+  };
+  await script([plan, plan, plan, plan, plan]);
+  const denied = await call("automation.flow.draft", { description: "手动运行，输入一段交接记录，请 AI 总结，只返回摘要，不要创建任何文件。" });
+  assert.equal(denied.status, 412);
+  assert.equal(denied.body.detail.draftNeeds, "effects");
+  const excluded = await mcp("automation_flow_draft", { description: "Manually summarize the notes I enter. Do not create a document." });
+  assert.equal(excluded.error, true);
+  const allowed = await ok<{ definition: FlowDocument }>("automation.flow.draft", { description: "手动运行，输入一段交接记录，请 AI 总结，创建一个文档。" });
+  assert.equal(allowed.definition.do.length, 2);
+  assert.deepEqual(await ok("automation.flow.list", { format: "document" }), []);
+});
+
+scenario("step suggestions share flow drafting availability and never become a runnable flow function", async (context, database) => {
+  const { ok, call, tools, connect, mcp } = await server(context, database);
+  const input = { starter: "manual", goal: "Pick one of two paths" };
+  assert.ok(!(await tools()).includes("automation_step_suggest"));
+  assert.equal((await call("automation.step.suggest", input)).body.code, "not_enabled");
+  await connect();
+  assert.ok((await tools()).includes("automation_step_suggest"));
+  assert.ok(!(await ok<{ id: string }[]>("automation.function.list")).some(entry => entry.id === "automation.step.suggest"));
+  assert.equal((await call("automation.step.suggest", { ...input, goal: " " })).status, 400);
+  assert.equal((await call("automation.step.suggest", { ...input, previous: ["a", "b", "c", "d"] })).status, 400);
+  const result = { suggestions: [{ id: "checkIf", reason: "Choose the path by condition." }] };
+  await script([result, result]);
+  assert.deepEqual(await ok("automation.step.suggest", input), result);
+  assert.deepEqual((await mcp("automation_step_suggest", input)).body, result);
+  assert.deepEqual(await ok("automation.flow.list", { format: "document" }), []);
+  assert.deepEqual(await ok("automation.run.list", { format: "document" }), []);
+});
+
 scenario("Ada describes a flow in words and a flowchart is proposed: the mail starter, Extract, Add row, a Check if with two paths and a Chat message on one; nothing is saved and nothing runs (FAT-02)", async (context, database) => {
   const { ok, call, mcp, tools, connect } = await server(context, database);
   // Until an administrator turns it on with a model, describing a flow is not offered, to people or to programs, and says why.

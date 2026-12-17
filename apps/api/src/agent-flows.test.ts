@@ -64,9 +64,9 @@ async function homeserver(context: TestContext) {
   });
 }
 
-async function workspace(context: TestContext, db: Record<string, string>) {
+async function workspace(context: TestContext, db: Record<string, string>, modules = MODULES) {
   const server = await accountsServer(context, {
-    ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES,
+    ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: modules,
     WORKSPACE_CHAT_MATRIX_URL: await homeserver(context), WORKSPACE_CHAT_MATRIX_JWT_KEY: CHAT_KEY,
   });
   const { capability, database, mcp } = server;
@@ -118,6 +118,29 @@ async function workspace(context: TestContext, db: Record<string, string>) {
   const run = (id: string, who = ada) => ok<FlowRunView & { answer?: unknown }>("automation.run.get", { id }, who);
   return { ...server, ok, tool, until, space, flowOf, run, ada, grace, agent };
 }
+
+copilotScenario("a proactive wake proposes the graph review through Studio and saves it off only after acceptance", async (context, db) => {
+  const { ok, until, ada } = await workspace(context, db, MODULES + ",knowledge");
+  const zone = new Date().getUTCHours() === 23 ? "Asia/Tokyo" : "UTC";
+  await ok("calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone: zone, workingDays: [1, 2, 3, 4, 5, 6, 7], hours: [{ start: "00:00", end: "23:59" }], holidays: [], exceptions: [] } }, ada);
+  await ok("todos.item.create", { title: "Private details of the overdue delivery", due: "2020-05-03" }, ada);
+  const graph = await until(() => ok<{ risks: { entity: string }[] }>("knowledge.graph.context", {}, ada), found => found.risks.length > 0, "the graph shows a risk");
+  await ok("copilot.agent.wake", {}, ada);
+  const proposals = () => ok<Asked[]>("workspace.request.list", { role: "decider" }, ada);
+  const create = (request: Asked) => request.capability === "automation.flow.create";
+  const proposal = (await until(proposals, items => items.some(create), "an agent proposal to save the review")).find(create)!;
+  assert.match(JSON.stringify(proposal.input), /knowledge.graph.context/);
+  assert.equal(proposal.input?.definition.do[0].review.with.entity, graph.risks[0].entity);
+  assert.doesNotMatch(JSON.stringify(proposal), /Private details/);
+  const flows = () => ok<(FlowView & { enabled: boolean })[]>("automation.flow.list", { format: "document" }, ada);
+  assert.deepEqual(await flows(), []);
+  await ok("workspace.request.decide", { id: proposal.id, decision: "approve" }, ada);
+  const [flow] = await until(flows, found => found.length === 1, "the accepted review is saved");
+  assert.equal(flow.enabled, false);
+  const checked = await ok<{ findings: { severity: string }[] }>("automation.flow.verify", { id: flow.id, revision: flow.draftRevision }, ada);
+  assert.deepEqual(checked.findings.filter(finding => finding.severity === "error"), []);
+  assert.deepEqual(await ok<FlowRunView[]>("automation.run.list", { format: "document", flow: flow.id }, ada), []);
+});
 
 copilotScenario("WAT-03 and WAT-08: the secretary privately reports personally relevant requests and follows their sources", async (context, db) => {
   const { ok, until, ada, grace, space, database, capability, agent } = await workspace(context, db);

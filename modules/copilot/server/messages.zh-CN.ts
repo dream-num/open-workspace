@@ -1,4 +1,6 @@
 export default {
+  "copilot.flow.inspectTitle": "核查受阻事项的关联工作",
+  "copilot.flow.inspectReason": "有一条未完成的待办可能需要你介入。手动运行时仅查询当前可见的关联工作，不修改记录。",
   "copilot.context.unavailable": "固定的来源已不可用。",
   "copilot.history.fileSummary": "文件总结 · {name}",
   "copilot.history.chatSummary": "会话总结 · {name}",

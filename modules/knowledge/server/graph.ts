@@ -42,6 +42,16 @@ function nameOf(text: string) {
   return characters.length > NAME_LENGTH ? characters.slice(0, NAME_LENGTH).join("") + "…" : characters.join("");
 }
 
+export const cursorOf = (skip: number) => Buffer.from(JSON.stringify({ skip })).toString("base64url");
+/** A cursor is a position among the caller's own results and nothing else: any value only skips some of them. */
+export function skipOf(cursor: string | undefined) {
+  if (cursor === undefined) return 0;
+  let skip: unknown;
+  try { skip = (JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { skip?: unknown }).skip; } catch { skip = undefined; }
+  if (typeof skip !== "number" || !Number.isSafeInteger(skip) || skip < 0) throw new WorkspaceError("invalid_input", "The cursor does not belong to this query.");
+  return skip;
+}
+
 export interface GraphOptions {
   blocked?(context: ExecutionContext, resource: ResourceRef): Promise<boolean>;
   store: KnowledgeRepository;
@@ -89,8 +99,14 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       ? modelFacts.has(source.resource.type) && readable.get(keyOf(source.resource)) === source.evidence.passage.revision
       : source.evidence ? readable.get(keyOf(source.resource)) === source.evidence.passage.revision : reads(source.resource);
     /** Whether an entity's own resource lets it be seen. `ask` must have covered it. */
-    const own = (entity: GraphEntity) => !entity.resource
-      || (entity.resource.workspace === workspace && (!sources.has(entity.resource.type) || reads(entity.resource)));
+    const own = (entity: GraphEntity) => {
+      const ref = entity.resource;
+      if (!ref) return true;
+      if (ref.workspace !== workspace) return false;
+      if (sources.has(ref.type)) return reads(ref);
+      // A missing optional product cannot authorize a previously indexed reference.
+      return !["minutes.summary", "drive.file", "chat.message", "calendar.event", "todos.item", "automation.externalRef"].includes(ref.type);
+    };
     const owned = (entity: GraphEntity) => entity.resource && sources.has(entity.resource.type) ? [entity.resource] : [];
     const counted = (relation: GraphRelation) => relation.type === speakerRelation && !showSpeakers ? [] : relation.sources.filter(source => !turnedOff.has(source.module));
 
@@ -258,16 +274,6 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
     }
   }
 
-  const cursorOf = (skip: number) => Buffer.from(JSON.stringify({ skip })).toString("base64url");
-  /** A cursor is a position among the caller's own results and nothing else: any value only skips some of them. */
-  function skipOf(cursor: string | undefined) {
-    if (cursor === undefined) return 0;
-    let skip: unknown;
-    try { skip = (JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { skip?: unknown }).skip; } catch { skip = undefined; }
-    if (typeof skip !== "number" || !Number.isSafeInteger(skip) || skip < 0) throw new WorkspaceError("invalid_input", "The cursor does not belong to this query.");
-    return skip;
-  }
-
   async function related(input: EntityRelatedInput, context: ExecutionContext): Promise<EntityNeighbourhood> {
     const window = resolveBitemporalWindow(input, now());
     const view = await viewOf(context, store, window);
@@ -331,7 +337,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
 
   /** Aggregate by distinct current source. The unfiltered label and count never cross this boundary. */
   async function recurring(context: ExecutionContext, { label: exact, after = "", excluded, transaction }: {
-    label?: string; after?: string; excluded?: ReadonlySet<string>; transaction?: Pick<KnowledgeRepository, "entities" | "topicObservations">;
+    label?: string; after?: string; excluded?: (label: string) => boolean; transaction?: Pick<KnowledgeRepository, "entities" | "topicObservations">;
   } = {}) {
     const minimum = 3, pageSize = 20, read = transaction ?? store;
     const groups = new Map<string, Map<string, GraphRelation>>();
@@ -344,7 +350,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       const visible = await (await viewOf(context, read)).seen(batch.map(row => row.relation));
       for (const { label, relation } of batch) {
         const [source] = visible.get(relation.id) ?? [];
-        if (source?.origin !== "model" || excluded?.has(label)) continue;
+        if (source?.origin !== "model" || excluded?.(label)) continue;
         if (!groups.has(label)) {
           if (previous !== undefined && groups.get(previous)!.size < minimum) groups.delete(previous);
           if (groups.size > pageSize) { done = true; break; }

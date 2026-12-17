@@ -1242,7 +1242,7 @@ export function startConnections(options: ConnectionsOptions) {
   return {
     capabilities,
     steps: { [connectionSteps.call.id]: step(false), [connectionSteps.wait.id]: step(true), [agentSteps.send.id]: agent } as Readonly<Record<string, EngineStep>>,
-    receive, verifyStep, questions, canProbe, probe,
+    receive, verifyStep, questions, canProbe, probe, usableBy,
   };
 }
 

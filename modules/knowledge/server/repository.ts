@@ -43,7 +43,7 @@ export interface StoredBitemporalFact {
   sourceResource: ResourceRef;
   sourceModule: string;
   origin: "module" | "model";
-  evidence?: { passage?: Pick<KnowledgePassage, "id" | "anchor" | "revision">; quote?: string; confidence?: number };
+  evidence?: { passage?: Pick<KnowledgePassage, "id" | "anchor" | "revision">; quote?: string; confidence?: number; subjectName?: string };
   sourceTime?: number;
   validFrom: number;
   validTo: number | null;

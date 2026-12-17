@@ -105,6 +105,7 @@ export interface GetExternalRefInput {
 }
 
 export interface ListExternalRefsInput {
+  connectedOnly?: boolean;
   connectionId?: string;
   recordId?: string;
   field?: string;
@@ -141,6 +142,7 @@ export interface ExternalReferenceView extends StoredExternalRecordReference {
 }
 
 export interface ExternalReferencesServiceOptions {
+  connected?(context: ExecutionContext): Promise<Set<string>>;
   repository?: CrossSystemTracesRepository;
   automationRepository?: AutomationRepository;
   events: Events;
@@ -429,6 +431,8 @@ export function createExternalReferencesService(options: ExternalReferencesServi
       await assertDecisionReadAccessIfGiven(context, input.decisionId.trim());
     }
 
+    const available = input.connectedOnly ? await options.connected?.(context) ?? new Set<string>() : undefined;
+    if (available && (!available.size || input.connectionId && !available.has(input.connectionId))) return { items: [] };
     const rows = await repository.listExternalReferences(context.workspace, {
       ...(input.connectionId?.trim() ? { connectionId: input.connectionId.trim() } : {}),
       ...(input.recordId?.trim() ? { recordId: input.recordId.trim() } : {}),
@@ -440,6 +444,7 @@ export function createExternalReferencesService(options: ExternalReferencesServi
 
     const visible: ExternalReferenceView[] = [];
     for (const row of rows) {
+      if (available && !available.has(row.connectionId)) continue;
       if (await isExternalReferenceReadableLive(context, row, accessDeps)) {
         visible.push(buildExternalReferenceView(row));
       }
@@ -626,6 +631,7 @@ export function createExternalReferencesService(options: ExternalReferencesServi
         type: "object",
         additionalProperties: false,
         properties: {
+          connectedOnly: { type: "boolean", description: "Only references through a configured, enabled connection available to this caller." },
           connectionId: { type: "string", minLength: 1, maxLength: 200, description: "Filter by outside connection ID." },
           recordId: { type: "string", minLength: 1, maxLength: 500, description: "Filter by external record ID." },
           field: { type: "string", minLength: 1, maxLength: 200, description: "Filter by referenced field name." },

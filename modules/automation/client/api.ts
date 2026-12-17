@@ -7,7 +7,7 @@ import type {
   AdminFlow, FlowDocument, FlowExportView, FlowFinding, FlowFunction, FlowImportResult, FlowRevisionEntry, FlowRunSummary, FlowRunView, FlowScheduleOccurrence, FlowStarter, FlowView,
 } from "@open-workspace/automation-contracts";
 import type { DstPolicy } from "@open-workspace/core/localization";
-import type { FlowDiscover, FlowDraft } from "@open-workspace/automation-contracts/ai";
+import { draftOperations, type FlowDiscover, type FlowDraft, type StepSuggestion, type StepSuggestionRequest } from "@open-workspace/automation-contracts/ai";
 import type { ApprovalView, ConnectionView, ConnectionWithSecret, UsableConnection } from "@open-workspace/automation-contracts/connections";
 import type {
   DataConnectionView, DataNodeAdminView, DataNodeGrantView, DataNodeVersionView,
@@ -19,7 +19,7 @@ import type {
 } from "@open-workspace/automation-contracts/incoming-webhooks";
 import type { FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 
 /*
  * The page's calls of the automation module's capabilities: the same ones programs reach over HTTP and MCP, so the
@@ -105,6 +105,9 @@ export const api = {
   cancel: (id: string) => callCapability<RunHandle>("automation.run.cancel", { id }),
   // Flows from words and from templates (F2): a draft is a proposal the page saves as a flow that is off.
   discover: () => callCapability<FlowDiscover>("automation.template.list", {}),
+  suggestionAvailability: () => capabilityAvailability(draftOperations.suggest.id),
+  suggest: (input: StepSuggestionRequest, signal: AbortSignal) =>
+    callCapability<{ suggestions: StepSuggestion[] }>(draftOperations.suggest.id, input, { signal }),
   draft: (description: string) => callCapability<FlowDraft>("automation.flow.draft", { description }),
   functions: () => callCapability<FlowFunction[]>("automation.function.list", {}),
   starters: () => callCapability<FlowStarter[]>("automation.starter.list", {}),

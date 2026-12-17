@@ -50,7 +50,7 @@ export const automationModelUses: ModelUseDeclaration[] = [
   { id: aiUses.research, kind: "chat", needs: ["structured-output"], sends: ["documents", "messages"], priority: "batch", label: "Research in flows",
     description: "Writes a report on a flow step's question from passages of the workspace's knowledge that the flow's owner may read." },
   { id: aiUses.draft, kind: "chat", needs: ["structured-output"], sends: ["typed"], label: "Flows from words",
-    description: "Drafts a flow from a person's description and the list of starters and steps they may use; the person reads and confirms it." },
+    description: "Drafts a flow or recommends a step using the goal and available catalog. The person chooses what to keep." },
 ];
 
 /**
@@ -64,7 +64,7 @@ export const automationFeatures: ModelFeatureDeclaration[] = [
   { id: "automation.flowResearch", name: "Research in flows", uses: [aiUses.research], runs: "itself",
     description: "Writes a report on a flow step's question when the flow runs, sending passages of the workspace its owner may read." },
   { id: "automation.flowDrafts", name: "Flows from words", uses: [aiUses.draft], runs: "asked", proposed: true,
-    description: "Drafts a flow from a person's description, sending the description and the starters and steps they may use." },
+    description: "Drafts flows and recommends next steps on request, sending the goal, relevant starter and step identifiers and catalog descriptions." },
 ];
 
 /** How much material one step gives a model, in characters: what is beyond it is left out, and the model is told. */

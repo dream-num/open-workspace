@@ -19,7 +19,7 @@ test("KAT-06: a program starts from the ontology, searches, then follows a docum
   const ontology = await call("knowledge_ontology_describe", {});
   const type = (id: string) => ontology.types.find((each: { id: string }) => each.id === id);
   expect(ontology.types.map((each: { id: string }) => each.id)).toEqual(expect.arrayContaining(["Person", "Document", "Message", "Decision", "ActionItem", "Project", "Topic"]));
-  expect(type("Document")).toMatchObject({ module: "core", sameAs: "https://schema.org/DigitalDocument", resources: ["drive.file"] });
+  expect(type("Document")).toMatchObject({ module: "core", sameAs: "https://schema.org/DigitalDocument", resources: ["drive.file", "minutes.summary"] });
   expect(ontology.relations.find((each: { id: string }) => each.id === "authorOf").events).toEqual(expect.arrayContaining(["files.file.created"]));
 
   // Search, then from the passage's resource to the entity it is, and along its relations.

@@ -212,7 +212,7 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
     return { allow: [...new Set(allow)], labels: parent?.labels ?? [] };
   });
   return {
-    module: "calendar", original, private: true,
+    module: "calendar", original, private: true, projectionVersion: "graph-1",
     events: ["calendar.event.created", "calendar.event.updated", "calendar.event.deleted", "calendar.event.responded", "calendar.calendar.deleted"],
     existing: productResources(type, repository.listForIndex),
     async affected(event) {
@@ -233,9 +233,17 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
       if (!occurrence) return;
       const anchor = buildCalendarEventAnchor(row, occurrence);
       if (!anchor) return;
-      return productSnapshot(resource, productPassages({ context: resource, type, id: row.id, revision: String(row.version),
+      const snapshot = productSnapshot(resource, productPassages({ context: resource, type, id: row.id, revision: String(row.version),
         at: Date.parse(occurrence.start), anchor, places: [{ type: CALENDAR, id: row.calendar }], prefix: occurrence.start,
         people: seriesPeople(row), fields: [["title", row.title], ["description", row.description], ["location", row.location]] }));
+      if (!snapshot) return;
+      snapshot.links = [{ subject: "Event", relation: "authorOf", inverse: true, target: { type: "Person", principal: row.createdBy } }];
+      // Only links already visible on the event. In particular, never reconstruct a hidden guest list.
+      for (const file of row.attachments) {
+        const target = file.type === "meet.meeting" ? "Meeting" : file.type === "drive.file" ? "Document" : undefined;
+        if (target) snapshot.links.push({ subject: "Event", relation: "mentions", target: { type: target, resource: { workspace: resource.workspace, type: file.type, id: file.id } } });
+      }
+      return snapshot;
     },
     async readableRevisions(context, resources, mode) {
       // Candidate probes and final admissions each need a fresh batch. Only read it

@@ -1,4 +1,6 @@
+import { businessScopeValid, currentRisk } from "./business-constraints.ts";
 import { goalRunId, startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
+import { AUTOMATION_EXTERNAL_REF_CAPABILITIES, TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
 import { organizationGoalAddressed, type OrganizationGoalReceipt } from "@open-workspace/core/mention";
 import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
 import { chatStarter, isReactionEvent, needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
@@ -19,7 +21,7 @@ import { startsOnTable } from "@open-workspace/automation-contracts/tables";
 import { isOfficeSource, isSheetRangeEvent, matchesSheet, sheetWatch, type SheetChange } from "@open-workspace/automation-contracts/sheet-ranges";
 import { sheetSubscriptions } from "./sheet-ranges.ts";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
-import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
+import { addDays, createTimeService, dateOf, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { StageTimeClass } from "@open-workspace/core/outcomes-stages";
 import { parseTraceparent } from "@open-workspace/core/trace-propagation";
 import { recordCrossSystemSpan, resolveOutboundTrace, type CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
@@ -207,9 +209,24 @@ export function startRunner(options: RunnerOptions) {
   const DAY_LIMIT = 30;
   const sheets = sheetSubscriptions(registry);
   const folders = folderSubscriptions(options.documents);
-  const scopedSource = (type: string) => isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type) || Boolean(events.definition(type)?.flowSubjectRead);
-  const readableEvent = async (context: ExecutionContext, event: EventEnvelope) => {
+  const observation = TRACE_REFS_DRIVERS_EVENTS.externalRefObserved;
+  const scopedSource = (type: string) => type === observation || isOfficeSource(type) || isFolderItemEvent(type) || isReactionEvent(type) || Boolean(events.definition(type)?.flowSubjectRead);
+  const readableEvent = async (context: ExecutionContext, event: EventEnvelope, scoped = false) => {
     const definition = events.definition(event.type);
+    if (event.type === observation) {
+      // The subject is a reference, not a connection. Its reader checks both the connection
+      // and the linked decision, including on resume after a grant has changed.
+      const data = event.data as { id?: string; connectionId?: string; decisionId?: string; recordType?: string; recordId?: string; lastSeenStatus?: string } | undefined;
+      if (event.workspace !== context.workspace || event.module !== "automation" || !event.subject || data?.id !== event.subject) return false;
+      try {
+        const live = await registry.execute(AUTOMATION_EXTERNAL_REF_CAPABILITIES.get, { id: event.subject }, context) as typeof data;
+        if (scoped && (live.recordType !== data.recordType || live.recordId !== data.recordId || live.lastSeenStatus !== data.lastSeenStatus)) return false;
+        return Boolean(live.connectionId && live.connectionId === data.connectionId && live.decisionId === data.decisionId);
+      } catch (error) {
+        if (isWorkspaceError(error) && ["not_found", "forbidden", "not_enabled", "unauthenticated"].includes(error.code)) return false;
+        throw error;
+      }
+    }
     if (definition?.flowSubjectRead) {
       if (event.workspace !== context.workspace || event.resourcetype !== definition.resource || !event.subject || !definition.resource || !options.authorization) return false;
       try { await options.authorization.check(context, { workspace: context.workspace, type: definition.resource, id: event.subject }, "read"); }
@@ -491,6 +508,7 @@ export function startRunner(options: RunnerOptions) {
       const occurrence = run.mode === "live" && run.event?.startsWith("schedule:") ? (run.input as { schedule?: { at?: string } } | undefined)?.schedule?.at : undefined;
       const flowStep = { file: run.flow, ...(occurrence && { scheduled: { revision: run.revision, at: occurrence } }), ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
       const offset = trigger?.type === calendarOccurrenceDue.type ? calendarOffsetOf(definition) : undefined;
+      const scoped = definition.document.metadata?.businessScope !== undefined ? definition : undefined;
       const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
       const scopedSources = trigger && scopedSource(trigger.type) ? [trigger]
         : startsOnAgent(definition) && run.event?.startsWith("judgment:") && Array.isArray(workflowInput)
@@ -538,11 +556,24 @@ export function startRunner(options: RunnerOptions) {
       const waitDays = (await options.waitDays?.(run.workspace)) ?? DAY_LIMIT;
       const zone = await zoneOf(run, definition);
 
+      // Derive calendar bounds once per run attempt from the planned instant, even on late delivery or resume.
+      // Keep the saved input unchanged. A test run has no occurrence and uses its own start time.
+      let expressionInput = workflowInput;
+      if (definition.schedule && ("cron" in definition.schedule || "every" in definition.schedule || "after" in definition.schedule)) {
+        const input = workflowInput as { schedule?: { timeZone?: string } };
+        const plannedZone = occurrence && input.schedule?.timeZone;
+        const localZone = plannedZone && time.isZone(plannedZone) ? plannedZone : zone;
+        const today = dateOf(time.toLocal(occurrence ?? instant(run.at), localZone));
+        expressionInput = { ...input, schedule: { ...input.schedule,
+          yesterday: time.dayBounds(addDays(today, -1), localZone), today: time.dayBounds(today, localZone),
+          tomorrow: time.dayBounds(addDays(today, 1), localZone),
+        } };
+      }
       const scopeOf = (variables: Record<string, unknown>, input: unknown): Scope => ({
         input,
         variables: {
           context: state.context, input,
-          workflow: { id: run.id, input: workflowInput, definition: { document: definition.document }, startedAt: { epoch: { ms: run.at } } },
+          workflow: { id: run.id, input: expressionInput, definition: { document: definition.document }, startedAt: { epoch: { ms: run.at } } },
           runtime: { name: "Open Workspace", version: "1.0.0" }, secrets: {},
           ...variables,
         },
@@ -591,14 +622,14 @@ export function startRunner(options: RunnerOptions) {
                 await options.goals?.read(runContext(run), run.flow, run.revision, receipt) !== source.goal)
               throw new Stop("failed", fail("forbidden", "The original goal or its approved space agent is no longer available."));
           }
-          if (personalEvent || offset || (trigger && (isSheetRangeEvent(trigger.type) || isFolderItemEvent(trigger.type) || isReactionEvent(trigger.type)))) {
+          if (personalEvent || offset || (trigger && (trigger.type === observation || isSheetRangeEvent(trigger.type) || isFolderItemEvent(trigger.type) || isReactionEvent(trigger.type)))) {
             const active = await repository.documentFlow(run.workspace, run.flow);
             if (!stillPersonal(active, run)) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
             }
           }
           for (const source of scopedSources) {
-            if (!await readableEvent(runContext(run), source)) throw new Stop("failed", fail("forbidden", "The source item is no longer available to this flow."));
+            if (!await readableEvent(runContext(run), source, Boolean(scoped))) throw new Stop("failed", fail("forbidden", "The source item is no longer available to this flow."));
           }
           if (offset && trigger) {
             const data = trigger.data as { event: string; recurrenceId: string; at: string };
@@ -837,6 +868,9 @@ export function startRunner(options: RunnerOptions) {
           await record({ ...fresh(key, pointer, name, iteration), state: "failed", attempt: (known?.attempt ?? 0) + 1, startedAt: now(), error });
           throw new Stop("failed", error);
         }
+        if (scoped && definition.effect !== "none" && !await currentRisk(registry, runContext(run), scoped).catch(() => false)) {
+          throw new Stop("failed", fail("precondition_failed", "The risk could no longer be confirmed before the action."));
+        }
         if (parsed.id.startsWith("automation.ai.") && ++ai > limits.aiSteps) throw new Stop("failed", fail("precondition_failed", `The run reached ${limits.aiSteps} AI steps, the most your organization allows in one run.`));
         let input: unknown;
         try {
@@ -996,6 +1030,12 @@ export function startRunner(options: RunnerOptions) {
       }
 
       try {
+        if (scoped) {
+          if ((await options.blocked(run.workspace)).includes("knowledge") ||
+            !await businessScopeValid(registry, runContext(run), definition).catch(() => false)) {
+            throw new Stop("failed", fail("precondition_failed", "The business scope or its access has changed."));
+          }
+        }
         await sequence(definition.do, "/do", {}, []);
       } catch (problem) {
         if (problem instanceof Stop) {
@@ -1033,7 +1073,7 @@ export function startRunner(options: RunnerOptions) {
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
       const personal = needsPersonalActivation(revision.definition);
       const sheet = sheetWatch(revision.definition);
-      const afterActivation = personal || Boolean(sheet) || isFolderItemEvent(event.type) || isReactionEvent(event.type) || events.definition(event.type)?.flowSubjectRead;
+      const afterActivation = personal || event.type === observation || Boolean(sheet) || isFolderItemEvent(event.type) || isReactionEvent(event.type) || events.definition(event.type)?.flowSubjectRead;
       if (personal) {
         if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
           || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;
@@ -1050,7 +1090,10 @@ export function startRunner(options: RunnerOptions) {
       if (scopedSource(event.type)) {
         if (sheet && !matchesSheet(sheet, event.data as SheetChange)) continue;
         const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
-        if (!await readableEvent(reader, event)) continue;
+        const scoped = revision.definition.document.metadata?.businessScope !== undefined;
+        if (!await readableEvent(reader, event, scoped)) continue;
+        if (scoped && ((await options.blocked(event.workspace)).includes("knowledge") ||
+          !await businessScopeValid(registry, reader, revision.definition).catch(() => false))) continue;
       }
       if (event.type === "chat.message.created" || event.type === "chat.forwardrule.message" || event.type === ownMentionReceived) {
         if (flow.enabledBy.kind === "service" && (!options.standing || await options.standing(flow.workspace, flow.enabledBy))) continue;

@@ -1,11 +1,22 @@
 import { useState } from "react";
-import type { Variable } from "@open-workspace/automation-contracts/tree";
+import type { FlowDocument, FlowFunction, FlowStarter } from "@open-workspace/automation-contracts";
+import { variablesAt, type Slot, type Variable } from "@open-workspace/automation-contracts/tree";
 import { writePath, type Reference } from "@open-workspace/automation-contracts/expression";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { Plus, X } from "@open-workspace/client-core/ui/icons";
-import { chipLabel } from "./Chart";
+import { chipLabel, stepName } from "./Chart";
 import type { InputSchema as Schema } from "./labels";
+
+/** Both the picker and a step's fields must see exactly the same outputs at an insertion point. */
+export function variablesForSlot(definition: FlowDocument, slot: Slot, functions: Map<string, FlowFunction>, starters: FlowStarter[], t: ReturnType<typeof useT>) {
+  const type = definition.schedule?.on?.one?.with?.type;
+  const eventData = starters.find(starter => starter.type === type)?.data as Schema | undefined;
+  return variablesAt(definition, slot, name => {
+    const fn = functions.get(name);
+    return fn && { name, input: fn.input as Schema, output: fn.output as Schema, title: stepName(name, t) };
+  }, eventData);
+}
 
 export const typesOf = (schema: Schema | undefined): string[] => [schema?.type].flat().filter((type): type is string => typeof type === "string");
 const fits = (variable: Variable, schema: Schema | undefined) => {

@@ -375,7 +375,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const budgetFactKey = "Project:apollo:q4Budget";
     const v1Budget = await call<{ fact: BitemporalFact }>("knowledge.fact.record", {
       factKey: budgetFactKey,
-      subject: { type: "Project", id: "proj-apollo", name: "Apollo" },
+      subject: { type: "Project", id: "proj-apollo", name: "Apollo Northwind" },
       predicate: "q4Budget",
       value: "$120,000",
       source: { workspace: "default", type: "drive.file", id: budgetDoc.id },
@@ -387,7 +387,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     currentNow = Date.UTC(2026, 10, 5, 14, 0, 0); // 2026-11-05
     const v2Budget = await call<{ fact: BitemporalFact }>("knowledge.fact.record", {
       factKey: budgetFactKey,
-      subject: { type: "Project", id: "proj-apollo", name: "Apollo" },
+      subject: { type: "Project", id: "proj-apollo", name: "Apollo Southwind" },
       predicate: "q4Budget",
       value: "$150,000",
       source: { workspace: "default", type: "drive.file", id: budgetDoc.id },
@@ -410,6 +410,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, bob);
     assert.equal(knownNov6.facts.length, 1);
     assert.equal(knownNov6.facts[0].value, "$150,000");
+
+    // Neither label occurs in the opaque key, predicate, value or document title.
+    const byLabel = async (query: string, knownAt: string, actor = bob) =>
+      (await call<FactsListResult>("knowledge.facts.list", { query, asOf: "2026-10-15", knownAt }, actor)).facts.map(fact => fact.value);
+    assert.deepEqual(await byLabel("Northwind", "2026-11-04"), ["$120,000"]);
+    assert.deepEqual(await byLabel("Southwind", "2026-11-04"), []);
+    assert.deepEqual(await byLabel("Northwind", "2026-11-06"), []);
+    assert.deepEqual(await byLabel("Southwind", "2026-11-06"), ["$150,000"]);
+    assert.deepEqual(await byLabel("Southwind", "2026-11-06", carol), []);
 
     // knowledge.fact.history over BOTH HTTP and MCP returns both versions with exact record intervals!
     const historyHttp = await call<FactHistoryResult>("knowledge.fact.history", { factKey: budgetFactKey }, bob);

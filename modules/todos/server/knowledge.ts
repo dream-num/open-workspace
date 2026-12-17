@@ -64,7 +64,7 @@ export function todoKnowledge(registry: CapabilityRegistry, repository: TodoRepo
     return { allow: [...new Set([...people.map(person => "user:" + person), ...list?.allow ?? []])], labels: list?.labels ?? [] };
   });
   return {
-    module: "todos", private: true, original,
+    module: "todos", private: true, original, projectionVersion: "graph-1",
     events: [...Object.values(todoEvents).map(event => event.type).filter(type => type.startsWith("todos.item.")), todoEvents.listDeleted.type],
     existing: productResources(TODO, repository.listForIndex),
     async affected(event) {
@@ -81,7 +81,20 @@ export function todoKnowledge(registry: CapabilityRegistry, repository: TodoRepo
       const row = await repository.todo(resource.workspace, resource.id);
       if (!row) return;
       const snapshot = productSnapshot(resource, passages(resource, row));
-      if (snapshot && row.parent) snapshot.places.push({ ...resource, id: row.parent });
+      if (!snapshot) return;
+      snapshot.links = [{ subject: "Todo", relation: "owns", inverse: true, target: { type: "Person", principal: row.owner } }];
+      if (row.parent) {
+        const parent = { ...resource, id: row.parent };
+        snapshot.places.push(parent);
+        snapshot.links.push({ subject: "Todo", relation: "partOf", target: { type: "Todo", resource: parent } });
+      }
+      if (row.assignedTo) snapshot.links.push({ subject: "Todo", relation: "assignedTo", target: { type: "Person", principal: row.assignedTo } });
+      if (row.source) {
+        const { type, id } = row.source.type === "chat.conversation" && row.source.anchor?.kind === "message"
+          ? { type: "chat.message", id: row.source.anchor.id } : row.source;
+        const target = type === "minutes.summary" || type === "drive.file" ? "Document" : type === "chat.message" ? "Message" : undefined;
+        if (target) snapshot.links.push({ subject: "Todo", relation: "followsFrom", target: { type: target, resource: { workspace: resource.workspace, type, id } } });
+      }
       return snapshot;
     },
     async readableRevisions(context, resources, mode) {

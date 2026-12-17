@@ -418,6 +418,30 @@ test("a context that can no longer be made ends the task with the reason, and th
   assert.deepEqual([ended.state, ended.error, runs], ["failed", { code: "forbidden", message: "The access of the app that asked for it was taken back.", detail: { resolution: "approve_yourself" } }, 0]);
 });
 
+test("a worker still checking access cannot start a task after returning its lease (N5, CL-05)", async (t) => {
+  let checking = false;
+  const ran: string[] = [];
+  const { tasks, repository, at } = setup({}, async () => {
+    checking = true;
+    await t.waitFor(() => assert.ok(ran.includes("replacement")));
+    return ada;
+  });
+  tasks.define(kind(async () => { ran.push("departing"); }));
+  const other = createTasks({ repository, now: at });
+  other.defineQueue(queue());
+  other.define(kind(async () => { ran.push("replacement"); }));
+  const task = await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.tick();
+  await t.waitFor(() => assert.ok(checking));
+  const draining = tasks.drain(0);
+  await t.waitFor(async () => assert.ok((await repository.get(task.id))!.leaseUntil! < at()));
+  await other.tick();
+  await other.idle();
+  assert.equal(await draining, 1);
+  assert.deepEqual(ran, ["replacement"]);
+  assert.equal((await tasks.get(task.id))?.state, "done");
+});
+
 test("a worker asked to stop takes nothing new, lets what it holds finish in time, and gives back the rest at once (N5, CL-10)", async () => {
   const { tasks, repository, at } = setup({ concurrency: 3 });
   const ran: string[] = [];

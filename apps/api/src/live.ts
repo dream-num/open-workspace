@@ -47,6 +47,8 @@ export function serveLive(context: ServerContext, options: {
   const hub = createLiveHub({
     source: options.events, history: options.events, definitions: () => options.events.definitions(), authorization: options.authorization,
     modulesOff: options.modulesOff, router: config.liveRouter, localBinding: options.localBinding,
+    credentialPages: config.roles.includes("live") && config.database === "postgres"
+      ? Math.floor(config.databasePool / 2) : 1,
     record: config.testing, log: (error) => app.log.error(error),
   });
   const page = config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined;

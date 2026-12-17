@@ -378,6 +378,37 @@ test("a page that stops following stops nothing; cancelling does, and takes back
   assert.equal(state.ran, 0);
 });
 
+test("a pinned thread keeps its address without drafts and checks access again on a follow-up", async () => {
+  const ref = { workspace: ada.workspace, type: "chat.conversation", id: "launch" };
+  const source = { resource: ref, capability: "chat.message.list", description: "Thread", input: { conversation: ref.id, thread: "schedule", forAssistant: true } };
+  const surface = {
+    schemaVersion: 1 as const, workspaceId: ada.workspace, moduleId: "chat", contextId: "thread-view", capturedAt: Date.now(),
+    surfaceId: "chat:thread", providerId: "chat.conversation", resources: [ref], viewState: { conversationName: "Launch", draft: "unsent" },
+    contentRefs: [{ ...source, input: { ...source.input, cursor: "page-one" } }],
+  };
+  let allowed = true;
+  const runs = createRuns({
+    repository: memoryCopilot(), registry: registry(), profiles, settings,
+    contexts: {
+      resolve: async () => ({
+        ...surface, sight: "content", note: "",
+        resources: allowed ? [{ ref, may: { read: true, edit: false } }] : [],
+        refused: allowed ? [] : [{ ref, reason: "not a member" }],
+      }),
+      revisionOf: async () => undefined,
+    },
+    provider: scripted(async () => ({ answer: "Thursday", state: "done" })),
+  });
+  const input = { prompt: "When?", context: surface, pinContext: true };
+  const started = await runs.start(input, ada);
+  assert.deepEqual(started.context?.pinned, { name: "Launch", contentRefs: [source] });
+  for await (const event of runs.follow(started.id, 0, ada, AbortSignal.timeout(5000))) {
+    if (event.type === "run.finished") break;
+  }
+  allowed = false;
+  await assert.rejects(runs.start({ ...input, session: started.session }, ada), { code: "forbidden" });
+});
+
 test("confirming a change validates the current target revision before the approved call is made again", async () => {
   let revision = 4;
   const ref = { workspace: ada.workspace, type: "drive.file", id: "budget" };

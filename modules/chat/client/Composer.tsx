@@ -14,7 +14,7 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { extractWorkspaceLinks, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
-import { errorText, Popover } from "@open-workspace/client-core/shell";
+import { errorText, Popover, PopoverPlacement } from "@open-workspace/client-core/shell";
 import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/resource-links";
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
@@ -26,6 +26,7 @@ import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
 import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type RefObject, type KeyboardEvent } from "react";
 import { Quote } from "./Quote";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
+import { nameOf } from "./conversation-name";
 import { CaptureButton, RecordingOptions, RecordingPanel, type CaptureOffer } from "./Capture";
 import { useHomePane } from "./home-pane";
 import { sameRecordingPlace, screenRecording } from "./capture-recording";
@@ -72,11 +73,11 @@ function hasDraggedFiles(transfer: DataTransfer | null): boolean {
   return [...transfer.types].includes("Files");
 }
 
-export function Composer({ workspace, activeSurface, appPicker, meetingPicker, taskMention, onCreate, canUseTasks, drafts, voiceMode, onVoiceMode, conversation, thread, me, people, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
+export function Composer({ workspace, activeSurface, appPicker, meetingPicker, taskMention, onCreateTask, onCreateActivity, drafts, voiceMode, onVoiceMode, conversation, thread, me, people, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
   meetingPicker?: RefObject<(() => void) | null>;
   taskMention?: RefObject<((person: ChatPerson, title: string) => void) | null>;
-  canUseTasks?: boolean;
-  onCreate?(kind: "poll" | "survey" | "tasks"): void;
+  onCreateTask?(): void;
+  onCreateActivity?(kind: "poll" | "survey"): void;
   appPicker?: RefObject<(() => void) | null>; workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[];
   voiceMode: VoiceMode; onVoiceMode(mode: VoiceMode): void;
   quotePick?: { message: ChatMessage }; editing?: ChatMessage; reedit?: { key: number; draft: RecalledText }; onReeditApplied?(): void; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
@@ -163,13 +164,14 @@ export function Composer({ workspace, activeSurface, appPicker, meetingPicker, t
   const currentDraft = useRef(composing);
   currentDraft.current = composing;
   const canDraft = conversation.may.post.allowed && !editing && !busy;
+  const conversationName = nameOf(conversation, me, t);
   useEffect(() => {
     if (!activeSurface || conversation.encrypted || isEphemeral) return;
     const resource = { workspace, type: CONVERSATION, id: conversation.id };
     return provideSurface(() => ({
       moduleId: "chat", surfaceId: thread ? "chat:thread" : "chat:conversation", providerId: "chat.conversation", resources: [resource],
       contentRefs: [{ resource, ...capability("chat.message.list", { conversation: conversation.id, ...(thread && { thread }), forAssistant: true }, "the open Chat conversation or thread") }],
-      viewState: { canDraftReply: canDraft },
+      viewState: { canDraftReply: canDraft, conversationName },
     }), "editor", canDraft ? (reply) => {
       const draft = currentDraft.current;
       const end = draft.text.length;
@@ -179,7 +181,7 @@ export function Composer({ workspace, activeSurface, appPicker, meetingPicker, t
       focusEditor();
       return true;
     } : undefined);
-  }, [activeSurface, workspace, me, conversation.id, conversation.encrypted, thread, canDraft]);
+  }, [activeSurface, workspace, me, conversation.id, conversation.encrypted, isEphemeral, conversationName, thread, canDraft]);
 
   const meetReady = Boolean(appById("meet") && appById("meet")!.state !== "planned");
   const [trackInput] = useState(() => createInputHistory(source => emojiDraft(source, emojiPattern).value));
@@ -1130,19 +1132,23 @@ export function Composer({ workspace, activeSurface, appPicker, meetingPicker, t
       {recordingHere && <RecordingPanel state={recordingHere} onPause={screenRecording.pause} onResume={screenRecording.resume} onStop={screenRecording.stop}
         onDiscard={screenRecording.discard} onAdd={addRecording} onAgain={() => { screenRecording.discard(); setRecordingOptions(true); }}/>}
       <div className="ch-tools" data-empty={empty}>
-        {!isEphemeral && <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={24}/>} align="start">
-          <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => upload.current?.click()}><Paperclip size={20}/>{t("chat.uploadFromDevice")}</button>
-          <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => setPicking(true)}><FolderOpen size={20}/>{t("chat.addFromDrive")}</button>
-          {onCreate && !editing && <>
-            <hr/>
-            {canUseTasks && !conversation.people.some(person => person.id === me && person.external) && <button type="button" onClick={() => onCreate("tasks")}><CircleCheck size={20}/>{t("chat.tasks.new")}</button>}
-            <button type="button" onClick={() => onCreate("poll")}><ListChecks size={20}/>{t("chat.poll.create")}</button>
-            <button type="button" onClick={() => onCreate("survey")}><FileText size={20}/>{t("chat.survey.create")}</button>
-          </>}
-          {/* A composer too narrow for the capture button keeps its two entries here (CHAT-172). */}
-          {!editing && offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors className="ch-screenshot-icon" size={20}/>{t("chat.capture.screenshot")}</button>}
-          {!editing && offer.recording && <button type="button" className="ch-narrow-only" disabled={Boolean(offer.recordingReason)} title={offer.recordingReason} onClick={() => setRecordingOptions(true)}><ScreenRecord size={20}/>{t("chat.capture.recording")}</button>}
-        </Popover>}
+        {!isEphemeral && <PopoverPlacement side="top">
+          <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={24}/>} align="start">
+            <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => upload.current?.click()}><Paperclip size={20}/>{t("chat.uploadFromDevice")}</button>
+            <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => setPicking(true)}><FolderOpen size={20}/>{t("chat.addFromDrive")}</button>
+            {!editing && (onCreateTask || onCreateActivity) && <>
+              <hr/>
+              {onCreateTask && <button type="button" onClick={onCreateTask}><CircleCheck size={20}/>{t("chat.tasks.new")}</button>}
+              {onCreateActivity && <>
+                <button type="button" onClick={() => onCreateActivity("poll")}><ListChecks size={20}/>{t("chat.poll.create")}</button>
+                <button type="button" onClick={() => onCreateActivity("survey")}><FileText size={20}/>{t("chat.survey.create")}</button>
+              </>}
+            </>}
+            {/* A composer too narrow for the capture button keeps its two entries here (CHAT-172). */}
+            {!editing && offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors className="ch-screenshot-icon" size={20}/>{t("chat.capture.screenshot")}</button>}
+            {!editing && offer.recording && <button type="button" className="ch-narrow-only" disabled={Boolean(offer.recordingReason)} title={offer.recordingReason} onClick={() => setRecordingOptions(true)}><ScreenRecord size={20}/>{t("chat.capture.recording")}</button>}
+          </Popover>
+        </PopoverPlacement>}
         <button type="button" className={formatting ? "on" : undefined} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onMouseDown={event => event.preventDefault()} onClick={() => { setFormatting(!formatting); focusEditor(); }}><Type size={24}/></button>
         <span className="ch-emoji-holder">
           <button ref={emojiTrigger} type="button" aria-expanded={emoji} aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={24}/></button>

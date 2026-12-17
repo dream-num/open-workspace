@@ -27,7 +27,7 @@ import { administers } from "@open-workspace/core/organization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
   AUTONOMOUS_USE, IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
-  type SessionSummary, type SessionView, type StartRun,
+  pinnedContext, type SessionSummary, type SessionView, type StartRun,
   copilotRunStarted, copilotSessionRemoved, type SkillFlow,
 } from "@open-workspace/copilot-contracts";
 import { appointmentMark, carryAppointment } from "@open-workspace/server-core/agent-delegations";
@@ -203,6 +203,22 @@ const taskSession = (request: AgentRunRequest) => request.connector !== undefine
   ? `mention-${fingerprintOf(request.connector, request.task)}` : `own-${fingerprintOf("own", request.task)}`;
 
 const copilotMessages = moduleMessages(english, { "zh-CN": chinese });
+
+/** Keep source names in the private history title, separate from the instructions sent to the model. */
+async function summaryTitle(context: ExecutionContext, file: string | undefined, action: StartRun["chatAction"], resolved?: ResolvedContext) {
+  if (file) return (await copilotMessages(context))("copilot.history.fileSummary", { name: file });
+  if (resolved?.moduleId !== "chat") return;
+  const view = resolved.viewState;
+  if (!view || typeof view !== "object" || !("conversationName" in view)) return;
+  const { conversationName: name, ...rest } = view;
+  resolved.viewState = rest;
+  if (!action || action === "draftChatReply" || typeof name !== "string" || !name.trim()) return;
+  const t = await copilotMessages(context);
+  if (action === "summarizeUnreadChat") return t("copilot.history.unreadSummary", { name });
+  if (action === "summarizeChatWithDocuments") return t("copilot.history.chatWithDocuments", { name });
+  if (resolved.contentRefs[0]?.input.thread) return t("copilot.history.threadSummary", { name });
+  return t("copilot.history.chatSummary", { name });
+}
 
 function linkedFlows(choice?: Awaited<ReturnType<Skills["forRun"]>>) {
   const linked = choice?.applied.filter(skill => skill.flows?.length) ?? [];
@@ -1880,6 +1896,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         throw new WorkspaceError("forbidden", "Select exactly one saved passage to proofread.");
       }
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
+      const pinned = input.pinContext && resolved ? pinnedContext(resolved, input.chatAction) : undefined;
+      if (input.pinContext && !pinned) throw new WorkspaceError("forbidden", (await copilotMessages(context))("copilot.context.unavailable"));
       if (input.docAction !== "inlineDocumentSummary") ordinaryDocumentContext(resolved);
       const fileSummary = input.summarizeAttachment && turnAttachments ? selectedAttachment(turnAttachments.attachments[0]) : undefined;
       let bounded: Live["bounded"] = fileSummary;
@@ -1915,6 +1933,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             sight: resolved.sight,
             note: resolved.note,
             resources: resolved.resources.map((entry) => entry.ref),
+            ...(pinned && { pinned }),
             ...(storedAttachments ? { attachments: storedAttachments } : {}),
           }
         : storedAttachments
@@ -1929,6 +1948,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
       if (sources) await requireSelected(sources, registry, await sourceCaller(record, context), input.sourceSelection);
+      const summary = await summaryTitle(context, fileSummary ? storedAttachments?.[0].name : undefined, input.chatAction, resolved);
       let title = "";
       const earlier = await repository.atomically(async (store) => {
         if (recording && (await store.work(context.workspace, context.actor.id))?.voiceClaim?.token !== recording.token)
@@ -1954,7 +1974,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           throw new WorkspaceError("conflict", "Start a separate conversation for setup help.");
         if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
         const agentName = privateChat ? (await store.agent(context.workspace, context.actor.id))?.name : undefined;
-        title = agentName ?? found?.title ?? displayText.limit(prompt.replace(/\s+/g, " "), 80);
+        title = agentName ?? found?.title ?? displayText.limit((summary ?? prompt).replace(/\s+/g, " "), 80);
         const session: StoredSession = { id: sessionId, workspace: context.workspace, user: context.actor.id, title, createdAt: found?.createdAt ?? at, updatedAt: at };
         await store.putSession(session);
         await store.putRun(record);

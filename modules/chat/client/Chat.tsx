@@ -12,7 +12,6 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, AtSign, BellOff, Check, ChevronDown, ChevronRight, Clock3, EllipsisVertical, FolderInput, Headphones, House, Menu, MessageSquarePlus, Moon, Pencil, Pin, Plus, Settings, Star, Trash2, PictureInPicture, X, MailOpen } from "@open-workspace/client-core/ui/icons";
-import type { Availability } from "@open-workspace/core/capability";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
@@ -27,7 +26,7 @@ import { chatStorage } from "./local";
 import { conversationRefresh, type Activity } from "./conversation-refresh";
 import { useChatCalls } from "./ChatCalls";
 import { ChatSearch } from "./ChatSearch";
-import { Conversation, nameOf } from "./Conversation";
+import { Conversation, nameOf, type ComposerTool } from "./Conversation";
 import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDialog, SectionDialog } from "./Dialogs";
 import { ThreadBranch, ThreadBrowser } from "./ThreadNavigation";
 import { ConversationAvatar } from "./GroupAvatar";
@@ -71,6 +70,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [conversations, setConversations] = useState<ConversationView[]>();
   const [sections, setSections] = useState<ChatSectionView[]>([]);
   const [popup, setPopup] = useState<{ id: string; scope: string; minimized: boolean }>();
+  // Carry a single click across expansion, including when the pop-up unmounts. Back should only restore the conversation.
+  const [pendingTool, setPendingTool] = useState<{ id: string; scope: string; tool: ComposerTool }>();
+  useEffect(() => { setPendingTool(undefined); }, [route, storage?.scope]);
   const [navError, setNavError] = useState("");
   const [builtinCollapsed, setBuiltinCollapsed] = useState<BuiltinCollapsed>(OPEN_SECTIONS);
   const [agentHome, setAgentHome] = useState<{ scope: string; spaces: AgentHomeSpace[] }>();
@@ -155,17 +157,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }, [ready, storage]);
   const offered = translation && translation.scope === storage?.scope && translation.status.message.state === "ready" ? translation.status : undefined;
   const scope = storage?.scope;
-  // Recheck on entry. The shared availability cache coalesces nearby switches.
   const inConversation = place.view === "conversation";
-  const [summary, setSummary] = useState<{ scope: string; availability?: Availability }>();
-  useEffect(() => {
-    if (!ready || !scope || !inConversation) return;
-    let live = true;
-    void chatApi.summaryAvailability().then(availability => {
-      if (live) setSummary(previous => previous?.scope === scope && previous.availability === availability ? previous : { scope, availability });
-    }, () => { if (live) setSummary(undefined); });
-    return () => { live = false; };
-  }, [ready, scope, status, inConversation, current, who]);
   const feed = useRef<ReturnType<typeof conversationRefresh<ConversationView>>>(undefined);
   const load = useCallback(() => feed.current?.reload(), []);
   useEffect(() => {
@@ -624,8 +616,12 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const renderConversation = (id: string, floating: boolean) => {
     const target = !floating && place.view === "conversation" ? place : undefined;
     return <Conversation calls={calls} narrow={narrow} key={JSON.stringify([storage.scope, id, membershipVersion])} storage={storage} id={id} thread={target?.thread} message={target?.message} ask={target?.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+          requestedTool={target && !inHome && !target.thread && pendingTool?.scope === storage.scope && pendingTool.id === id ? pendingTool.tool : undefined}
+          onExpandTool={tool => {
+            setPendingTool({ id, scope: storage.scope, tool });
+            location.hash = conversationHref({ conversation: id });
+          }}
           initialView={conversations?.find(row => row.id === id && row.people[0]?.id === me)}
-          summaryAvail={summary?.scope === storage.scope ? summary.availability : undefined}
           ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
           quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} onQuickReactionUnavailable={onQuickReactionUnavailable} hasMailbox={hasMailbox} hasTasks={hasTasks}
           popup={floating ? { minimize: () => setPopup(previous => previous && { ...previous, minimized: true }), close: () => setPopup(undefined) } : undefined}

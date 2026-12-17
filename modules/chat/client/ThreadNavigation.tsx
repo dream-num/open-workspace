@@ -28,7 +28,11 @@ function useThreadRevision(conversation: string, enabled: boolean) {
   return revision;
 }
 
-const threadLink = (root: ChatMessage, inHome = false) => conversationHref({ conversation: root.conversation, thread: root.id, message: root.threadMatch?.id }, inHome);
+function threadLink(root: ChatMessage, inHome = false) {
+  const latest = root.replies?.latestReply;
+  const message = root.threadMatch?.id ?? (root.removed && latest?.state === "available" ? latest.message : undefined);
+  return conversationHref({ conversation: root.conversation, thread: root.id, message }, inHome);
+}
 
 export function FollowedStar() {
   const t = useT();
@@ -72,12 +76,14 @@ export function ThreadBranch({ view, name, active, children, onBrowse, onNavigat
   </div>;
 }
 
-export function ThreadBrowser({ conversation, name, onClose, onNavigate, inHome }: { inHome: boolean; conversation: string; name: string; onClose(): void; onNavigate?(): void }) {
+export function ThreadBrowser({ conversation, name, onClose, onNavigate, inHome, unreadFollowed = false }: {
+  unreadFollowed?: boolean; inHome: boolean; conversation: string; name: string; onClose(): void; onNavigate?(): void;
+}) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [resolution, setResolution] = useState<ThreadFilters["resolution"]>();
-  const [followedOnly, setFollowedOnly] = useState(false);
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [followedOnly, setFollowedOnly] = useState(unreadFollowed);
+  const [unreadOnly, setUnreadOnly] = useState(unreadFollowed);
   const revision = useThreadRevision(conversation, true);
   const filters = { conversation, query: query.trim(), resolution, followedOnly, unreadOnly };
   return <Dialog wide className="ch-thread-browser" title={t("chat.thread.inRoom", { name })} onClose={onClose}>
@@ -123,7 +129,7 @@ function ThreadResults({ conversation, query, resolution, followedOnly, unreadOn
         roots = found.results;
         more = found.cursor;
       } else {
-        const found = await chatApi.threads({ ...filters, before: typeof page === "number" ? page : undefined, limit: PAGE + 1 });
+        const found = await chatApi.threads({ ...filters, includeLatestReply: unreadOnly, before: typeof page === "number" ? page : undefined, limit: PAGE + 1 });
         roots = found.slice(0, PAGE);
         if (found.length > PAGE) more = roots.at(-1)?.replies?.lastPosition;
       }

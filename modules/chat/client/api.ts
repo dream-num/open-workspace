@@ -326,6 +326,7 @@ export const chatApi = {
       ...(comment ? { comment } : {}),
     }),
   reopenTodo: (item: string) => callCapability<SpaceTodoBoardItem>("todos.item.reopen", { item }),
+  readAll: (conversation: string) => callCapability<{ moved: boolean }>("chat.read.mark", { conversation, all: true }),
   read: (conversation: string, thread?: string, message?: string) =>
     callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),
   unread: () => callCapability<{ conversations: number; mentions: number; threads: number }>("chat.unread.get"),

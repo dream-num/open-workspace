@@ -3971,8 +3971,11 @@ export function createChat(deps: ChatDeps) {
       return { disabled: false, readers, seen: [...seen], ...(counts ? { counts: counts.result() } : {}), ...(next ? { next } : {}) };
     },
 
-    async read(context: ExecutionContext, input: { conversation: string; thread?: string; message?: string }) {
+    async read(context: ExecutionContext, input: { conversation: string; thread?: string; message?: string; all?: boolean }) {
       const { conversation, member } = await within(context, input.conversation);
+      if (input.all && (input.thread !== undefined || input.message !== undefined)) {
+        throw new WorkspaceError("invalid_input", "Mark all as read without specifying a thread or message.");
+      }
       const thread = input.thread ?? "";
       let position: number;
       if (input.message) {
@@ -3986,7 +3989,7 @@ export function createChat(deps: ChatDeps) {
       const policy = input.message && context.actor.kind === "person" && conversation.kind !== "self" && conversation.kind !== "ephemeral"
         ? await receiptPolicy(context.workspace) : undefined;
       const user = context.actor.id;
-      if (deps.batchReads && repository.orderedRead && events?.publishOrdered) {
+      if (!input.all && deps.batchReads && repository.orderedRead && events?.publishOrdered) {
         const moved = await repository.orderedRead({
           entry: { workspace: context.workspace, conversation: conversation.id, user, thread, position, at: now() },
           receipt: policy && (policy.mode === "on" || policy.mode === "personal")
@@ -3995,14 +3998,33 @@ export function createChat(deps: ChatDeps) {
         }, events.publishOrdered);
         return { conversation: conversation.id, thread: thread || null, position, moved };
       }
+      // Resolve visible positions before taking the reader lock. The scoped writer only advances markers.
+      const targets = [{ thread, position }];
+      if (input.all) {
+        const at = now();
+        const limit = 100;
+        let before: number | undefined;
+        do {
+          const roots = await repository.threadRoots(context.workspace, user, conversation.id, readableFloor(member), at,
+            { unreadOnly: true, includeLatestReply: true, before }, limit);
+          for (const root of roots) {
+            if (root.latestReply) targets.push({ thread: root.id, position: root.latestReply.position });
+          }
+          if (roots.length < limit) break;
+          before = roots.at(-1)?.latestReply?.position;
+        } while (before !== undefined);
+      }
       const moved = await scopedWrite(repository, context.workspace, { kind: "read", conversation: conversation.id, user }, async store => {
         // Revision -1 identifies a mandatory receipt, independent of the saved personal choice.
         const preference = policy?.mode === "personal" ? await store.receiptPreference(context.workspace, context.actor.id) : undefined;
         const share = policy && (policy.mode === "on" || preference?.enabled)
           ? { policy: policy.key, revision: preference?.revision ?? -1, joined: member.addedAt, floor: readableFloor(member) } : undefined;
-        const changed = await store.acknowledgeRead({ workspace: context.workspace, conversation: conversation.id, user: context.actor.id, thread, position, at: now() }, share);
-        if (changed) {
-          await publish(context, "chat.read.changed", { conversation: conversation.id, thread: thread || null }, context.actor.id);
+        const at = now();
+        let changed = false;
+        for (const target of targets) {
+          if (!await store.acknowledgeRead({ workspace: context.workspace, conversation: conversation.id, user, ...target, at }, share)) continue;
+          changed = true;
+          await publish(context, "chat.read.changed", { conversation: conversation.id, thread: target.thread || null }, user);
         }
         return changed;
       });

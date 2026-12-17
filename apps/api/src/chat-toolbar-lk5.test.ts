@@ -187,6 +187,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("chat.unread.mark", { conversation: space.id, thread: m1.id, message: reply.id }, grace);
     assert.equal((await ok<ChatMessage>("chat.message.get", { conversation: space.id, message: m1.id }, grace)).replies?.unread, 1);
 
+    // A single conversation-wide read clears both manually marked timelines.
+    const all = { conversation: space.id, all: true };
+    assert.equal((await mcpOk<{ moved: boolean }>("chat.read.mark", all, grace)).moved, true);
+    assert.equal((await ok<ConversationView>("chat.conversation.get", { conversation: space.id }, grace)).unread, 0);
+    assert.equal((await ok<ChatMessage>("chat.message.get", { conversation: space.id, message: m1.id }, grace)).replies?.unread, 0);
+    assert.equal((await ok<{ moved: boolean }>("chat.read.mark", all, grace)).moved, false);
+
     // -------------------------------------------------------------------------
     // 3. Private starred messages (CHAT-142) — HTTP & MCP, privacy, pagination, access loss
     // -------------------------------------------------------------------------

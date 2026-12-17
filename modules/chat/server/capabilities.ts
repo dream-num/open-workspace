@@ -1084,10 +1084,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.read.mark", idempotent: true,
       acts: [{ act: "mark_read", resource: "chat.conversation", target: "conversation" }],
-      description: "Marks the caller's main timeline of a conversation, or one thread, read up to a message or to its latest. Reading the main timeline leaves threads' replies unread; the caller's other devices follow. Naming a message also shares a receipt when allowed.",
-      input: object({ conversation: conversationId, thread: threadRoot("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest.") }, ["conversation"]),
+      description: "Marks the caller's main timeline of a conversation, or one thread, read up to a message or to its latest. By default reading the main timeline leaves replies unread. Set all to mark the main timeline and every visible thread in this conversation read. Naming a message also shares a receipt when allowed.",
+      input: object({ conversation: conversationId, thread: threadRoot("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest."),
+        all: { type: "boolean", description: "Include all threads. Omit thread and message when true." } }, ["conversation"]),
       output: { type: "object", required: ["conversation", "position", "moved"], properties: { conversation: { type: "string" }, thread: { type: ["string", "null"] }, position: { type: "integer" }, moved: { type: "boolean" } } },
-    }, (input, context) => chat.read(context, input as { conversation: string; thread?: string; message?: string })),
+    }, (input, context) => chat.read(context, input as { conversation: string; thread?: string; message?: string; all?: boolean })),
     command({
       id: "chat.unread.mark", idempotent: true,
       acts: [{ act: "mark_read", resource: "chat.conversation", target: "conversation" }],

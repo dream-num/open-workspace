@@ -592,6 +592,51 @@ test("assistant reads respect conversation membership, visible history and encry
   assert.ok((await setup.call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.length);
 });
 
+test("CHAT-031: marking all read covers this conversation's threads privately and leaves later replies unread", async () => {
+  const setup = chatFor(homeserver.url);
+  const { id: conversation } = await space(setup, ["grace", "bob"]);
+  const send = (text: string, thread?: string) => setup.call<ChatMessage>("chat.message.send", { conversation, text, thread }, as("ada"));
+  const first = await send("Followed");
+  const second = await send("Other");
+  await setup.call("chat.thread.follow", { conversation, thread: first.id, following: true }, as("grace"));
+  const reply = await send("One", first.id);
+  await send("Two", second.id);
+  const all = { conversation, all: true };
+  const mark = () => setup.call<{ moved: boolean }>("chat.read.mark", all, as("grace"));
+  const unread = (user: string) => setup.call<ChatMessage[]>("chat.thread.list", { conversation, unreadOnly: true }, as(user));
+  for (const target of [{ thread: first.id }, { message: first.id }]) {
+    assert.equal(await refusal(setup.call("chat.read.mark", { ...all, ...target }, as("grace"))), "invalid_input");
+  }
+  assert.ok(["forbidden", "not_found"].includes(await refusal(setup.call("chat.read.mark", all, as("hedy")))));
+  assert.equal((await unread("grace")).length, 2);
+  assert.equal((await mark()).moved, true);
+  assert.equal((await mark()).moved, false);
+  assert.deepEqual(await unread("grace"), []);
+  assert.equal((await unread("bob")).length, 2);
+  const view = await setup.call<ConversationView>("chat.conversation.get", { conversation }, as("grace"));
+  assert.equal(view.unread, 0);
+  assert.equal(view.threadUnread, 0);
+  for (const message of [first.id, reply.id]) {
+    const result = await setup.call<{ readers: unknown[] }>("chat.receipt.list", { conversation, messages: [message] }, as("ada"));
+    assert.deepEqual(result.readers, []);
+  }
+  await send("Later", first.id);
+  assert.deepEqual((await unread("grace")).map(root => root.id), [first.id]);
+});
+
+test("CHAT-031: mark all reaches unread threads beyond the first page", async () => {
+  const setup = chatFor(homeserver.url, { "chat.messages.perMinute": 1000 });
+  const { id: conversation } = await space(setup, ["grace"]);
+  for (let i = 0; i < 101; i++) {
+    const root = await setup.call<ChatMessage>("chat.message.send", { conversation, text: `Topic ${i}` }, as("ada"));
+    await setup.call("chat.message.send", { conversation, thread: root.id, text: "Reply" }, as("ada"));
+  }
+  const unread = () => setup.call<ChatMessage[]>("chat.thread.list", { conversation, unreadOnly: true, limit: 100 }, as("grace"));
+  assert.equal((await unread()).length, 100);
+  await setup.call("chat.read.mark", { conversation, all: true }, as("grace"));
+  assert.deepEqual(await unread(), []);
+});
+
 test("the unread Home source reads only the member's unread timeline and followed replies, without moving markers", async () => {
   const setup = chatFor(homeserver.url);
   const room = await space(setup, ["grace"]);

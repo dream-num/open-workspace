@@ -59,6 +59,14 @@ In Open Workspace, [search from split Home](../../tests/chat-sections.spec.ts) u
 | Timeline attachments | [Deferred cards](../../modules/chat/DESIGN.md#loading-a-long-timeline) reserve up to 440px in width. File and workspace link placeholders are 440px and 400px high, respectively, reduced by 80px at widths up to 600px. Recorded video previews use 16:9. These are estimates from the workspace card styles, unmeasured in Google Chat. |
 | Open conversation | The conversation name opens a menu with dividers and accessible group labels. Manage conversation opens a dialog with navigation on the left, or a scrolling tab row on phones. Chat history contains the personal clear action. Deleting the space affects all members. Notification controls, Star and Pin appear on separate rows. Call and summary appear when available. The folder opens Shared files and the member count opens a list with Add people and Manage members. The pop-up button sits beside the name. |
 
+## Unread threads and read actions, checked on 2026-12-17
+
+[Google Chat’s thread guide](https://support.google.com/chat/answer/12176589?hl=en) describes the blue dot for unread replies in followed threads and the Following and Unread filters. [Google Chat’s read guide](https://support.google.com/chat/answer/9965883?hl=en) covers the options menu in navigation and Home. In Chrome, hovering a Google Chat Home row revealed an envelope and More options. Both offered a read toggle. Right-clicking a conversation or a thread opened no Chat menu.
+
+In Open Workspace the 8px drawer dot has a separate 28px button beside the pop-up action. Hover or focus shows the number of followed threads with unread replies. Activating the dot opens the conversation's thread browser with Following and Unread selected, most recent reply first. Selecting the conversation name still opens its main timeline.
+
+Home shows the envelope and More options on hover or keyboard focus, and keeps them visible on touch. Mark as read and Mark as unread affect only that row. Mark all as read in the conversation menu also clears unread replies. The drawer keeps its right-click shortcut to the same conversation menu. Home leaves right-click to the browser. [Browser coverage](../../tests/chat.spec.ts).
+
 ## Conversation tools and drawer, checked on 2026-12-16
 
 In OWS, **View all threads** uses the same double speech bubble as **Reply in thread**. The header uses a 20px icon and the message toolbar uses an 18px icon. Only the visible list fills the header icon and highlights its button. From an individual thread, View all threads returns to that list. The open folder in the conversation header opens Shared files, with an accessible name and a desktop tooltip.

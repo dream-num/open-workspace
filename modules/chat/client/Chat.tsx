@@ -84,7 +84,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const draggingRef = useRef<{ id: string; section: string } | null>(null);
   const [invitations, setInvitations] = useState<ChatInvitationView[]>([]);
   const [invitationError, setInvitationError] = useState("");
-  const [threadBrowser, setThreadBrowser] = useState<{ room: string; fromDrawer: boolean }>();
+  const [threadBrowser, setThreadBrowser] = useState<{ room: string; fromDrawer: boolean; unreadFollowed?: boolean }>();
   const threadRoom = threadBrowser?.room;
   const browsingFromDrawer = threadBrowser?.fromDrawer === true;
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 899px)").matches);
@@ -470,6 +470,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
     setNavError("");
     void work.then(load, failure => setNavError(errorText(failure)));
   }
+  function markUnread(id: string, message: string, thread?: string) {
+    if (current === id && (!thread || (place.view === "conversation" && place.thread === thread))) location.hash = "#/chat";
+    if (popup?.id === id && !thread) setPopup(undefined);
+    saveRow(chatApi.markUnread(id, message, thread));
+  }
   const closeNarrowDrawer = () => { if (narrow) setDrawer(false); };
   const groupOf = (view: ConversationView) => groups?.[view.id] ?? (view.kind === "space" ? "spaces" : "direct");
   const unassigned = allConversations.filter(view => !sectionByConversation.has(view.id));
@@ -503,7 +508,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     const group = targetKey === "default:direct" ? "direct" : targetKey === "default:spaces" ? "spaces" : undefined;
     assignConversation(convId, targetSectionId, group);
   };
-  const unreadSummary = (items: ConversationView[]) => {
+  const unreadSummary = (items: ConversationView[], showDot = true) => {
     let unread = 0;
     let threads = 0;
     let mentions = 0;
@@ -517,12 +522,13 @@ export default function Chat({ app, route, files }: AppPageProps) {
     return <>
       {mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
       {unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: unread })}>{unread}</span>
-        : threads > 0 && <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: threads })}/>}
+        : showDot && threads > 0 && <span className="ch-dot" data-tooltip={t("chat.unreadThreads", { count: threads })} aria-label={t("chat.unreadThreads", { count: threads })}/>}
     </>;
   };
   const conversationLink = (view: ConversationView) => {
     const name = nameOf(view, me, t);
     const unread = !view.muted && (view.unread > 0 || view.threadUnread > 0);
+    const dot = unread && view.unread === 0 ? t("chat.unreadThreads", { count: view.threadUnread }) : undefined;
     const other = view.people.find((person) => person.id !== me) ?? view.people[0];
     const peerDeparted = view.kind === "direct" && Boolean(view.peerDeparted || other?.state === "departed" || other?.state === "erased");
     const peerErased = view.peerState === "erased" || other?.state === "erased";
@@ -555,18 +561,21 @@ export default function Chat({ app, route, files }: AppPageProps) {
           title={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}><Clock3 size={14}/></span>}
         {peerDeparted && <span className="ch-nav-former">{t(peerErased ? "chat.deletedUser" : "chat.formerMember")}</span>}
         {view.muted && <span className="ch-ignored-icon" role="img" title={t("chat.notify.ignored")} aria-label={t("chat.notify.ignored")}><BellOff size={16}/></span>}
-        {unreadSummary([view])}
+        {unreadSummary([view], false)}
       </a>
+      {dot && <button type="button" className="ch-thread-dot" aria-label={dot} data-tooltip={dot}
+        onClick={() => setThreadBrowser({ room: view.id, fromDrawer: true, unreadFollowed: true })}>
+        <span className="ch-dot"/>
+      </button>}
       {view.huddle && calls.ready && view.may.call.allowed && <IconButton className="ch-nav-huddle" size="sm"
         icon={Headphones} label={t("chat.huddle.joinIn", { name })}
         onClick={() => { closeNarrowDrawer(); calls.open(view.huddle!); }}/>}
       {!narrow && <button type="button" className="ch-row-popup" title={t("chat.popup.open")} aria-label={t("chat.popup.open")} onClick={() => openPopup(view.id)}><PictureInPicture size={18}/></button>}
       <Popover className="ch-nav-more" label={t("chat.sections.conversationActions", { name })} icon={<EllipsisVertical size={16}/>}>
-        {view.last && <button type="button" onClick={() => {
-          if (current === view.id) location.hash = "#/chat";
-          if (popup?.id === view.id) setPopup(undefined);
-          saveRow(chatApi.markUnread(view.id, view.last!.id));
-        }}><MailOpen size={18}/>{t("chat.markAsUnread")}</button>}
+        {!!(view.unread || view.threadUnread || view.mentions) && <button type="button" onClick={() => saveRow(chatApi.readAll(view.id))}>
+          <Check size={18}/>{t("chat.markAllAsRead")}</button>}
+        {view.last && <button type="button" onClick={() => markUnread(view.id, view.last!.id)}>
+          <MailOpen size={18}/>{t("chat.markAsUnread")}</button>}
         {view.kind !== "self" && <button type="button" onClick={() => saveRow(chatApi.preference({ conversation: view.id, pinned: !view.pinned }))}>
           <Pin size={18} filled={view.pinned}/>{t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation")}</button>}
         <button type="button" onClick={() => saveRow(chatApi.preference({ conversation: view.id, starred: !view.starred }))}>
@@ -743,7 +752,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         </div> : renderConversation(floatingRoom.id, true)}
       </section>}
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
-      {browse && <ThreadBrowser inHome={inHome && !browsingFromDrawer} key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadBrowser(undefined)} onNavigate={closeNarrowDrawer}/>}
+      {browse && <ThreadBrowser unreadFollowed={threadBrowser?.unreadFollowed} inHome={inHome && !browsingFromDrawer} key={JSON.stringify([scope, browse.id, membershipVersion])} conversation={browse.id} name={nameOf(browse, me, t)} onClose={() => setThreadBrowser(undefined)} onNavigate={closeNarrowDrawer}/>}
       {settingsOpen && ready && <ChatSettings splitPane={splitPane} onSplitPane={changeSplitPane} automatic={offered?.automatic} onClose={() => setSettingsOpen(false)}
         onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
       {dialog === "quiet" && "configured" in status && <DoNotDisturbDialog until={paused ? pausedUntil : null}
@@ -759,7 +768,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
       <HomePane value={inHome}><div className="ch-content" data-presentation-message={messagePresentation} data-home={showHome ? (inHome ? "reading" : "list") : undefined}>
         {!inConversation && calls.placement}
         {showHome && <HomeColumn key={storage.scope} storage={storage} split={split}>
-          <HomeList conversations={conversations} me={me} current={place.view === "search" ? place.conversation : current} currentThread={place.view === "conversation" ? place.thread : undefined} split={split}/>
+          <HomeList conversations={conversations} me={me} current={place.view === "search" ? place.conversation : current}
+            currentThread={place.view === "conversation" ? place.thread : undefined} split={split}
+            actions={{ save: saveRow, markUnread }}/>
         </HomeColumn>}
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>

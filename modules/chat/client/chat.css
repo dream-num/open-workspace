@@ -129,8 +129,13 @@
 }
 
 .ch-nav-row { position: relative; display: flex; align-items: center; border-radius: var(--ow-radius-16); }
-.ch-nav-row .ch-nav-item { flex: 1; min-width: 0; padding-inline-end: 36px; }
-.ch-nav-row:has(.ch-nav-huddle) .ch-nav-item { padding-inline-end: 64px; }
+/* Reserve the pop-up slot on rows with a dot so its click target stays still on hover. */
+.ch-nav-row:has(.ch-nav-huddle) { --ch-huddle-space: 28px; }
+.ch-nav-row:has(.ch-row-popup):is(:hover, :focus-within, :has(.popover.open), :has(.ch-thread-dot)) { --ch-popup-space: 28px; }
+.ch-nav-row:has(.ch-thread-dot) { --ch-dot-space: 28px; }
+.ch-nav-row .ch-nav-item { flex: 1; min-width: 0; padding-inline-end: calc(36px + var(--ch-huddle-space, 0px) + var(--ch-popup-space, 0px) + var(--ch-dot-space, 0px)); }
+.ch-thread-dot { position: absolute; inset-inline-end: calc(34px + var(--ch-huddle-space, 0px) + var(--ch-popup-space, 0px)); display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+.ch-thread-dot:hover { background: var(--ow-color-state-hover-variant); }
 .ch-nav-row > .ch-nav-huddle { position: absolute; inset-inline-end: 32px; width: 28px; height: 28px; color: var(--ow-color-primary); }
 .ch-nav-more { position: absolute; inset-inline-end: 4px; top: calc(50% - 14px); opacity: 0; }
 .ch-nav-row:hover .ch-nav-more, .ch-nav-row:focus-within .ch-nav-more, .ch-nav-more:has([aria-expanded="true"]) { opacity: 1; }
@@ -187,11 +192,6 @@
 .ch-row { display: flex; align-items: center; gap: 16px; min-height: var(--ow-control-height-60); padding: 8px 16px; border-radius: var(--ow-radius-8); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 a.ch-row[aria-current] { background: var(--ow-color-raised-surface-hover); }
 a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color-state-hover); }
-.ch-row-with-summary { position: relative; }
-.ch-row-with-summary .ch-row { padding-inline-end: 60px; }
-.ch-row-summary { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); opacity: 0; }
-.ch-row-with-summary:hover .ch-row-summary, .ch-row-with-summary:focus-within .ch-row-summary { opacity: 1; }
-@media (hover: none) { .ch-row-summary { opacity: 1; } }
 .ch-row-avatar { position: relative; display: inline-flex; flex: none; }
 .ch-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ch-row-name { display: flex; align-items: center; gap: 8px; color: var(--ow-color-on-surface-variant); }
@@ -217,9 +217,15 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-home .ch-rows > li + li { border-top: 0; }
 .ch-home .ch-rows > li + li::before { content: ""; display: block; height: 1px; margin-inline: 66px 10px; background: var(--ow-color-divider-subtle); }
 .ch-home .ch-row { align-items: flex-start; padding: 10px; border-radius: var(--ow-radius-12); }
-.ch-home .ch-row-with-summary .ch-row { padding-inline-end: 50px; }
+.ch-home .ch-rows > li { position: relative; }
+.ch-home-actions { display: flex; align-items: center; position: absolute; inset-inline-end: 6px; inset-block: 0; }
+.ch-home-actions .ch-icon-button { width: 32px; height: var(--ow-control-height-32); }
+.ch-home-actions .ch-nav-more { position: relative; inset: auto; opacity: 1; }
+.ch-home li:has(.ch-home-actions) .ch-row { padding-inline-end: 70px; }
+.ch-home li:has(.ch-home-actions > :nth-child(3)) .ch-row { padding-inline-end: 102px; }
 @media (hover: hover) {
-  .ch-home .ch-row-with-summary:not(:hover, :focus-within) .ch-row { padding-inline-end: 10px; }
+  .ch-home li:not(:hover, :focus-within, :has(.popover.open)) .ch-home-actions { opacity: 0; pointer-events: none; }
+  .ch-home .ch-rows li:not(:hover, :focus-within, :has(.popover.open)) .ch-row { padding-inline-end: 10px; }
 }
 .ch-home .ch-row-text { gap: 2px; }
 .ch-home .ch-row-end { padding-top: 2px; }
@@ -2341,9 +2347,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-create-drop:hover { background: var(--ow-color-secondary-container); }
 .ch-row-popup { pointer-events: none; position: absolute; inset-inline-end: 34px; width: 28px; height: 28px; display: grid; place-items: center; opacity: 0; border: none; padding: 0; border-radius: 50%; color: inherit; background: transparent; }
 .ch-nav-row:is(:hover, :focus-within, :has(.popover.open)) .ch-row-popup { opacity: 1; pointer-events: auto; }
-.ch-nav-row:is(:hover, :focus-within, :has(.popover.open)) .ch-nav-item { padding-inline-end: 64px; }
 .ch-nav-row:has(.ch-nav-huddle) .ch-row-popup { inset-inline-end: 62px; }
-.ch-nav-row:has(.ch-nav-huddle):is(:hover, :focus-within, :has(.popover.open)) .ch-nav-item { padding-inline-end: 92px; }
 .ch-nav-row:has(.popover.open) .ch-nav-item:not([aria-current]), .ch-row-popup:hover { background: var(--ow-color-state-hover-variant); }
 
 /* The pop-up reuses the real timeline and composer, including their narrow-column controls. */

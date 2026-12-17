@@ -309,7 +309,7 @@ export function resolveRailLayout(
   const pinnedList = layout?.pinnedApps ?? [];
   const byAppId = new Map<string, LauncherEntry>();
   for (const entry of offered) {
-    if (entry.app && entry.app.id !== "admin") byAppId.set(entry.app.id, entry);
+    if (entry.app) byAppId.set(entry.app.id, entry);
   }
   const entries: LauncherEntry[] = [];
   const seen = new Set<string>();
@@ -507,7 +507,6 @@ function LauncherApps({ current }: { current: string }) {
     const unpinnedApps = entries.filter(
       (entry) =>
         Boolean(entry.app)
-        && entry.app!.id !== "admin"
         && (entry.app!.home || (entry.group !== "files" && !(entry.makesFiles && !entry.group)))
         && !rail.activeIds.has(entry.app!.id),
     );
@@ -515,7 +514,7 @@ function LauncherApps({ current }: { current: string }) {
     const groupOrder = ["communication", "files", "workspace", "more"];
     const unpinnedGroups: { key: string; items: LauncherEntry[] }[] = [];
     for (const key of groupOrder) {
-      const items = unpinnedApps.filter((entry) => (entry.group ?? "more") === key);
+      const items = unpinnedApps.filter((entry) => (entry.group === "admin" ? "more" : entry.group ?? "more") === key);
       if (items.length) unpinnedGroups.push({ key, items });
     }
     const groupTitleOf = (key: string) => {

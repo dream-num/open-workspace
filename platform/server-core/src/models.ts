@@ -751,3 +751,5 @@ export const MODEL_ROLES_PORT = token<ModelRolesPort>(
   "workspace.models.roles",
   "role-based model bindings and release-aware resolution hook (Part R)",
 );
+
+export { materialBudget, modelBatches, requestCost, textCost, textParts } from "./model-context.ts";

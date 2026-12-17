@@ -1,3 +1,4 @@
+import { modelBatches, requestCost, textCost } from "@open-workspace/server-core/models";
 import { refusalMessages } from "./refusals.ts";
 import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
@@ -192,7 +193,7 @@ export const kindOf = (connection: string) => `models.${connection}.call`;
 
 interface Candidate { connection: ModelConnection; model: ModelEntry }
 type Answered = GenerateResult | Embeddings | TranscriptResult | SpokenAudio | DrawnImage | string[];
-type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; temporary?: boolean; invalidOutput?: boolean; providerStatus?: number; denied?: WorkspaceError };
+type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; temporary?: boolean; invalidOutput?: boolean; providerStatus?: number; denied?: WorkspaceError; oversized?: boolean };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
 interface Recording { live?: boolean; pcm?: Uint8Array; file?: Uint8Array; recordedSeconds?: number; authorize?: () => Promise<void>; language?: string; hints?: string[] }
 interface Call {
@@ -747,7 +748,7 @@ export function createCalls(options: CallsOptions): Calls {
       const answer = await provider.generate(model.model, {
         ...(call.use.declaration.id === "copilot.callHost" ? { preferLowLatency: true } : {}),
         messages: input.messages, ...(input.tools ? { tools: input.tools } : {}), ...(input.output ? { output: input.output } : {}),
-        ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}), ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+        maxOutputTokens: input.maxOutputTokens ?? Math.min(4096, Math.floor((model.contextLength ?? 16_384) / 4)), ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
         ...(reasoningEffort ? { reasoningEffort } : {}),
         ...(input.onText ? { onText: (delta: string) => { call.delivered = true; input.onText!(delta); } } : {}),
       }, signal);
@@ -789,6 +790,17 @@ export function createCalls(options: CallsOptions): Calls {
   async function attempt(call: Call, candidate: Candidate, index: number): Promise<Attempted> {
     const { connection, model } = candidate;
     const started = now();
+    // Admission happens before queueing or reserving spend. Check each permitted fallback independently.
+    if (call.generate || call.embed) {
+      const window = model.contextLength ?? 16_384;
+      const cost = call.generate ? requestCost(call.generate) : call.embed!.values.reduce((sum, value) => sum + textCost(value) + 1, 0);
+      const output = call.generate ? call.generate.maxOutputTokens ?? Math.min(4096, Math.floor(window / 4)) : 0;
+      if (cost + output > window || cost > 12_288) {
+        const detail = "The request exceeds the model context budget. Select fewer records or a shorter time range.";
+        await record(call, candidate, index, started, "failed", detail);
+        return { ok: false, outcome: "failed", detail, oversized: true, denied: new WorkspaceError("invalid_input", detail, { detail: { state: "context" }, retryable: false }) };
+      }
+    }
     const budget = waitMs[call.priority];
     const until = await repository.resting(model);
     // Left alone for longer than this use may wait: it goes on to its next model without asking.
@@ -926,6 +938,7 @@ export function createCalls(options: CallsOptions): Calls {
     let temporary = false;
     let onlyInvalidOutput = true;
     let lastProviderStatus: number | undefined;
+    let oversized = 0;
     for (const [position, candidate] of list.entries()) {
       const index = position;
       // A model that asked to be left alone for less than the use waits is asked again once it may be; twice at most.
@@ -961,6 +974,10 @@ export function createCalls(options: CallsOptions): Calls {
         if (budgetDenied(outcome.denied)) {
           budgetRefusal = outcome.denied;
           break; // A cheaper permitted fallback can fit.
+        }
+        if (outcome.oversized && outcome.denied) {
+          if (++oversized === list.length) throw outcome.denied;
+          break;
         }
         if (outcome.denied) throw outcome.denied;
         onlyInvalidOutput &&= outcome.invalidOutput === true;
@@ -1426,7 +1443,24 @@ export function createCalls(options: CallsOptions): Calls {
       }
       return result;
     },
-    embed: (input, context) => call("embed", input.use, context, input) as Promise<Embeddings>,
+    async embed(input, context) {
+      const batches = modelBatches(input.values, undefined, value => value);
+      if (batches.length <= 1) return call("embed", input.use, context, input) as Promise<Embeddings>;
+      const embeddings: number[][] = [];
+      let source: Embeddings["source"];
+      let tokens = 0;
+      const notices = new Set<string>();
+      for (const values of batches) {
+        const page = await call("embed", input.use, context, { ...input, values, includeSource: true }) as Embeddings;
+        if (page.embeddings.length !== values.length || (source && (source.model !== page.source?.model || source.connection !== page.source.connection)))
+          throw new WorkspaceError("unavailable", "The embedding provider changed or returned an incomplete batch.");
+        source = page.source;
+        embeddings.push(...page.embeddings);
+        tokens += page.usage.inputTokens ?? 0;
+        for (const notice of page.notices ?? []) notices.add(notice);
+      }
+      return { embeddings, usage: { inputTokens: tokens }, ...(input.includeSource && { source }), ...(notices.size && { notices: [...notices] }) };
+    },
     transcribe: (input, context) => recording(input, context),
     async streamTranscribe(input, context): Promise<TranscriptStream> {
       const rate = input.format.sampleRate ?? ENGINE_RATE;

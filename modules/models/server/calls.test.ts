@@ -1385,3 +1385,15 @@ test("reasoningEffort threads from role binding, per-use setting, and per-call G
 
   assert.deepEqual(seenEfforts, ["medium", "low", "high"]);
 });
+
+test("context admission counts schemas and reserved output before dispatch and tries a fitting fallback", async () => {
+  const { service, repository } = await setUp();
+  const [primary] = await repository.models("c1");
+  await repository.putModel({ ...primary, contextLength: 1024 });
+  const request = { ...ask(), output: { type: "object", description: "schema ".repeat(300) }, maxOutputTokens: 512 };
+  await control("script", { model: "gpt-4.1-mini", responses: [{ text: "{}" }] });
+  assert.deepEqual((await service.generate(request, context)).output, {});
+  await assert.rejects(service.generate(ask("\u6587".repeat(10000)), context), { code: "invalid_input" });
+  assert.equal((await asked("gpt-4.1")).length, 0);
+  assert.equal((await asked("gpt-4.1-mini")).length, 1);
+});

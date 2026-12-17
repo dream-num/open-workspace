@@ -354,6 +354,13 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
     await scope.getByRole("button", { name: "Stop and listen" }).click();
     await expect(status).toHaveText("Recorded. Listen, then send or record again.");
     await expectInlineStatus(time, status);
+    // At the narrowest inline size the entire recording must still fit beside the timer.
+    const composer = scope.locator(".ch-field");
+    await composer.evaluate(element => { element.style.maxWidth = "500px"; });
+    await expectInlineStatus(time, status);
+    const waveform = scope.locator(".ch-rec .ch-voice-bars");
+    expect(await waveform.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await composer.evaluate(element => element.style.removeProperty("max-width"));
     const again = scope.getByRole("button", { name: "Record again" });
     for (const [button, label] of [[again, "Record again"], [discard, "Delete recording"]] as const) {
       await expect(button).toHaveText("");

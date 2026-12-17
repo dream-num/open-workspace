@@ -308,6 +308,26 @@ copilotScenario("a call that leaves the workspace waits for the person: declined
   assert.equal((await server.capability("copilot.run.read", { id: "not-a-run" })).status, 404);
 });
 
+copilotScenario("a spoken turn loads a missing tool on demand and records only the workspace action (COP-09, VAT-01)", async (context, db) => {
+  const server = await localServer(context, db);
+  await connect(server);
+  const id = await budget(server);
+  await script([
+    { toolCalls: [{ name: "find_workspace_tools", arguments: { query: "drive.file.search" } }] },
+    { toolCalls: [{ name: "drive_file_search", arguments: { query: "Budget" } }] },
+    { text: "Budget is available." },
+  ]);
+  const started = await server.capability("copilot.run.start", { prompt: "Where is Budget?", input: "voice", context: sheetContext(id) });
+  const run = await until(server, started.body.id, ended);
+  assert.equal(run.state, "done", JSON.stringify(run.steps));
+  const [initial, found, answered] = await asked();
+  assert.ok(initial.tools.length <= 12 && initial.tools.includes("find_workspace_tools"));
+  assert.ok(initial.tools.includes("office_sheet_read") && !initial.tools.includes("drive_file_search"));
+  assert.deepEqual(found.tools, ["drive_file_search", "find_workspace_tools"], JSON.stringify(found.messages.at(-1)));
+  assert.ok(answered.messages.some(message => message.role === "tool" && String(message.content).includes(id)));
+  assert.deepEqual(run.steps.map((step: { capability: string }) => step.capability), ["drive.file.search"]);
+});
+
 copilotScenario("a spoken prompt runs with the open file's context as a typed one does and is kept as spoken, over HTTP and MCP; speaking during a run steers it (VAT-01, VOI-020, VOI-021)", async (context, db) => {
   const server = await localServer(context, db);
   await connect(server);

@@ -6,6 +6,7 @@ import {
   type Api, type AssistantMessage, type JsonObject, type Message as PiMessage, type Model, type TextContent, type ToolCall as PiToolCall, type Usage,
 } from "@earendil-works/pi-ai";
 import type { GenerateResult, Message, MessagePart, ModelService, ToolDefinition } from "@open-workspace/server-core/models";
+import { FIND_TOOLS, matchingTools } from "../tool-discovery.ts";
 import { completeSummaryText, writeConversationSummary } from "./conversation-summary.ts";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "../agent.ts";
 
@@ -121,7 +122,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles">): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles">, visible?: ReadonlySet<string>): StreamFn {
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
@@ -147,7 +148,9 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         stream.push({ type: "text_delta", contentIndex: partial.content.indexOf(open), delta, partial });
       };
       try {
-        const tools: ToolDefinition[] = getCurrentTools(transcript.messages).map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
+        const tools: ToolDefinition[] = getCurrentTools(transcript.messages)
+          .filter(tool => !visible || visible.has(tool.name))
+          .map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
         const source = task.sourceRead;
         const reads = source ? transcript.messages.flatMap(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError ? [entry.toolCallId] : []) : [];
         const documents = source?.documents;
@@ -359,13 +362,33 @@ function piTool(tool: AgentTool): PiTool<object> {
   };
 }
 
+/** A local schema lookup. It has no capability, side effects or access to a different run's catalog. */
+function discoveryTool(tools: AgentTool[], visible: Set<string>): PiTool<object> {
+  return {
+    name: FIND_TOOLS, label: FIND_TOOLS, executionMode: "sequential",
+    description: "Find workspace tools by English keywords or exact name, e.g. mail draft or office_sheet_read. Matching tools become available on your next turn. Answer directly when no workspace data or action is needed.",
+    parameters: { type: "object", additionalProperties: false, required: ["query"], properties: { query: { type: "string", minLength: 1, maxLength: 200 } } },
+    async execute(_call, params) {
+      const names = matchingTools(tools, (params as { query: string }).query);
+      if (names.length) {
+        visible.clear();
+        visible.add(FIND_TOOLS);
+        for (const name of names) visible.add(name);
+      }
+      return { content: [{ type: "text", text: JSON.stringify(names) }], details: {} };
+    },
+  };
+}
+
 export function piProvider(models: Pick<ModelService, "generate">): AgentProvider {
   return {
-    id: "pi",
+    id: "pi", toolDiscovery: true,
     // pi streams, calls tools and stops; a run lives in this process, so it is not resumed after a restart, and it
     // shares no state with the page beyond its events.
     supports: { streaming: true, tools: true, state: false, cancel: true, resume: false },
     start(task: AgentTask, tools: AgentTool[], hooks: AgentHooks): AgentRun {
+      // Reserve the local name so a colliding operation can never inherit the lookup's exemption from hooks.
+      if (task.initialTools) tools = tools.filter(tool => tool.name !== FIND_TOOLS);
       const byName = new Map(tools.map((tool) => [tool.name, tool]));
       const model = descriptor(task.use);
       const history: AgentMessage[] = task.history.flatMap(({ prompt, answer }, index): AgentMessage[] => [
@@ -378,13 +401,18 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       let turns = 0;
       let limited = false;
       let aborted = false;
+      // Keep pi's argument validation and the normal capability gates for the whole run.
+      const visible = task.initialTools ? new Set([...task.initialTools, FIND_TOOLS]) : undefined;
+      const registered = tools.map(piTool);
+      if (visible) registered.push(discoveryTool(tools, visible));
       const agent = new Agent({
-        initialState: { systemPrompt: task.system, model, thinkingLevel: "off", tools: tools.map(piTool), messages: history },
-        streamFn: streamOver(models, task),
+        initialState: { systemPrompt: task.system, model, thinkingLevel: "off", tools: registered, messages: history },
+        streamFn: streamOver(models, task, visible),
         // Calls are made one after another: a change may depend on the one before it.
         toolExecution: "sequential",
         identity: { attribution: null },
         async beforeToolCall({ toolCall, args }, signal) {
+          if (visible && toolCall.name === FIND_TOOLS) return undefined;
           const tool = byName.get(toolCall.name);
           if (!tool) return { block: true, reason: `There is no tool ${toolCall.name}.` };
           const answer = await hooks.before({ id: toolCall.id, tool, input: args }, signal);

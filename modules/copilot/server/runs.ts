@@ -1,3 +1,4 @@
+import { CONVERSATION_TOOLS, FIND_TOOLS, matchingTools, requestedSearches } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -26,7 +27,7 @@ import { offeredInTurn, SHARED_PROMPT, SHARED_SOURCES_TOOL, sharedPrompt, shared
 import { administers } from "@open-workspace/core/organization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
-  AUTONOMOUS_USE, IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
+  AUTONOMOUS_USE, IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type RunAttachment, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
   pinnedContext, type SessionSummary, type SessionView, type StartRun,
   copilotRunStarted, copilotSessionRemoved, type SkillFlow,
 } from "@open-workspace/copilot-contracts";
@@ -119,6 +120,35 @@ function requestsOfficeCopy(prompt: string): boolean {
       || /(?:word|excel|powerpoint|ppt)\s*(?:copy|\u526f\u672c)|\u8f6c(?:\u6362)?[\u4e3a\u6210]\s*(?:word|excel|powerpoint|ppt)/iu.test(clause);
   });
 }
+
+function initialConversationTools(tools: AgentTool[], prompt: string, resolved?: ResolvedContext, attachments?: RunAttachment[]) {
+  const preferred = new Set(resolved?.contentRefs.map(ref => ref.capability));
+  for (const file of attachments ?? []) {
+    const reader = attachmentReadCapability(file);
+    if (reader) preferred.add(reader);
+  }
+  if (resolved?.moduleId === "office") {
+    const kind = resolved.resources[0]?.kind;
+    // An app surface without a resolved file can still offer the standard Office readers and writers.
+    for (const [type] of officeKindsInSpeech) {
+      if (kind && kind !== type) continue;
+      preferred.add("office." + type + ".read");
+      preferred.add("office." + type + ".write");
+    }
+    preferred.add("drive.file.list");
+  }
+  if (resolved?.moduleId === "automation") {
+    for (const action of ["list", "get", "run"]) preferred.add("automation.flow." + action);
+  }
+  if (officeKindsInSpeech.some(([, match]) => match.test(prompt))) preferred.add("office.document.create");
+  if (requestsOfficeCopy(prompt)) preferred.add("office.document.export");
+  if (requestedPages(prompt).size) preferred.add("chat.link.read");
+  if (!resolved || resolved.moduleId === "admin") preferred.add(PLAN_TOOL);
+  const names = tools.filter(tool => preferred.has(tool.capability)).map(tool => tool.name);
+  const matching = matchingTools(tools, prompt, false);
+  return [...new Set([...names, ...matching])].slice(0, CONVERSATION_TOOLS - 1);
+}
+
 function mentionsMail(prompt: string): boolean {
   return /\b(?:e-?mails?|mail|mailbox(?:es)?|inbox(?:es)?)\b|\u90ae[\u4ef6\u7bb1]|\u6536\u4ef6\u7bb1/iu.test(prompt)
     || (/\b(?:send|forward|reply)\b|\u53d1|\u56de\u590d/iu.test(prompt) && /[^\s@]+@[^\s@.]+\.[\w-]+/u.test(prompt));
@@ -810,7 +840,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
-  async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true, previousPrompt = "", reserve = 0): Promise<AgentTool[]> {
+  async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true, previousPrompt = "", reserve = 0, discover = false): Promise<AgentTool[]> {
     const catalog = await registry.catalog(acting(live));
     const connector = live.mention?.connector !== undefined ? live.mention : undefined;
     const sources = selectedSources(live.record);
@@ -838,9 +868,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const decisionGoalPattern = /\b(?:decision\s+goals?|goal\s+reports?|briefing\s+site|evidence\s+chain|decision\s+chain|decision\s+advisor|post-decision|archive\s+goal|ontology|approval\s+workflow)\b|\u51b3\u7b56|\u76ee\u6807|\u6c47\u62a5|\u7b80\u62a5|\u8bc1\u636e\u94fe|\u590d\u76d8|\u5ba1\u6279|\u672c\u4f53/iu;
     const businessReview = /\b(?:workflows?|ontolog\w*|knowledge graph|risks?|overdue|follow[- ]?ups?|deals?|customers?|opportunities|related work|business context)\b|\u98ce\u9669|\u903e\u671f|\u5546\u673a|\u5ba2\u6237|\u77e5\u8bc6\u56fe\u8c31|\u5de5\u4f5c\u6d41|\u672c\u4f53/iu.test(live.record.prompt);
     const decisionGoalPriority = decisionGoalPattern.test(live.record.prompt) ? 1 : decisionGoalPattern.test(previousPrompt) ? 2 : undefined;
-    const searching = /\b(?:find|search|locate|look\s+(?:up|for))\b|[\u627e\u67e5\u641c]|[\u68c0\u6aa2]\u7d22/iu.test(live.record.prompt);
-    const searchFiles = searching && /\b(?:drive|files?|documents?)\b|\u6587[\u4ef6\u6863\u6a94]|\u6a94\u6848/iu.test(live.record.prompt);
-    const searchChat = searching && /\b(?:chats?|messages?|threads?|conversations?)\b|\u804a\u5929|[\u5bf9\u5c0d][\u8bdd\u8a71]|\u6d88\u606f|\u8a0a\u606f/iu.test(live.record.prompt);
+    const searches = requestedSearches(live.record.prompt);
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
@@ -855,7 +883,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     if (!sources && !connector) outside.sort((a, b) => Number(webSearch(b)) - Number(webSearch(a)));
     const links = live.skillFlows;
     // A named skill supplies the operations for its linked flow. Keep room for other requested inputs.
-    const budget = Math.max(0, (live.namedFlow ? 12 : MAX_TOOLS) - reserve);
+    // Only the wire format has a tool limit. A local lookup must also reach the tail of the authorized catalog.
+    const budget = discover ? offered.length + outside.length : Math.max(0, (live.namedFlow ? CONVERSATION_TOOLS : MAX_TOOLS) - reserve);
     if (sources && outside.length > budget - offered.length) {
       // Keep the workspace reader and offer each selected account one operation before its next one.
       const counts = new Map<OutsideTool["selected"], number>();
@@ -876,7 +905,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const isReader = (entry: CatalogEntry) => entry.id === "chat.link.read" || attachmentReadCaps.has(entry.id);
     if (!sources) outside = outside.slice(0, Math.max(0, budget - offered.filter(isReader).length));
     const room = Math.max(0, budget - outside.length);
-    const crowded = offered.length > room;
+    const crowded = offered.length > room || (discover && budget + reserve > CONVERSATION_TOOLS);
     const first = (entry: CatalogEntry) => {
       if (isReader(entry)) return -1;
       if (businessReview && /^(?:knowledge\.(?:graph\.context|entity\.related|ontology\.(?:describe|suggestions))|automation\.template\.list)$/.test(entry.id)) return 0;
@@ -891,7 +920,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (crowded && calendarPriority && /^(?:calendar\.(?:event\.(?:create|get|list|update)|freebusy\.query|scheduling\.suggest)|organization\.people\.search)$/.test(entry.id)) return calendarPriority;
       if (crowded && formsPriority && entry.module === "forms") return formsPriority;
       if (crowded && decisionGoalPriority && /^(?:decisions\.goal\.|decisions\.identity\.me$|decisions\.decision\.(?:get|list)$|approvals\.(?:template\.list|request\.(?:get|list|create))$|knowledge\.(?:ontology|search|entity\.))/.test(entry.id)) return decisionGoalPriority;
-      if (crowded && ((entry.id === "drive.file.search" && searchFiles) || (entry.id === "chat.message.search" && searchChat))) return 1;
+      if (crowded && searches.has(entry.id)) return 1;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
       // The fixed-cell accessors serve bound inputs. General prompts need the ordinary sheet read and write first.
@@ -2033,7 +2062,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           && Boolean(options.adminPrivileges && (await options.adminPrivileges.myStanding(actingContext).catch(() => undefined))?.orgWidePrivileges.length);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
         const includePlan = Boolean(!sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin)));
-        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows, bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0);
+        // Explicit workflows have their own tool contracts. Ordinary typed and spoken turns share discovery.
+        const searchable = Boolean(provider.toolDiscovery && live.conversation && maxTurns > 1 &&
+          !meeting && !setup && !sources && !bounded && !identity && !live.flowProposal && !live.namedFlow && !mention);
+        const tools = identity ? [] : await toolsFor(
+          live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows,
+          bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable,
+        );
         if (includePlan) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         if (sources && !tools.length) throw new WorkspaceError("forbidden", sourceUnavailable);
@@ -2050,6 +2085,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const loadedImages = !fileSummary && storedAttachments?.length
           ? await loadAttachmentImages({ documents: options.documents, blobs: options.blobs }, context, storedAttachments, supportsImages)
           : undefined;
+        const discover = searchable && tools.length > CONVERSATION_TOOLS;
+        const initialTools = discover ? initialConversationTools(tools, prompt, resolved, storedAttachments) : undefined;
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT),
           privateChat && !sources ? await options.work?.conversation?.context(context) : "",
@@ -2063,7 +2100,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           fileSummary ? "Summarize only the supplied file. For archives identify the members read and disclose members without text. If truncated, state that the summary covers only the available excerpt. For a spreadsheet or database, name the worksheet or table actually read." : "",
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
           skillsBlock(chosen?.applied ?? [], context.actor.name),
-          sources || bounded || identity || live.namedFlow ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, prompt)),
+          sources || bounded || identity || live.namedFlow ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, prompt), discover),
+          discover ? `Answer the latest message directly when it is self-contained. The open app is background context only. Use tools only when the request needs workspace data or actions. If the required tool is missing, call ${FIND_TOOLS} with its exact name or English keywords to load matching tools for the next step.` : "",
         ].filter(Boolean).join("\n\n");
         const exists = await repository.run(record.workspace, record.id);
         if (exists && connectorMention) await requireMentionAccess(mention.task, context, true);
@@ -2148,7 +2186,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           system, ...(sourceRead && { sourceRead }),
           // A normal conversation acquires evidence only after the first successful search.
           get authorizeSources() { return answerSources(record) ? authorize : undefined; },
-          officeFiles: live.officeFiles,
+          officeFiles: live.officeFiles, initialTools,
           history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })),
           prompt, ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
           onModelSource: (src) => { live.modelSource = src; },

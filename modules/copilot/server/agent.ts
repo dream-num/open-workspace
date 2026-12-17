@@ -57,6 +57,8 @@ export interface AgentTask {
   prompt: string;
   /** Saved Drive files by ID. A null name marks an existing reference, never a new deliverable. */
   officeFiles?: ReadonlyMap<string, string | null>;
+  /** Initial schemas for a large interactive catalog. The rest stay available to the run by lookup. */
+  initialTools?: string[];
   /** Optional inline raster images attached to this turn for vision-capable chat models. */
   images?: { type: "image"; data: string; mimeType: string }[];
   /** The use of a model the run asks for. */
@@ -105,5 +107,7 @@ export interface AgentRun {
 export interface AgentProvider {
   id: string;
   supports: AgentSupports;
+  /** Can keep the authorized catalog local and offer matching schemas across model calls. */
+  toolDiscovery?: boolean;
   start(task: AgentTask, tools: AgentTool[], hooks: AgentHooks): AgentRun;
 }

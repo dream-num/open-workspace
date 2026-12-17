@@ -153,13 +153,15 @@ test("Calendar suggests only guests and saves a picked mention from the keyboard
 });
 
 test("An app feed explains a loading error and retries in the reader's language", async ({ browser }) => {
+  // Three people sign in and the page opens once for each language.
+  test.setTimeout(90_000);
   const pages = await prepareAccounts(browser, "Grace Hopper");
   const [, grace] = pages;
   const version = async () => (await call<{ preferences: { uiLocale: { version: number } } }>(grace,
     "localization.preferences.get")).preferences.uiLocale.version;
   const endpoint = api("capabilities/notifications.notification.list");
   // The feed also reads again by itself when a live event arrives. Refusing until the click keeps the alert in place
-  // for it, and shows that the button is what loads the feed.
+  // for it, so that the feed does not recover before the button is used.
   const clicked = () => grace.evaluate(() => "clicked" in document.documentElement.dataset).catch(() => false);
   try {
     await grace.route(endpoint, async route => route.request().postDataJSON()?.sources && !await clicked()

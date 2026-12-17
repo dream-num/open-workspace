@@ -24,7 +24,7 @@ export async function signInAs(page: Page, person: string) {
 /**
  * Clears another language the person chose in the organization they work in, and says whether there was one. The
  * cases find things by their English names, and one stopped by its time limit cannot put the language back itself:
- * without this, every later case that signs the same person in fails with it.
+ * without this, every later case that signs the same person in here fails with it.
  */
 async function restoreEnglish(page: Page): Promise<boolean> {
   const response = await page.request.post(api("capabilities/localization.preferences.get"), { data: {} });

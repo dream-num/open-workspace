@@ -10,7 +10,7 @@ A project can begin without a question for a decision maker. It may later need a
 
 Use [Projects](../../modules/projects/README.md) as the sole application for organizing this work. Reuse existing record services for actual choices, proposals, policies and rationale. Approvals owns submission and routing. Authorization supplies grants for people, groups, departments and members. A reference to a project group carries no grant by itself. The shared drives list moves to `#/shared-drives`.
 
-Preserve file versions when linked. Ordinary retrieval still requires current source rights. Record event changes once through Calendar and Knowledge. Allow a report or approval time to select historical data without an additional confirmation step.
+Preserve file versions when linked. Migrations 862–864 keep existing references, settings, grants and suite overrides. A previous reference without a stored copy remains a reference. Linking that same revision again with export access preserves it under its original binding ID. Both original and current source custodians and shared drives participate in retention checks. Ordinary retrieval still requires current source rights. Record event changes once through Calendar and Knowledge. Allow a report or approval time to select historical data without an additional confirmation step.
 
 ## Consequences
 

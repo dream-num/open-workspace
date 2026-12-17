@@ -4,13 +4,12 @@ import type { ConfigurationService, ConfigContext } from "@open-workspace/server
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Events } from "@open-workspace/server-core/events";
 import {
+  mailPolicyFields as fields, mailPolicySettingKeys as keys,
   isSelfHostedProvider, type GroupMailIdentity, type MailPolicyQuery, type MailPolicyUpdate,
   type MailPolicyValues, type MailPolicyView, type ExternalMailMode,
 } from "@open-workspace/mail-contracts";
 import type { MailGroupRoute, MailRepository } from "./repository.ts";
 
-const fields = ["inbound", "domains", "outbound"] as const;
-const keys = fields.map(field => "mail.external." + field);
 const conflict = () => new WorkspaceError("conflict", "Mail policy changed. Reload before saving.");
 const invalid = (reason: string) => new WorkspaceError("invalid_input", reason);
 const forbidden = () => new WorkspaceError("forbidden", "The mail policy does not allow this action.");

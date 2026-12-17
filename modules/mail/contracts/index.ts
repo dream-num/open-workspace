@@ -367,7 +367,8 @@ export interface MailAccount {
  */
 export interface MailSharedCandidate { address: string; name?: string; opened: boolean }
 
-/** A message to send. `send` is the id the workspace keeps until the outcome is known (MAIL-021). */
+export const mailPolicyFields = ["inbound", "domains", "outbound"] as const;
+export const mailPolicySettingKeys = mailPolicyFields.map(field => "mail.external." + field);
 export const externalMailModes = ["internal", "replies", "domains", "all"] as const;
 export type ExternalMailMode = (typeof externalMailModes)[number];
 export const groupMailSenders = ["off", "managers", "members"] as const;
@@ -411,6 +412,7 @@ export interface GroupMailIdentity {
   groupOutbound: boolean;
 }
 
+/** A message to send. `send` is the id the workspace keeps until the outcome is known (MAIL-021). */
 export interface OutgoingMessage {
   /** Keep list addresses in public headers, separate from the delivery envelope. */
   visibleRecipients?: { to: string[]; cc: string[] };

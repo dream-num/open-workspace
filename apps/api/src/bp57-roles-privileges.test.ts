@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { ORGANIZATION_ROLE_SUBJECT } from "@open-workspace/core/access";
-import { DEPARTMENT_ADMIN_ROLE_ID, prebuiltAdminRoleIds, SUPER_ADMIN_ROLE_ID, type AdminPrivilegeDefinition, type AdminRole, type AdminRoleAssignment } from "@open-workspace/core/admin-roles";
+import { adminPrivilegeIds, DEPARTMENT_ADMIN_ROLE_ID, prebuiltAdminRoleIds, SUPER_ADMIN_ROLE_ID, type AdminPrivilegeDefinition, type AdminRole, type AdminRoleAssignment } from "@open-workspace/core/admin-roles";
 import { toolName } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Department } from "@open-workspace/core/departments";
@@ -167,6 +167,10 @@ for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/
   assert.ok(catalog.privileges.some((p) => p.id === "drive.sharing.manage"));
   assert.ok(catalog.privileges.some((p) => p.id === "organization.roles.manage"));
   assert.ok(catalog.privileges.some((p) => p.id === "people.manage" && p.departmentScopable));
+  // The Admin pages name privileges by these ids: one no module declares would leave its page closed to every role.
+  const declared = new Set(catalog.privileges.map((p) => p.id));
+  // admin.services.manage is named by Flows alone, beside automation.flows.manage, and no page relies on it.
+  assert.deepEqual(Object.values(adminPrivilegeIds).filter((id) => !declared.has(id)), [adminPrivilegeIds.adminServicesManage]);
 
   const rolesList = await ok<{ roles: AdminRole[] }>("admin.role.list", {}, owner);
   const prebuiltIds = rolesList.roles.filter((r) => r.prebuilt).map((r) => r.id);

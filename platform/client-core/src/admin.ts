@@ -1,4 +1,5 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { createContext, useContext, useEffect, useState, type ComponentType } from "react";
+import { SUPER_ADMIN_ROLE_ID, type AdminPrivilegeId } from "@open-workspace/core/admin-privileges";
 import type { AdminRoleAssignment } from "@open-workspace/core/admin-roles";
 import type { AdminScope } from "@open-workspace/core/departments";
 import type { FeatureSuiteId } from "@open-workspace/core/feature-suites";
@@ -44,6 +45,33 @@ export function useDelegatedAdminScopes(identity?: string, route = "") {
   return result?.identity === identity && result?.route === route ? result : undefined;
 }
 
+/** What a member who is neither the organization's owner nor its administrator was given: department scopes and admin roles. */
+export interface AdminGrants { scopes: AdminScope[]; roleAssignments: AdminRoleAssignment[] }
+
+/** The grants of the person the console is drawn for; absent for the organization's owners and administrators. */
+export const AdminGrantsContext = createContext<AdminGrants | undefined>(undefined);
+export const useAdminGrants = () => useContext(AdminGrantsContext);
+
+const organizationWide = (grants: AdminGrants | undefined) => (grants?.roleAssignments ?? []).filter((assignment) => assignment.scopeKind === "organization");
+/** Whether any of the grants reaches the whole organization. */
+export const administersOrganization = (grants: AdminGrants | undefined) => organizationWide(grants).length > 0;
+/** Whether an admin role gives the whole organization's administration, as the server's isUnrestrictedAdmin has it. */
+export const isSuperAdministrator = (grants: AdminGrants | undefined) => organizationWide(grants).some((assignment) => assignment.roleId === SUPER_ADMIN_ROLE_ID);
+/** Whether the grants give one of the privileges over the whole organization. */
+export const holdsPrivilege = (grants: AdminGrants | undefined, ...privileges: readonly AdminPrivilegeId[]) =>
+  organizationWide(grants).some((assignment) => privileges.some((privilege) => assignment.effectivePrivileges?.includes(privilege)));
+/** Whether the grants give one of the privileges over at least one department, or over the whole organization. */
+export const holdsPrivilegeSomewhere = (grants: AdminGrants | undefined, ...privileges: readonly AdminPrivilegeId[]) =>
+  [...(grants?.roleAssignments ?? []).map((assignment) => assignment.effectivePrivileges ?? []), ...(grants?.scopes ?? []).map((scope) => scope.privileges)]
+    .some((held: readonly string[]) => privileges.some((privilege) => held.includes(privilege)));
+
+/** Whether a page is offered to someone with these grants (AdminPage.privileges). The server decides what each call may do. */
+export function mayOpenAdminPage(page: Pick<AdminPage, "deployment" | "privileges">, grants: AdminGrants) {
+  if (page.deployment || !page.privileges) return false;
+  if (page.privileges === "any") return grants.scopes.length > 0 || grants.roleAssignments.length > 0;
+  return holdsPrivilege(grants, ...page.privileges.organization ?? []) || holdsPrivilegeSomewhere(grants, ...page.privileges.department ?? []);
+}
+
 export interface AdminPage {
   /** `<module>.<page>`, such as organization.users. The page's address is `#/admin/p/<id>`. */
   id: string;
@@ -56,6 +84,13 @@ export interface AdminPage {
   order: number;
   /** For the deployment's administrators alone: the console does not offer it to an organization's. */
   deployment?: boolean;
+  /**
+   * Who opens the page besides the organization's owners and administrators (BP57): whoever holds one of these
+   * privileges over the whole organization, or one of `department` over any department; "any" is everyone who
+   * administers something. Without it the page is the owners' and administrators' alone, so a page whose capabilities
+   * ask for that membership leaves it out.
+   */
+  privileges?: "any" | { organization?: readonly AdminPrivilegeId[]; department?: readonly AdminPrivilegeId[] };
   /** Hidden from Admin navigation when the organization has no configured AI model (BP70 / Part P.3). */
   requiresModel?: boolean;
   /** Hidden from Admin navigation and routes when this workspace Feature Suite is disabled (BP93). */

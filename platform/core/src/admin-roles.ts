@@ -3,6 +3,8 @@ import { administrationLeftOut, type CapabilityAct, type CapabilityDefinition, t
 import { adminScopeTargetSchema, delegatableAdminPrivileges, type AdminScopeTarget } from "./departments.ts";
 import type { EventDefinition } from "./event.ts";
 
+export { adminPrivilegeIds, SUPER_ADMIN_ROLE_ID, type AdminPrivilegeId } from "./admin-privileges.ts";
+
 /*
  * Privilege catalog and admin roles (BP57 Step A; decision 0076; ROL-BP-001 to ROL-BP-004):
  * - Every server module declares its administrative privileges in its manifest (`AdminPrivilegeDefinition`).
@@ -15,45 +17,6 @@ import type { EventDefinition } from "./event.ts";
 
 export const ADMIN_ROLE_RESOURCE = "admin.role";
 export const ADMIN_ROLE_ASSIGNMENT_RESOURCE = "admin.role.assignment";
-
-/** Well-known privilege IDs referenced by client Admin navigation guards. */
-export const adminPrivilegeIds = {
-  adminDecisionsManage: "admin.decisions.manage",
-  adminEmergencyStopManage: "admin.emergencystop.manage",
-  adminIncidentsManage: "admin.incidents.manage",
-  adminRetentionManage: "admin.retention.manage",
-  adminRolesManage: "admin.roles.manage",
-  adminReportsRead: "admin.reports.read",
-  adminSecurityManage: "admin.security.manage",
-  adminServicesManage: "admin.services.manage",
-  adminSettingsManage: "admin.settings.manage",
-  adminSetupManage: "admin.setup.manage",
-  adminStorageManage: "admin.storage.manage",
-  adminTasksManage: "admin.tasks.manage",
-  approvalsTemplatesManage: "approvals.templates.manage",
-  auditRead: "audit.read",
-  authorizationDecisionRightsManage: "authorization.decisionRights.manage",
-  authorizationReviewRead: "authorization.review.read",
-  automationConnectionsManage: "automation.connections.manage",
-  automationFlowsManage: "automation.flows.manage",
-  calendarProvidersManage: "calendar.providers.manage",
-  chatPolicyManage: "chat.policy.manage",
-  copilotAgentsManage: "copilot.agents.manage",
-  mailPolicyManage: "mail.policy.manage",
-  modelsAssetsManage: "models.assets.manage",
-  modelsBudgetManage: "models.budget.manage",
-  modelsConnectionsManage: "models.connections.manage",
-  modelsDisclosureManage: "models.disclosure.manage",
-  modelsFeaturesManage: "models.features.manage",
-  modelsLearningManage: "models.learning.manage",
-  modelsProcessManage: "models.process.manage",
-  modelsReleasePromote: "models.release.promote",
-  modelsTraceRead: "models.trace.read",
-  notificationsAttentionAdmin: "notifications.attention.admin",
-  organizationPrivacyManage: "organization.privacy.manage",
-  organizationRolesManage: "organization.roles.manage",
-  workspaceServicesManage: "workspace.services.manage",
-} as const;
 
 export const PRIVILEGE_ID_PATTERN = /^[a-z][a-z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/;
 
@@ -109,7 +72,6 @@ export const prebuiltAdminRoleIds = [
 ] as const;
 export type PrebuiltAdminRoleId = (typeof prebuiltAdminRoleIds)[number];
 
-export const SUPER_ADMIN_ROLE_ID: PrebuiltAdminRoleId = "prebuilt:super_admin";
 export const DEPARTMENT_ADMIN_ROLE_ID: PrebuiltAdminRoleId = "prebuilt:department_admin";
 
 export function isPrebuiltAdminRoleId(id: string): id is PrebuiltAdminRoleId {

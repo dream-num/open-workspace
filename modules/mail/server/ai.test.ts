@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MailThread } from "@open-workspace/mail-contracts";
-import { formatThreadDigest, mergeBusy } from "./ai.ts";
+import { formatThreadDigest, mergeBusy, repeatedThreadSentence } from "./ai.ts";
 
 test("mergeBusy handles empty, zero-length, inverted, and overlapping intervals safely", () => {
   assert.deepEqual(mergeBusy([]), []);
@@ -31,4 +31,14 @@ test("mail digests fold adjacent copies without losing positions or changing rec
   assert.match(digest, /\[#4\] From: a \| To: b/);
   assert.match(digest, /\[#5\].*\nRevised/);
   assert.equal(digest.match(/Same excerpt as #1/g)?.length, 2);
+});
+
+test("verbatim summaries require a full thread of the same repeated body", () => {
+  const sentence = "Sales and project progress. ";
+  const first = { subject: "Review", text: sentence.repeat(12) };
+  const read = (change: object) => repeatedThreadSentence({ messages: [first, { ...first, ...change }] } as unknown as MailThread);
+  assert.equal(read({}), sentence.trim());
+  assert.equal(read({ subject: "Other" }), undefined);
+  assert.equal(read({ text: first.text + "Approval is pending." }), undefined);
+  assert.equal(read({ attachments: [{ name: "Report" }] }), undefined);
 });

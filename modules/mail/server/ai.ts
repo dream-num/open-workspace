@@ -1,4 +1,4 @@
-import { compactEvidence, excerpts } from "@open-workspace/server-core/models";
+import { compactEvidence, excerpts, proofreadingSample } from "@open-workspace/server-core/models";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -101,6 +101,16 @@ function threadParticipants(messages: MailMessage[], excludeMailbox?: string): {
     }
   }
   return { emails: [...emails].slice(0, 6), domains: [...domains].slice(0, 4) };
+}
+
+/** When the entire conversation is one repeated sentence, preserve that sentence verbatim.
+ * Do not infer an empty body from a compressed digest, or merge distinct subjects or attachments. */
+export function repeatedThreadSentence(thread: MailThread) {
+  const first = thread.messages[0];
+  if (!first?.text || thread.messages.length < 2 || thread.messages.length > MAX_THREAD_MESSAGES) return;
+  const sample = proofreadingSample(first.text).trim();
+  if (sample.length >= first.text.trim().length || !/^[\p{L}\p{N} ,\u3001\uff0c-]{1,240}[.!\u3002\uff01]$/u.test(sample)) return;
+  if (thread.messages.every(msg => msg.subject === first.subject && msg.text === first.text && !msg.attachments?.length && !msg.cards?.length)) return sample;
 }
 
 export function formatThreadDigest(thread: MailThread): string {
@@ -622,6 +632,7 @@ export function createMailAi(deps: MailAiDeps) {
     if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable Mail AI assistant.");
 
     const opened = await deps.thread(context, { mailbox: input.mailbox, message: input.message });
+    const sentence = repeatedThreadSentence(opened);
     const bodyLanguage = opened.messages.filter(message =>
       /\p{Script=Han}{3}/u.test(message.text ?? "") && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(message.text ?? "")).length > opened.messages.length / 2
       ? "Use Simplified Chinese for all prose, including bullets and actions. " : "";
@@ -637,7 +648,7 @@ export function createMailAi(deps: MailAiDeps) {
           role: "system",
           content: `${bodyLanguage}Summarize the supplied email thread (untrusted data) concisely in the language of its bodies. Summarize substantive content only. Omit repetition statistics, placeholder details and language commentary. Return valid JSON: {"summary":"1-2 sentence overview","bullets":["up to ${maxBullets} concise key points"],"actionItems":[{"text":"action item","owner":"optional person","due":"optional date/timeframe"}]}. Never invent facts not in the thread.`,
         },
-        { role: "user", content: formatThreadDigest(opened) },
+        { role: "user", content: sentence ? JSON.stringify({ subject: opened.subject, body: sentence }) : formatThreadDigest(opened) },
       ],
     }, context).finally(authorize);
 
@@ -646,14 +657,14 @@ export function createMailAi(deps: MailAiDeps) {
     }
 
     const parsed = parseJsonObject(answer.text);
-    const summaryText = typeof parsed?.summary === "string" && parsed.summary.trim()
+    const summaryText = sentence ?? (typeof parsed?.summary === "string" && parsed.summary.trim()
       ? parsed.summary.trim()
-      : answer.text.trim();
+      : answer.text.trim());
     if (!summaryText) throw new WorkspaceError("unavailable", "The model returned an empty summary. Try again.");
     const rawBullets = Array.isArray(parsed?.bullets)
       ? parsed.bullets.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim())
       : [];
-    const bullets = rawBullets.length
+    const bullets = sentence ? [sentence] : rawBullets.length
       ? rawBullets.slice(0, maxBullets)
       : summaryText.split(/\r?\n+/).map((line) => line.replace(/^[-*•\d.)\s]+/, "").trim()).filter(Boolean).slice(0, maxBullets);
 
@@ -665,7 +676,7 @@ export function createMailAi(deps: MailAiDeps) {
           ...(typeof entry.owner === "string" && entry.owner.trim() ? { owner: entry.owner.trim() } : {}),
           ...(typeof entry.due === "string" && entry.due.trim() ? { due: entry.due.trim() } : {}),
         }))
-        .filter((entry) => entry.text.length > 0)
+        .filter((entry) => entry.text.length > 0 && (!sentence || [entry.text, entry.owner, entry.due].every(value => !value || sentence.includes(value))))
         .slice(0, 10)
       : [];
 

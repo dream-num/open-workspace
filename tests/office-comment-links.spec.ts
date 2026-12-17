@@ -86,7 +86,7 @@ test("Sheets: pasted comment links delete as a unit, typed URLs resolve on send 
 
     await paste(guide);
     await expect(labels).toHaveText("Visitor guide");
-    await ada.keyboard.press("Home");
+    await ada.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
     await ada.keyboard.press("Delete");
     await expect(send).toBeDisabled();
 

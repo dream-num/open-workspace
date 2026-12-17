@@ -2581,6 +2581,12 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
             if (!index) parsed.newDecisions = part.newDecisions ?? [];
           }
 
+          // A match may only become visible on a later page of this ACL bucket.
+          if (decisionPages.length > 1) {
+            const matched = new Set(parsed.proposals.map(item => item.candidateIndex));
+            parsed.newDecisions = parsed.newDecisions.filter(item => !matched.has(item.candidateIndex));
+          }
+
           // Persist inferred evidence items strictly through `DECISION_EVIDENCE_PORT.addEvidence` (BP89).
           if (evidencePort && Array.isArray(parsed.proposals)) {
             for (const proposal of parsed.proposals) {

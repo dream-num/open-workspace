@@ -27,6 +27,44 @@ const negative = (part: string) => negativeAction.test(part) || /^(?:please )?(?
 const creation = (text: string) => text.split(createObject).at(-1)!.split(/\b(?:create|make)\b/i).at(-1)!;
 const ignored = /^(?:the|my|for|with|from|to|in|on|an|it|of|and|when|each|this|then|me|is|be|as|by|at|if|that|a|or|do|not|flow)$/;
 
+// A capability can create a file even if its public name describes a different task.
+// Keep each exclusion paired with its own target, including possible conditional acts.
+function excludedOperations(clauses: string[], entries: CatalogEntry[]) {
+  const forbidden = new Set<string>();
+  if (!clauses.length) return forbidden;
+  const operations = entries.flatMap(entry => {
+    const parts = words(entry.id).map(canonical);
+    const verb = parts.pop()!;
+    const pairs = [{ verb, targets: parts }];
+    for (const { act, resource } of entry.acts) {
+      if (act === "spend" || (entry.effect !== "none" && act === "read")) continue;
+      const target = [...parts, ...words(resource).map(canonical)];
+      pairs.push({ verb: act, targets: target }, { verb, targets: target });
+    }
+    return pairs.map(pair => ({ ...pair, id: entry.id }));
+  });
+  for (const clause of clauses) {
+    const terms = concepts(clause);
+    const verbs = new Set(terms);
+    if (terms.has("created") || terms.has("make") || terms.has("creating")) verbs.add("create");
+    if (terms.has("save") || terms.has("saving") || terms.has("persist")) {
+      verbs.add("create");
+      verbs.add("edit");
+    }
+    if (terms.has("update") || terms.has("modify")) verbs.add("edit");
+    if (terms.has("send") || terms.has("sending")) {
+      verbs.add("send");
+      verbs.add("post");
+    }
+    // An explicit resource narrows the ban. With no matching resource, exclude the
+    // operation across the catalog rather than guessing which target was intended.
+    const matching = operations.filter(op => verbs.has(op.verb));
+    const targeted = matching.filter(op => op.targets.some(term => terms.has(term) && !ignored.test(term)));
+    for (const op of targeted.length ? targeted : matching) forbidden.add(op.id);
+  }
+  return forbidden;
+}
+
 /** Score a resource separately from its operation. A common verb alone must not crowd out a different clause. */
 function candidate(id: string, detail: string, fields: string[] = []) {
   const parts = words(id).map(canonical);
@@ -42,7 +80,7 @@ function candidate(id: string, detail: string, fields: string[] = []) {
     for (const word of hints) if (terms.has(word) && !ignored.test(word)) description++;
     return target * 12 + (action ? (target ? 15 : 3) : 0) + Math.min(filters, 4) * (target ? 4 : 1) + Math.min(description, 6);
   };
-  return { id, score, verb };
+  return { id, score };
 }
 
 export function draftIntent(description: string, entries: CatalogEntry[], events: EventDefinition[], starter?: "event" | "manual" | "schedule") {
@@ -77,10 +115,8 @@ export function draftIntent(description: string, entries: CatalogEntry[], events
     const fn = candidate(entry.id, entry.description, Object.keys(entry.input.properties ?? {}));
     return { ...fn, overall: fn.score(evidence) };
   });
-  const forbidden = new Set<string>();
-  const excluded = concepts(directives.filter(negative).join(" "));
+  const forbidden = excludedOperations(directives.filter(negative), entries);
   for (const fn of functions) {
-    if (excluded.has(fn.verb) && !all.has(fn.verb)) forbidden.add(fn.id);
     if (fn.overall > 0) prefer(fn.id, fn.overall);
   }
   const required = new Set<string>();
@@ -138,9 +174,13 @@ export function draftIntent(description: string, entries: CatalogEntry[], events
   // A result confined to the run cannot create a document, post a message or change a record.
   // Use declared effects, including writers with verbs other than "create".
   const confined = actions.some(part => resultOnly.test(part) ||
-    /\b(?:only (?:return|display|show) (?:the |my )?(?:result|output|text|answer|summary)|(?:in (?:the )?)?run results? only|only in (?:the )?run results?)\b/i.test(part));
+    /\b(?:(?:only (?:return|display|show)|(?:return|display|show) only)|(?:in (?:the )?)?run results? only|only in (?:the )?run results?)\b/i.test(part));
   const readOnly = readOnlyRequest.test(text) || /\bread[- ]only\b/i.test(text) || (confined && !required.size && !humanReview);
   const expectedEvent = exactEvents.length === 1 ? exactEvents[0] : undefined;
   if (expectedEvent) prefer(expectedEvent, 400);
   return { description, priority, required, approvalRequired, requirePerson, expectedEvent, forbidden, readOnly, actions, triggered, trigger: clauses[triggerIndex] };
+}
+
+export function allowedByIntent(intent: ReturnType<typeof draftIntent>, entry: CatalogEntry) {
+  return !intent.forbidden.has(entry.id) && (!intent.readOnly || entry.effect === "none");
 }

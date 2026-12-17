@@ -193,6 +193,8 @@ The longest a step waits is `automation.waitDays`, 30 days unless an administrat
 
 ## Words and AI
 
+Suggestions and proposals share one effect filter. Each negative clause limits an operation on its own target. The planner inspects the catalog acts and resource names, including conditional acts, so a tool that creates a file under another name is still a file writer. The server checks the full returned plan against the same exclusions before verification, including the corrective attempt.
+
 At the **prepare** stage [business constraints](server/business-constraints.ts) resolve user terms against the published ontology visible to the author. The compiler binds the connection, record type and declared equality to an outside observation. For a named relationship query it can bind an exact entity from a complete sample. Risk-dependent effects get a condition on that read, including inside branches. Ambiguous outside mappings and conflicting bindings go back through the normal bounded drafting repair. The model receives the catalog and the request, without the resolved IDs.
 
 [Starter selection](server/draft-starter.ts) distinguishes manual input, a local schedule and an event before catalog selection. A recognized wall time constrains the generated schedule. Unsupported ordinal weekdays need clarification because a cron month-day and a weekday would match either one. [Reference compilation](server/draft-expressions.ts) resolves structured fields, text, comparisons and loop inputs in lexical order. A branch sees its preceding steps and keeps local results inside the branch. The saved document uses the existing expression language. The editor and runner need no new format.

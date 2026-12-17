@@ -112,6 +112,27 @@ const byName = (view: FlowRunView) => Object.fromEntries(view.steps.map((step) =
 type Findings = { findings: { severity: string; code: string; message: string; pointer?: string }[] };
 const DESCRIPTION = "when a mail with an invoice arrives, extract the amount and due date, add a row to the Invoices sheet, and tell me in Chat if it is over 1,000";
 
+scenario("a model cannot turn a result or an excluded file into a document step (FAT-02)", async (context, database) => {
+  const { call, connect, mcp, ok } = await server(context, database);
+  await connect();
+  const plan = {
+    name: "Summary", starter: { kind: "manual", values: [{ name: "notes", type: "string" }] },
+    steps: [
+      { kind: "step", name: "summarize", function: "automation.ai.summarize", input: { text: "${ $workflow.input.notes }" } },
+      { kind: "step", name: "save", function: "automation.ai.document", input: { name: "Summary", instructions: "Format", material: "${ $context.summarize.summary }" } },
+    ],
+  };
+  await script([plan, plan, plan, plan, plan, plan]);
+  const denied = await call("automation.flow.draft", { description: "手动运行，输入一段交接记录，请 AI 总结，只返回摘要，不要创建任何文件。" });
+  assert.equal(denied.status, 412);
+  assert.equal(denied.body.detail.draftNeeds, "effects");
+  const excluded = await mcp("automation_flow_draft", { description: "Manually summarize the notes I enter. Do not create any files." });
+  assert.equal(excluded.error, true);
+  const allowed = await ok<{ definition: FlowDocument }>("automation.flow.draft", { description: "Manually summarize the notes I enter and save a document using automation.ai.document" });
+  assert.equal(allowed.definition.do.length, 2);
+  assert.deepEqual(await ok("automation.flow.list", { format: "document" }), []);
+});
+
 scenario("step suggestions share flow drafting availability and never become a runnable flow function", async (context, database) => {
   const { ok, call, tools, connect, mcp } = await server(context, database);
   const input = { starter: "manual", goal: "Pick one of two paths" };

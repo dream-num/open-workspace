@@ -875,3 +875,26 @@ test("next steps use only visible catalog context and accept distinct ready cand
   await assert.rejects(disabled.suggest(input, ada), { code: "forbidden" });
   assert.deepEqual(disabled.asked, []);
 });
+
+test("a forbidden resource effect applies to aliases in drafts and suggestions without blocking another creation", async () => {
+  const entries = [
+    entry("tasks.todo.create", { acts: [{ act: "create", resource: "todos.todo" }] }),
+    entry("reports.compile", { acts: [{ act: "create", resource: "drive.file", unless: "id" }] }),
+    entry("minutes.publish", { acts: [{ act: "create", resource: "drive.file" }, { act: "spend", resource: "models.use" }] }),
+  ];
+  const task = { kind: "step", name: "record", function: "tasks.todo.create" };
+  const good = { name: "Follow up", starter: { kind: "manual" }, steps: [task] };
+  const bad = { ...good, steps: [task, { kind: "step", name: "report", function: "reports.compile" }] };
+  for (const goal of ["Manually create a todo, do not create any files", "手动创建一个待办，不要保存文件"]) {
+    const { draft, suggest, verified, asked } = drafts([structuredClone(bad), structuredClone(good), {
+      suggestions: [{ id: "minutes.publish", reason: "Report" }, { id: "tasks.todo.create", reason: "Follow up" }],
+    }], { entries });
+    const result = await draft(goal, ada);
+    assert.equal(result.definition.do.length, 1);
+    assert.deepEqual(verified, [result.definition]);
+    assert.doesNotMatch(String(asked[0].messages[0].content), /reports\.compile|minutes\.publish/);
+    const answer = await suggest({ goal, starter: "manual" }, ada);
+    assert.deepEqual(answer.suggestions.map(item => item.id), ["tasks.todo.create"]);
+    assert.doesNotMatch(String(asked[2].messages[1].content), /reports\.compile|minutes\.publish/);
+  }
+});

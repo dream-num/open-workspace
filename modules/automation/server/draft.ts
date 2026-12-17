@@ -22,7 +22,7 @@ import { starterRequest } from "./draft-starter.ts";
 import { compileReferences, expressionInstructions } from "./draft-expressions.ts";
 import { clarify } from "./draft-clarification.ts";
 import { historicalRead } from "./draft-history.ts";
-import { draftFunctionLimit, draftIntent } from "./draft-intent.ts";
+import { allowedByIntent, draftFunctionLimit, draftIntent } from "./draft-intent.ts";
 import { businessIntent, compileBusinessScope } from "./business-constraints.ts";
 import { TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
 import { validateDraft } from "./draft-validation.ts";
@@ -378,10 +378,10 @@ export function startDrafts(options: DraftOptions) {
       const entry = catalog.functions.get(id);
       return entry ? [{ id, outputs: Object.keys(fieldsOf(entry.output as Record<string, unknown>)) }] : [];
     });
-    const priority = new Map<string, number>();
-    await rankBusinessContext(registry, options.proactive, context, entries, input.goal, priority, starter?.type);
-    const select = relevant(input.goal, starter?.type, priority);
-    const safe = entries.filter(entry => entry.effect !== "destructive" &&
+    const intent = draftIntent(input.goal, entries, events);
+    await rankBusinessContext(registry, options.proactive, context, entries, input.goal, intent.priority, starter?.type);
+    const select = relevant(input.goal, starter?.type, intent.priority);
+    const safe = entries.filter(entry => allowedByIntent(intent, entry) && entry.effect !== "destructive" &&
       !selectCapabilityActs(entry.acts, {}).some(({ act }) => ["share", "revoke", "manage_access"].includes(act)));
     const choices = select(safe, (entry, rank) => rank(entry.id, entry.description),
       entry => ({ id: entry.id, does: firstSentence(entry.description), effect: entry.effect }), 24, 5200);
@@ -475,7 +475,7 @@ export function startDrafts(options: DraftOptions) {
     const select = relevant(description + " " + explicit.join(" "), undefined, intent.priority);
     const selectEvents = intent.trigger ? relevant(intent.trigger, undefined, intent.priority) : select;
     const allowed = entries.filter(entry => {
-      if (intent.forbidden.has(entry.id) || (intent.readOnly && entry.effect !== "none")) return false;
+      if (!allowedByIntent(intent, entry)) return false;
       if (history && !history.available.has(entry.id) && !entry.id.startsWith("automation.ai.")) return false;
       return true;
     });

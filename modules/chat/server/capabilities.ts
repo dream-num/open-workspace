@@ -2,6 +2,7 @@ import { forwardingRules, previewForward, sendForward, setForwardDepartment, typ
 import { chatMessages } from "./summary-messages.ts";
 import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
+import type { GroupSpacePlan } from "@open-workspace/core/groups";
 import { createHash } from "node:crypto";
 import {
   CHAT_EMOJI_BYTES, CHAT_EMOJI_NAME, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
@@ -360,6 +361,19 @@ const object = (properties: Record<string, JsonSchema>, required: string[] = [])
 
 const commonCursor = object({ lastActivityAt: { type: "integer" }, id: conversationId }, ["lastActivityAt", "id"]);
 
+const groupOptions = {
+  mode: { type: "string", enum: ["incremental", "strict"] },
+  add: { type: "boolean", description: "Automatically invite new group members after linking." },
+  remove: { type: "boolean", description: "Remove departed members only when no independent source remains." },
+};
+const groupPlan = {
+  ...groupOptions,
+  groupId: string("A collaboration group the caller manages."),
+  mode: { type: "string", enum: ["incremental", "strict", "unlink"] },
+  conversation: string("An existing managed space, omitted when creating one."),
+  name: string("Name of the space to create."),
+};
+const groupRequired = ["groupId", "mode", "add", "remove"];
 type Input = Record<string, unknown>;
 const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 
@@ -799,11 +813,43 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["conversation", "clearedBeforePosition"], properties: { conversation: { type: "string" }, clearedBeforePosition: { type: "integer", minimum: 0 } } },
     }, (input, context) => chat.clearHistory(context, id(input))),
     query({
+      id: "chat.spacegroup.list",
+      acts: [{ act: "read", resource: "chat.conversation" }],
+      description: "Lists managed Chat spaces available for linking, including the selected group's current sync settings.",
+      input: object({ groupId: groupPlan.groupId }),
+      output: { type: "array", items: object({
+        id: conversationId, name: { type: "string" }, exclusive: { type: "boolean" },
+        link: object(groupOptions, ["mode", "add", "remove"]),
+      }, ["id", "name", "exclusive"]) },
+    }, (input, context) => chat.linkedGroups.list(context, input.groupId as string | undefined)),
+    query({
+      id: "chat.spacegroup.preview",
+      acts: [{ act: "read", resource: "chat.conversation" }],
+      description: "Preview a new or existing managed space's membership and invitation changes before linking a collaboration group.",
+      input: object(groupPlan, groupRequired),
+      output: object({
+        token: { type: "string" }, existing: { type: "integer" }, adding: { type: "integer" }, keeping: { type: "integer" },
+        removing: { type: "array", items: object({ id: { type: "string" }, name: { type: "string" } }, ["id", "name"]) },
+        invite: { type: "boolean" },
+      }, ["token", "existing", "adding", "keeping", "removing", "invite"]),
+    }, (input, context) => chat.linkedGroups.preview(context, input as unknown as GroupSpacePlan)),
+    command({
+      id: "chat.spacegroup.apply", idempotent: false, effect: "destructive",
+      acts: [{ act: "add_member", resource: "chat.conversation", reaches: ["people"] },
+        { act: "remove_member", resource: "chat.conversation", reaches: ["people"] }],
+      description: "Create, update or unlink a group membership source. Requires management of both resources, a fresh preview and explicit confirmation of removals.",
+      input: object({ ...groupPlan, token: string("The token from chat.spacegroup.preview."),
+        confirmRemoval: { type: "boolean", description: "Confirm the previewed list of removals." } }, [...groupRequired, "token"]),
+      output: object({ conversation: conversationId }, ["conversation"]),
+    }, (input, context) => chat.linkedGroups.apply(context, input as unknown as GroupSpacePlan & { token: string; confirmRemoval?: boolean })),
+    query({
       id: "chat.member.list",
       acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
       description: "Lists the people of a conversation the caller is in, with each one's role, whether they are a guest (external), and the earlier history they were given.",
       input: object({ conversation: conversationId }, ["conversation"]),
-      output: { type: "array", items: { ...person, required: ["id", "name", "role"], properties: { ...(person.properties as object), role: { type: "string" }, addedAt: { type: "integer" }, history } } },
+      output: { type: "array", items: { ...person, required: ["id", "name", "role"], properties: { ...(person.properties as object), role: { type: "string" }, addedAt: { type: "integer" }, history,
+        sources: object({ manual: { type: "boolean" }, groups: { type: "array", items: { type: "string" } }, hidden: { type: "boolean" } }, ["manual", "groups", "hidden"]),
+      } } },
     }, (input, context) => chat.members(context, id(input))),
     command({
       id: "chat.member.add", idempotent: true,

@@ -567,6 +567,7 @@ export default {
   "flows.event.organization.group.dynamic.changed": "Dynamic group changed",
   "flows.event.organization.group.join.decided": "Group membership decided",
   "flows.event.organization.group.join.requested": "Group membership requested",
+  "flows.event.organization.group.directory.changed": "Group directory changed",
   "flows.event.organization.group.member.changed": "Group member changed",
   "flows.event.organization.group.moderation.decided": "Group moderation decided",
   "flows.event.organization.group.post.created": "Group post created",

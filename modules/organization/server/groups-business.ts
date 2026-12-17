@@ -1886,6 +1886,8 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     expandGroupAddresses,
     deliverToGroup,
     groupMemberUsers: async (workspace: string, groupId: string) => (await expandGroupMembers(repository, workspace, groupId)).map((m) => m.userId),
+    canManageGroup: async (context: ExecutionContext, groupId: string) =>
+      context.role !== "guest" && (await callerGroupStanding(repository, context, groupId)).manages,
     canSeeGroupMembers: async (context: ExecutionContext, groupId: string) => {
       if (context.role === "guest") return false;
       const group = await repository.group(context.workspace, groupId);

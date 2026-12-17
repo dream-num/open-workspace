@@ -1013,6 +1013,7 @@ export function createDynamicGroups(options: {
             }
           }
           await syncDynamicGroups(store, context.workspace, timestamp);
+          await events?.publish(context, "organization.member.changed", { userId: input.userId }, { subject: input.userId });
           return store.memberCustomAttributes(context.workspace, input.userId);
         });
         noteAudit(context, {

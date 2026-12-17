@@ -868,6 +868,24 @@ export const chat: ServerModule = {
       chat: service, repository, audiences: () => services.find(AUDIENCES), isOn: (workspace) => isOn(workspace, { fresh: true }),
       now: () => epochMilliseconds(time.now()),
     }));
+    events?.subscribe({
+      name: "chat.groupSpaces",
+      types: [
+        "organization.group.member.changed", "organization.group.directory.changed", "organization.group.dynamic.changed",
+        "organization.member.joined", "organization.member.changed", "organization.member.departed", "organization.member.rehired",
+        "organization.department.moved", "chat.conversation.changed",
+        "organization.department.changed", "organization.department.archived", "identity.scim.group.synced",
+      ],
+      // The committed link event also repairs an interrupted provider call, even without later directory changes.
+      wants: event => event.type !== "chat.conversation.changed" ||
+        (event.data as { fields?: string[] }).fields?.some(field => field === "groupLinks" || field === "membershipRepair") === true,
+      async handle(event) {
+        if (!await isOn(event.workspace)) return;
+        const change = event.type === "chat.conversation.changed" ? event.data as { conversation: string; fields: string[] } : undefined;
+        if (change?.fields.includes("membershipRepair")) await service.repairMembers(event.workspace, change.conversation);
+        await service.linkedGroups.sync(systemContext(event.workspace, event.id), change?.conversation);
+      },
+    });
     services.provide(DEPARTMENT_CHAT_SPACES, {
       available: async (workspace) => (await isOn(workspace, { fresh: true })) && await settings.configured(workspace),
       ensureSpace: (caller, input) => service.ensureDepartmentSpace(caller, input),

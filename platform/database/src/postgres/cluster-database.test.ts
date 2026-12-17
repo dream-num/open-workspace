@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { channel } from "node:diagnostics_channel";
 import { after, before, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import pg from "pg";
@@ -605,7 +606,7 @@ test("RT1: a room burst commits one range with one cursor per author and the lat
   assert.equal(commits, 5, "a queued successor can grow until it borrows the writer");
 });
 
-test("RT1: a single room shares a committed range without losing sender reads, alerts or the newest activity", { timeout: LIMIT }, async () => {
+test("RT1: a single room shares a committed range without losing sender reads, alerts or the newest activity", { timeout: LIMIT }, async t => {
   const { database } = await fresh();
   const workspace = "default", conversation = "burst";
   const chat = postgresChat(database);
@@ -630,7 +631,20 @@ test("RT1: a single room shares a committed range without losing sender reads, a
       };
     }, events.publishOrdered!);
   await send("old", "bob", 1);
+  const measured = channel("open-workspace.chat.post-batch");
+  const samples: Record<string, number>[] = [];
+  const collect = (value: unknown) => { samples.push(value as Record<string, number>); };
+  measured.subscribe(collect);
+  t.after(() => { measured.unsubscribe(collect); });
   const posted = await Promise.all([send("one", "ada", 2), send("two", "bob", 3, 99), send("three", "ada", 4)]);
+  assert.equal(samples.length, 1);
+  const [sample] = samples;
+  assert.equal(sample.size, 3);
+  assert.equal(sample.rooms, 1);
+  assert.equal(sample.publications, 6);
+  for (const field of ["admission", "checkout", "locks", "prepare", "write", "commit", "local", "total"]) {
+    assert.ok(sample[field] >= 0 && sample[field] <= sample.total, field);
+  }
   assert.deepEqual(posted.map(result => result?.message?.position), [2, 3, 4]);
   const rows = await database.pool.query("SELECT count(DISTINCT xmin::text) AS commits FROM chat_messages WHERE conversation_id = $1 AND position > 1", [conversation]);
   assert.equal(Number(rows.rows[0].commits), 1);

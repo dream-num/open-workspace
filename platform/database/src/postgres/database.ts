@@ -518,6 +518,15 @@ function plan({ store, readOnly, reads, parted, parts, readParts, resources }: P
   return { text, start, values, readOnly, held, naming: new Set([...parted ? [store] : [], ...partedReads]) };
 }
 
+/** Elapsed milliseconds for a sampled projection. The lock phase includes BEGIN and any lane gate. */
+export interface ProjectionTimings {
+  admission?: number;
+  checkout?: number;
+  locks?: number;
+  write?: number;
+  commit?: number;
+}
+
 export type FinalStatement = (sql: string, values: unknown[]) => Promise<pg.QueryResultRow[]>;
 
 /** A scoped projection has a read phase under the ordinary locks followed by
@@ -525,16 +534,18 @@ export type FinalStatement = (sql: string, values: unknown[]) => Promise<pg.Quer
  * repository callback can widen the lock set or write after this commit. */
 export function scopedProjection<T>(database: PostgresDatabase, store: string, workspace: string, lane: number | undefined,
   seal: () => ResourceLock[],
-  project: (reader: Queryable, finish: FinalStatement) => Promise<T>, shared = false) {
+  project: (reader: Queryable, finish: FinalStatement) => Promise<T>, shared = false, timings?: ProjectionTimings) {
   if (transacting.getStore()?.database === database) throw refusal();
   const sealPlan = () => plan({ store, resources: seal(), reads: [], parted: true, parts: [workspace], readParts: [] });
+  const submitted = timings ? performance.now() : 0;
   return database.withWriter(async () => {
+    if (timings) timings.admission = performance.now() - submitted;
     // A writer waiting for its lane owns no business locks. No ordinary
     // transaction ever requests this gate. A dropped lease releases it.
     const gate = lane === undefined ? undefined
       : `SELECT pg_advisory_xact_lock(${resourceSpace("projection-admission")}, ${keyOf(JSON.stringify([store, workspace, lane]))})`;
     let locks = gate ? undefined : sealPlan();
-    const client = await begin(database, locks ?? { start: gate!, text: "", values: [] });
+    const client = await begin(database, locks ?? { start: gate!, text: "", values: [] }, false, timings);
     let scope: Transaction | undefined;
     let closed = false;
     let discard = false;
@@ -543,14 +554,22 @@ export function scopedProjection<T>(database: PostgresDatabase, store: string, w
       closed = true;
       const lease = client as pg.PoolClient & { nativeFinish?: FinalStatement };
       if (lease.nativeFinish) return lease.nativeFinish(sql, values);
+      const writing = timings ? performance.now() : 0;
       const { rows } = await client.query(sql, values);
+      const written = timings ? performance.now() : 0;
       if ((await client.query("COMMIT")).command !== "COMMIT") throw new Error("Projection was rolled back.");
+      if (timings) {
+        timings.write = written - writing;
+        timings.commit = performance.now() - written;
+      }
       return rows;
     };
     try {
       if (!locks) {
         locks = sealPlan();
+        const locking = timings ? performance.now() : 0;
         await client.query(locks.text, locks.values);
+        if (timings) timings.locks = (timings.locks ?? 0) + performance.now() - locking;
       }
       scope = { database, store, client, open: true, held: locks.held, naming: locks.naming };
       const result = await transacting.run(scope, () => project(client, finish));
@@ -599,16 +618,20 @@ export function scopedBatch(database: PostgresDatabase, store: string, workspace
  * else: waits through a failover for a primary that may write, since nothing has been done yet. The lock statement
  * may wait, so the reads after it see what the transaction before committed.
  */
-async function begin(database: PostgresDatabase, locks: { text: string; values: number[]; start?: string; readOnly?: boolean }, bounded = false): Promise<pg.PoolClient> {
+async function begin(database: PostgresDatabase, locks: { text: string; values: number[]; start?: string; readOnly?: boolean }, bounded = false, timings?: ProjectionTimings): Promise<pg.PoolClient> {
   const deadline = performance.now() + database.failoverWait;
   for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
+    const queued = timings ? performance.now() : 0;
     const client = await connectBy(database.pool, deadline);
+    const checkedOut = timings ? performance.now() : 0;
+    if (timings) timings.checkout = checkedOut - queued;
     try {
       const begin = "BEGIN ISOLATION LEVEL READ COMMITTED";
       if (!bounded && !locks.readOnly && locks.start) {
         // On a standby the WHERE clause suppresses every lock. Keep business
         // reads in the next statement so they see commits made while waiting.
         const [, locked] = await client.query(`${begin}; ${locks.start} WHERE current_setting('transaction_read_only') = 'off'`) as unknown as pg.QueryResult[];
+        if (timings) timings.locks = performance.now() - checkedOut;
         if (!locked.rowCount) throw Object.assign(new Error("A standby answered: the primary is failing over."), { code: "25006" });
         return client;
       }

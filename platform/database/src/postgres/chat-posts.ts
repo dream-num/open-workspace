@@ -1,7 +1,11 @@
+import { channel } from "node:diagnostics_channel";
 import type { ChatRepository, PostScope, PostSnapshot, PreparedPost, PublishPosts, StoredNotification } from "@open-workspace/chat-server/repository";
 import { allocatedPosition, conversationRow, insertNotifications, plainMessageWrites, providerEventRow } from "../schema/chat.ts";
 import { outboxInsert, projectionTicket } from "./work.ts";
-import { commitOutcome, keyOf, repositoryOf, scopedBatch, scopedProjection, type PostgresDatabase, type Queryable } from "./database.ts";
+import { commitOutcome, keyOf, repositoryOf, scopedBatch, scopedProjection, type PostgresDatabase, type ProjectionTimings, type Queryable } from "./database.ts";
+
+const postTimings = channel("open-workspace.chat.post-batch");
+const streamTimings = channel("open-workspace.chat.provider-batch");
 
 type Append = NonNullable<ChatRepository["appendWithNotifications"]>;
 type Request = {
@@ -157,6 +161,7 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
   function start(workspace: string, limit: number, publish: PublishPosts, key: string, room: string, lane?: number): Batch {
     const resources = new Set<string>();
     const items: Request[] = [];
+    const started = postTimings.hasSubscribers ? performance.now() : undefined;
     const previous = inFlight.get(room);
     const ready = previous ? previous.result.catch(() => undefined) : new Promise<void>(resolve => setImmediate(resolve));
     const result = ready.then(() => {
@@ -165,8 +170,12 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
         return [...resources];
       };
       const project = publish.project;
+      const timings: ProjectionTimings | undefined = started === undefined ? undefined : {};
+      const readyAt = timings ? performance.now() : 0;
       if (project) return scopedProjection(database, "chat", workspace, lane, seal, async (on, finish) => {
+        const preparing = timings ? performance.now() : 0;
         const { outcomes, staged } = await preparePosts(on, workspace, items, limit);
+        const prepared = timings ? performance.now() : 0;
         if (!staged.size) return outcomes;
         const posts = [...staged.values()];
         const alerts: (string | null)[] = [];
@@ -202,8 +211,16 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
           return new Set<string>(rows[0].events);
         });
         await project(ticket, publications);
+        if (timings && started !== undefined) {
+          const done = performance.now();
+          postTimings.publish({
+            ...timings, size: posts.length, rooms: new Set(posts.map(post => post.entry.conversation)).size,
+            publications: publications.length, local: readyAt - started, prepare: prepared - preparing,
+            total: done - started,
+          });
+        }
         return outcomes;
-      });
+      }, false, timings);
       const writer = repositoryOf<Publisher>(database, {
         async commit(on) {
           const { outcomes, staged } = await preparePosts(on, workspace, items, limit);
@@ -315,6 +332,7 @@ export function orderedProviderMessages(database: PostgresDatabase, single: (on:
   type Batch = { entries: Map<string, Input>; result: Promise<Map<string, Stored>>; sealed: boolean };
   const tails = new Map<string, Batch>();
   function start(workspace: string, previous?: Batch): Batch {
+    const started = streamTimings.hasSubscribers ? performance.now() : undefined;
     const entries = new Map<string, Input>();
     // A failed commit is reported to its callers. The following batch still
     // looks up its keys in PostgreSQL, including after an uncertain commit.
@@ -327,6 +345,9 @@ export function orderedProviderMessages(database: PostgresDatabase, single: (on:
       const committed = scopedBatch(database, "chat", workspace, "stream", () => statement(workspace, seal()));
       if (committed) return committed.then(rows => new Map(rows.map(row => [String(row.tx_key), providerEventRow(row)])));
       return writer.atomically(workspace, store => store.append(workspace, seal()));
+    }).then(rows => {
+      if (started !== undefined) streamTimings.publish({ size: entries.size, total: performance.now() - started });
+      return rows;
     }).finally(() => {
       if (tails.get(workspace) === batch) tails.delete(workspace);
     });

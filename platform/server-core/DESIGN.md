@@ -42,6 +42,12 @@ In the workspace database, in both of its forms, every row with its workspace.
 - `idempotency_keys` (workspace, actor, key, capability, fingerprint, state, answer, expires): built
 - `subscriptions` (id, workspace, kind, address, kinds of event, resource, description, state and why it is paused, owner and the key it is found by, the secret and the previous one sealed, failures, times) and `subscription_deliveries` (sequence, id, subscription, workspace, event, type, attempt, at, outcome, status, error, duration, when it is tried again, whether a test): built, migration 15 (X1)
 
+## Agent access (AGF-018, AGF-020)
+
+Copilot and external agents share the catalog ranking, tool page selection, skill summaries, result sizing and record reader exported by `agent-access`. The caller supplies an authorized catalog. The provider or external client selects the next operation. Copilot installs the chosen schemas in its current run. Stateless clients can describe a schema and submit a named operation. Both execute through the capability registry with the original caller. The adapter cannot grant a scope or approve a change.
+
+A page allows 2,400 estimated tokens including room for metadata, up to 20 items, and a zero-based offset over matching items. Date filters use Unix milliseconds, inclusive at the start and exclusive at the end. Long text continues in pieces. External result sources expire after five minutes and are bound to the workspace, actor, client, grant, delegated task and channel. A query runs again with a digest check. A command must explicitly support saved-result authorization and is never executed again to serve a page. One-time answers cannot be retained. Copilot keeps its sources local to the run.
+
 ## How it works
 
 - Start: read manifests, refuse duplicate ids, missing requirements, wrong versions and cycles, then start modules in order of their requirements. Built: the host reports every problem in one message and closes what started when a later module fails.

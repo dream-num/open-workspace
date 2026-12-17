@@ -12,7 +12,7 @@ export const textOf = (output: unknown) => typeof output === "string" ? output :
 
 export interface Part { text: string; truncated: boolean; cursor?: string; length: number }
 interface Grant {
-  id: string; input: unknown; secret: string;
+  id: string; input: unknown; secret: string; agentChannel?: ExecutionContext["channel"];
   kind: "query" | "command"; text?: string; json?: boolean; digest?: string; pictureDigest?: string; picture?: { bytes: string; mimeType: string };
 }
 
@@ -53,6 +53,23 @@ export function createResultStore(store: IdempotencyRepository = memoryIdempoten
     return output;
   }
   return {
+    // A compact reader can revisit a result by record, offset or time. A ticket is never a grant.
+    async retain(output: unknown, kind: "query" | "command", id: string, input: unknown, context: ExecutionContext, registry: CapabilityRegistry) {
+      if (kind === "command") await registry.authorizeResult(id, input, context, output);
+      const value = textOf(output);
+      const grant: Grant = {
+        id, input, kind, agentChannel: context.channel, secret: randomBytes(32).toString("base64url"), digest: digest(value),
+        ...(kind === "command" && { text: value, json: typeof output !== "string" }),
+      };
+      return ticket(grant, await keep(grant, context), 0);
+    },
+    async reopen(token: string, context: ExecutionContext, registry: CapabilityRegistry) {
+      const { offset, grant } = await get(token, context);
+      if (offset !== 0 || grant.agentChannel !== context.channel) throw new WorkspaceError("invalid_input", "Invalid result source.");
+      const output = await read(grant, context, registry);
+      if (digest(textOf(output)) !== grant.digest) throw new WorkspaceError("conflict", "The answer has changed. Read it again.");
+      return output;
+    },
     async offer(output: unknown, kind: "query" | "command", id: string, input: unknown, context: ExecutionContext, registry: CapabilityRegistry) {
       const result = output instanceof Picture ? output : textOf(output);
       if (typeof result === "string" && result.length <= RESULT_LIMIT) return { text: result };

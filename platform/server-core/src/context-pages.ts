@@ -1,5 +1,9 @@
 import { textCost, textParts } from "./model-context.ts";
 
+export const pageBudget = 2400;
+// Leave room for the source ticket, the next offset and directory guidance.
+const contentBudget = pageBudget - 300;
+
 export const READ_CONTEXT = "read_workspace_context";
 
 export interface ContextPage {
@@ -16,6 +20,19 @@ export interface ContextRecord {
   at?: number;
 }
 
+interface SkillSummary {
+  name: string;
+  description: string;
+  source?: string;
+  tool?: string;
+}
+
+/** Keep the prerequisite visible even when many administrative runbooks sort ahead of it. */
+export function skillRecords(entries: SkillSummary[]): ContextRecord[] {
+  return [...entries].sort((a, b) => Number(b.name === "core") - Number(a.name === "core"))
+    .map(entry => ({ text: JSON.stringify({ ...entry, description: [...entry.description].slice(0, 280).join("") }) }));
+}
+
 export type ContextSources = Record<string, () => Promise<ContextRecord[]>>;
 
 /** Page array-valued results by record. Retain envelope metadata separately, including upstream cursors. */
@@ -26,6 +43,7 @@ export function contextRecords(value: unknown): ContextRecord[] {
     const time = typeof at === "string" ? Date.parse(at) : at;
     return { text: JSON.stringify(row), ...(typeof time === "number" && Number.isFinite(time) ? { at: time } : {}) };
   }
+  if (typeof value === "string") return [{ text: value }];
   if (Array.isArray(value)) return value.map(record);
   if (value && typeof value === "object") {
     const fields = value as Record<string, unknown>;
@@ -37,6 +55,14 @@ export function contextRecords(value: unknown): ContextRecord[] {
     }
   }
   return [record(value ?? null)];
+}
+
+/** Escaping a page inside a JSON response can expand control characters and backslashes. */
+function* chunks(text: string, limit = 2000): Generator<string> {
+  for (const part of textParts(text, limit)) {
+    if (textCost(JSON.stringify(part)) <= contentBudget - 1) yield part;
+    else yield* chunks(part, Math.floor(limit / 2));
+  }
 }
 
 /** Only explicitly provided sources. This never resolves arbitrary workspace IDs or executes a capability by name. */
@@ -54,10 +80,10 @@ export async function readPage(sources: ContextSources, input: ContextPage): Pro
     if (input.from !== undefined && (at === undefined || at < input.from)) continue;
     if (input.until !== undefined && (at === undefined || at >= input.until)) continue;
     if (query && !text.toLowerCase().includes(query)) continue;
-    for (const part of textCost(text) > 2000 ? textParts(text, 2000) : [text]) {
+    for (const part of chunks(text)) {
       if (index++ < offset) continue;
-      const size = textCost(part);
-      if (items.length >= limit || used + size > 2400) return { items, next: offset + items.length };
+      const size = textCost(JSON.stringify(part)) + 1;
+      if (items.length >= limit || used + size > contentBudget) return { items, next: offset + items.length };
       items.push(part);
       used += size;
     }

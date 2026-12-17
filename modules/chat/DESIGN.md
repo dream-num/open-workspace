@@ -93,6 +93,8 @@ Only opening the roster asks for names and optional pictures. This follows the o
 
 ## Live delivery at scale
 
+The optional `open-workspace.chat.send` diagnostics channel reports wall milliseconds for a completed new send through the person send path. It separates membership, checks, draft preparation, provider append including authorization, projection, recording and response hydration. The service total excludes gateway admission, delivery to sockets and client time. Retries that return an existing message, agent sends through their own path and failures are outside this sample. Only durations are published.
+
 A conversation has direct reader rules. The authorization service can read them while Chat resolves current membership. During embedded dispatch, read a room's agent appointment and forwarding eligibility on demand once per page. An unrelated page or a retry consults the repository again. These lookups select work and never confer permission.
 
 Creating a room publishes an event per initial member. The transaction already knows the full set of accepted members. Within the same bound used for message routing, send this set with the room and join events as a candidate hint. This keeps the burst out of unrelated subscribers' queues. Pending invitations use their own inbox events. Larger audiences fall back to normal routing. The hub still checks every reader, including after a wait and on replay.

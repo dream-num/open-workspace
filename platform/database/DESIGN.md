@@ -106,6 +106,8 @@ Concurrent cache hits for one role scope may share a primary revision query unti
 
 Ordinary unbounded PostgreSQL writers can start their transaction and acquire the ordered advisory locks in one round trip. Only internal integer keys enter the lock plan. A read-only primary cannot take those locks. Business reads still start in the following statement after any wait.
 
+A dedicated Live role collects independent credential point reads separately for background rechecks and delivery. Each lane can combine two 128-key pages in one primary statement. Neither shares results after dispatch. The ordinary, weighted, transaction and replica paths retain their original limits and isolation.
+
 Primary read batches share a count of outstanding batches per primary adapter. Only the count crosses repository boundaries. Each collector still owns its partitions, keys and results. When eight or more batches overlap or a query for the same partition is still in flight, allow a new ordinary batch up to three milliseconds to fill across poll callbacks. Release a full batch immediately. Live credential sweeps start on their existing microtask schedule. Transactions and replicas bypass the collector. Remove a batch before starting SQL and release the pressure count on success or failure. A later request must observe a new primary read.
 
 Migration 867 adds a partial PostgreSQL index on workspace and module for published Knowledge sources without term counts. These sources must stay eligible even when the term index has no match. Publication or invalidation changes index membership in the same transaction. SQLite keeps its existing search path.

@@ -13,14 +13,22 @@ const busyBatches = 8;
 
 export function credentialReads<T>(primary: Queryable, read: Lookup<T>) {
   const collect = primaryBatch(primary, read);
-  return async (on: Queryable, partition: string, key: string) => (await collect(on, partition, key)).get(key);
+  // An independent Live role can supply two whole pages at once. Keep its
+  // sweep, delivery and ordinary callers in separate collection windows.
+  const refresh = primaryBatch(primary, read, undefined, 2 * primaryBatchLimit);
+  const deliver = primaryBatch(primary, read, undefined, 2 * primaryBatchLimit);
+  return async (on: Queryable, partition: string, key: string) => {
+    const lane = checkingLiveCredentials.getStore();
+    const lookup = lane === "refresh" ? refresh : lane === "delivery" ? deliver : collect;
+    return (await lookup(on, partition, key)).get(key);
+  };
 }
 
 /** Join concurrent primary calls only until the statement starts. No later
  * caller may receive a result from before a revocation or configuration edit.
  * A transaction and a replica always use their own connection and snapshot. */
 export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, partition: string, keys: K[]) => Promise<T>,
-  weight: (key: K) => number = () => 1) {
+  weight: (key: K) => number = () => 1, limit = primaryBatchLimit) {
   type Batch = { keys: Set<K>; rows: Promise<T>; size: number; flush?: () => void };
   const pending = new Map<string, Batch>();
   const reading = new Map<string, number>();
@@ -34,7 +42,7 @@ export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, part
     // A page is one snapshot. Bound the combined work without splitting a
     // caller's page across two statements or attaching to a started query.
     const size = weight(key);
-    if (batch && batch.size + size > primaryBatchLimit) batch = undefined;
+    if (batch && batch.size + size > limit) batch = undefined;
     if (!batch) {
       const keys = new Set<K>();
       // Full batches leave early. A transaction never joins this window.
@@ -74,7 +82,7 @@ export function primaryBatch<K, T>(primary: Queryable, run: (on: Queryable, part
     }
     batch.keys.add(key);
     batch.size += size;
-    if (batch.size >= primaryBatchLimit) {
+    if (batch.size >= limit) {
       pending.delete(partition);
       batch.flush?.();
     }

@@ -38,6 +38,27 @@ test("only simultaneous primary credential reads in the same partition share a s
   ]);
 });
 
+test("RT1: Live credentials combine two pages per lane without joining a different lane or transaction", async () => {
+  const primary: Queryable = { query() { throw new Error("Unexpected SQL"); } };
+  const transaction = { ...primary };
+  const queries: string[][] = [];
+  const lookup = credentialReads(primary, async (on, _, keys) => {
+    queries.push([on === primary ? "primary" : "transaction", ...keys]);
+    return new Map(keys.map(key => [key, key]));
+  });
+  const background = checkingLiveCredentials.run("refresh", () =>
+    Promise.all(Array.from({ length: 257 }, (_, i) => lookup(primary, "web", String(i)))));
+  const foreground = checkingLiveCredentials.run("delivery", () =>
+    Promise.all([lookup(primary, "web", "0"), lookup(primary, "web", "0"), lookup(transaction, "web", "1")]));
+  const ordinary = lookup(primary, "web", "0");
+  assert.equal((await background).length, 257);
+  assert.deepEqual(await foreground, ["0", "0", "1"]);
+  assert.equal(await ordinary, "0");
+  assert.deepEqual(queries.map(q => q.length - 1).sort((a, b) => a - b), [1, 1, 1, 1, 256]);
+  assert.equal(queries.filter(q => q[1] === "0").length, 3);
+  assert.deepEqual(queries.find(q => q[0] === "transaction"), ["transaction", "1"]);
+});
+
 test("RT1: concurrent HTTP reads share one bounded statement and never an in-flight result", async () => {
   const primary: Queryable = { query() { throw new Error("Unexpected SQL"); } };
   const sizes: number[] = [];

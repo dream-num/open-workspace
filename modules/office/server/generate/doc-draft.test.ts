@@ -113,3 +113,12 @@ test("a thematic summary reads distinct facts without synthetic repetition marke
   assert.doesNotMatch(digest, /identical occurrences/);
   assert.match(prompt("Summarize the frequency of each observation."), /50 identical occurrences/);
 });
+
+test("ordinary short repetitions in a summary stay source text", () => {
+  const line = "Margin improvement is still below the target. ";
+  const digest = docDraftMessages({ instructions: "Summarize this document.", sources: [
+    { id: "doc", name: "Report", kind: "doc", text: line.repeat(2) + "Delta estimate." },
+  ] })[1].content as string;
+  assert.ok(digest.includes(line.repeat(2)));
+  assert.doesNotMatch(digest, /identical occurrences/);
+});

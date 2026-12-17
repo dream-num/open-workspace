@@ -11,7 +11,7 @@ export interface BookingWindow extends BookingPeriod { weekday: WeekDay }
 export interface BookingAdjustment { date: PlainDate; periods: BookingPeriod[] }
 export interface BookingQuestion { id: string; type: "phone" | "text"; label: string; required: boolean }
 export interface BookingAnswer { id: string; value: string }
-export interface DescriptionRun { text: string; bold?: boolean; italic?: boolean; underline?: boolean; href?: string }
+export interface DescriptionRun { text: string; person?: string; bold?: boolean; italic?: boolean; underline?: boolean; href?: string }
 export interface DescriptionLine { list?: "ordered" | "bullet"; runs: DescriptionRun[] }
 
 export function hasAvailability(settings: Pick<AppointmentSettings, "windows" | "adjustments">) {
@@ -113,8 +113,11 @@ const guestAddress = { type: "string", maxLength: 254, pattern: `^${localPart}(?
 const period = { startMinute: whole(0, 1439), endMinute: whole(1, 1440) };
 const questionId = { type: "string", pattern: "^[a-zA-Z0-9_-]{1,64}$" };
 const flag = { type: "boolean" };
-const run = object({ text: text(8000), bold: flag, italic: flag, underline: flag, href: text(2048) }, ["text"]);
-export const descriptionLinesSchema = { type: "array", maxItems: 500, items: object({ list: { enum: ["ordered", "bullet"] }, runs: { type: "array", maxItems: 500, items: run } }, ["runs"]) };
+const formatting = { text: text(8000), bold: flag, italic: flag, underline: flag, href: text(2048) };
+const linesSchema = (run: ReturnType<typeof object>) => ({ type: "array", maxItems: 500, items: object({ list: { enum: ["ordered", "bullet"] }, runs: { type: "array", maxItems: 500, items: run } }, ["runs"]) });
+export const descriptionLinesSchema = linesSchema(object(formatting, ["text"]));
+// Only events may address a guest. The public booking page accepts formatting alone.
+export const eventLinesSchema = linesSchema(object({ ...formatting, person: { ...text(256), description: "Workspace guest id picked with @. Plain text never sends a mention." } }, ["text"]));
 const settings = {
   adjustments: { type: "array", maxItems: 366, items: object({ date: plainDateSchema, periods: { type: "array", items: object(period), maxItems: 1440 } }) },
   questions: { type: "array", maxItems: 10, items: object({ id: questionId, type: { enum: ["phone", "text"] }, label: text(120), required: flag }) },

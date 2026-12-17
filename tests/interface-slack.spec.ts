@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { startEmpty } from "./support/workspace";
+import { startEmpty, openDriveDocument } from "./support/workspace";
 
 /*
  * U9: Standalone Slack interface pack E2E regression suite (docs/ui/slack/, decision 0107):
@@ -127,7 +127,7 @@ test.describe("U9: Slack interface pack", () => {
     await expect(driveFlyout).toHaveCount(0);
 
     // `··· More` shows unpinned overflow apps with Pin toggles + Pinned-to-sidebar section for Unpin / Reset.
-    await page.getByLabel("Apps").click();
+    await rail.getByRole("button", { name: "Apps", exact: true }).click();
     const morePopup = page.locator(".popover.apps .popover-items");
     await expect(morePopup).toBeVisible();
     const moreBox = await morePopup.boundingBox();
@@ -185,27 +185,27 @@ test.describe("U9: Slack interface pack", () => {
     await page.goto("/?pack=slack#/files");
     const sampleDoc = page.getByRole("gridcell", { name: /Team handbook/ }).first();
     await expect(sampleDoc).toBeVisible();
-    await sampleDoc.dblclick();
-    await expect(page.locator(".ow-slack-app[data-shell-mode='file']")).toBeVisible({ timeout: 20_000 });
-    await expect(page.locator(".ow-slack-surface[data-template='s4']")).toBeVisible();
-    const editorSheetBg = await page.locator(".ow-slack-surface[data-template='s4'] .ow-slack-sheet").evaluate((el) => getComputedStyle(el).backgroundColor);
+    const editor = await openDriveDocument(sampleDoc);
+    await expect(editor.locator(".ow-slack-app[data-shell-mode='file']")).toBeVisible({ timeout: 20_000 });
+    await expect(editor.locator(".ow-slack-surface[data-template='s4']")).toBeVisible();
+    const editorSheetBg = await editor.locator(".ow-slack-surface[data-template='s4'] .ow-slack-sheet").evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(editorSheetBg).toBe("rgb(255, 255, 255)");
     // Editor header omits global account menu because outer AppShell owns workspace places (`fileFrameOwnsWorkspacePlaces: false`)
-    await expect(page.locator(".editor-header .popover.account")).toHaveCount(0);
-    await expect(page.getByTestId("slack-rail")).toBeVisible();
-    await snap(page, "04-editor-s4-rail-open");
+    await expect(editor.locator(".editor-header .popover.account")).toHaveCount(0);
+    await expect(editor.getByTestId("slack-rail")).toBeVisible();
+    await snap(editor, "04-editor-s4-rail-open");
 
     // Collapse the 70px rail in file mode and verify it persists across reload
-    await page.getByTestId("slack-rail-toggle").click();
-    await expect(page.getByTestId("slack-rail")).toHaveCount(0);
-    await expect(page.locator(".ow-slack-app[data-rail-collapsed='true']")).toBeVisible();
-    await snap(page, "05-editor-s4-rail-collapsed");
-    await page.reload();
-    await expect(page.locator(".ow-slack-app[data-shell-mode='file'][data-rail-collapsed='true']")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId("slack-rail")).toHaveCount(0);
+    await editor.getByTestId("slack-rail-toggle").click();
+    await expect(editor.getByTestId("slack-rail")).toHaveCount(0);
+    await expect(editor.locator(".ow-slack-app[data-rail-collapsed='true']")).toBeVisible();
+    await snap(editor, "05-editor-s4-rail-collapsed");
+    await editor.reload();
+    await expect(editor.locator(".ow-slack-app[data-shell-mode='file'][data-rail-collapsed='true']")).toBeVisible({ timeout: 20_000 });
+    await expect(editor.getByTestId("slack-rail")).toHaveCount(0);
     // Restore rail for subsequent checks
-    await page.getByTestId("slack-rail-toggle").click();
-    await expect(page.getByTestId("slack-rail")).toBeVisible();
+    await editor.getByTestId("slack-rail-toggle").click();
+    await expect(editor.getByTestId("slack-rail")).toBeVisible();
   });
 
   test("switches all 4 curated palettes in Light and Dark with matching chrome tokens and theme-color", async ({ page }) => {

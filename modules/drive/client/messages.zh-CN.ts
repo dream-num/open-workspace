@@ -1,6 +1,14 @@
 // Drive's messages in Simplified Chinese.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "drive.page.activity": "动态",
+  "drive.feed.reply": "回复",
+  "drive.feed.resolve": "解决",
+  "drive.feed.resolved": "已解决",
+  "drive.feed.sent": "已回复",
+  "drive.feed.error": "无法更新评论，请检查权限后重试。",
+  "drive.feed.open": "打开文档",
+  "drive.feed.cancel": "取消",
   "drive.citationChanged": "来源已变更或访问权限已结束。请重新搜索最新引用。",
   "drive.firstDaySample": "示例",
   "drive.setup.samples": "我的云端硬盘中的示例",

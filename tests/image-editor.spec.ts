@@ -1,6 +1,6 @@
 import { crc32, deflateSync } from "node:zlib";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { actions, cell, menu, menuItem, saved, SERVER, startEmpty } from "./support/workspace";
+import { actions, cell, menu, menuItem, saved, SERVER, startEmpty, openDriveDocument } from "./support/workspace";
 
 /*
  * The image editor (modules/media, P1.1; decision 0092), from Drive's viewer to a download:
@@ -140,10 +140,10 @@ test("a picture in Drive is opened for editing as an image file, its frame is se
   const copy = (await files()).find((file) => file.name === "Copy of picture")!;
   expect(await content(request, copy.id)).toEqual(kept);
   expect((await partsOf(request, copy.id)).map((part) => part.name)).toEqual([kept.source.part]);
-  await cell(page, "Copy of picture").dblclick();
-  await expect(canvas).toHaveAttribute("data-width", "100", { timeout: 30_000 });
-  await expect(canvas).toHaveAttribute("data-height", "100");
-  await opened(page);
+  const editor = await openDriveDocument(cell(page, "Copy of picture"));
+  await expect(editor.getByTestId("image-canvas")).toHaveAttribute("data-width", "100", { timeout: 30_000 });
+  await expect(editor.getByTestId("image-canvas")).toHaveAttribute("data-height", "100");
+  await opened(editor);
 });
 
 /** A file of content version 1, as the editor wrote before its pictures became parts, made through the API. */

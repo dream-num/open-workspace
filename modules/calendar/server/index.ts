@@ -45,7 +45,7 @@ import { calendarIcsImportCapability, createCalendarImportPort } from "./ics-imp
 import { calendarResourceLinkResolver, calendarResourceLinks } from "./resource-links.ts";
 import { calendarKnowledge } from "./knowledge.ts";
 import { eventReminders } from "./reminders.ts";
-import { calendarAccess } from "./access.ts";
+import { calendarAccess, EVENT } from "./access.ts";
 import { appointmentCapabilities, scheduleChanged } from "./booking-schedules.ts";
 import { visitorBookingCapabilities } from "./visitor-booking.ts";
 import { publicBookings, publicBookingRoutes } from "./public-booking.ts";
@@ -467,6 +467,7 @@ export const calendar: ServerModule = {
       { resourceKind: "calendar.businesscalendar", label: "Business calendar", roles: [{ role: "details", coreRole: "viewer" }, { role: "manage", coreRole: "manager" }] },
       { resourceKind: "calendar.timezone", label: "Calendar time zone data", roles: [{ role: "details", coreRole: "viewer" }] },
     ],
+    notificationResources: [{ app: "calendar", type: EVENT }],
     attentionKinds: [
       {
         id: "calendar.invitation",

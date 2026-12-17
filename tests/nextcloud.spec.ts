@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { cell, menuItem, SERVER, startEmpty } from "./support/workspace";
+import { cell, menuItem, SERVER, startEmpty, openDriveDocument } from "./support/workspace";
 
 /*
  * A file kept in Nextcloud, mounted in Drive and opened in the page (W11, AT-15): it is listed among the person's
@@ -65,10 +65,11 @@ test("a Nextcloud file is mounted in Drive and opens for viewing only, in the vi
 
     // Sheets opens the workbook for viewing only: its name cannot be changed, and nothing is saved.
     await page.goto("/#/files");
-    await cell(page, "prices").dblclick();
-    await expect(page.getByText("View only", { exact: true })).toBeVisible({ timeout: 90_000 });
-    await expect(page.getByRole("textbox", { name: "File name" })).toHaveValue("prices");
-    await expect(page.getByRole("textbox", { name: "File name" })).not.toBeEditable();
+    const editor = await openDriveDocument(cell(page, "prices"));
+    await expect(editor.getByText("View only", { exact: true })).toBeVisible({ timeout: 90_000 });
+    await expect(editor.getByRole("textbox", { name: "File name" })).toHaveValue("prices");
+    await expect(editor.getByRole("textbox", { name: "File name" })).not.toBeEditable();
+    await editor.close();
 
     // The server says the same to whoever asks it directly, and kept nothing of the file: it is still to be read from Nextcloud.
     expect((await request.patch(`${SERVER}/workspace-api/files/${prices.id}`, { data: { name: "Mine now" } })).status()).toBe(403);

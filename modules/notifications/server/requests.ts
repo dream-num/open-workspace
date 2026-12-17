@@ -49,7 +49,7 @@ export function requestNotification({ what, request, recipients }: RequestNews):
   const canUndo = !facts.irreversible;
 
   return {
-    recipients, app: REQUEST_APP, category: "request", includeActor: true,
+    recipients, app: REQUEST_APP, category: request.resource?.type === "drive.file" && request.kind === "access" ? "file_access" : "request", includeActor: true,
     key: `request:${request.id}:${asking ? `stage:${request.stage}` : what}`,
     title: asking ? { id: "notifications.request.asked", params: { kind: request.kind, who, name, named: name ? "yes" : "no",
       client: request.asker.kind === "person" && !request.app?.grant ? request.app?.client ?? "" : "" } }

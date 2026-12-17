@@ -12,7 +12,7 @@ import { Bell, Check, ChevronDown, Mail, Undo2, X } from "@open-workspace/client
 import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import { isAttentionTodo } from "@open-workspace/core/attention";
 import type { AttentionItemView } from "@open-workspace/core/attention";
-import { addressOf, dismissAttention, listAttention, mark, refresh, restoreAttention, setUnread, useVersion, type AttentionFilterStatus } from "./data";
+import { addressOf, documentTarget, dismissAttention, listAttention, mark, refresh, restoreAttention, setUnread, useVersion, type AttentionFilterStatus } from "./data";
 
 /*
  * Notifications are newest first. The to-do queue groups them by priority (K.2).
@@ -162,6 +162,7 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
         const important = entry.level === "P0" || entry.level === "P1";
         const row = <li className={`nt-item ${entry.readAt === undefined ? "unread" : ""}`} data-level={entry.level} data-state={entry.state} data-decision={entry.decision ? "true" : "false"}>
           <a
+            {...(!entry.decision && documentTarget(entry.link))}
             href={entry.decision ? `#attention-${encodeURIComponent(entry.id)}` : addressOf(entry)}
             onClick={(event) => {
               if (entry.decision) {

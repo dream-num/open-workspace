@@ -887,7 +887,7 @@ test("CAT-13 and CAT-14: unread replies of two threads stay apart, and the launc
   await expect(browser.getByRole("link")).toHaveCount(2);
   await expect(browser.getByRole("link").first()).toContainText(second.text);
   await grace.keyboard.press("Escape");
-  await grace.getByRole("button", { name: "Apps", exact: true }).click();
+  await grace.locator(".popover.apps").getByRole("button", { name: "Apps", exact: true }).click();
   const unread = await call<{ conversations: number }>(grace, "chat.unread.get");
   await expect(grace.locator(".apps-card").getByRole("link", { name: /Chat/ }).getByLabel(`${unread.conversations} unread`)).toBeVisible();
   await grace.keyboard.press("Escape");

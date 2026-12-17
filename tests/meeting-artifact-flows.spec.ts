@@ -71,10 +71,14 @@ test("RAT-27: a person opens cited minutes and reviews their proposed calendar b
     const href = await notice.getAttribute("href");
     expect(href).toMatch(/^\/#\/file\/[a-f0-9-]+$/);
     await capture("meeting-artifact-notification-desktop");
+    const opened = page.waitForEvent("popup");
     await notice.click();
-    await expect(page).toHaveURL(server.origin + href);
-    await expect(page).toHaveTitle(/Meeting minutes/);
-    await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
+    const minutes = await opened;
+    await expect(minutes).toHaveURL(server.origin + href);
+    await expect(minutes).toHaveTitle(/Meeting minutes/);
+    await expect(minutes.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
+    await minutes.close();
+    await expect(page).toHaveURL(server.origin + "/#/flows");
     const content = await capability("office.doc.read", { id: href!.split("/").at(-1) });
     expect(content.status).toBe(200);
     expect(String(content.body)).toContain(item.text);

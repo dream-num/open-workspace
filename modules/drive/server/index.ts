@@ -141,6 +141,8 @@ const fileEvents = [
     { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, parentId: { type: ["string", "null"] } }),
   fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back, or the small picture lists show of it was drawn again (`preview`). `fields` names what changed.",
     { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
+  fileEvent("files.file.shared", "A person was granted access to a file or folder and the sender chose to notify them in the workspace.",
+    { id: { type: "string" }, recipient: { type: "string" }, kind: { type: "string" } }),
   fileSavedEvent,
   filePartAddedEvent,
   fileSpaceFreedEvent,
@@ -1604,6 +1606,11 @@ export const files: ServerModule = {
     const requests = services.find(REQUESTS);
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization, {
+        shared: async (context, id, recipient) => {
+          if (!events) return;
+          const file = await access.view(callerOf(context), id);
+          if (file) await events.publish(context, "files.file.shared", { id, recipient, kind: file.kind }, { subject: id });
+        },
         addressBook: () => services.find(ADDRESS_BOOK),
         directory: () => services.find(ADDRESS_BOOK_DIRECTORY),
       }), ...adminFileCapabilities({
@@ -1752,6 +1759,7 @@ export const teamDrives: ServerModule = {
     events: [...Object.values(teamDriveEvents), ...Object.values(teamDriveGovernanceEvents), ...Object.values(driveLabelEvents), ...Object.values(driveAiEvents), ...Object.values(driveApprovalEvents)],
     models: [...driveModelUses],
     aiFeatures: translateFeatures(driveModelFeatures, { "zh-CN": featuresZhCN }),
+    notificationResources: [{ app: "drive", type: FILE }],
     attentionKinds: [
       {
         id: "drive.approval.pending",

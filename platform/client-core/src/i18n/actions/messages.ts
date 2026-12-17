@@ -1383,6 +1383,7 @@ export default {
   "workspace.capability.office.comment.list": "List comments",
   "workspace.capability.office.comment.reaction.set": "Set comment reaction",
   "workspace.capability.office.comment.reply": "Reply to comment",
+  "workspace.capability.office.comment.resolve": "Resolve comment",
   "workspace.capability.office.comment.translate": "Translate comment",
   "workspace.capability.office.doc.condense": "Condense doc",
   "workspace.capability.office.doc.illustrate": "Illustrate doc",

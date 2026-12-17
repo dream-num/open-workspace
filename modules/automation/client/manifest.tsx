@@ -12,6 +12,7 @@ registerMessages("flows", { "en-US": () => import("./messages"), "zh-CN": () => 
  */
 export const flows: AppManifest = {
   id: "flows",
+  notificationFeed: { sources: [{ app: "automation" }] },
   name: "Studio",
   color: "#8430ce",
   icon: Workflow,

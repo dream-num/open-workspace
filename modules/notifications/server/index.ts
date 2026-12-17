@@ -37,7 +37,7 @@ import { NOTIFICATIONS_REPOSITORY } from "./repository.ts";
 import { createNotifications } from "./service.ts";
 import { notificationSettings } from "./settings.ts";
 import { testOutbox } from "./test-mail.ts";
-import { appOf, handleEvent, listenedTypes } from "./sources.ts";
+import { appOf, handleEvent, listenedTypes, reconcileChatRead } from "./sources.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 
 /*
@@ -143,7 +143,10 @@ export const notifications: ServerModule = {
     await loadRenderer();
     const renderer = createRenderer();
     const providers = [createApns(), createFcm(), createHuawei(), createHonor(), createXiaomi(), createOppo(), createVivo()];
+    const protectedTargets = modules.flatMap(manifest => manifest.notificationResources ?? []);
     const service = createNotifications({
+      requiresRead: (app, type) => protectedTargets.some(target => target.app === app && target.type === type),
+      authorization: () => services.find(AUTHORIZATION),
       repository: services.get(NOTIFICATIONS_REPOSITORY), tasks: services.get(TASKS), renderer, configuration, providers, events,
       localization: services.find(LOCALIZATION), memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY), isOn,
       requests, personalIdentity: async (workspace, person) => services.find(INSIDE_AGENT_FEED)?.identity?.(workspace, person),
@@ -173,6 +176,7 @@ export const notifications: ServerModule = {
       adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
       capabilities: () => services.find(CAPABILITIES),
       actionSigningKey: () => cachedActionSigningKey ??= secretKey(config.secretKey, join(config.data, "secret.key")),
+      assertCanHandOver: service.assertCanHandOver,
       renderNotifications: (workspace, stored, user) => service.renderNotifications!(workspace, stored, user),
       notifySystem: async (ctx, request, opts) => {
         const ids: string[] = [];
@@ -216,12 +220,19 @@ export const notifications: ServerModule = {
 
     // The events listened to, by the types the loaded modules declare: mentions of any module, Chat's, calls'.
     const listened = listenedTypes(modules.flatMap((manifest) => manifest.events ?? []));
-    for (const type of listened) service.source(appOf(type.split(".")[0]));
+    for (const type of listened) service.source(type === "files.file.shared" ? "drive" : appOf(type.split(".")[0]));
     if (events && listened.length) events.subscribe({ name: "notifications.sources", types: listened, handle: async (event) => {
       // An event's place in the outbox orders it among the others, however late or often it is handed on.
       const position = Number(await events.position(event.workspace, event.id));
       await handleEvent(event, service, holds, Number.isFinite(position) && position > 0 ? position : Date.parse(event.time));
     } });
+
+    if (events && modules.some(manifest => manifest.events?.some(event => event.type === "chat.read.changed"))) {
+      events.subscribe({
+        name: "notifications.chat-reads", types: ["chat.read.changed", "notifications.notification.created"],
+        handle: event => reconcileChatRead(event, service, services.get(NOTIFICATIONS_REPOSITORY), services.find(MENTION_ALERTS)),
+      });
+    }
 
     const pushAllowed = async (workspace: string) => await configuration.value<boolean>("notifications.push.enabled", placesOf(workspace)) ?? true;
     const notices = noticeCapabilities({

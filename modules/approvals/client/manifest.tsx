@@ -15,6 +15,7 @@ registerMessages("approvals", {
  */
 export const approvals: AppManifest = {
   id: "approvals",
+  notificationFeed: { sources: [{ app: "approvals" }] },
   name: "Approval Center",
   color: "#1a73e8",
   icon: CircleCheckBig,

@@ -1,5 +1,5 @@
 import type { AttentionDecidedVia, AttentionLevel, AttentionState } from "@open-workspace/core/attention";
-import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
+import type { NoticeAudience, NoticeChannel, NotificationBucket, NotificationSource, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -160,6 +160,9 @@ export interface StoredDelivery {
 }
 
 export interface NotificationFilter {
+  resourceId?: string;
+  sources?: NotificationSource[];
+  since?: number;
   /** Older than this notification of the same reader. */
   before?: string;
   unread?: boolean;
@@ -275,6 +278,7 @@ export interface NotificationsRepository {
   get(workspace: string, id: string): Promise<StoredNotification | undefined>;
   /** A person's notifications, newest first. */
   list(workspace: string, user: string, filter: NotificationFilter): Promise<StoredNotification[]>;
+  unreadBySource(workspace: string, user: string): Promise<NotificationBucket[]>;
   unread(workspace: string, user: string): Promise<number>;
   /** Marks these, or all when `ids` is absent, read at `readAt` or unread (`null`); answers the ids that changed. */
   mark(workspace: string, user: string, ids: string[] | undefined, readAt: number | null): Promise<string[]>;

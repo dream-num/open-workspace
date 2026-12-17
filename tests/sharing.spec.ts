@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
-import { menuItem, row, side } from "./support/workspace";
+import { menuItem, row, side, openDriveDocument } from "./support/workspace";
 
 /*
  * Sharing in a workspace with accounts (W5; docs/design/permissions.md), on the second workspace server
@@ -52,7 +52,7 @@ test("Ada shares a file and a folder with Grace, who may do what her role says a
   await graceOption.click();
   expect(fullLists).toEqual([]);
   await dialog.getByRole("combobox", { name: "Role for the people you add" }).selectOption("viewer");
-  await expect(dialog.getByRole("checkbox", { name: "Notify people" })).toBeDisabled();
+  await expect(dialog.getByRole("checkbox", { name: "Notify people" })).toBeChecked();
   await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByRole("combobox", { name: "Role of Grace Hopper" })).toHaveValue("viewer");
   await dialog.getByRole("button", { name: "Done" }).click();
@@ -80,9 +80,11 @@ test("Ada shares a file and a folder with Grace, who may do what her role says a
   expect((await (await ada.request.get(api("files"))).json() as { id: string; starred?: boolean }[]).find((file) => file.id === budget)?.starred).toBeUndefined();
 
   // Opened, the document is for viewing only.
-  await row(grace, `Budget ${stamp}`).dblclick();
-  await expect(grace.getByText("View only", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(grace.getByRole("textbox", { name: "File name" })).not.toBeEditable();
+  const viewer = await openDriveDocument(row(grace, `Budget ${stamp}`));
+  await expect(viewer.getByText("View only", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(viewer.getByRole("textbox", { name: "File name" })).not.toBeEditable();
+  await viewer.close();
+  await expect(grace).toHaveURL(/#\/shared/);
 
   // Behind the gear, Ada keeps downloading to editors; Grace's menu follows.
   const again = await shareDialog(ada, `Budget ${stamp}`);

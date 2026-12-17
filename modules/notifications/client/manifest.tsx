@@ -42,6 +42,7 @@ function HeaderBell() {
  */
 export const notifications: AppManifest = {
   id: "notifications",
+  NotificationStream: lazy(() => import("./Stream")),
   name: "Notifications",
   color: "#1a73e8",
   icon: Bell,

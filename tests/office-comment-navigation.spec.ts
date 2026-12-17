@@ -42,6 +42,36 @@ async function openComments(page: Page) {
   }).toPass({ timeout: 20_000 });
 }
 
+for (const kind of [...Object.keys(documents) as Kind[], "smartdoc"] as const) {
+  test(`${kind}: the comment mention notification selects the intended discussion`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+    const [, ada, grace] = accounts;
+    const editor = kind === "smartdoc" ? "doc" : kind;
+    const { id } = await call<{ id: string }>(ada, "office.document.create", { kind, name: "Trip schedule", ...documents[editor] });
+    try {
+      const person = await sessionUserId(grace);
+      await call(ada, "drive.access.grant", { id, subject: { kind: "user", id: person }, role: "commenter" });
+      const [first, second] = await places(ada, editor, id);
+      await call(ada, "office.comment.add", { id, ...first, text: "Leaving early?" });
+      const { threadId, commentId } = await call<Thread>(ada, "office.comment.add", {
+        id, ...second, text: "Check arrival", mentions: [{ person }],
+      });
+      const alert = async () => (await call<{ notifications: { link?: string }[] }>(grace, "notifications.notification.list", {
+        sources: [{ app: "office", category: "mention" }],
+      })).notifications.find(entry => entry.link?.startsWith(`/#/file/${id}?`));
+      await expect.poll(alert, { timeout: 25_000 }).toMatchObject({ link: `/#/file/${id}?commentId=${commentId}` });
+      await visit(grace, (await alert())!.link!.slice(1));
+      await saved(grace, 60_000);
+      await expect(active(grace)).toHaveAttribute("data-comment-thread-id", threadId, { timeout: 12_000 });
+      await expect(active(grace).locator(`[data-comment-id="${commentId}"]`)).toBeInViewport();
+    } finally {
+      await remove(ada, id);
+      await closeAccounts(accounts);
+    }
+  });
+}
+
 for (const kind of Object.keys(documents) as Kind[]) {
   test(`${kind}: navigate discussions and open the copied link as another commenter`, async ({ browser }) => {
     test.setTimeout(180_000);

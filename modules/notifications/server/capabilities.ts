@@ -49,6 +49,9 @@ const definitions = {
     description: "Lists the caller's notifications, newest first, each written in the caller's language and time zone, with how many are unread in all. Pass `next` as `before` to read on. Mark them with notifications.notification.read.",
     input: { ...object({
       limit: { type: "integer", minimum: 1, maximum: 100, description: "How many to answer with; 20 unless said." }, before: { type: "string", description: "The id of a notification: answer the ones older than it." },
+      sources: { type: "array", minItems: 1, maxItems: 32, description: "Match any of these sources, excluding dismissed entries.",
+        items: object({ app: { type: "string", minLength: 1 }, category: { type: "string", minLength: 1 } }, ["app"]) },
+      since: { type: "integer", minimum: 0, description: "Include entries since this Unix time in milliseconds." },
       unread: { type: "boolean", description: "Only the unread ones." }, app: { type: "string", description: "Only those of one app, such as chat." },
     }), examples: [{ limit: 5, unread: true }] },
     output: answer({ notifications: { type: "array", items: notification }, unread, next: { type: "string" } }, ["notifications", "unread"]),
@@ -56,7 +59,8 @@ const definitions = {
   count: {
     ...query, id: "notifications.notification.count", acts: [{ act: "read", resource: "notifications.notification" }],
     description: "Answers how many of the caller's notifications are unread, for a badge on a bell or an app's icon. Read them with notifications.notification.list.",
-    input: object({}), output: answer({ unread }),
+    input: object({ bySource: { type: "boolean", description: "Also count undismissed unread entries by source and category." } }),
+    output: answer({ unread, sources: { type: "array", items: answer({ app: { type: "string" }, category: { type: "string" }, unread }) } }, ["unread"]),
   },
   read: {
     ...command, id: "notifications.notification.read", idempotent: true,
@@ -156,7 +160,7 @@ export function notificationCapabilities(service: NotificationsService, pushAllo
     { definition: definitions.pendingMentions, run: (_input, context) => holds.pending(context) },
     { definition: definitions.undoMention, run: (input, context) => holds.undo(context, (input as { mention: string }).mention) },
     { definition: definitions.list, run: (input, context) => service.list(context, input) },
-    { definition: definitions.count, run: (_input, context) => service.count(context) },
+    { definition: definitions.count, run: (input, context) => service.count(context, input.bySource === true) },
     { definition: definitions.gateway, run: async (_input, context) => ({ state: await service.checkManufacturerCalls(context) }) },
     { definition: definitions.read, run: (input, context) => service.read(context, input) },
     { definition: definitions.remove, run: (input, context) => service.remove(context, (input as { ids: string[] }).ids) },

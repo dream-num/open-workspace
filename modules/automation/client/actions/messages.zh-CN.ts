@@ -876,6 +876,7 @@ export default {
   "flows.actionDescription.office.comment.list": "读取文档的评论会话及回复。",
   "flows.actionDescription.office.comment.reaction.set": "添加或取消本人对某条评论的表情回应。",
   "flows.actionDescription.office.comment.reply": "将回复添加到已有评论会话。",
+  "flows.actionDescription.office.comment.resolve": "按文件和话题标识将评论会话标记为已解决，并返回解决状态。",
   "flows.actionDescription.office.comment.translate": "将本人可见的单条评论翻译成目标语言。",
   "flows.actionDescription.office.doc.condense": "将文档或选中段落缩写成更精简的文字。",
   "flows.actionDescription.office.doc.draft": "按要求起草包含标题和段落的文档。",

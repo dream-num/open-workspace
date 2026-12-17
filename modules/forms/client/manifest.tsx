@@ -41,6 +41,7 @@ function FormMiniature({ templateId }: MiniatureProps) {
 
 export const forms: AppManifest = {
   id: "forms",
+  notificationFeed: { sources: [{ app: "forms" }] },
   name: "Forms",
   color: "#7746c0",
   icon: FormsMark,

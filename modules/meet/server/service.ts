@@ -191,8 +191,8 @@ export function createMeetService(options: {
   canLinkConversation?(context: ExecutionContext, conversation: string, thread?: string): Promise<boolean>;
 }): MeetService {
   const { repository, calls } = options;
-  const now = options.now ?? Date.now;
   const time = options.time ?? createTimeService();
+  const now = options.now ?? (() => epochMilliseconds(time.now()));
   /** A zone the server knows, or the reason it is refused; a meeting's zone is never guessed from another. */
   const zoneOf = (zone: TimeZoneId) => {
     if (!time.isZone(zone)) throw new WorkspaceError("invalid_input", `"${zone}" is not a time zone this server knows. Name one as IANA does, such as Europe/Paris.`, { hintCapabilities: ["calendar.timezone.list"] });

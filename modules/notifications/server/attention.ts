@@ -177,6 +177,7 @@ export interface AttentionEngineOptions {
   capabilities?: () => CapabilityRegistry | undefined;
   /** Returns the 32-byte server key used to HMAC-sign server-originated executable attention actions. */
   actionSigningKey?: () => Buffer;
+  assertCanHandOver: (context: ExecutionContext, notification: StoredNotification, delegate: string, kind: string) => Promise<void>;
   renderNotifications: (workspace: string, stored: StoredNotification[], user: string) => Promise<Map<string, NotificationView>>;
   notifySystem: (context: ExecutionContext, request: NotificationRequest, options?: { push?: boolean }) => Promise<{ told: string[]; ids: string[] }>;
   now?: () => number;
@@ -377,6 +378,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     if (request.attention?.kind) return request.attention.kind;
     if (request.app === "requests") return "notifications.request.pending";
     if (request.app === "notices") return "notifications.notice";
+    if (request.category === "mention" && request.app !== "chat") return "notifications.mention";
     if (request.app === "todos") {
       if (request.category === "reminder") return "todos.task.due";
       if (request.category === "assignment") return "todos.task.assigned";
@@ -386,7 +388,6 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     if (request.app === "chat") return request.category === "mention" ? "chat.mention" : "chat.direct";
     if (request.app === "calendar") return request.category === "invitation" ? "calendar.invitation" : "calendar.reminder";
     if (request.app === "notifications" && request.category === "test") return "notifications.test";
-    if (request.category === "mention") return "notifications.mention";
     return "notifications.notice";
   }
 
@@ -519,7 +520,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     });
   }
 
-  async function hydrateItems(workspace: string, userId: string, storedItems: StoredAttentionItem[], filterRemoved = false): Promise<AttentionItemView[]> {
+  async function hydrateItems(
+    workspace: string, userId: string, storedItems: StoredAttentionItem[], surface: "history" | "card" | "detail" | "update" = "update",
+  ): Promise<AttentionItemView[]> {
     if (!storedItems.length) return [];
     const notifications: StoredNotification[] = [];
     for (const item of storedItems) {
@@ -542,9 +545,26 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       } catch (err) { log(err); }
     }
 
-    const activeItems = filterRemoved ? storedItems.filter((item) => rendered.has(item.id)) : storedItems;
+    // The notification renderer checks the current recipient, including delegates. Never add
+    // the separate decision record back to a notification whose target it withheld.
+    const unavailable = new Set(notifications.filter(n => n.resource && !rendered.get(n.id)?.resource).map(n => n.id));
+    const activeItems = storedItems.filter(item => {
+      if (surface === "history") return rendered.has(item.id);
+      if (surface === "card") return rendered.has(item.id) && !unavailable.has(item.id);
+      return true;
+    });
     return activeItems.map((item) => {
       const n = rendered.get(item.id);
+      if (!n || unavailable.has(item.id)) {
+        if (!n || surface === "detail") throw new WorkspaceError("not_found", "No such attention item of yours.");
+        return {
+          id: item.id, workspaceId: workspace, userId, app: n.app, category: n.category, kind: item.kind,
+          title: n.title, level: item.level, baseLevel: item.baseLevel, state: item.state, decision: false,
+          actions: [], evidence: [], secondLevelLinks: [], requiresDetailReview: false, canUndo: false,
+          escalatedCount: 0, popupSuppressed: true, at: n.at, updatedAt: item.updatedAt,
+          ...(n.readAt !== undefined ? { readAt: n.readAt } : {}),
+        };
+      }
       const actions = parseJson<AttentionAction[]>(item.actionsJson, []);
       const facts = parseJson<PendingChangeComputedFacts | undefined>(item.factsJson, undefined);
       const evidence = parseJson<AttentionEvidence[]>(item.evidenceJson, []).map((ev) => {
@@ -899,7 +919,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       });
       // Ordinary notices can be unread or dismissed, but have no work to complete.
       const selected = status === "todo" ? stored.filter(item => item.decision) : stored;
-      const items = await hydrateItems(context.workspace, userId, selected, true);
+      const items = await hydrateItems(context.workspace, userId, selected, status === "todo" ? "card" : "history");
       const views = status === "unread" ? items.filter(item => item.readAt === undefined) : items;
       if (status === "todo") {
         views.sort(compareBellOrder);
@@ -926,7 +946,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       if (!item || item.userId !== userId) {
         throw new WorkspaceError("not_found", "No such attention item of yours.");
       }
-      const [hydrated] = await hydrateItems(context.workspace, userId, [item]);
+      const [hydrated] = await hydrateItems(context.workspace, userId, [item], "detail");
       const hist = await repository.listAttentionHistory(context.workspace, id);
       return {
         item: hydrated,
@@ -979,7 +999,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
 
       // 1. P0 takes immediate priority (even during meetings/focus, respecting allowP0OutsideHours outside hours).
       if (waitingP0.length > 0 && canShowP0Now) {
-        const hydrated = await hydrateItems(context.workspace, userId, waitingP0, true);
+        const hydrated = await hydrateItems(context.workspace, userId, waitingP0, "card");
         if (hydrated.length > 0) {
           hydrated.sort(compareCardQueueOrder);
           return {
@@ -997,7 +1017,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
 
       // 2. Strictly ONE card at a time: if a card is currently presented, keep showing that single card (never stack!).
       if (activePresented.length > 0) {
-        const hydrated = await hydrateItems(context.workspace, userId, activePresented, true);
+        const hydrated = await hydrateItems(context.workspace, userId, activePresented, "card");
         if (hydrated.length > 0) {
           hydrated.sort(compareCardQueueOrder);
           return {
@@ -1038,7 +1058,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           cardCollapseSeconds: prefs.cardCollapseSeconds,
         };
       }
-      const hydrated = await hydrateItems(context.workspace, userId, waitingP1P2, true);
+      const hydrated = await hydrateItems(context.workspace, userId, waitingP1P2, "card");
       if (!hydrated.length) {
         return {
           busy: false,
@@ -1160,6 +1180,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const at = now();
       const item = await repository.getAttentionItem(context.workspace, input.id);
       if (!item || item.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
+      await hydrateItems(context.workspace, userId, [item], "detail");
       if (isTerminalState(item.state)) {
         throw new WorkspaceError("conflict", `Attention item is already ${item.state}.`);
       }
@@ -1186,6 +1207,8 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           throw new WorkspaceError("forbidden", "Choose an active non-guest colleague who did not originate this item to hand it over to.");
         }
         const delegateUserId = input.delegateUserId!;
+        if (!origNotif) throw new WorkspaceError("not_found", "No such attention item of yours.");
+        await options.assertCanHandOver(context, origNotif, delegateUserId, item.kind);
         const trustedActions = verifiedActionsForPropagation(item);
 
         // Atomically claim the transition before creating the delegated notification so concurrent calls cannot double-hand-over.
@@ -1870,7 +1893,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const candidates = await repository.listDigestCandidates(context.workspace, userId);
       if (!candidates.length) return { itemCount: 0, mailed: false };
       const prefs = await loadPrefs(repository, context.workspace, userId);
-      const hydrated = await hydrateItems(context.workspace, userId, candidates);
+      const hydrated = await hydrateItems(context.workspace, userId, candidates, "history");
       const summaryLines = hydrated.slice(0, 10).map((item) => `[${item.level}] ${item.title}`);
 
       const { told, ids } = await options.notifySystem(context, {

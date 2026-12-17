@@ -919,6 +919,7 @@ test("CHAT-031: the drawer and Home mark a direct conversation or one Home threa
   await expect(dot).toBeVisible();
   await dot.click({ button: "right" });
   await expect(row.getByRole("button", { name: "Pin", exact: true })).toBeVisible();
+  await expect(row.getByRole("button", { name: /^(Star|Remove star)$/ })).toHaveCount(0);
   await info.attach("Home drawer menu", { body: await row.locator(".popover-items").screenshot({ animations: "disabled" }), contentType: "image/png" });
   await row.getByRole("button", { name: "Mark all as read" }).click();
   await expect(dot).toHaveCount(0);

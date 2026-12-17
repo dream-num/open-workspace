@@ -554,11 +554,6 @@ export default function Chat({ app, route, files }: AppPageProps) {
           <Plus size={16}/><span>{t("chat.sections.moveToNew")}</span>
         </button>
       </details>
-      {!home && <>
-        <hr/>
-        <button type="button" onClick={() => saveRow(chatApi.preference({ conversation: view.id, starred: !view.starred }))}>
-          <Star size={20} filled={view.starred}/>{t(view.starred ? "chat.unstar" : "chat.star")}</button>
-      </>}
     </>;
   }
   const conversationLink = (view: ConversationView) => {

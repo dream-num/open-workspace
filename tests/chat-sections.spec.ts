@@ -71,6 +71,7 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
   const spaceRow = nav.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${spaceHref}"]`) }).first();
   await spaceRow.hover();
   await spaceRow.getByRole("button", { name: `Conversation options for ${spaceName}` }).click();
+  await expect(spaceRow.getByRole("button", { name: /^(Star|Remove star)$/ })).toHaveCount(0);
   await ada.getByText("Move conversation", { exact: true }).click();
   await ada.locator(".popover-items").getByRole("button", { name: secOne, exact: true }).click();
   await expect(projectSection.locator(`a[href="${spaceHref}"]`)).toBeVisible();

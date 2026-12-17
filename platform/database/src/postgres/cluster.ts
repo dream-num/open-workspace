@@ -35,7 +35,11 @@ export function postgresCluster(database: PostgresDatabase): ClusterRepository {
       return nodeOf(on, "SELECT * FROM cluster_nodes WHERE id = $1", [id]);
     },
     async setNodeRelease(on, id, release) {
-      await on.query("UPDATE cluster_nodes SET version = $1, features = $2 WHERE id = $3 AND state IN ('active', 'draining')", [release.version, JSON.stringify([...release.features].sort()), id]);
+      // Announce the binary's read capability in this statement only. An older binary announcing
+      // its release cannot inherit the capability of a previous process on the same node.
+      await on.query(`UPDATE cluster_nodes SET version=$1, features=$2,
+        storage_revision=set_config('workspace.storage_revision','861',true)::integer
+        WHERE id=$3 AND state IN ('active','draining')`, [release.version, JSON.stringify([...release.features].sort()), id]);
       return nodeOf(on, "SELECT * FROM cluster_nodes WHERE id = $1", [id]);
     },
     async setNodeState(on, id, state, at) {

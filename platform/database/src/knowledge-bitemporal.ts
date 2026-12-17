@@ -10,6 +10,7 @@ import type {
   StoredPassageVersion,
 } from "@open-workspace/knowledge-server/repository";
 import { currentPassage, personKey, postgresWordsQuery, resourceJoin, resourceKey, tick, type Argument, type IndexSql, type Row } from "./knowledge.ts";
+import { documentHead, historicalPassages, purgedWindows } from "./knowledge-versions.ts";
 import { entityFilters, type Engine } from "./knowledge-graph.ts";
 
 /*
@@ -90,11 +91,13 @@ function conflictFromRow(workspace: string, row: Row): StoredKnowledgeConflict {
 
 function passageVersionFromRow(workspace: string, row: Row): StoredPassageVersion {
   const passage = JSON.parse(String(row.passage)) as KnowledgePassage;
+  passage.revision = String(row.document_version);
+  passage.updatedAt = Number(row.version_valid_from);
   passage.documentVersion = String(row.document_version);
   passage.versionValidFrom = Number(row.version_valid_from);
   passage.versionValidTo = row.version_valid_to == null ? null : Number(row.version_valid_to);
   return {
-    id: String(row.id),
+    id: passageVersionArchiveId(workspace, String(row.resource_key), String(row.document_version), String(row.passage_id)),
     passageId: String(row.passage_id),
     workspace,
     resource: refOf(workspace, String(row.resource_key)),
@@ -127,34 +130,43 @@ export async function archivePreviousPassages(
   fallbackValidFrom: number,
 ): Promise<void> {
   if (!newDocumentVersion) return;
+  // Repeated indexing of the same version needs no history, even for a large workbook.
+  const [first] = await tx.rows(
+    "SELECT document_version FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2 LIMIT 1",
+    [workspace, key],
+  );
+  const prevVersion = first?.document_version != null ? String(first.document_version) : undefined;
+  if (!prevVersion || prevVersion === newDocumentVersion) return;
   const existing = await tx.rows(
-    `SELECT id,module,resource_type,document_version,version_valid_from,recorded_at,passage,words,field
+    `SELECT id,module,resource_type,version_valid_from,recorded_at,passage,words,field
      FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2`,
     [workspace, key],
   );
-  if (!existing.length) return;
-  const prevVersion = existing[0].document_version != null ? String(existing[0].document_version) : undefined;
-  if (!prevVersion || prevVersion === newDocumentVersion) return;
-  for (const row of existing) {
-    const oldValidFrom = row.version_valid_from != null ? Number(row.version_valid_from) : fallbackValidFrom;
-    const oldRecordedAt = row.recorded_at != null ? Number(row.recorded_at) : oldValidFrom;
-    const archiveId = passageVersionArchiveId(workspace, key, prevVersion, String(row.id));
-    const parsed = JSON.parse(String(row.passage)) as KnowledgePassage;
-    parsed.revision = prevVersion;
-    parsed.updatedAt = oldValidFrom;
-    parsed.documentVersion = prevVersion;
-    parsed.versionValidFrom = oldValidFrom;
-    parsed.versionValidTo = newValidFrom;
+  // Match the live index's batch size. Keep every batch inside the publication transaction.
+  for (let offset = 0; offset < existing.length; offset += 64) {
+    const args: Argument[] = [];
+    const rows = existing.slice(offset, offset + 64).map(row => {
+      const oldValidFrom = row.version_valid_from != null ? Number(row.version_valid_from) : fallbackValidFrom;
+      const oldRecordedAt = row.recorded_at != null ? Number(row.recorded_at) : oldValidFrom;
+      const archiveId = passageVersionArchiveId(workspace, key, prevVersion, String(row.id));
+      const parsed = JSON.parse(String(row.passage)) as KnowledgePassage;
+      parsed.revision = prevVersion;
+      parsed.updatedAt = oldValidFrom;
+      parsed.documentVersion = prevVersion;
+      parsed.versionValidFrom = oldValidFrom;
+      parsed.versionValidTo = newValidFrom;
+      return "(" + marks(args, [
+        workspace, archiveId, String(row.id), key, String(row.module), String(row.resource_type),
+        prevVersion, oldValidFrom, newValidFrom, oldRecordedAt, 1, null, JSON.stringify(parsed), String(row.words), String(row.field),
+      ]) + ")";
+    });
     await tx.write(
       `INSERT INTO knowledge_passage_versions(
          workspace_id,id,passage_id,resource_key,module,resource_type,document_version,
          version_valid_from,version_valid_to,recorded_at,retained,purged_at,passage,words,field
-       ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1,NULL,$11,$12,$13)
+       ) VALUES ${rows.join(",")}
        ON CONFLICT(workspace_id,id) DO UPDATE SET version_valid_to=excluded.version_valid_to`,
-      [
-        workspace, archiveId, String(row.id), key, String(row.module), String(row.resource_type),
-        prevVersion, oldValidFrom, newValidFrom, oldRecordedAt, JSON.stringify(parsed), String(row.words), String(row.field),
-      ],
+      args,
     );
   }
 }
@@ -212,6 +224,7 @@ export function bitemporalRepository(
   | "insertFact"
   | "getFact"
   | "listFacts"
+  | "factsBySources"
   | "supersedeFacts"
   | "updateFactConflict"
   | "getConflict"
@@ -268,6 +281,25 @@ export function bitemporalRepository(
     async getFact(workspace, id) {
       const [row] = await sql.rows("SELECT * FROM knowledge_facts WHERE workspace_id=$1 AND id=$2", [workspace, id]);
       return row ? factFromRow(workspace, row) : undefined;
+    },
+
+    async factsBySources(workspace, sources, validAt, knownAt, perSource) {
+      const keys = [...new Set(sources.map(resourceKey))];
+      if (!keys.length) return [];
+      const args = [workspace, JSON.stringify(keys), validAt, knownAt, Math.max(1, Math.min(500, perSource))];
+      const current = "f.workspace_id=$1 AND f.valid_from<=$3 AND (f.valid_to IS NULL OR $3<f.valid_to) AND f.recorded_at<=$4 AND (f.superseded_at IS NULL OR $4<f.superseded_at)";
+      const order = "f.recorded_at DESC, " + cOrd("f.id") + " ASC";
+      const rows = await sql.rows(engine === "postgres"
+        ? `SELECT f.* FROM jsonb_array_elements_text($2::jsonb) WITH ORDINALITY AS s(key, ordinal)
+           CROSS JOIN LATERAL (
+             SELECT * FROM knowledge_facts f WHERE f.source_resource_key=s.key AND ${current}
+             ORDER BY ${order} LIMIT $5
+           ) f ORDER BY s.ordinal, ${order}`
+        : `SELECT * FROM (
+             SELECT f.*, s.key AS ordinal, row_number() OVER (PARTITION BY s.key ORDER BY ${order}) AS position
+             FROM json_each($2) s JOIN knowledge_facts f ON f.source_resource_key=s.value WHERE ${current}
+           ) ranked WHERE position<=$5 ORDER BY ordinal,position`, args);
+      return rows.map(row => factFromRow(workspace, row));
     },
 
     async listFacts(workspace, filter: StoredFactQuery = {}) {
@@ -463,7 +495,7 @@ export function bitemporalRepository(
         }
         if (options.includeDate && (query.from !== undefined || query.to !== undefined)) {
           const dateExpr = alias === "p"
-            ? "COALESCE(p.version_valid_from, m.passage_updated_at, 0)"
+            ? "COALESCE(d.version_valid_from, p.version_valid_from, m.passage_updated_at, 0)"
             : "v.version_valid_from";
           if (query.from !== undefined) filters.push(`${dateExpr} >= ${bind(query.from)}`);
           if (query.to !== undefined) filters.push(`${dateExpr} < ${bind(query.to)}`);
@@ -476,9 +508,9 @@ export function bitemporalRepository(
       const liveBind = (value: Argument) => "$" + liveArgs.push(value);
       const liveFilters = [
         "p.workspace_id=$1",
-        "COALESCE(p.version_valid_from, m.passage_updated_at, 0) <= $2",
+        "COALESCE(d.version_valid_from, p.version_valid_from, m.passage_updated_at, 0) <= $2",
         "(p.version_valid_to IS NULL OR $2 < p.version_valid_to)",
-        "COALESCE(NULLIF(p.recorded_at, 0), p.version_valid_from, m.passage_updated_at, 0) <= $3",
+        "COALESCE(d.recorded_at, NULLIF(p.recorded_at, 0), p.version_valid_from, m.passage_updated_at, 0) <= $3",
         query.field ? `p.field=${liveBind(query.field)}` : "p.field<>'formula'",
       ];
       appendCommonFilters("p", liveFilters, liveBind, { includePerson: true, includeDate: true });
@@ -490,8 +522,9 @@ export function bitemporalRepository(
         liveFilters.push(`(${wordPreds.join(" OR ")})`);
       }
       const liveRows = await sql.rows(
-        `SELECT p.id,p.passage,p.words,p.document_version,p.version_valid_from,p.version_valid_to,m.passage_revision,m.passage_updated_at
-         FROM knowledge_passages p ${resourceJoin}
+        `SELECT p.id,p.passage,p.words,COALESCE(d.document_version,p.document_version) AS document_version,
+                COALESCE(d.version_valid_from,p.version_valid_from) AS version_valid_from,p.version_valid_to,m.passage_revision,m.passage_updated_at
+         FROM knowledge_passages p ${resourceJoin} ${documentHead}
          WHERE ${liveFilters.join(" AND ")}
          ORDER BY ${cOrd("p.id")} ASC LIMIT ${liveBind(Math.max(100, query.limit * 4))}`,
         liveArgs,
@@ -530,7 +563,7 @@ export function bitemporalRepository(
         histFilters.push(`(${wordPreds.join(" OR ")})`);
       }
       const histRows = await sql.rows(
-        `SELECT v.* FROM knowledge_passage_versions v
+        `SELECT v.* FROM ${historicalPassages} v
          WHERE ${histFilters.join(" AND ")}
          ORDER BY v.version_valid_from DESC, ${cOrd("v.id")} ASC LIMIT ${histBind(Math.max(100, query.limit * 4))}`,
         histArgs,
@@ -569,7 +602,7 @@ export function bitemporalRepository(
         );
       }
       const purgedRows = await sql.rows(
-        `SELECT v.resource_key FROM knowledge_passage_versions v
+        `SELECT v.resource_key FROM ${purgedWindows} v
          WHERE ${purgedFilters.join(" AND ")}
          GROUP BY v.resource_key
          ORDER BY ${cOrd("v.resource_key")} ASC LIMIT 100`,
@@ -583,33 +616,33 @@ export function bitemporalRepository(
       };
     },
 
-    async purgePassageVersion(workspace, resource, documentVersion, purgedAt) {
+    purgePassageVersion: (workspace, resource, documentVersion, purgedAt) => sql.atomically(async tx => {
       const key = resourceKey(resource);
-      const rows = await sql.rows(
-        `SELECT id,passage FROM knowledge_passage_versions
-         WHERE workspace_id=$1 AND resource_key=$2 AND document_version=$3 AND retained=1`,
-        [workspace, key, documentVersion],
-      );
-      if (!rows.length) return 0;
+      await tick(tx, workspace);
+      const args = [workspace, key, documentVersion];
+      const [count] = await tx.rows(`SELECT COUNT(*) AS n FROM ${historicalPassages} v
+        WHERE workspace_id=$1 AND resource_key=$2 AND document_version=$3 AND retained=1`, args);
+      const rows = await tx.rows(`SELECT id,passage FROM knowledge_passage_versions
+        WHERE workspace_id=$1 AND resource_key=$2 AND document_version=$3 AND retained=1 AND first_generation IS NULL`, args);
       for (const row of rows) {
         const parsed = JSON.parse(String(row.passage)) as KnowledgePassage;
-        const scrubbed: KnowledgePassage = {
-          ...parsed,
-          text: "",
-        };
-        await sql.write(
-          `UPDATE knowledge_passage_versions
-           SET retained=0, purged_at=$3, words='', passage=$4
-           WHERE workspace_id=$1 AND id=$2`,
-          [workspace, String(row.id), purgedAt, JSON.stringify(scrubbed)],
-        );
+        if ("quote" in parsed.anchor) delete parsed.anchor.quote;
+        await tx.write(`UPDATE knowledge_passage_versions SET retained=0, purged_at=$3, words='', passage=$4
+          WHERE workspace_id=$1 AND id=$2`, [workspace, String(row.id), purgedAt, JSON.stringify({ ...parsed, text: "" })]);
       }
-      return rows.length;
-    },
+      await tx.write(`UPDATE knowledge_document_versions SET retained=0, purged_at=$4 WHERE workspace_id=$1 AND resource_key=$2
+        AND document_version=$3 AND retained=1 AND version_valid_to IS NOT NULL`, [...args, purgedAt]);
+      // A retired value may still back a different, retained document version.
+      await tx.write(`DELETE FROM knowledge_passage_versions AS p WHERE p.workspace_id=$1 AND p.resource_key=$2
+        AND p.first_generation IS NOT NULL AND NOT EXISTS (SELECT 1 FROM knowledge_document_versions d
+          WHERE d.workspace_id=p.workspace_id AND d.resource_key=p.resource_key AND d.retained=1
+            AND d.generation>=p.first_generation AND d.generation<p.until_generation)`, [workspace, key]);
+      return Number(count.n);
+    }),
 
     async listPassageVersions(workspace, resource) {
       const rows = await sql.rows(
-        `SELECT * FROM knowledge_passage_versions
+        `SELECT * FROM ${historicalPassages} v
          WHERE workspace_id=$1 AND resource_key=$2
          ORDER BY version_valid_from ASC, ${cOrd("id")} ASC`,
         [workspace, resourceKey(resource)],
@@ -696,7 +729,11 @@ export function bitemporalRepository(
               if (!passage.people) continue;
               passage.people = passage.people.filter(person => !personKeys.includes(personKey(person.trim())));
               if (!passage.people.length) delete passage.people;
-              await tx.write("UPDATE knowledge_passages SET passage=$3 WHERE workspace_id=$1 AND id=$2",
+              // The scrubbed live row must no longer back historical versions attributed to this person.
+              await tx.write(`UPDATE knowledge_passages AS p SET passage=$3,
+                first_generation=(SELECT d.generation FROM knowledge_document_versions d
+                  WHERE d.workspace_id=p.workspace_id AND d.resource_key=p.resource_key AND d.version_valid_to IS NULL)
+                WHERE workspace_id=$1 AND id=$2`,
                 [workspace, String(row.id), JSON.stringify(passage)]);
             }
           }

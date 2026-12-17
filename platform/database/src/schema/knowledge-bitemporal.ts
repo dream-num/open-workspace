@@ -229,6 +229,26 @@ const migration687 = (big: "INTEGER" | "BIGINT") => `
   CREATE INDEX pending_changes_known_at ON pending_changes (workspace_id, known_at);
 `;
 
+// Publish the time window once per source version. The publication epoch orders edits even
+// when several commits have the same millisecond timestamp. Older archives remain self-contained.
+const sparseVersions = `
+  ALTER TABLE cluster_nodes ADD COLUMN storage_revision INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE knowledge_resources ADD COLUMN history_generation BIGINT;
+  ALTER TABLE knowledge_passages ADD COLUMN first_generation BIGINT;
+  ALTER TABLE knowledge_passage_versions ADD COLUMN first_generation BIGINT;
+  ALTER TABLE knowledge_passage_versions ADD COLUMN until_generation BIGINT;
+  CREATE TABLE knowledge_document_versions (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    resource_key TEXT NOT NULL, generation BIGINT NOT NULL,
+    module TEXT NOT NULL, resource_type TEXT NOT NULL, document_version TEXT NOT NULL,
+    version_valid_from BIGINT NOT NULL, version_valid_to BIGINT, recorded_at BIGINT NOT NULL,
+    retained INTEGER NOT NULL DEFAULT 1, purged_at BIGINT,
+    PRIMARY KEY (workspace_id, resource_key, generation)
+  );
+  CREATE UNIQUE INDEX knowledge_document_head ON knowledge_document_versions(workspace_id, resource_key)
+    WHERE version_valid_to IS NULL;
+  CREATE INDEX knowledge_document_windows ON knowledge_document_versions(workspace_id, version_valid_from, version_valid_to);`;
+
 export const knowledgeBitemporalMigrations: Migration[] = [
   {
     id: 685,
@@ -248,10 +268,35 @@ export const knowledgeBitemporalMigrations: Migration[] = [
     sqlite: migration687("INTEGER"),
     postgres: migration687("BIGINT"),
   },
+  {
+    id: 861,
+    name: "knowledge: share unchanged passages across document versions",
+    sqlite: sparseVersions,
+    postgres: sparseVersions + `
+      CREATE FUNCTION cluster_check_storage_revision() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        NEW.storage_revision=COALESCE(NULLIF(current_setting('workspace.storage_revision',true),''),'0')::integer;
+        IF NEW.storage_revision<861 THEN
+          LOCK TABLE knowledge_document_versions IN SHARE MODE;
+          IF EXISTS (SELECT 1 FROM knowledge_document_versions) THEN
+            RAISE EXCEPTION 'This node cannot read shared knowledge history. Use a release supporting storage revision 861 or later.';
+          END IF;
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER cluster_check_storage_revision BEFORE UPDATE OF version ON cluster_nodes
+        FOR EACH ROW EXECUTE FUNCTION cluster_check_storage_revision();
+      CREATE FUNCTION knowledge_guard_history() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        RAISE EXCEPTION 'A newer index worker must publish this document to preserve its history';
+      END $$;
+      CREATE TRIGGER knowledge_guard_history BEFORE UPDATE OF passage_revision ON knowledge_resources
+        FOR EACH ROW WHEN (OLD.history_generation IS NOT NULL AND OLD.history_generation=NEW.history_generation)
+        EXECUTE FUNCTION knowledge_guard_history();`,
+  },
 ];
 
 export const knowledgeBitemporalTables = [
   "knowledge_facts",
   "knowledge_passage_versions",
+  "knowledge_document_versions",
   "knowledge_conflicts",
 ] as const;

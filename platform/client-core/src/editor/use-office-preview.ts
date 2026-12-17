@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from "react";
+import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import { kindById } from "../apps";
 import { formFactor as currentFormFactor } from "../formFactor";
 import { getLocale, loadLocale } from "../i18n";
 import type { Kind, WorkspaceFile } from "../model";
 import { serverStatus } from "../server";
 import { errorText } from "../shell";
+import { officeImportName } from "../uploads";
 import type { EditorSession } from "./session";
 
 type PreviewState = "loading" | "ready" | "error";
 
 /** Mount original Office bytes or an existing document snapshot read-only, without creating a file in Drive. */
-export function useOfficePreview(file: WorkspaceFile, source: Blob | { snapshot: unknown }, editorKind: Kind, unavailable: string, onSnapshot?: (snapshot: unknown) => void) {
+export function useOfficePreview(file: WorkspaceFile, source: Blob | { snapshot: unknown }, editorKind: Kind, unavailable: string, onSnapshot?: (snapshot: unknown) => void, passage?: KnowledgePassage) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const activeViewer = useRef<EditorSession | undefined>(undefined);
+  const [passageStatus, setPassageStatus] = useState<"focused" | "unavailable">();
   const onSnapshotRef = useRef(onSnapshot);
   onSnapshotRef.current = onSnapshot;
 
@@ -66,7 +70,7 @@ export function useOfficePreview(file: WorkspaceFile, source: Blob | { snapshot:
           let converter: EditorSession | undefined;
           try {
             converter = await mod.mount(converterHost, previewFile, undefined, { locale, formFactor: form });
-            snapshot = await converter.exchange?.importFile?.(new File([source], file.importName ?? file.name));
+            snapshot = await converter.exchange?.importFile?.(new File([source], officeImportName(file)));
           } finally {
             try {
               converter?.dispose();
@@ -103,6 +107,7 @@ export function useOfficePreview(file: WorkspaceFile, source: Blob | { snapshot:
         }
 
         session = viewer;
+        activeViewer.current = viewer;
         void viewer.readOnly?.(true);
         setState("ready");
       } catch (error) {
@@ -114,6 +119,7 @@ export function useOfficePreview(file: WorkspaceFile, source: Blob | { snapshot:
 
     return () => {
       alive = false;
+      activeViewer.current = undefined;
       const active = session;
       session = undefined;
       try {
@@ -125,7 +131,24 @@ export function useOfficePreview(file: WorkspaceFile, source: Blob | { snapshot:
     };
     // Only a change to the original file, conversion, or reader locale needs a new viewer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file.id, file.name, file.savedAt, file.importName, source, editorKind, attempt, unavailable]);
+  }, [file.id, file.name, file.savedAt, file.importName, file.mediaType, source, editorKind, attempt, unavailable]);
 
-  return { hostRef, state, offline, errorDetail, retry: () => setAttempt(value => value + 1) };
+  // Resolving a new citation must not import the original again or recreate the viewer.
+  useEffect(() => {
+    setPassageStatus(undefined);
+    const viewer = activeViewer.current;
+    if (state !== "ready" || !viewer || !passage || passage.resource.id !== file.id || passage.anchor.kind === "file") return;
+    let live = true;
+    const frame = requestAnimationFrame(async () => {
+      try {
+        const focused = await viewer.focusPassage?.(passage);
+        if (live) setPassageStatus(focused ? "focused" : "unavailable");
+      } catch {
+        if (live) setPassageStatus("unavailable");
+      }
+    });
+    return () => { live = false; cancelAnimationFrame(frame); };
+  }, [state, file.id, passage]);
+
+  return { hostRef, state, offline, errorDetail, passageStatus, retry: () => setAttempt(value => value + 1) };
 }

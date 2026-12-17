@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import { knowledgeCapabilities, type KnowledgePassage } from "../../../platform/core/src/knowledge.ts";
+import { routes } from "../../../platform/core/src/api.ts";
+import { passageAnchorHref } from "../../../platform/core/src/anchors.ts";
 import { documentRoute } from "../../../platform/core/src/navigation.ts";
 import { startTestPostgres } from "../../../platform/database/src/testing/postgres.ts";
 import { startGateway } from "../../../platform/server-core/src/cluster/gateway.ts";
@@ -42,11 +44,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
   await call("office.range.name", { id: sheet, sheet: "Forecast", range: "G24:G25", name: "NovemberForecast" });
   await call("office.doc.write", { id: doc, text: "Cover memorandum\nRenewal decision for November." });
   await call("office.slide.add", { id: deck, slides: [{ title: "Staff briefing" }, { title: "Work plan", body: "November milestones" }] });
-  async function hit(id: string, query: string, field?: string) {
+  async function hit(id: string, query: string, field?: string, kind?: KnowledgePassage["anchor"]["kind"]) {
     const end = Date.now() + 30_000;
     for (;;) {
       const hits = (await call("knowledge.search", { query, ...(field && { field }) })).passages as KnowledgePassage[];
-      const selected = hits.find(p => p.resource.id === id);
+      const selected = hits.find(p => p.resource.id === id && (!kind || p.anchor.kind === kind));
       if (selected) return selected;
       assert.ok(Date.now() < end, "Missing indexed passage: " + query); await wait(80);
     }
@@ -71,27 +73,34 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
       dT: new Date(1).toISOString(), unitId: sheet, subUnitId: sheetId, text: nativeText(replyText) }],
   } } }], head.revision);
   const sheetHit = await hit(sheet, "NovemberForecast", "namedRange"), docHit = await hit(doc, "Renewal decision"), slideHit = await hit(deck, "November milestones");
-  const browser = await chromium.launch({ channel: "chromium", args: ["--disable-dev-shm-usage"] });
+  const browser = await chromium.launch({ channel: process.env.WORKSPACE_E2E_BROWSER === "chrome" ? "chrome" : "chromium", args: ["--disable-dev-shm-usage"] });
   t.after(() => browser.close());
   const context = await browser.newContext({ locale: "en-US", viewport: { width: 1440, height: 920 }, ignoreHTTPSErrors: true });
   await context.addCookies([{ name: "__Host-ow_session", value: owner.cookie.split("=")[1]!, url: origin, secure: true }]);
   const page = await context.newPage();
   const captures = process.env.WORKSPACE_CAPTURE_DIR;
   if (captures) await mkdir(captures, { recursive: true });
-  async function follow(p: KnowledgePassage, query: string) {
+  async function follow(p: KnowledgePassage, query: string, preview = false) {
     await page.goto(origin + "/#/drive");
     const input = page.getByRole("searchbox", { name: "Search in Drive" });
     await input.fill(query);
     await input.press("Enter");
     await page.getByRole("button", { name: "Search inside files across the workspace" }).click();
     const results = page.getByRole("dialog", { name: "Search workspace content" });
-    const href = "#" + documentRoute(p.resource.id) + "?" + new URLSearchParams({ passage: p.id, revision: p.revision });
+    const href = passageAnchorHref(p.resource, p.anchor, { passageId: p.id, revision: p.revision });
     const citation = results.locator('a[href="' + href + '"]');
     await expect(citation).toBeVisible();
     if (captures) await results.screenshot({ path: join(captures, engine + "-drive-" + p.anchor.kind + ".png") });
     const opened = page.waitForResponse(r => r.url().endsWith("/capabilities/" + knowledgeCapabilities.get.id) && r.ok());
     await citation.click();
-    await opened;
+    assert.equal((await (await opened).json()).id, p.id);
+    if (preview) {
+      const host = page.getByTestId("drive-office-preview-host");
+      await expect(host).toHaveAttribute("data-readonly", "true");
+      await expect(host).toHaveAttribute("data-passage-status", "focused", { timeout: 30_000 });
+      if (captures) await page.screenshot({ path: join(captures, engine + "-original-" + p.anchor.kind + ".png") });
+      return;
+    }
     await expect(page.locator(".univer-host canvas:visible").first()).toBeVisible({ timeout: 15_000 });
   }
   async function select(p: KnowledgePassage, query: string) {
@@ -117,12 +126,36 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
   for (const word of [rootText, replyText]) {
     const visible = await hit(sheet, word, "comment");
     await follow(visible, word);
+    assert.ok(visible.anchor.kind === "comment");
+    assert.equal(visible.anchor.commentId, word === rootText ? root.replies[0].replyId : reply.replyId);
+    // The comments panel can open while the workbook is still mounting. Verify the highlight
+    // survives the loading overlay. A trial click waits for hit testing without changing the selection.
+    await page.locator(".univer-host").getByText("Forecast", { exact: true }).first().click({ trial: true, timeout: 15_000 });
+    const cited = page.locator('[data-comment-id="' + visible.anchor.commentId + '"][data-reply-highlight]');
+    await expect(cited).toBeInViewport();
     await expect(page.getByText(rootText, { exact: true }).first()).toBeVisible();
     await expect(page.getByText(replyText, { exact: true }).first()).toBeVisible();
     if (captures) await page.screenshot({ path: join(captures, engine + (word === rootText ? "-root-comment.png" : "-reply-comment.png")) });
   }
+  const bytes = await readFile(resolve("tests/fixtures/sales-chart.xlsx"));
+  const mediaType = engine === "postgres" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/octet-stream";
+  const upload = await app.call("POST", routes.files, {
+    name: engine === "postgres" ? "Forecast" : "Forecast.xlsx", kind: "upload", parentId: null, size: bytes.length, mediaType,
+  }, owner);
+  assert.equal(upload.status, 201);
+  const original = upload.body.id;
+  assert.equal((await app.call("PUT", routes.fileBytes(original), bytes, { ...owner, "content-type": "application/octet-stream" })).status, 200);
+  const cell = await hit(original, "Revenue", undefined, "cell");
+  assert.equal(cell.anchor.kind, "cell");
+  await follow(cell, "Revenue", true);
+  await expect(page.getByTestId("drive-office-preview-host").locator('[data-u-comp="defined-name"] input')).toHaveValue("B1");
+  await follow(await hit(original, "Revenue", "chart"), "Revenue", true);
+  assert.equal((await app.call("GET", routes.file(original), undefined, owner)).body.kind, "upload");
+
   const current = new URL(page.url());
   current.hash = "#" + documentRoute(deck) + "?" + new URLSearchParams({ passage: slideHit.id, revision: "expired" });
   await page.goto(current.href);
-  await expect(page.locator(".editor-toast[role=status]")).toHaveText("This source location is unavailable. Search again to find its current location.");
+  const unavailable = page.locator(".editor-toast[role=status]");
+  await expect(unavailable).toHaveAttribute("data-anchor-status", "unavailable");
+  await expect(unavailable).toHaveAttribute("data-anchor-reason", "version_not_retained");
 });

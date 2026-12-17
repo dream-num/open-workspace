@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { passageAnchorHref } from "@open-workspace/core/anchors";
 import {
   commentLinkQuery,
   findHeadingOffset,
@@ -18,6 +19,16 @@ test("a comment link preserves opaque subunit and thread IDs without introducing
   assert.equal(readOfficeLinkTarget(`#/file/deck?${query}`, "deck"), undefined);
   for (const invalid of ["range=A1", "commentThread=t", "subUnit=s&commentThread=", query + "&subUnit=s", query + "&commentThread=t"]) {
     assert.equal(readCommentTarget(new URLSearchParams(invalid)), undefined);
+  }
+});
+
+test("a direct comment citation preserves the reply and cannot bypass passage resolution", () => {
+  const anchor = { kind: "comment" as const, subUnitId: "sheet", threadId: "t&1", commentId: "r/2" };
+  const href = passageAnchorHref({ workspace: "default", type: "drive.file", id: "book" }, anchor)!;
+  const query = new URLSearchParams(href.split("?")[1]);
+  assert.deepEqual(readCommentTarget(query), { subUnitId: "sheet", threadId: "t&1", commentId: "r/2" });
+  for (const extra of ["&comment=r", "&commentThread=t", "&passage=p", "&thread=t"]) {
+    assert.equal(readCommentTarget(new URLSearchParams(query.toString() + extra)), undefined);
   }
 });
 

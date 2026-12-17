@@ -62,10 +62,18 @@ export function commentLinkQuery(subUnitId: string, threadId: string): string {
 /** A thread is addressed within one sheet, slide or other subunit of the already opened file. */
 export function readCommentTarget(query: URLSearchParams) {
   const subUnits = query.getAll("subUnit");
-  const threads = query.getAll("commentThread");
+  // Standalone Knowledge anchors carry the thread and optional reply. Passage links must resolve their ID first.
+  const direct = query.get("anchorKind") === "comment" && query.has("thread") && !query.has("passage");
+  if (direct && query.has("commentThread")) return;
+  const threads = query.getAll(direct ? "thread" : "commentThread");
   if (query.has("commentId") || subUnits.length !== 1 || threads.length !== 1) return;
   const [subUnitId] = subUnits, [threadId] = threads;
   if (!subUnitId || !threadId || subUnitId.length > 256 || threadId.length > 256) return;
+  if (direct && query.has("comment")) {
+    const replies = query.getAll("comment");
+    if (replies.length !== 1 || !isOfficeMentionId(replies[0])) return;
+    return { subUnitId, threadId, commentId: replies[0] };
+  }
   return { subUnitId, threadId };
 }
 

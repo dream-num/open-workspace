@@ -10,7 +10,8 @@ import { memoryCopilot } from "./memory.ts";
 import { roleSkillBlock } from "./prompt.ts";
 import { agentStep } from "./setup.ts";
 import { skillTemplates } from "./skill-templates.ts";
-import { builtinRoleSkill, createSkills, serverSkillsForRun, words } from "./skills.ts";
+import { words } from "@open-workspace/server-core/agent-access";
+import { builtinRoleSkill, createSkills, serverSkillsForRun } from "./skills.ts";
 
 function fakeDocuments() {
   const files = new Map<string, { file: WorkspaceFile; snapshot: unknown; revision: number }>();

@@ -1,9 +1,7 @@
+import { CONVERSATION_TOOLS, rankTools } from "@open-workspace/server-core/agent-access";
 import type { AgentTool } from "./agent.ts";
-import { words } from "./skills.ts";
 
-/** Keep the same small tool budget as a conversation about a named flow, including the lookup itself. */
-export const CONVERSATION_TOOLS = 12;
-export const FIND_TOOLS = "find_workspace_tools";
+export { CONVERSATION_TOOLS, FIND_TOOLS } from "@open-workspace/server-core/agent-access";
 
 /** Use the same bilingual search intents for catalog priority and model lookups. */
 export function requestedSearches(query: string) {
@@ -18,38 +16,11 @@ export function requestedSearches(query: string) {
   return searches;
 }
 
-/** Only search the tools already admitted to this run. Equal matches keep the catalog's priority order. */
 export function matchingTools(tools: readonly AgentTool[], query: string, descriptions = true) {
-  const name = query.trim().toLowerCase().replace(/[.\s]+/g, "_");
-  if (!name) return [];
-  // A capability ID is unambiguous. Never suggest a similarly worded action for an unavailable ID.
-  if (/^[a-z][\w-]*[._][\w.-]+$/i.test(query.trim())) {
-    const exact = tools.find(tool => tool.name.toLowerCase() === name);
-    return exact ? [exact.name] : [];
-  }
   // A recognized search needs only its own schemas. Generic words such as "file" match many unrelated tools.
   if (descriptions) {
     const searches = requestedSearches(query);
     if (searches.size) return tools.filter(tool => searches.has(tool.capability)).map(tool => tool.name);
   }
-  const terms = words(query.replace(/[._]/g, " "));
-  const acronyms = query.match(/\b[A-Z]{2,3}\b/g)?.map(word => word.toLowerCase());
-  const score = (tool: AgentTool) => {
-    const id = tool.name.toLowerCase();
-    if (id === name) return Infinity;
-    if (name.length >= 3 && id.includes(name)) return 1 + terms.size * 2;
-    const parts = words(id.replaceAll("_", " "));
-    const description = descriptions ? words(tool.description) : undefined;
-    let matches = acronyms?.some(word => id.split("_").includes(word)) ? 3 : 0;
-    for (const term of terms) {
-      if (parts.has(term)) matches += 2;
-      else if (description?.has(term)) matches++;
-    }
-    return matches;
-  };
-  return tools.map(tool => ({ tool, score: score(tool) }))
-    .filter(item => item.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, CONVERSATION_TOOLS - 1)
-    .map(item => item.tool.name);
+  return rankTools(tools, query, descriptions).slice(0, CONVERSATION_TOOLS - 1);
 }

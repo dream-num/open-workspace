@@ -1,4 +1,4 @@
-import type { ContextSources } from "./context-pages.ts";
+import type { ContextSources } from "@open-workspace/server-core/agent-access";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentSupports, StepOutcome } from "@open-workspace/copilot-contracts";

@@ -1,4 +1,4 @@
-import { contextRecords, READ_CONTEXT, type ContextSources } from "./context-pages.ts";
+import { contextRecords, READ_CONTEXT, type ContextSources } from "@open-workspace/server-core/agent-access";
 import { textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, FIND_TOOLS, matchingTools, requestedSearches } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";

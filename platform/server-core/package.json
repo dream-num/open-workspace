@@ -43,6 +43,7 @@
     "./forward-rule-flows": "./src/forward-rule-flows.ts",
     "./chat-posts": "./src/chat-posts.ts",
     "./chat-targets": "./src/chat-targets.ts",
+    "./agent-access": "./src/agent-access.ts",
     "./capabilities": "./src/capabilities.ts",
     "./chat-platform/testing": "./src/testing/chat-platform.ts",
     "./outside-transport": "./src/outside-transport.ts",

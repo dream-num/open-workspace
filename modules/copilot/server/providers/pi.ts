@@ -1,4 +1,5 @@
-import { pageResults, readPage, READ_CONTEXT, type ContextPage } from "../context-pages.ts";
+import { readPage, READ_CONTEXT, type ContextPage } from "@open-workspace/server-core/agent-access";
+import { pageResults } from "../context-pages.ts";
 import { textCost } from "@open-workspace/server-core/models";
 import { randomUUID } from "node:crypto";
 import { documentRoute } from "@open-workspace/core/navigation";

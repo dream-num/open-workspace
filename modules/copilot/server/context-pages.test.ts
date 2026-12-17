@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageResults, readPage, type ContextSources } from "./context-pages.ts";
+import { pageResults } from "./context-pages.ts";
+import { readPage, type ContextSources } from "@open-workspace/server-core/agent-access";
 import type { Message } from "@open-workspace/server-core/models";
 
 test("read pages filter by query and half-open time range before applying offsets", async () => {

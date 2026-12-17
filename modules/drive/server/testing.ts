@@ -77,9 +77,18 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
       const listed = async (shared: string[]) => (await store.catalogForReader!(one, "ada", shared)).map(file => file.id).sort();
       assert.deepEqual(await listed([]), ["a1", "g1", "top"]);
       assert.deepEqual(await listed(["leaf"]), ["a1", "g1", "leaf", "top"]);
+      await store.put(one, "grace", entry("sibling", { parentId: "g1" }));
+      await store.put(one, "grace", entry("nested", { kind: "doc", parentId: "sibling" }));
+      await store.put(two, "grace", entry("other", { parentId: "sibling" }));
+      assert.deepEqual(await listed([]), ["a1", "g1", "top"], "the ancestor of my file does not add its other children");
+      assert.deepEqual(await listed(["g1"]), ["a1", "g1", "nested", "sibling", "top"]);
       assert.deepEqual(await store.catalogForReader(two, "ada", ["leaf"]), []);
       await store.put(one, "grace", entry("top", { parentId: "g1" }));
       assert.deepEqual(await listed([]), ["a1", "g1", "top"]);
+      assert.deepEqual(await listed(["top"]), ["a1", "g1", "nested", "sibling", "top"]);
+      await store.put(one, "grace", entry("team", { kind: "project" }));
+      await store.put(one, "grace", entry("teamDoc", { kind: "doc", parentId: "team" }));
+      assert.deepEqual(await listed([]), ["a1", "g1", "team", "teamDoc", "top"]);
     }
   });
 

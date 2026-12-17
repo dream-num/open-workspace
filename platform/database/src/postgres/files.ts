@@ -187,12 +187,20 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       return (await on.query<{ id: string }>("SELECT id FROM files WHERE workspace_id=$1 AND id>$2 ORDER BY id LIMIT $3", [workspace, after, limit])).rows.map(row => row.id);
     },
     async catalogForReader(on, workspace, reader, shared) {
-      // Every nested file is already a candidate. Adding its parent covers all ancestors,
-      // including cycles and old roots whose kind changed, without a recursive catalog join.
-      const candidates = `files.owner=$2 OR files.id=ANY($3::text[]) OR files.parent_id IS NOT NULL
-        OR files.source_json IS NOT NULL OR files.kind IN ('folder','project')
-        OR files.id IN (SELECT parent_id FROM files WHERE workspace_id=$1 AND parent_id IS NOT NULL)`;
-      const result = await on.query<FileRow & { owner_name: string | null }>(catalogRows("$1", candidates), [workspace, reader, shared]);
+      // A folder grant reaches its subtree. Walk up separately for inherited restrictions
+      // and trash, without pulling in private siblings. UNION also terminates legacy cycles.
+      const query = `WITH RECURSIVE roots AS (
+          SELECT id, parent_id FROM files WHERE workspace_id=$1
+            AND (owner=$2 OR id=ANY($3::text[]) OR source_json IS NOT NULL OR kind='project')
+        ), descendants(id) AS (
+          SELECT id FROM roots
+          UNION SELECT f.id FROM files f JOIN descendants d ON f.parent_id=d.id WHERE f.workspace_id=$1
+        ), ancestors(id) AS (
+          SELECT parent_id FROM roots WHERE parent_id IS NOT NULL
+          UNION SELECT f.parent_id FROM files f JOIN ancestors a ON f.id=a.id
+            WHERE f.workspace_id=$1 AND f.parent_id IS NOT NULL
+        ) ` + catalogRows("$1", "files.id IN (SELECT id FROM descendants UNION ALL SELECT id FROM ancestors)");
+      const result = await on.query<FileRow & { owner_name: string | null }>(query, [workspace, reader, shared]);
       return result.rows.map(ownedEntry);
     },
     async catalog(on, workspace, ids) {

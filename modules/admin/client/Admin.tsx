@@ -702,7 +702,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
               <Layers size={18}/>{t("admin.ontology.title")}
             </button>
             <button type="button" className="ad-button" onClick={() => document.getElementById("ontology-mappings")?.focus()}>
-              <Pencil size={17}/>{t("admin.mappings.edit")}
+              <Pencil size={18}/>{t("admin.mappings.edit")}
             </button>
           </nav>
           <Indexing workspace={principal.workspace.id}/><SearchBackend key={searchVersion} deployment={deployment} mode={ocrMode}>

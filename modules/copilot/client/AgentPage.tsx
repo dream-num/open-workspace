@@ -383,7 +383,7 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
       {request.kind === "plan" && <span className="ag-detail">{t("copilot.work.planActs", { count: request.plan?.acts.length ?? 0 })}</span>}
       {request.message && <span className="ag-detail"><UserText>{request.message}</UserText></span>}
       {savesFlow && <FlowReview input={request.input}/>}
-      {savesFlow && <span className="ag-draft-note"><CirclePause size={17}/>{t("copilot.work.approveDraft")}</span>}
+      {savesFlow && <span className="ag-draft-note"><CirclePause size={16}/>{t("copilot.work.approveDraft")}</span>}
       {!savesFlow && <a className="ag-link" href={requestPage(request.id)}><ExternalLink size={16}/>{t("copilot.work.openRequest")}</a>}
     </div>
     <div className="ag-buttons">

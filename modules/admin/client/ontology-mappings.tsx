@@ -138,7 +138,7 @@ export default function OntologyMappings({
         <p className="ad-map-note">{t("admin.mappings.lead")}</p>
       </div>
       {state && catalog && <div className="ad-map-tools">
-        <button type="button" className="ad-button" disabled={busy} onClick={() => add("relation")}><Link size={17}/>{t("admin.mappings.addRelation")}</button>
+        <button type="button" className="ad-button" disabled={busy} onClick={() => add("relation")}><Link size={18}/>{t("admin.mappings.addRelation")}</button>
         <button type="button" className="ad-button primary" disabled={busy} onClick={() => add("type")}><Plus size={18}/>{t("admin.mappings.addType")}</button>
       </div>}
     </div>
@@ -151,7 +151,7 @@ export default function OntologyMappings({
       <div className="ad-map-row ad-map-bar">
         <div className="ad-map-version" role="status">
           <span className={pending ? "pending" : state.published ? "" : "empty"}>
-            {!pending && !!state.published && <Check size={15}/>}
+            {!pending && !!state.published && <Check size={16}/>}
             {t(dirty ? "admin.mappings.unsaved" : state.revision !== state.published ? "admin.mappings.draft" : state.published ? "admin.mappings.published" : "admin.mappings.emptyStatus")}
           </span>
           {t("admin.mappings.revisions", { draft: state.revision, active: state.published })}
@@ -181,7 +181,7 @@ export default function OntologyMappings({
           sources={sources(item.kind).map(source => source.id)} remove={() => {
             edit(mappings.filter((_, index) => index !== active)); setSelected(Math.max(0, active - 1)); setFilter("");
           }}/>
-      </div> : <div className="ad-map-empty"><BookOpen size={28}/><div>
+      </div> : <div className="ad-map-empty"><BookOpen size={24}/><div>
         <h3>{t("admin.mappings.emptyTitle")}</h3><p className="ad-map-note">{t("admin.mappings.emptyBody")}</p>
       </div></div>}
       {(mappings.length > 0 || state.versions.length > 0) && <div className="ad-map-bottom">
@@ -194,7 +194,7 @@ export default function OntologyMappings({
             <option value="">{t("admin.mappings.chooseVersion")}</option>{state.versions.map(v => <option key={v}>{v}</option>)}
           </SelectControl></label>
           <button type="button" className="ad-button" disabled={!version || version === state.published || dirty} onClick={() => void preview(version)}>
-            <History size={17}/>{t("admin.mappings.previewRestore")}
+            <History size={18}/>{t("admin.mappings.previewRestore")}
           </button>
         </>}
       </div>}

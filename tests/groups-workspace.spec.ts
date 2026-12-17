@@ -170,7 +170,8 @@ test("Cross-app group selection and department scope", async ({ browser }) => {
     const dept = await call<{ id: string }>(page, "organization.department.create", { name: "Research" });
     await call(page, "organization.member.departments.set", { userId: await sessionUserId(page), primaryDepartmentId: dept.id });
     await call(page, "organization.group.save", { name: "Research private policy", policyOnly: true });
-    const group = await call<{ id: string }>(page, "organization.group.create", { name: "Research Lab", email: "research@example.com" });
+    // Group mail is delivered only on a domain served by this organization.
+    const group = await call<{ id: string }>(page, "organization.group.create", { name: "Research Lab", email: "research@openworkspace.test" });
     const folder = await call<{ id: string }>(page, "drive.folder.create", { name: "Research notes" });
     await make(page, "sheet", "Review schedule");
     await step("Drive", async () => {

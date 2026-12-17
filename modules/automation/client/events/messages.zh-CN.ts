@@ -261,6 +261,7 @@ export default {
   "flows.event.projects.project.approval.linked": "项目审批已关联",
   "flows.event.projects.project.archived": "项目已归档",
   "flows.event.projects.project.created": "项目已创建",
+  "flows.event.projects.project.removed": "项目已删除",
   "flows.event.projects.project.reopened": "项目已重新打开",
   "flows.event.projects.project.report.generated": "项目报告已生成",
   "flows.event.projects.project.resource.bound": "项目资源已绑定",

@@ -22,7 +22,7 @@ import {
   type P0CapAlertRow,
 } from "../schema/attention.ts";
 import {
-  deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
+  activeNotification, sourceCondition, deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
   notificationRow, notificationValues, pendingMentionColumnCount, pendingMentionColumns, pendingMentionRow, pendingMentionValues, preferenceRow, preferenceValues,
   type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PendingMentionRow, type PreferenceRow,
 } from "../schema/notifications.ts";
@@ -102,9 +102,18 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
   return repositoryOf<NotificationsRepository>(database, {
     add: (entry) => add.run(...notificationValues(entry)).changes === 1,
     get: (workspace, id) => { const row = get.get(workspace, id) as NotificationRow | undefined; return row && notificationRow(row); },
-    list: (workspace, user, { before, unread: onlyUnread, app, limit }) => {
+    list: (workspace, user, { before, unread: onlyUnread, app, limit, sources, since, resourceId }) => {
       const where = ["workspace_id = ?", "user_id = ?", "listed = 1"];
       const values: unknown[] = [workspace, user];
+      if (sources) where.push(sourceCondition(sources, value => { values.push(value); return "?"; }));
+      if (resourceId !== undefined) {
+        values.push(resourceId);
+        where.push("resource_id = ?");
+      }
+      if (since !== undefined) {
+        values.push(since);
+        where.push("at >= ?");
+      }
       if (before !== undefined) {
         where.push("(at, id) < (SELECT at, id FROM notifications WHERE id = ? AND workspace_id = ? AND user_id = ?)");
         values.push(before, workspace, user);
@@ -113,6 +122,8 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
       if (app) { where.push("app = ?"); values.push(app); }
       return (sql(`SELECT * FROM notifications WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).all(...values, limit) as NotificationRow[]).map(notificationRow);
     },
+    unreadBySource: (workspace, user) => sql(`SELECT app, category, COUNT(*) AS unread FROM notifications WHERE workspace_id = ? AND user_id = ?
+      AND read_at IS NULL AND listed = 1 AND ${activeNotification} GROUP BY app, category`).all(workspace, user) as { app: string; category: string; unread: number }[],
     unread: (workspace, user) => Number((unread.get(workspace, user) as { n: number }).n),
     mark: (workspace, user, ids, readAt) => {
       if (ids && !ids.length) return [];

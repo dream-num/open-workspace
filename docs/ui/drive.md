@@ -60,8 +60,10 @@ The enrolled guide and checklist carry the translated “Sample” label beside 
 | Recent grouped by date | Yes: today, yesterday, previous 7 days, previous 30 days, earlier |
 | Storage sorted by size | Lists uploads. The size of an editor's file is not recorded |
 | Download | An upload downloads as it was uploaded; an editor's file as a Univer snapshot |
-| Details panel, activity, the full table of keyboard shortcuts | Not there. File information is a dialog |
+| Details panel, per-file change history, the full table of keyboard shortcuts | File information opens in a dialog. Activity lists notifications for the signed-in person. |
 | Free up space in a document's details | A deliberate difference: for the owner and managers, under "Storage" in File information, "This file takes 12 MB, of which 8.0 MB are pictures only older versions use." with the text button "Free up space" and a confirmation. Google Docs has no such action (from public documentation, not measured). The section follows the dialog's other ones: the same heading and text, no measure of its own |
+
+The Activity page at `#/activity` shows recent file notifications, including shares, access requests, comments and mentions. It uses the [shared notification view](notifications.md). On desktop, opening an online document from the list launches another tab. Folders, local previews and phone navigation use the current view.
 
 ## How uploads are shown
 

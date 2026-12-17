@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Request } from "@playwright/test";
-import { cell, downloadSnapshot, firstSheet, menu, openProduct, saved, SERVER, startEmpty } from "./support/workspace";
+import { cell, downloadSnapshot, firstSheet, menu, openProduct, saved, SERVER, startEmpty, openDriveDocument } from "./support/workspace";
 
 /*
  * Google Drive standard Office original preview + Edit-copy confirmation flow:
@@ -123,12 +123,12 @@ test("uploads Office original, previews read-only without duplicating, confirms 
   expect(bytesAfterCopy.equals(originalBytes)).toBe(true);
 
   // 4. Double-clicking the native Univer file opens directly into the full editor with zero confirmation dialog.
-  await cell(page, "Q4 Prices Copy").dblclick();
-  await expect(page.getByLabel("File name")).toHaveValue("Q4 Prices Copy", { timeout: 30_000 });
-  await expect(page.getByRole("menubar")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("drive-edit-copy-dialog")).toHaveCount(0);
-  await expect(page.getByTestId("drive-preview-original-badge")).toHaveCount(0);
-  await saved(page, 30_000);
+  const editor = await openDriveDocument(cell(page, "Q4 Prices Copy"));
+  await expect(editor.getByLabel("File name")).toHaveValue("Q4 Prices Copy", { timeout: 30_000 });
+  await expect(editor.getByRole("menubar")).toBeVisible({ timeout: 30_000 });
+  await expect(editor.getByTestId("drive-edit-copy-dialog")).toHaveCount(0);
+  await expect(editor.getByTestId("drive-preview-original-badge")).toHaveCount(0);
+  await saved(editor, 30_000);
 });
 
 test("previews an exported PowerPoint original and keeps its bytes when opening an editable copy", async ({ page, request }) => {

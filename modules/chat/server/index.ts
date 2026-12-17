@@ -406,7 +406,16 @@ export const chat: ServerModule = {
     });
     // Whether a held alert tells its person anything is asked here when its delay ends, never carried in the event:
     // a member's mute, None or pause is theirs alone (MN1).
-    services.provide(MENTION_ALERTS, { tells: (workspace, person, place) => alertTells(repository, Date.now, workspace, person, place) });
+    services.provide(MENTION_ALERTS, {
+      tells: (workspace, person, place) => alertTells(repository, Date.now, workspace, person, place),
+      async readMessages(workspace, user, conversation, ids) {
+        const reads = await repository.reads(workspace, user, conversation);
+        const positions = new Map(reads.map(row => [row.thread, row.position]));
+        const messages = await repository.messagesById(workspace, ids);
+        return messages.filter(message => message.conversation === conversation && message.position <= (positions.get(message.thread) ?? 0))
+          .map(message => message.id);
+      },
+    });
     events?.subscribe({
       name: "chat.mentionTasks", types: ["chat.mention.created"],
       async handle(event) {

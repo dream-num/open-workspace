@@ -18,7 +18,8 @@ import { documentSurface } from "./doc-surface";
 import { extractDocParagraphFromStream, type ExtractedDocParagraph } from "./evidence-anchor";
 import type { EditorSession, MountEditor } from "./session";
 import { findHeadingOffset } from "./link-target";
-import { shapeTexts } from "./mention-shapes";
+import { IDrawingManagerService } from "@univerjs/drawing";
+import { focusMentionShape, shapeTexts } from "./mention-shapes";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { rebindSnapshotUnitId } from "./snapshot-unit";
 
@@ -112,6 +113,9 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         if (anchor.segmentId) selections.replaceDocRanges([{ startOffset: anchor.start, endOffset: end, segmentId: anchor.segmentId }], { unitId: file.id, subUnitId: file.id });
         else document.setSelection(anchor.start, end);
         return true;
+      },
+      focusMentionShape(elementId) {
+        return Boolean(document.getShape(elementId)) && focusMentionShape(injector.get(IDrawingManagerService), file.id, elementId);
       },
       focusSelectionAnchor(anchor) {
         const match = /^doc:(?:([^:]+):)?(\d+)-(\d+)$/.exec(anchor.trim());

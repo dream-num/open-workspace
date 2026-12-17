@@ -1,6 +1,21 @@
+import type { NotificationSource } from "@open-workspace/core/notification";
 import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
 import type { DeviceRevocation, StoredDelivery, StoredDevice, StoredMailState, StoredNotice, StoredNotification, StoredPendingMention, StoredPreference } from "@open-workspace/notifications-server/repository";
 import type { Migration } from "./migration.ts";
+
+export const activeNotification = `NOT EXISTS (
+  SELECT 1 FROM notifications_attention_items a
+  WHERE a.workspace_id = notifications.workspace_id AND a.id = notifications.id AND a.state = 'dismissed'
+)`;
+
+export function sourceCondition(sources: NotificationSource[], bind: (value: string) => string) {
+  if (!sources.length) return "1 = 0";
+  const choices = sources.map(({ app, category }) => {
+    const condition = "app = " + bind(app);
+    return category === undefined ? condition : `(${condition} AND category = ${bind(category)})`;
+  });
+  return `(${choices.join(" OR ")}) AND ${activeNotification}`;
+}
 
 /*
  * The notifications module's tables (modules/notifications, K3). A notification is one row per organization, person

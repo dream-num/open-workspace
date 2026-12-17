@@ -1,6 +1,9 @@
 // The texts of the notifications this module writes itself, in English, their source (ICU MessageFormat): for the
 // events it listens to, which carry no text of their own, and for its test notification.
 export default {
+  "notifications.fileShared": "{actor} shared a file or folder with you",
+  "notifications.commentReply": "{actor} replied to your comment",
+  "notifications.delegateNeedsAccess": "Choose a colleague who has permission to handle this item.",
   "notifications.unavailable": "Notification details are unavailable.",
   "notifications.someone": "Someone",
   "notifications.time.origin": "{time} ({origin})",

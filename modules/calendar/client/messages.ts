@@ -1,5 +1,12 @@
 // Calendar's messages in English, their source (ICU MessageFormat).
 export default {
+  "calendar.feed.complete": "Mark complete",
+  "calendar.feed.completed": "Completed",
+  "calendar.feed.accepted": "Yes",
+  "calendar.feed.tentative": "Maybe",
+  "calendar.feed.declined": "No",
+  "calendar.feed.join": "Join meeting",
+  "calendar.feed.error": "Unable to save. Check your access and try again.",
   "calendar.find.options": "Search options",
   "calendar.find.calendar": "Calendar",
   "calendar.find.active": "Active calendars",

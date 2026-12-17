@@ -40,10 +40,13 @@ test("Drive distinguishes file types and opens a spreadsheet and a calendar occu
     expect(new Set(marks.map(mark => mark.shape)).size).toBe(3);
     expect(new Set(marks.map(mark => mark.color)).size).toBe(3);
     await info.attach("file-types", { body: await page.screenshot(), contentType: "image/png" });
+    const opened = page.waitForEvent("popup");
     await bar.getByRole("option", { name: /Sequoia budget/ }).click();
-    await expect(page).toHaveURL(new RegExp("#/file/" + sheet));
-    await expect(page.getByRole("textbox", { name: "File name" })).toHaveValue("Sequoia budget", { timeout: 30_000 });
-    await page.goBack();
+    const editor = await opened;
+    await expect(editor).toHaveURL(new RegExp("#/file/" + sheet));
+    await expect(editor.getByRole("textbox", { name: "File name" })).toHaveValue("Sequoia budget", { timeout: 30_000 });
+    await editor.close();
+    await expect(page).toHaveURL(/#\/files$/);
     await overview.click();
     await expect(calendar).not.toBeChecked();
     await calendar.press("Escape");

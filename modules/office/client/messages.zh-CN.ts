@@ -34,6 +34,7 @@ export default {
   "office.mention.withoutNotifying": "仅提及，不通知",
   "office.imageInsertFailed": "无法插入图片。",
   "office.menu.insert.image.drive": "从云端硬盘插入图片",
+  "office.mention.located": "已定位到提及位置。",
   "office.passageMoved": "此段落位置已移动。",
   "office.passageChangedSince": "此段落此后已发生变更。",
   "office.sourceLocationUnavailable": "无法打开来源位置。",

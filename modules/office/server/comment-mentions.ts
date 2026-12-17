@@ -81,12 +81,14 @@ interface Intent {
   write: string;
   file: string;
   thread: string;
+  replyTo?: string;
   comments: { id: string; told: string[]; names: string[] }[];
   actor: Pick<ExecutionContext, "workspace" | "actor" | "channel" | "requestId" | "correlationId" | "causationId">;
 }
 
 export interface CommentMentionsTelling extends MentionTelling {
   tasks: Tasks;
+  reply?(context: ExecutionContext, file: string, comment: string, recipient: string): Promise<void>;
   /** Whether the unit is a document of the organization, and not one the SDK made for itself. */
   isFile(workspace: string, unit: string): Promise<boolean>;
   log(error: unknown): void;
@@ -111,7 +113,7 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
     return (await store.listThreads(request, { userID: "workspace", customData: { trusted: true }, request })).filter((row) => row.threadID === thread);
   }
 
-  async function publish({ events, memberships, capabilities }: CommentMentionsTelling, { write, file, thread, comments, actor }: Intent) {
+  async function publish({ events, memberships, capabilities, reply }: CommentMentionsTelling, { write, file, thread, comments, actor, replyTo }: Intent) {
     const now = new Map((await threadOf(file, thread)).map((row) => [row.replyID, row]));
     const context: ExecutionContext = { ...actor, scopes: [] };
     const ref = (person: string, comment: string) => mentionRefOf(actor.workspace, file, { person, label: "", anchor: commentMentionAnchor(file, comment) });
@@ -119,6 +121,11 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
     for (const { id: comment, told, names } of comments) {
       const row = now.get(comment);
       const named = commentMentions(file, row?.content);
+      // Naming the same author explicitly (including a silent mention) takes precedence over a reply alert.
+      const recipient = replyTo && now.get(replyTo)?.authorUserID;
+      if (recipient && row?.authorUserID === actor.actor.id && recipient !== actor.actor.id && !named.has(recipient)) {
+        await reply?.(context, file, comment, recipient);
+      }
       for (const person of told) {
         if (named.has(person)) continue;
         const data: MentionRemoved = { mention: ref(person, comment), reason: row ? "removed" : "deleted" };
@@ -142,7 +149,7 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
    * before and after, the commonest case, cost one look at their text.
    */
   async function told<Result>(context: { customData: Readonly<Record<string, unknown>> }, at: { unitID: string; threadID: string }, touched: readonly { id: string; before?: string }[], after: string | undefined,
-    write: () => Promise<Result>, done: (result: Result) => boolean): Promise<Result> {
+    write: () => Promise<Result>, done: (result: Result) => boolean, replyTo?: string): Promise<Result> {
     const caller = context.customData.context as ExecutionContext | undefined;
     const { unitID: file, threadID: thread } = at;
     // A comment whose id is not well formed is no place of a mention, and does not keep the others of its thread from being told of.
@@ -152,10 +159,10 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
       return { id, told, names: whoIsTold(after).filter((person) => !told.includes(person)) };
     });
     const tell = telling;
-    if (!tell || !caller || !comments.length || !isOfficeMentionId(thread) || !(comments.some((comment) => comment.told.length) || commentMentions(file, after).size)
+    if (!tell || !caller || !comments.length || !isOfficeMentionId(thread) || !(replyTo || comments.some((comment) => comment.told.length) || commentMentions(file, after).size)
       || !tell.events.definitions().some((event) => event.type === officeMentionEvents.created.type) || !await tell.isFile(caller.workspace, file)) return write();
     const { workspace, actor, channel, requestId, correlationId, causationId } = caller;
-    const intent: Intent = { write: randomUUID(), file, thread, comments, actor: { workspace, actor, channel, requestId, correlationId, causationId } };
+    const intent: Intent = { write: randomUUID(), file, thread, comments, replyTo, actor: { workspace, actor, channel, requestId, correlationId, causationId } };
     // By then the write was kept or never will be: the SDK's store answers within one request.
     const task = await tell.tasks.enqueue(KIND, intent, { workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: [], requestId }, { runAfter: Date.now() + 60_000 });
     // When it throws, the task stays and reads what was kept after all.
@@ -173,7 +180,7 @@ export function watchCommentMentions(store: ICommentDatabaseAdapter) {
   const watched: ICommentDatabaseAdapter = {
     setCommentReaction: (input, context) => store.setCommentReaction(input, context),
     createRoot: (input, context) => told(context, input, [{ id: input.threadID }], input.content, () => store.createRoot(input, context), (result) => result.status === "created"),
-    createReply: (input, context) => told(context, input, [{ id: input.replyID }], input.content, () => store.createReply(input, context), (result) => result.status === "created"),
+    createReply: (input, context) => told(context, input, [{ id: input.replyID }], input.content, () => store.createReply(input, context), (result) => result.status === "created", input.replyToCommentID ?? input.threadID),
     async editComment(input, context) {
       const before = await store.getComment(input, context);
       return told(context, input, [{ id: input.replyID, before: before?.content }], input.content, () => store.editComment(input, context), (result) => result.status === "edited");

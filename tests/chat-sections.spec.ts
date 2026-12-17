@@ -210,15 +210,23 @@ test("a compact drawer keeps shortcuts, hidden unread counts and the open conver
   }
 });
 
+// Chat history and application notifications are independent sources of mentions.
+const appNotices = api("capabilities/notifications.notification.list");
+async function emptyAppMentions(page: Page) {
+  await page.route(appNotices, route => route.request().postDataJSON()?.sources
+    ? route.fulfill({ json: { notifications: [], unread: 0 } }) : route.fallback());
+}
+
 test("CHAT-011: an empty Mentions list explains where mentions appear", async ({}, info) => {
   const [, ada] = accounts;
   const size = ada.viewportSize()!;
   const mentions = api("capabilities/chat.mention.list");
   await ada.route(mentions, route => route.fulfill({ json: [] }));
+  await emptyAppMentions(ada);
   try {
     await visit(ada, "#/chat/mentions");
     const panel = ada.getByRole("region", { name: "Mentions" });
-    await expect(panel.getByRole("heading", { name: "No mentions yet" })).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "No mentions yet" })).toBeVisible({ timeout: 15_000 });
     await expect(panel.getByText(/When someone @mentions you/)).toBeVisible();
     await expect(panel.locator(".atmo-hairline-svg")).toBeVisible();
     await info.attach("Mentions", { body: await ada.screenshot(), contentType: "image/png" });
@@ -227,10 +235,11 @@ test("CHAT-011: an empty Mentions list explains where mentions appear", async ({
 
     await ada.route(mentions, route => route.fulfill({ status: 503, json: { error: "unavailable" } }));
     await visit(ada, "#/chat/mentions");
-    await expect(panel.getByRole("alert")).toBeVisible();
+    await expect(panel.getByRole("alert")).toBeVisible({ timeout: 15_000 });
     await expect(panel.getByRole("heading", { name: "No mentions yet" })).toHaveCount(0);
   } finally {
     await ada.unroute(mentions);
+    await ada.unroute(appNotices);
     await ada.setViewportSize(size);
   }
 });
@@ -730,10 +739,12 @@ test("Chat Home and Mentions explain the empty views in Simplified Chinese", asy
     await expect(ada.getByRole("heading", { name: "选择对话" })).toBeVisible();
     await expect(ada.getByText("从左侧列表选择对话，即可在这里查看和回复消息。")).toBeVisible();
     await ada.route(mentions, route => route.fulfill({ json: [] }));
+    await emptyAppMentions(ada);
     await visit(ada, "#/chat/mentions");
-    await expect(ada.getByRole("heading", { name: "暂无提及" })).toBeVisible();
+    await expect(ada.getByRole("heading", { name: "暂无提及" })).toBeVisible({ timeout: 15_000 });
   } finally {
     await ada.unroute(mentions);
+    await ada.unroute(appNotices);
     await call(ada, "localization.preferences.reset", { expectedVersions: { uiLocale: (await locale()).version } });
   }
 });

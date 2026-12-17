@@ -1,5 +1,12 @@
 // Calendar's messages in Simplified Chinese.
 export default {
+  "calendar.feed.complete": "标记完成",
+  "calendar.feed.completed": "已完成",
+  "calendar.feed.accepted": "参加",
+  "calendar.feed.tentative": "待定",
+  "calendar.feed.declined": "拒绝",
+  "calendar.feed.join": "加入会议",
+  "calendar.feed.error": "保存失败，请检查权限后重试。",
   "calendar.find.options": "搜索选项",
   "calendar.find.calendar": "日历",
   "calendar.find.active": "已启用的日历",

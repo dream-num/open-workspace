@@ -577,6 +577,8 @@ export interface ChatSectionView {
 }
 
 export interface ChatMessage {
+  /** Whether this mention follows the reader’s position in its own timeline. */
+  unreadMention?: boolean;
   /** Returned for an assistant read when the message concerns the reader. */
   assistantRelation?: { kind: "direct" | "mention" | "thread"; answered: boolean };
   quote?: MessageQuote;
@@ -1288,6 +1290,7 @@ export function chatRoute(link: ChatLink) {
 }
 
 export type ChatPlace =
+  | { view: "app"; id: string }
   | { view: "home" } | { view: "mentions" } | { view: "starred" } | { view: "browse" } | { view: "threads" }
   | { view: "search"; query: string; type?: SearchMessageType; conversation?: string; sender?: string; after?: string; before?: string }
   | ({ view: "conversation" } & ChatLink);
@@ -1296,6 +1299,7 @@ export type ChatPlace =
 export function chatPlace(route: string): ChatPlace {
   const [path, search = ""] = route.split("?");
   const parts = path.split("/").filter(Boolean).slice(1).map((part) => { try { return decodeURIComponent(part); } catch { return part; } });
+  if (parts[0] === "apps" && parts[1]) return { view: "app", id: parts[1] };
   if (parts[0] === "c" && parts[1]) {
     const link: ChatLink = { conversation: parts[1] };
     const ask = new URLSearchParams(search).get("ask");

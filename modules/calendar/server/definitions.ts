@@ -1,5 +1,6 @@
 import type { GuestPermissions } from "@open-workspace/calendar-contracts/event";
-import { descriptionLinesSchema, type DescriptionLine } from "@open-workspace/calendar-contracts/booking";
+import { mentionCreatedEvent, mentionRemovedEvent } from "@open-workspace/core/mention";
+import { eventLinesSchema as descriptionLinesSchema, type DescriptionLine } from "@open-workspace/calendar-contracts/booking";
 import type { ExternalWriteOutcome } from "@open-workspace/calendar-contracts/coexistence";
 import { calendarEventAgendaSchema, type CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import { CALL_ATTEND_DEFAULTS } from "@open-workspace/core/call-agent";
@@ -563,6 +564,8 @@ const changedEvent = (type: string, description: string): EventDefinition => ({
 });
 
 export const calendarEvents = {
+  mention: mentionCreatedEvent("calendar", "calendar.event", "An invited workspace member was mentioned in the event description. Delivery waits for the organization's mention delay."),
+  unmention: mentionRemovedEvent("calendar", "calendar.event", "The description no longer mentions this guest, the guest was removed, or the event was deleted. Cancel any pending alert."),
   reminderChanged: {
     type: "calendar.reminder.changed", version: 1, resource: reminderResource, audience: "actor", flowSubjectRead: true,
     description: "Your private reminder for a Calendar event was enabled, updated or disabled. Read its current lead with calendar.event.get while you can read the event.",

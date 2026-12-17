@@ -13,7 +13,11 @@ import { token } from "./module.ts";
  * Called inside a repository's `atomically`, a notification is kept with that change or not at all, as an event is:
  * nothing here reads another module's store.
  */
+export type HandoverCheck = (workspace: string, resource: { type: string; id: string }, delegate: string) => Promise<boolean>;
+
 export interface Notifications {
+  /** The owner of a decision kind may require more than read access to take it over. */
+  registerHandoverCheck?(kind: string, check: HandoverCheck): void;
   /** Whether this workspace can receive notifications from the installed provider. */
   available?(workspace: string): Promise<boolean>;
   /**
@@ -53,6 +57,8 @@ export const MENTION_DELAY = token<MentionDelay>("workspace.mention-delay", "how
  * is carried by no event others may read. A place the provider does not know about tells, as asked.
  */
 export interface MentionAlerts {
+  /** Reconcile delivered alerts with the person's actual read positions, including replies in separate threads. */
+  readMessages?(workspace: string, person: string, conversation: string, messages: string[]): Promise<string[]>;
   tells(workspace: string, person: string, place: { resource: { type: string; id: string }; anchor?: { kind: string; id: string } }): Promise<boolean>;
 }
 export const MENTION_ALERTS = token<MentionAlerts>("workspace.mention-alerts", "whether a mention's own alert tells its person anything, by their own choices", "on-use");

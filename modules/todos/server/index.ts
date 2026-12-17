@@ -102,6 +102,7 @@ export const todos: ServerModule = {
       { resourceKind: "todos.list", label: "Task list", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "todos.todo", label: "Task item", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
     ],
+    notificationResources: [{ app: "todos", type: TODO }],
     attentionKinds: [
       {
         id: "todos.task.due",

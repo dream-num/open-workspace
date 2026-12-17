@@ -2,6 +2,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
 import type { NotificationRequest } from "@open-workspace/core/notification";
 import { isOfficeMentionId, mentionKeyKind, officeMentionAnchorOf } from "@open-workspace/core/office-mention";
+import type { MentionAlerts } from "@open-workspace/server-core/notifications";
+import type { NotificationsRepository } from "./repository.ts";
 import type { MentionHolds, MentionToHold } from "./mentions.ts";
 import type { NotificationsService } from "./service.ts";
 
@@ -30,7 +32,7 @@ import type { NotificationsService } from "./service.ts";
  */
 
 /** The event types listened to that are not found by a pattern. */
-const KNOWN = ["chat.notification.created", "chat.alert.requested", "chat.message.removed", "rtc.invitation.offered", "rtc.invitation.answered", "rtc.invitation.closed"];
+const KNOWN = ["files.file.shared", "chat.notification.created", "chat.alert.requested", "chat.message.removed", "rtc.invitation.offered", "rtc.invitation.answered", "rtc.invitation.closed"];
 const MENTION = /^[a-z][a-z0-9]*\.mention\.created$/;
 const MENTION_REMOVED = /^[a-z][a-z0-9]*\.mention\.removed$/;
 
@@ -43,12 +45,20 @@ const placeKey = (type: string, id: string, anchor?: { kind: string; id: string 
 function linkOf(module: string, resource: { type: string; id: string }, anchor?: { kind: string; id: string }): string {
   if (resource.type === "drive.file") {
     const file = encodeURIComponent(resource.id);
+    if (module === "exchange" && anchor?.kind === "base-field") {
+      return `/#/file/${file}?${new URLSearchParams({ baseField: anchor.id })}`;
+    }
     const at = module === "office" && officeMentionAnchorOf(anchor);
     if (at && at.place === "comment" && at.unit === resource.id && isOfficeMentionId(at.mentionId)) {
       return `/#/file/${file}?${new URLSearchParams({ commentId: at.mentionId })}`;
     }
+    if (at && at.unit === resource.id && isOfficeMentionId(at.mentionId)) {
+      return `/#/file/${file}?${new URLSearchParams({ mentionId: at.mentionId })}`;
+    }
     return `/d/${file}`;
   }
+  if (resource.type === "todos.item") return `/#/tasks/item/${encodeURIComponent(resource.id)}`;
+  if (resource.type === "calendar.event") return `/#/calendar?event=${encodeURIComponent(resource.id)}&anchor=1`;
   if (resource.type === "chat.conversation") return `/#/chat/c/${encodeURIComponent(resource.id)}${anchor?.kind === "message" ? `/m/${encodeURIComponent(anchor.id)}` : ""}`;
   return `/#/${appOf(module)}`;
 }
@@ -64,6 +74,32 @@ interface Mention {
 interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string }
 interface Invitation { call?: string; invitee?: string; expiresAt?: number; state?: string }
 
+// Delivery can finish after a read. Reconcile from either event against Chat's current positions,
+// never advance a conversation or a sibling thread just because one alert was opened.
+export async function reconcileChatRead(event: EventEnvelope, service: NotificationsService, repository: NotificationsRepository, alerts?: MentionAlerts) {
+  const { workspace, subject: user } = event;
+  if (!user || !alerts?.readMessages) return;
+  const data = event.data as { conversation?: string; notification?: string; app?: string };
+  if (event.type === "notifications.notification.created" && data.app !== "chat") return;
+  const created = data.notification && await repository.get(workspace, data.notification);
+  if (created && (created.user !== user || created.readAt !== undefined)) return;
+  const conversation = created ? created.resource?.id : data.conversation;
+  if (!conversation) return;
+  const prefix = placeKey("chat.conversation", conversation, { kind: "message", id: "" });
+  const context: ExecutionContext = { ...contextOf(event), actor: { id: user, name: user, kind: "person" } };
+  let before: string | undefined;
+  do {
+    const page = created ? [created] : await repository.list(workspace, user, { app: "chat", resourceId: conversation, unread: true, before, limit: 100 });
+    const ids = new Map(page.filter(row => row.key.startsWith(prefix)).map(row => [row.key.slice(prefix.length), row.id]));
+    if (ids.size) {
+      const read = await alerts.readMessages(workspace, user, conversation, [...ids.keys()]);
+      const notifications = read.flatMap(id => ids.has(id) ? [ids.get(id)!] : []);
+      if (notifications.length) await service.read(context, { ids: notifications });
+    }
+    before = page.length === 100 ? page[page.length - 1].id : undefined;
+  } while (before);
+}
+
 /** The event types to subscribe to, of those the loaded modules declare. */
 export const listenedTypes = (declared: readonly EventDefinition[]) => declared.map((definition) => definition.type)
   .filter((type) => MENTION.test(type) || MENTION_REMOVED.test(type) || KNOWN.includes(type));
@@ -77,6 +113,18 @@ const personOf = (event: EventEnvelope) => event.actorkind === "person" || event
 /** What a listened event asks for: a notification, or nothing. */
 export function requestOf(event: EventEnvelope): NotificationRequest | undefined {
   const app = appOf(event.module);
+  if (event.type === "files.file.shared") {
+    const { id, recipient, kind } = event.data as { id: string; recipient: string; kind?: string };
+    const actor = personOf(event);
+    if (!id || !recipient) return;
+    return {
+      recipients: [recipient], app: "drive", category: "shared", actor, key: `share:${event.id}`,
+      resource: { type: "drive.file", id },
+      link: kind === "folder" || kind === "project" ? `/#/${kind}/${encodeURIComponent(id)}` : `/d/${encodeURIComponent(id)}`,
+      title: { id: "notifications.fileShared", params: { actor: { person: actor ?? "" } } },
+      attention: { kind: "drive.file.shared" },
+    };
+  }
   if (MENTION.test(event.type)) {
     const { mention, author, readable } = event.data as Mention;
     // Groups and agents are named in a mention too; only a person is told (see DESIGN.md, Open).

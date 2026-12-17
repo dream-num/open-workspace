@@ -1,4 +1,4 @@
-# 0121 Separate group mail from member mail
+# 0122 Separate group mail from member mail
 
 Date 2026-12-17. BP25, GRP-002, GRP-005, GRP-007, MAIL-020 and MAIL-021. Decision stages are discuss and review.
 

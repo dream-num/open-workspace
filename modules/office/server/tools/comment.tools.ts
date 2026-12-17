@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { fileRef } from "@open-workspace/core/files";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -148,15 +149,16 @@ export function commentTools({ kit, comments, documents, authorization, names, f
   });
 
   return [
-    capability<{ id: string; threadId?: string; cursor?: string; limit?: number }>({
+    capability<{ id: string; threadId?: string; commentId?: string; cursor?: string; limit?: number }>({
       ...query, id: "office.comment.list",
       acts: [{ act: "read", resource: "drive.file", target: "id" }],
       description: "Lists the comment threads of a doc, a smart doc, a spreadsheet, a presentation, a smart table or a board, resolved ones included: where each stands (the words of a document, the sheet and cell, the slide or board element, the table's record), and its comments in order, the one that started it first, each with its author, its words and the people it mentions, by the names they have now. Whoever reads the document reads its comments. Threads whose place is gone or hidden are left out.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: {
-        id, threadId: { ...threadId, description: "Only this thread." },
+        id, commentId, threadId: { ...threadId, description: "Only this thread." },
         limit: { type: "integer", minimum: 1, maximum: 100, description: "How many threads to answer with, 50 when left out." }, cursor: { type: "string", maxLength: 200, description: "Where the previous answer said to go on." },
       } },
       output: { type: "object", required: ["id", "threads", "supportsCommentAttachments", "supportsCommentReactions"], properties: {
+        canComment: { type: "boolean", description: "For a comment lookup, whether this reader can reply or resolve its thread." },
         supportsCommentAttachments: { type: "boolean" }, supportsCommentReactions: { type: "boolean" },
         id: { type: "string" }, cursor: { type: "string", description: "Give it back for the threads after these; absent at the end." },
         threads: { type: "array", items: { type: "object", required: ["threadId", "resolved", "place", "comments"], properties: {
@@ -166,14 +168,17 @@ export function commentTools({ kit, comments, documents, authorization, names, f
     }, async (input, context) => {
       const file = await kit.fileOf(context, input.id, ...KINDS);
       const limit = input.limit ?? 50;
+      if (input.commentId && (input.cursor || input.threadId)) throw new ToolInputError("Use a comment id without a cursor or thread id.");
       const threads = input.threadId !== undefined
         ? [await threadOf(context, file.id, input.threadId)]
-        : await comments.threads(context, file.id, undefined, { cursor: input.cursor, take: limit + 1 });
+        : await comments.threads(context, file.id, undefined, { cursor: input.cursor, take: input.commentId ? 1 : limit + 1, commentId: input.commentId });
       if (input.cursor !== undefined && threads[0]?.threadId !== input.cursor) throw new ToolInputError("The cursor's thread is gone. Read the comments again from the start.");
       const page = threads.slice(0, limit);
       const shown = await listed(context, file.id, page.flatMap((thread) => thread.comments));
       const next = threads[limit]?.threadId;
+      const canComment = input.commentId ? await authorization()?.check(context, fileRef(context.workspace, file.id), "comment").then(() => true, () => false) : undefined;
       return {
+        ...(canComment !== undefined && { canComment }),
         id: file.id, supportsCommentAttachments: comments.supportsCommentAttachments, supportsCommentReactions: comments.supportsCommentReactions, ...(next ? { cursor: next } : {}),
         threads: page.map((thread) => ({ threadId: thread.threadId, resolved: thread.resolved, place: thread.place, comments: shown.splice(0, thread.comments.length) })),
       };
@@ -216,6 +221,17 @@ export function commentTools({ kit, comments, documents, authorization, names, f
       await comments.edit(context, file.id, input.threadId, input.commentId, await bodyOf(context, file.id, input, before), input.attachments);
       return answer(context, file.id, input.threadId, input.commentId);
     })),
+    capability<{ id: string; threadId: string }>({
+      ...command, id: "office.comment.resolve", idempotent: true, acts,
+      description: "Resolves a visible discussion by file and thread id with the comment editor's permissions and returns its resolved state.",
+      input: { type: "object", required: ["id", "threadId"], additionalProperties: false, properties: { id, threadId } },
+      output: { type: "object", required: ["resolved"], properties: { resolved: { type: "boolean" } } },
+    }, async (input, context) => {
+      const file = await kit.fileOf(context, input.id, ...KINDS);
+      const thread = await threadOf(context, file.id, input.threadId);
+      if (!thread.resolved) await comments.resolve(context, file.id, input.threadId);
+      return { resolved: true };
+    }),
     capability<{ id: string; threadId: string; commentId: string; emoji: string; active: boolean }>({
       ...command, id: "office.comment.reaction.set", idempotent: true, acts,
       description: "Adds or removes the caller's emoji reaction on one comment. Repeating the same request keeps the same count.",

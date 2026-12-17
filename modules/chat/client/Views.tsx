@@ -240,7 +240,7 @@ export function HomeList({ conversations, me, current, currentThread, split, act
 }
 
 /** A message found elsewhere, with where it is, opening it in its thread (Mentions, search). */
-function Found({ message, conversations, me, inHome }: { message: ChatMessage; conversations: ConversationView[]; me: string; inHome?: boolean }) {
+export function Found({ message, conversations, me, inHome }: { message: ChatMessage; conversations: ConversationView[]; me: string; inHome?: boolean }) {
   const t = useT();
   const locale = useLocale();
   const view = conversations.find((entry) => entry.id === message.conversation);
@@ -441,7 +441,7 @@ export function SearchView({ place, conversations, me, people, inHome }: {
   </section>;
 }
 
-function ChatEmptyState({ mentions = false }: { mentions?: boolean }) {
+export function ChatEmptyState({ mentions = false }: { mentions?: boolean }) {
   const t = useT();
   return <div className="ch-empty-state">
     <div className="ch-empty-scene" aria-hidden="true">

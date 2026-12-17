@@ -15,7 +15,7 @@ import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { Cover, hasCover } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
-import { appById, appName, appOfKind, apps, describe, fileKinds, kindById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
+import { appById, appName, appOfKind, apps, notificationStream, describe, fileKinds, kindById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
@@ -65,6 +65,7 @@ const views = [
   { id: "view:projects", page: "projects", icon: FolderKanban },
   { id: "view:files", page: "files", icon: FolderOpen },
   { id: "view:shared", page: "shared", icon: Users },
+  { id: "view:activity", page: "activity", icon: History },
   { id: "view:recent", page: "recent", icon: Clock3 },
   { id: "view:starred", page: "starred", icon: Star },
   { id: "view:trash", page: "trash", icon: Trash2 },
@@ -397,7 +398,11 @@ export function Drive({ app, route, files }: AppPageProps) {
       if (refusedFor) setRefusedParts(refusedFor); else setError(errorText(error));
     }
   }
-  const open = (file: WorkspaceFile) => { window.location.hash = filePath(file); };
+  const Activity = notificationStream(session?.servicesOff);
+  const open = (file: WorkspaceFile) => {
+    if (isDocument(file.kind) && file.kind !== "pdf" && !phone) window.open(filePath(file), "_blank", "noopener,noreferrer");
+    else window.location.hash = filePath(file);
+  };
 
   /* ---- what is listed ---- */
   const live = files.filter((file) => !isTrashed(files, file));
@@ -1129,7 +1134,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   // What Drive's side navigation offers; the installed interface pack decides order and grouping (navigation.ts).
   const officeApps = apps().filter((entry) => !entry.home && entry.service === "office" && entry.state !== "planned" && !turnedOff(entry, session?.servicesOff));
   const sideEntries: (NavigationEntry & { node: ReactNode })[] = [
-    ...views.map(({ id, page: target, icon: Icon }) => {
+    ...views.filter(view => view.page !== "activity" || Activity).map(({ id, page: target, icon: Icon }) => {
       const current = !searching && (page === target && !inside || target === "files" && inside && !project);
       const tree = target === "projects" && projects.length > 0;
       return {
@@ -1226,6 +1231,7 @@ export function Drive({ app, route, files }: AppPageProps) {
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropping(false); }}
       onDrop={(event) => { if (trashedView || !mayAdd) return; event.preventDefault(); setDropping(false); receive(event.dataTransfer.files); }}
       onClick={(event) => { if (!(event.target as HTMLElement).closest(".dr-item, button, a, input, .dr-menu-layer")) setSelection([]); }}>
+      {page === "activity" && !searching && Activity ? <Activity title={t("drive.page.activity")} appId="drive" since={activityCalendar().daysAgo(30)}/> : <>
       <div className={driveRoot ? "dr-head dr-drive-head" : "dr-head"}>
         {driveRoot ? <>
           <SharedDrivePicture file={driveRoot}/>
@@ -1373,6 +1379,7 @@ export function Drive({ app, route, files }: AppPageProps) {
                   {body(order)}
                 </>}
       </div>
+      </>}
       {dropping && <div className="dr-drop" aria-hidden><FileUp size={24}/>{t("drive.dropFilesToUploadThemHere")}</div>}
     </main>
 

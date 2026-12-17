@@ -428,10 +428,8 @@ test("Publish an approval template and route a request to a group member", async
     await expect(other.page.getByRole("link", { name })).toHaveCount(0);
     await visit(reviewer.page, "#/approvals");
     await reviewer.page.getByRole("link", { name }).click();
-    // The attention card can offer the same action while the request is open.
-    const review = reviewer.page.getByRole("main");
-    await review.getByRole("button", { name: "Approve", exact: true }).click();
-    await expect(review.locator(".ap-pill-status-approved").first()).toBeVisible();
+    await reviewer.page.getByRole("main").getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(reviewer.page.locator(".ap-pill-status-approved").first()).toBeVisible();
     await requester.page.reload();
     await expect(requester.page.locator(".ap-pill-status-approved").first()).toBeVisible();
   });

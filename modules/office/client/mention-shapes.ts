@@ -1,3 +1,4 @@
+import type { IDrawingManagerService } from "@univerjs/drawing";
 import { createInternalEditorID, type IDocumentData, type RichTextValue } from "@univerjs/core";
 
 /*
@@ -13,6 +14,18 @@ import { createInternalEditorID, type IDocumentData, type RichTextValue } from "
 const SHAPE_EDITORS = new Set([createInternalEditorID("SHAPE_TEXT"), createInternalEditorID("SLIDE_SHAPE_TEXT")]);
 const TABLE_CELLS = createInternalEditorID("EDITOR_UI_");
 export const isShapeEditor = (unitId: string) => SHAPE_EDITORS.has(unitId) || unitId.startsWith(TABLE_CELLS);
+
+/** The text editor has closed by the time the recipient opens the document. Select the owning drawing. */
+export function focusMentionShape(drawings: IDrawingManagerService, unitId: string, drawingId: string, sheetId?: string) {
+  const subUnits = sheetId ? [sheetId] : Object.keys(drawings.getDrawingDataForUnit(unitId));
+  for (const subUnitId of subUnits) {
+    const target = { unitId, subUnitId, drawingId };
+    if (!drawings.getDrawingByParam(target)) continue;
+    drawings.focusDrawing([target]);
+    return drawings.getFocusDrawings().some(item => item.unitId === unitId && item.subUnitId === subUnitId && item.drawingId === drawingId);
+  }
+  return false;
+}
 
 /** One text a shape holds. */
 export interface ShapeText { data(): IDocumentData | undefined; write(data: IDocumentData): void }

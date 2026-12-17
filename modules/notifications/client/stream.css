@@ -1,0 +1,41 @@
+.nt-stream {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  border-radius: var(--ow-radius-28);
+  container-type: inline-size;
+}
+.nt-stream > header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.nt-stream h1 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); }
+.nt-stream .nt-filter { flex: 1; justify-content: flex-end; }
+.nt-stream > ul { overflow: auto; flex: 1; min-height: 0; list-style: none; margin: 0; padding: 0 24px 24px; }
+.nt-stream > ul:empty { display: none; }
+.nt-stream > ul > li { margin-inline: auto; max-width: 760px; }
+.nt-stream-day { display: flex; align-items: center; gap: 16px; padding-block: 20px 12px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.nt-stream-day::before, .nt-stream-day::after { content: ""; flex: 1; border-block-start: 1px solid var(--ow-color-outline-variant); }
+.nt-stream-card { border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); margin-block: 8px; padding: 8px 16px 12px; overflow-wrap: anywhere; }
+.nt-stream-card:focus-within, .nt-stream-card:hover { border-color: var(--ow-color-outline); }
+.nt-stream-meta { display: flex; align-items: center; gap: 10px; font-size: var(--ow-font-size-13); }
+.nt-stream-meta time { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.nt-stream-meta button { margin-inline-start: auto; }
+.nt-stream-link { display: grid; gap: 4px; padding-block: 4px; color: inherit; line-height: var(--ow-font-line-20); text-decoration: none; }
+.nt-stream-link:hover strong { text-decoration: underline; }
+.nt-stream-link span { color: var(--ow-color-on-surface-variant); }
+.nt-stream-card[data-unread="false"] .nt-stream-link strong { font-weight: var(--ow-font-weight-regular); }
+.nt-stream-card[data-unread="true"] .nt-stream-meta::before { content: ""; inline-size: 8px; block-size: 8px; background: var(--ow-color-primary); border-radius: var(--ow-radius-circle); }
+.nt-stream-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
+.nt-stream-actions > p, .nt-stream-actions > textarea { width: 100%; margin: 0; font: inherit; }
+.nt-stream-actions > textarea { padding: 8px; color: inherit; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); }
+.nt-stream-actions > a { display: inline-flex; align-items: center; }
+@container (width < 540px) {
+  .nt-stream > header { padding: 12px; gap: 8px; }
+  .nt-stream > ul { padding-inline: 12px; }
+  .nt-stream h1 { width: 100%; }
+  .nt-stream .nt-filter { justify-content: flex-start; }
+  .nt-stream .nt-kind-select { max-width: 45%; }
+}

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { Modal } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
@@ -8,7 +9,8 @@ import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { bookingLink, type DescriptionLine, type DescriptionRun } from "@open-workspace/calendar-contracts/booking";
 
 function runs(line: DescriptionLine) {
-  return line.runs.map(({ text, bold, italic, underline, href }, i) => {
+  return line.runs.map(({ text, bold, italic, underline, href, person }, i) => {
+    if (person) return <span key={i} data-person={person} contentEditable={false}>{text}</span>;
     let content: ReactNode = text;
     if (bold) content = <b>{content}</b>;
     if (italic) content = <i>{content}</i>;
@@ -60,6 +62,7 @@ function readLines(root: HTMLElement) {
       lines.push(line);
     }
     const style = { ...marks };
+    if (node.dataset.person) style.person = node.dataset.person;
     if (tag === "B" || tag === "STRONG" || node.style.fontWeight === "bold") style.bold = true;
     if (tag === "I" || tag === "EM" || node.style.fontStyle === "italic") style.italic = true;
     if (tag === "U" || node.style.textDecoration.includes("underline")) style.underline = true;
@@ -73,10 +76,12 @@ function readLines(root: HTMLElement) {
 
 const formats = ["bold", "italic", "underline", "insertOrderedList", "insertUnorderedList"] as const;
 
-export function DescriptionEditor({ lines, text, locked, change }: {
+export function DescriptionEditor({ lines, text, locked, change, guests }: {
+  guests?: { id: string; name?: string }[];
   lines?: DescriptionLine[]; text?: string; locked: boolean; change: (lines: DescriptionLine[]) => void;
 }) {
   const t = useT(), heading = useId();
+  const locale = useLocale();
   const editor = useRef<HTMLDivElement>(null);
   const [initial] = useState(() => lines?.length ? <BookingDescription lines={lines}/> : text);
   const [link, setLink] = useState<{ range: Range; address: string; label: string }>();
@@ -90,7 +95,40 @@ export function DescriptionEditor({ lines, text, locked, change }: {
     document.addEventListener("selectionchange", track);
     return () => document.removeEventListener("selectionchange", track);
   }, []);
-  const update = () => change(readLines(editor.current!));
+  const [mention, setMention] = useState<{ range: Range; query: string }>();
+  const [active, setActive] = useState(0);
+  const candidates: PickerEntry[] = !mention ? [] : (guests ?? [])
+    .filter(guest => (guest.name ?? guest.id).toLocaleLowerCase(locale).includes(mention.query))
+    .map(guest => ({ kind: "person", id: guest.id, name: guest.name ?? guest.id }));
+  const menu = heading + "-guests";
+  function update() {
+    change(readLines(editor.current!));
+    if (!guests?.length) return;
+    setMention(undefined);
+    const selection = document.getSelection();
+    if (!selection?.isCollapsed || !selection.rangeCount || selection.anchorNode?.nodeType !== Node.TEXT_NODE) return;
+    const range = selection.getRangeAt(0).cloneRange();
+    const match = /(?:^|\s)@([^@\s]*)$/.exec(range.startContainer.textContent?.slice(0, range.startOffset) ?? "");
+    if (!match || !editor.current?.contains(range.startContainer)) return;
+    range.setStart(range.startContainer, range.startOffset - match[1].length - 1);
+    setActive(0);
+    setMention({ range, query: match[1].toLocaleLowerCase(locale) });
+  }
+  function pick(guest: PickerEntry) {
+    if (!mention || !editor.current?.contains(mention.range.startContainer)) return;
+    const span = document.createElement("span");
+    span.dataset.person = guest.id;
+    span.contentEditable = "false";
+    span.textContent = "@" + guest.name;
+    const { range } = mention;
+    range.deleteContents();
+    range.insertNode(span);
+    const space = document.createTextNode(" ");
+    span.after(space);
+    document.getSelection()?.collapse(space, 1);
+    setMention(undefined);
+    change(readLines(editor.current));
+  }
   function command(name: string, value?: string) {
     editor.current?.focus();
     // Browser editing commands preserve the native undo history and the user's text selection.
@@ -132,10 +170,29 @@ export function DescriptionEditor({ lines, text, locked, change }: {
       <IconButton size="sm" icon={Link} label={t("calendar.schedule.link")} onClick={openLink}/>
       <IconButton size="sm" icon={RemoveFormatting} label={t("calendar.schedule.clear")} onClick={() => { command("unlink"); command("removeFormat"); }}/>
     </div>
+    <div className="pp-field cs-description-body">
     <div ref={editor} role="textbox" aria-multiline="true" aria-label={t("calendar.addDescription")} data-placeholder={t("calendar.addDescription")}
-      contentEditable={!locked} suppressContentEditableWarning onInput={update}
+      aria-controls={candidates.length ? menu : undefined} aria-activedescendant={candidates.length ? `${menu}-${active}` : undefined}
+      contentEditable={!locked} suppressContentEditableWarning onInput={update} onBlur={() => setMention(undefined)} onPointerDown={() => setMention(undefined)}
       onDrop={e => e.preventDefault()} onPaste={e => { e.preventDefault(); command("insertText", e.clipboardData.getData("text/plain")); }}
-      onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openLink(); } }}>{initial}</div>
+      onKeyDown={e => {
+        if (e.nativeEvent.isComposing) return;
+        if (candidates.length) {
+          if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); setMention(undefined); return; }
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((active + (e.key === "ArrowDown" ? 1 : candidates.length - 1)) % candidates.length);
+            return;
+          }
+          if (e.key === "Enter" && candidates[active]) { e.preventDefault(); pick(candidates[active]); return; }
+          if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) setMention(undefined);
+        }
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openLink(); }
+      }}>{initial}</div>
+    {candidates.length > 0 && <div className="pp-popup">
+      <PeopleList id={menu} label={t("calendar.guests")} results={candidates} active={active} onPick={pick} onActive={setActive}/>
+    </div>}
+    </div>
     {link && <Modal className="cs-option cs-wide" labelledBy={heading} onClose={() => setLink(undefined)}>
       <div onKeyDown={e => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) { e.preventDefault(); applyLink(); } }}>
         <h2 id={heading}>{t("calendar.schedule.link")}</h2>

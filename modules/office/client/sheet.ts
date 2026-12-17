@@ -9,7 +9,8 @@ import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme, syncEditorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { capability, providerId } from "@open-workspace/client-core/surface";
-import { shapeTexts } from "./mention-shapes";
+import { IDrawingManagerService } from "@univerjs/drawing";
+import { focusMentionShape, shapeTexts } from "./mention-shapes";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
 import { resolveLicense } from "./license";
@@ -111,7 +112,6 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         if (anchor.kind === "chart") {
           if (!target.getChart(anchor.chartId)) return false;
           workbook.setActiveSheet(target);
-          const { IDrawingManagerService } = await import("@univerjs/drawing");
           univer.__getInjector().get(IDrawingManagerService).focusDrawing([{ unitId: file.id, subUnitId: anchor.sheetId, drawingId: anchor.chartId }]);
           return true;
         }
@@ -122,6 +122,12 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         target.getRange(row, column, lastRow - row + 1, lastColumn - column + 1).activate();
         target.scrollToCell(row, column, 0);
         return true;
+      },
+      focusMentionShape(elementId, sheetId) {
+        const target = sheetId && workbook.getSheetBySheetId(sheetId);
+        if (!target || target.isSheetHidden() || !target.getShapes().some(shape => shape.getId() === elementId)) return false;
+        workbook.setActiveSheet(target);
+        return focusMentionShape(univer.__getInjector().get(IDrawingManagerService), file.id, elementId, sheetId);
       },
       focusSelectionAnchor(anchor) {
         const parsed = parseSheetRangeTarget(anchor);

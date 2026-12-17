@@ -40,6 +40,7 @@ export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
   focusPassage?(passage: KnowledgePassage): boolean | Promise<boolean>;
   /** Restores a Part T task selection anchor (`doc:<start>-<end>`, `slide:<id>[:<element>]`, or `[<sheet>!]<A1>`). */
   focusSelectionAnchor?(anchor: string): boolean | Promise<boolean>;
+  focusMentionShape?(elementId: string, sheetId?: string): boolean;
   /** Navigates to an Office resource link target (`?range=`, `?slide=`, or `?heading=`; LK1; CHAT-129). */
   focusLinkTarget?(target: OfficeLinkTarget): boolean | Promise<boolean>;
   /**

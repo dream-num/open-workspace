@@ -1,3 +1,4 @@
+import type { NotificationSource } from "@open-workspace/core/notification";
 import { useSyncExternalStore } from "react";
 import { attentionText, dismissAttentionSnackbar, openAttentionDetail, showAttentionSnackbar, subscribeAttentionChanged } from "@open-workspace/client-core/attention";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -23,7 +24,7 @@ import { notificationAlert, type DeviceView, type NotificationPage, type Notific
  * should be read again.
  */
 
-export const readPage = (input: { limit?: number; before?: string; unread?: boolean } = {}) => callCapability<NotificationPage>("notifications.notification.list", input);
+export const readPage = (input: { sources?: NotificationSource[]; since?: number; limit?: number; before?: string; unread?: boolean } = {}) => callCapability<NotificationPage>("notifications.notification.list", input);
 export const readCount = () => callCapability<{ unread: number }>("notifications.notification.count");
 export const mark = (input: { ids?: string[]; all?: boolean; read?: boolean }) => callCapability<{ changed: string[]; unread: number }>("notifications.notification.read", input);
 export const sendTest = () => callCapability<{ notification: string }>("notifications.notification.test");
@@ -140,6 +141,10 @@ export async function setDesktop(on: boolean): Promise<DesktopState> {
   return desktopState();
 }
 
+export function documentTarget(link?: string) {
+  return link && /^\/(?:d\/|#\/file\/)/.test(link) ? { target: "_blank", rel: "noopener noreferrer" } : {};
+}
+
 /** Where a notification leads in this page, sanitized to disallow unsafe schemes. */
 export const addressOf = (notification: Pick<NotificationView, "link">) => safeAttentionHref(notification.link) ?? "/#/notifications";
 
@@ -177,6 +182,8 @@ export async function showOnDesktop(notification: Pick<NotificationView, "id" | 
       return;
     }
     void mark({ ids: [notification.id] }).then(refresh, refresh);
-    window.location.assign(addressOf(notification));
+    const href = addressOf(notification);
+    if (documentTarget(href).target) window.open(href, "_blank", "noopener,noreferrer");
+    else window.location.assign(href);
   };
 }

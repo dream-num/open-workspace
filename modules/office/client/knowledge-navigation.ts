@@ -25,6 +25,8 @@ import {
   type PassageAnchorQuote,
 } from "@open-workspace/core/knowledge";
 import { documentRoute } from "@open-workspace/core/navigation";
+import { isOfficeMentionId, officeMentionAnchorOf, officeMentionCapabilities, type OfficeMentions } from "@open-workspace/core/office-mention";
+import { mentionSpans } from "./mention-text";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translate, type Locale } from "@open-workspace/client-core/i18n";
 import { readCommentId, readCommentTarget } from "./link-target";
@@ -811,6 +813,42 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     });
   }
 
+  // Stable mention ids survive edits. Resolve against the current document, never the old cursor position.
+  async function focusMention(search: URLSearchParams, request: number) {
+    const focus = (anchor: PassageAnchor) => safeFocusPassage(session, kind, file, {
+      id: "mention", resource: { workspace: "default", type: FILE_RESOURCE_TYPE, id: file },
+      revision: "", anchor, language: "und", text: "", updatedAt: Date.now(),
+    });
+    const baseField = search.get("baseField");
+    if (baseField && kind === "base") {
+      const key: unknown = JSON.parse(baseField);
+      if (Array.isArray(key) && key.length === 3 && key.every(part => isOfficeMentionId(part))) {
+        if (!session.api.getBase(file)?.getTableById(key[0])?.getFieldById(key[2])) return false;
+        return focus({ kind: "baseRecord", tableId: key[0], recordId: key[1] });
+      }
+      return false;
+    }
+    const id = search.get("mentionId");
+    if (!isOfficeMentionId(id)) return false;
+    if (kind === "doc" || kind === "smartdoc") {
+      const doc = readEditorSnapshot(session) as IDocumentData | undefined;
+      const segments = { "": doc, ...doc?.headers, ...doc?.footers };
+      for (const [segment, data] of Object.entries(segments)) {
+        const span = mentionSpans(data?.body, id)[0];
+        if (span) return session.focusSelectionAnchor?.(`doc:${segment ? segment + ":" : ""}${span.start}-${span.end}`);
+      }
+    }
+    const page = await callCapability<OfficeMentions>(officeMentionCapabilities.list, { id: file });
+    if (!isAlive(request)) return false;
+    const hit = page.mentions.find(item => item.place !== "comment" && officeMentionAnchorOf(item.anchor)?.mentionId === id);
+    if (kind === "sheet" && hit?.sheetId && hit.cell) return focusSheetCellRef(session, file, hit.sheetId, hit.cell);
+    if (!hit?.elementId) return false;
+    if (session.focusMentionShape) return session.focusMentionShape(hit.elementId, hit.sheetId);
+    if (!hit.pageId) return false;
+    if (kind === "board") return focus({ kind: "boardElement", pageId: hit.pageId, elementId: hit.elementId });
+    return session.focusSelectionAnchor?.(`slide:${hit.pageId}:${hit.elementId}`);
+  }
+
   async function follow() {
     if (disposed) return;
     const request = ++ticket;
@@ -825,6 +863,22 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     const [path, query = ""] = location.hash.slice(1).split("?", 2);
     const search = new URLSearchParams(query);
     if (path !== documentRoute(file)) return;
+    if (search.has("mentionId") || search.has("baseField")) {
+      const opened = await focusMention(search, request).catch(() => false);
+      if (!isAlive(request)) return;
+      if (!opened) {
+        status = renderStatusBanner(container, locale, { status: "unavailable", reason: "not_found" });
+      } else {
+        const located = document.createElement("div");
+        located.className = "editor-toast";
+        located.setAttribute("role", "status");
+        located.textContent = translate("office.mention.located", locale);
+        container.insertAdjacentElement("afterend", located);
+        status = located;
+        void scheduleDelay(3000).then(() => located.remove());
+      }
+      return;
+    }
     const selectionAnchor = search.get("anchor");
     if (selectionAnchor && session.focusSelectionAnchor) {
       await Promise.resolve(session.focusSelectionAnchor(selectionAnchor)).catch(() => false);

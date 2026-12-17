@@ -46,6 +46,8 @@ import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
 import { officeEvents } from "./tools/events.ts";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { mayReadMention } from "./tools/mentionable.ts";
 import { watchCommentMentions } from "./comment-mentions.ts";
 import { OFFICE_COMMENTS, officeComments } from "./comments.ts";
 import { registerCommentDelivery } from "./knowledge-comment-delivery.ts";
@@ -112,7 +114,15 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, EMOJI_CATALOG, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, { ...AGENT_ACCOUNTS, lookup: "on-use" }, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
+    notificationResources: [{ app: "office", type: "drive.file" }],
+    attentionKinds: [{
+      id: "exchange.comment.reply",
+      defaultLevel: "P2",
+      decision: false,
+      p0Criteria: "Never P0. A reply is informational.",
+      description: "A new reply to one of the recipient's comments in an Office file.",
+    }],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [{ ...NOTIFICATIONS, lookup: "on-use" }, DOCUMENTS, EMOJI_CATALOG, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, { ...AGENT_ACCOUNTS, lookup: "on-use" }, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
     events: Object.values(assignmentEvents),
     provides: [COLLABORATION, OFFICE_COMMENTS, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
@@ -449,6 +459,17 @@ export const exchange: ServerModule = {
       registerCommentDelivery(commentService, canonical, events, tasks);
       commentMentions.tell({
         events, tasks, ...(memberships ? { memberships } : {}), capabilities: () => services.find(CAPABILITIES), log: (error) => app.log.error(error),
+        async reply(context, file, comment, recipient) {
+          const notifications = services.find(NOTIFICATIONS);
+          if (!notifications || !await mayReadMention(services.find(AUTHORIZATION), context.workspace, recipient, file)) return;
+          await notifications.notify(context, {
+            recipients: [recipient], app: "office", category: "reply", actor: context.actor.id,
+            attention: { kind: "exchange.comment.reply" },
+            key: `comment-reply:${file}:${comment}`, resource: { type: "drive.file", id: file },
+            link: `/#/file/${encodeURIComponent(file)}?${new URLSearchParams({ commentId: comment })}`,
+            title: { id: "notifications.commentReply", params: { actor: { person: context.actor.id } } },
+          });
+        },
         async isFile(workspace, unitID) {
           const unit = await service.dbAdapter.getUnit({ userID: "workspace", customData: { trusted: true }, request: {} }, unitID);
           return isFileUnit(unit?.metadata) && unit!.metadata.workspace === workspace;

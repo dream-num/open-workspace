@@ -37,7 +37,8 @@ import { conversationHref, HomePane, inHomePane, searchHref } from "./home-pane"
 import { HomeColumn } from "./HomeColumn";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar, External } from "./Message";
-import { BrowseSpaces, EmptyPanel, HomeList, HomeSelection, MentionsList, SearchView, StarredView } from "./Views";
+import { InboxSection, useInbox } from "./Inbox";
+import { BrowseSpaces, ChatEmptyState, Found, EmptyPanel, HomeList, HomeSelection, MentionsList, SearchView, StarredView } from "./Views";
 
 /*
  * Chat as Google Chat lays it out (docs/ui/chat.md): a bar with the product, the search field, the launcher and the
@@ -66,6 +67,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const storage = useMemo(() => workspace && me ? chatStorage(workspace, me) : undefined, [workspace, me]);
   useEffect(() => { storage?.timelines.prune(); }, [storage]);
   const place = route.split("?")[0] === "/chat/agent" ? { view: "agent" as const } : taskPlace(route) ?? chatPlace(route);
+  const inbox = useInbox(who?.servicesOff, storage?.scope);
+  const Stream = inbox.Stream;
+  const activeFeed = place.view === "app" ? inbox.feeds.find(item => item.id === place.id) : undefined;
   const agentApp = appById("agent");
   const AgentPage = agentApp && !turnedOff(agentApp, who?.servicesOff) ? agentApp.Page : undefined;
   const [status, setStatus] = useState<Status>();
@@ -430,6 +434,17 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const agentsNav = AgentIdentity ? <AgentIdentity>{agentsSection}</AgentIdentity> : agentsSection(undefined);
   const privateConversation = AgentPage && agentApp && storage && <AgentPage key={storage.scope} app={agentApp} route={route} files={files}/>;
 
+  const history = useCallback(async (before?: number) => {
+    const messages = await chatApi.mentions(before);
+    return {
+      rows: messages.map(message => ({
+        id: message.id, at: message.sentAt, unread: Boolean(message.unreadMention),
+        content: <Found message={message} conversations={conversations ?? []} me={me}/>,
+      })),
+      next: messages.length === 30 ? messages.at(-1)?.position : undefined,
+    };
+  }, [conversations, me]);
+
   // The private agent uses its own conversation service, including on an installation without a Matrix server.
   if (status && !ready) {
     return <PageSurface
@@ -437,13 +452,15 @@ export default function Chat({ app, route, files }: AppPageProps) {
       className={`ch ${drawer ? "drawer-open" : ""}`}
       chrome={chatChrome}
       sidebar={<nav className="ch-drawer" aria-label={t("chat.navigation")}>
-        <a className="ch-shortcut" href="#/chat" aria-current={place.view !== "agent" ? "page" : undefined}><House size={20} filled={place.view !== "agent"}/><span>{t("chat.home")}</span></a>
+        <a className="ch-shortcut" href="#/chat" aria-current={place.view !== "agent" && !activeFeed ? "page" : undefined}><House size={20} filled={place.view !== "agent"}/><span>{t("chat.home")}</span></a>
         {agentsNav}
+        <InboxSection inbox={inbox} current={activeFeed?.id}/>
       </nav>}
       overlays={drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
     >
       <div className={`ch-content ${place.view === "agent" && privateConversation ? "ch-agent-only" : ""}`}>
-        {place.view === "agent" && privateConversation ? privateConversation : (
+        {Stream && activeFeed ? <Stream key={activeFeed.id} title={appName(activeFeed, locale)} appId={activeFeed.id}/>
+          : place.view === "agent" && privateConversation ? privateConversation : (
           <section className="ch-panel ch-blank ch-setup" aria-label={t("chat.notSetUp")}>
             <ProductIcon kind={app.id} size={96}/><h1>{t("chat.notSetUp")}</h1>
             <p>{"missing" in status ? status.missing : t("chat.notSetUpHint")}</p>
@@ -508,8 +525,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
     .sort((a, b) => Number(b.kind === "self") - Number(a.kind === "self"));
   const spaces = unassigned.filter(view => groupOf(view) === "spaces");
   const people = [...new Map(allConversations.flatMap((view) => view.people).map((person) => [person.id, person])).values()] as ChatPerson[];
-  const navLink = (href: string, label: string, icon: React.ReactNode, active: boolean) =>
-    <a className="ch-shortcut" href={href} aria-current={active ? "page" : undefined}>{icon}<span>{label}</span></a>;
+  const navLink = (href: string, label: string, icon: React.ReactNode, active: boolean, count = 0) =>
+    <a className="ch-shortcut" href={href} aria-current={active ? "page" : undefined}>{icon}<span>{label}</span>{count > 0 && <span className="ch-badge" aria-label={t("chat.unreadCount", { count })}>{count}</span>}</a>;
   const DRAG_MIME = "application/x-ow-chat-conversation";
   const onSectionDragOver = (targetKey: string) => (event: DragEvent<HTMLElement>) => {
     if (!draggingRef.current || draggingRef.current.section === targetKey) return;
@@ -702,7 +719,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           </Popover>
         )}
         {navLink("#/chat", t("chat.home"), <House size={20} filled={showHome}/>, showHome)}
-        {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
+        {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions", inbox.mentions + allConversations.reduce((sum, view) => sum + view.mentions, 0))}
         {navLink("#/chat/starred", t("chat.starred"), <Star size={20} filled={place.view === "starred"}/>, place.view === "starred")}
         {navError && <p role="alert" className="ch-error">{navError}</p>}
         {dragging && <div className="ch-create-drop" onDragOver={event => event.preventDefault()} onDrop={event => {
@@ -759,6 +776,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
                 <button type="button" className="ch-danger" onClick={() => removeSection(sec)}><Trash2 size={16}/><span>{t("chat.sections.delete")}</span></button>
             </>}/>;
         })}
+        <InboxSection inbox={inbox} current={activeFeed?.id}/>
         <button type="button" className="ch-new-section" onClick={() => setSectionDialog({})}>
           <Plus size={16}/><span>{t("chat.sections.create")}</span>
         </button>
@@ -810,6 +828,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? renderConversation(place.conversation, false)
+          : place.view === "app" ? Stream && activeFeed
+            ? <Stream key={storage.scope + activeFeed.id} title={appName(activeFeed, locale)} appId={activeFeed.id}/>
+            : <EmptyPanel text={t("chat.feedUnavailable")}/>
+          : place.view === "mentions" && Stream ? <Stream key={storage.scope} title={t("chat.mentions")} historyApp={app.id} mentions={history} emptyHistory={<ChatEmptyState mentions/>}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <StarredView conversations={conversations} me={me} refreshKey={starredVersion}/>
           : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>

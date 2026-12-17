@@ -1,3 +1,4 @@
+import { matchesNotification, type NotificationBucket } from "@open-workspace/core/notification";
 import type {
   NotificationsRepository,
   StoredAttentionHistory,
@@ -35,6 +36,8 @@ export function memoryNotifications(): NotificationsRepository {
   const of = (workspace: string, user: string) => state.notifications.filter((entry) => entry.workspace === workspace && entry.user === user);
   /** What its person sees: one kept only for their phones or mailbox is not in their list. */
   const listed = (workspace: string, user: string) => of(workspace, user).filter((entry) => entry.listed !== false);
+  const active = (entry: StoredNotification) => !state.attentionItems.some(item =>
+    item.workspaceId === entry.workspace && item.id === entry.id && item.state === "dismissed");
   const store: NotificationsRepository = {
     async add(notification) {
       if (state.notifications.some((entry) => entry.workspace === notification.workspace && entry.user === notification.user && entry.key === notification.key)) return false;
@@ -42,11 +45,22 @@ export function memoryNotifications(): NotificationsRepository {
       return true;
     },
     async get(workspace, id) { const found = state.notifications.find((entry) => entry.workspace === workspace && entry.id === id); return found && copy(found); },
-    async list(workspace, user, { before, unread, app, limit }) {
+    async list(workspace, user, { before, unread, app, limit, sources, since, resourceId }) {
       const sorted = listed(workspace, user).sort(newest);
       const from = before ? sorted.findIndex((entry) => entry.id === before) + 1 : 0;
       return (before && from === 0 ? [] : sorted.slice(from))
+        .filter(entry => (!resourceId || entry.resource?.id === resourceId) && (since === undefined || entry.at >= since) && (!sources || (active(entry) && sources.some(source => matchesNotification(source, entry)))))
         .filter((entry) => (!unread || entry.readAt === undefined) && (!app || entry.app === app)).slice(0, limit).map(copy);
+    },
+    async unreadBySource(workspace, user) {
+      const buckets: NotificationBucket[] = [];
+      for (const entry of listed(workspace, user)) {
+        if (entry.readAt !== undefined || !active(entry)) continue;
+        const bucket = buckets.find(item => matchesNotification(item, entry));
+        if (bucket) bucket.unread++;
+        else buckets.push({ app: entry.app, category: entry.category, unread: 1 });
+      }
+      return buckets;
     },
     async unread(workspace, user) { return listed(workspace, user).filter((entry) => entry.readAt === undefined).length; },
     async mark(workspace, user, ids, readAt) {

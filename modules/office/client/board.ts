@@ -10,7 +10,7 @@ import { UniverBoardsTablePlugin } from "@univerjs-pro/boards-table";
 import { UniverBoardsPrintPlugin } from "@univerjs-pro/boards-print";
 import { UniverBoardsTableUIPlugin } from "@univerjs-pro/boards-table-ui";
 import { UniverBoardsThreadCommentUIPlugin } from "@univerjs-pro/boards-thread-comment-ui";
-import { BoardInteractionMode, BoardTextEditingService, IBoardElementStateService, SetBoardInteractionModeOperation, UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
+import { BoardInteractionMode, BoardTextEditingService, SetBoardInteractionModeOperation, UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
 import { UniverResourcesPlugin } from "@univerjs-pro/resources";
 import { UniverResourcesUIPlugin } from "@univerjs-pro/resources-ui";
 import { createInternalEditorID, ObjectPermissionService } from "@univerjs/core";
@@ -38,6 +38,7 @@ import "@univerjs/thread-comment-ui/lib/index.css";
 import "@univerjs-pro/boards-thread-comment-ui/lib/index.css";
 import "@univerjs-pro/boards-print/lib/index.css";
 import "@univerjs-pro/boards/facade";
+import "@univerjs-pro/boards-ui/facade";
 import "@univerjs-pro/boards-chart/facade";
 import "@univerjs-pro/boards-mind/facade";
 import "@univerjs-pro/boards-table/facade";
@@ -267,8 +268,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
         if (anchor.kind !== "boardElement") return false;
         const data = board.getData(), pageId = data.activePageId ?? data.pageOrder[0];
         if ((anchor.pageId && anchor.pageId !== pageId) || !board.getElement(anchor.elementId)) return false;
-        injector.get(IBoardElementStateService).selectElements({ unitId: file.id, subUnitId: pageId }, [anchor.elementId], anchor.elementId);
-        return true;
+        return board.focusElement(anchor.elementId, { x: container.clientWidth / 2, y: container.clientHeight / 2 });
       },
       save: () => board.save(), dispose: () => { stopTheme?.(); univer.dispose(); },
       // The Server SDK's Exchange Service rejects boards, so the workspace server converts this one with exchange-node.

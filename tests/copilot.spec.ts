@@ -4,7 +4,7 @@ import { synthesizedMicrophone } from "./support/microphone";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
 import { turnOff, turnOnWithDefaults } from "./support/features";
-import { SERVER, saved, startEmpty, tool } from "./support/workspace";
+import { SERVER, saved, startEmpty, tool, openDriveDocument } from "./support/workspace";
 
 /*
  * Copilot in the page (C1): the button in every header opens the panel on the right, as Gemini's side panel does; the
@@ -371,8 +371,8 @@ test("a workbook requested from Drive opens in Sheets and an export adds a separ
   await expect(page.getByRole("gridcell", { name: name + ".xlsx", exact: true })).toHaveAttribute("data-kind", "upload");
   const copy = (await ok(request)("drive.file.search", { query: name + ".xlsx" })).files[0];
   await expect(side.locator(".cp-turn").last().locator(".cp-text a")).toHaveAttribute("href", "#/file/" + copy.id);
-  await native.dblclick();
-  await expect(page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
+  const editor = await openDriveDocument(native);
+  await expect(editor.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
   expect((await tool(request, "office_sheet_read", { id: book.id })).values).toEqual([["0012", 6, 350, 2100]]);
 });
 

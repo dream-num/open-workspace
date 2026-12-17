@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { NotificationPage } from "@open-workspace/core/notification";
-import { officeMentionInstruction, type OfficeMentions } from "@open-workspace/core/office-mention";
+import { officeMentionAnchorOf, officeMentionInstruction, type OfficeMentions } from "@open-workspace/core/office-mention";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
 import type { ServerModule } from "@open-workspace/server-core/module";
@@ -129,7 +129,7 @@ test(database + ": a mention committed in a document's text is told once to a me
   });
   // Told after the delay, once, with the document's link.
   const told = await until(() => list(bob), (page) => page.notifications.length === 1);
-  assert.deepEqual([told.notifications[0].title, told.notifications[0].category, told.notifications[0].app, told.notifications[0].link], ["ada mentioned you", "mention", "office", `/d/${doc.id}`]);
+  assert.deepEqual([told.notifications[0].title, told.notifications[0].category, told.notifications[0].app, told.notifications[0].link], ["ada mentioned you", "mention", "office", `/#/file/${doc.id}?mentionId=r-bob`]);
 
   // A later commit that keeps the mention, typing elsewhere and then deleting a letter, tells nobody again.
   await submit(doc.id, [bodyEdit(doc.id, [{ t: "i", body: { dataStream: "Hi. " }, len: 4 }])]);
@@ -555,7 +555,11 @@ test(database + ": a program mentions a person through the document tools, over 
 
   // Each of the three is held for Ada, who writes it herself or through her app, and Bob is told once of each.
   const told = await until(() => office(bob), (found) => found.length === 3, 30_000);
-  assert.deepEqual(told.map((entry) => entry.link).sort(), [doc.id, sheet.id, deck.id].map((id) => `/d/${id}`).sort());
+  const links = [made, cell.value, shown.value].map(({ mention }) => {
+    const { unit, mentionId } = officeMentionAnchorOf(mention.anchor)!;
+    return `/#/file/${unit}?${new URLSearchParams({ mentionId })}`;
+  });
+  assert.deepEqual(told.map((entry) => entry.link).sort(), links.sort());
   await pastTheDelay(3);
   assert.equal((await office(bob)).length, 3);
   assert.deepEqual(await office(carol), []);

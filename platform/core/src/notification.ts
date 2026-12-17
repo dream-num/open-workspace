@@ -122,6 +122,22 @@ export interface NotificationView {
   popupSuppressed?: boolean;
 }
 
+/** An application can contribute several sources to a reader's feed. */
+export interface NotificationSource {
+  app: string;
+  category?: string;
+}
+
+export interface NotificationBucket {
+  app: string;
+  category: string;
+  unread: number;
+}
+
+export function matchesNotification(source: NotificationSource, entry: NotificationSource) {
+  return source.app === entry.app && (source.category === undefined || source.category === entry.category);
+}
+
 export interface NotificationPage {
   notifications: NotificationView[];
   /** How many of the reader's notifications are unread, in all. */

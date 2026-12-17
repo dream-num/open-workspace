@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { cell, saved, madeSheet, openProduct, startEmpty } from "./support/workspace";
+import { cell, saved, madeSheet, openProduct, startEmpty, openDriveDocument } from "./support/workspace";
 
 // The covers the server draws of files.
 test.beforeEach(startEmpty);
@@ -45,8 +45,9 @@ test("draws a file's cover on the server once the file is left, not when it is o
   expect(await cover.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBe(960);
 
   // A cover belongs to the saved content: opening the file again and leaving it unchanged draws nothing.
-  await cell(page, "Cover check").dblclick();
-  await saved(page);
+  const editor = await openDriveDocument(cell(page, "Cover check"));
+  await saved(editor);
+  await editor.close();
   await page.goto("/");
   await expect(cover).toBeVisible();
   await page.waitForTimeout(2500);

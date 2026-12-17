@@ -6,6 +6,7 @@ import { TARGET_AUDIENCE_SUBJECT, type TargetAudience } from "@open-workspace/co
 import type { OrganizationRole } from "@open-workspace/core/org-roles";
 import { administers } from "@open-workspace/core/organization";
 import type { AddressBookEntry } from "@open-workspace/core/address-book";
+import { notificationStream } from "../apps";
 import { useSession } from "../account";
 import { callCapability, CapabilityRefusal } from "../capabilities";
 import { useT } from "../i18n";
@@ -46,6 +47,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
   const t = useT();
   const title = useId();
   const who = useSession();
+  const canNotify = Boolean(notificationStream(who?.servicesOff));
   const me = who?.principal?.user.id;
   const isAdmin = Boolean(who?.principal?.scopes.includes("admin") || administers(who?.principal?.workspace?.role));
   const organization = who?.principal?.workspace?.name ?? t("workspace.share.yourOrganization");
@@ -62,6 +64,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
   const [active, setActive] = useState(0);
   const listId = useId();
   const [picked, setPicked] = useState<Person[]>([]);
+  const [notifyPeople, setNotifyPeople] = useState(true);
   const [role, setRole] = useState<Role>(initialRole);
   const [copied, setCopied] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -145,7 +148,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
       return false;
     } finally { setBusy(false); }
   }
-  const grant = (subject: Subject, given: Role) => callCapability<AccessList>("drive.access.grant", { id: file.id, subject, role: given });
+  const grant = (subject: Subject, given: Role, notify = false) => callCapability<AccessList>("drive.access.grant", { id: file.id, subject, role: given, ...(notify && subject.kind === "user" ? { notify } : {}) });
   const revoke = (subject: Subject) => callCapability<AccessList>("drive.access.revoke", { id: file.id, subject });
   const leaving = useRef(false);
 
@@ -254,7 +257,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
     if (!picked.length) return;
     let done = true;
     for (const entry of picked) {
-      done = await act(() => grant({ kind: entry.kind, id: entry.id }, role)) && done;
+      done = await act(() => grant({ kind: entry.kind, id: entry.id }, role, notifyPeople && canNotify)) && done;
       if (!done) break;
     }
     if (done) { setPicked([]); setView("people"); }
@@ -348,8 +351,8 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
     </div>}
 
     {view === "adding" ? <>
-      {/* Mail is not part of this workspace yet: the notice that goes with a share in Google is greyed out. */}
-      <label className="sh-check disabled" title={t("workspace.share.notifyUnavailable")}><input type="checkbox" disabled/>{t("workspace.share.notifyPeople")}</label>
+      {canNotify && picked.some(entry => entry.kind === "user") &&
+        <label className="sh-check"><input type="checkbox" checked={notifyPeople} onChange={event => setNotifyPeople(event.target.checked)}/>{t("workspace.share.notifyPeople")}</label>}
       <div className="dialog-actions">
         <button type="button" className="sh-text" onClick={() => { setPicked([]); setView("people"); }}>{t("workspace.share.cancel")}</button>
         <button type="button" className="sh-filled" disabled={busy || !picked.length} onClick={() => void send()}>{t("workspace.share.share")}</button>

@@ -36,6 +36,10 @@ Home and Mentions use the workspace's lazy Hairline illustrations above a 22px/2
 | No conversation open | An illustration and two lines centered in the right panel |
 | Side panel | 56px wide at the right edge |
 
+## App notifications
+
+The Apps section reuses the drawer's collapsible section and unread badge. Each link opens `#/chat/apps/<app-id>`. The product label comes from its translated manifest. Mentions offers All, Unread and an app filter. See [Notifications](notifications.md) for card behavior, reading, and retention.
+
 ## Search
 
 Google Chat documents a global search field and a search action scoped to the current conversation. Desktop users can refine results by sender, conversation and date. Opening a result goes to its conversation and browser Back returns to the results. [Google Chat search](https://support.google.com/chat/answer/7655805?hl=en) · [Keyboard and screen-reader navigation](https://support.google.com/chat/answer/7652236?hl=en)

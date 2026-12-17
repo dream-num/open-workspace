@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
+import type { AttentionItemView } from "@open-workspace/core/attention";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
@@ -82,6 +83,76 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
 }
 
 for (const database of ["sqlite", "postgres"] as const) {
+test(database + ": app feeds share read state, filter before paging and hide a file after revocation", async context => {
+  const { ok, tool, app, ada, bob, list, delay } = await workspace(context, database);
+  await delay(0, 0);
+  const { id } = await ok<{ id: string }>("drive.folder.create", { name: "Launch plan" }, ada);
+  const subject = { kind: "user", id: "bob" };
+  await ok("drive.access.grant", { id, subject, role: "viewer", notify: true }, ada);
+  const first = await until(() => list(bob), page => page.notifications.some(row => row.app === "drive"));
+  const shared = first.notifications.find(row => row.app === "drive")!;
+  assert.equal(shared.category, "shared");
+  assert.equal(shared.link, `/#/folder/${id}`);
+  const event = await ok<{ id: string }>("calendar.event.create", {
+    title: "Review", time: { kind: "allDay", start: "2030-12-10", end: "2030-12-11" }, attendees: ["bob"],
+    descriptionLines: [{ runs: [{ text: "Ask " }, { text: "@bob", person: "bob" }, { text: " and @bob", person: "bob" }] }],
+  }, ada);
+  const sources = [{ app: "drive" }, { app: "calendar", category: "mention" }];
+  const read = (before?: string) => ok<NotificationPage>("notifications.notification.list", { sources, before, limit: 1 }, bob);
+  const page = await until(() => read(), result => Boolean(result.next));
+  const [mention] = page.notifications;
+  assert.deepEqual([mention.category, mention.link], ["mention", `/#/calendar?event=${event.id}&anchor=1`]);
+  assert.deepEqual((await read(page.next)).notifications.map(row => row.id), [shared.id]);
+  const program = await app("Bob's assistant", bob);
+  const count = () => tool<{ sources: { app: string; category: string; unread: number }[] }>("notifications.notification.count", { bySource: true }, program.headers);
+  assert.deepEqual((await count()).value.sources.find(row => row.category === "mention"), { app: "calendar", category: "mention", unread: 1 });
+  await ok("notifications.notification.read", { ids: [mention.id] }, bob);
+  assert.equal((await count()).value.sources.some(row => row.category === "mention"), false);
+  assert.ok((await read()).notifications[0].readAt);
+  assert.equal((await ok<NotificationPage>("notifications.notification.list", { sources, since: mention.at + 1 }, bob)).notifications.length, 0);
+  await ok("drive.access.revoke", { id, subject }, ada);
+  const hidden = (await read(page.next)).notifications[0];
+  assert.deepEqual([hidden.link, hidden.resource, hidden.body], [undefined, undefined, undefined]);
+  const bell = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", { status: "all" }, bob);
+  const redacted = bell.items.find(item => item.id === shared.id)!;
+  assert.equal(redacted.title, hidden.title);
+  assert.doesNotMatch(JSON.stringify(redacted), /Launch plan/);
+  assert.deepEqual(redacted.secondLevelLinks, []);
+  assert.equal((await ok<NotificationPage>("notifications.notification.list", { sources }, ada)).notifications.length, 0);
+});
+
+test(database + ": Calendar cancels removed mentions and ignores plain names and non-guests", async context => {
+  const { ok, ada, bob, pending, delay } = await workspace(context, database);
+  await delay(10, 0);
+  const event = await ok<{ id: string }>("calendar.event.create", {
+    title: "Review", time: { kind: "allDay", start: "2030-12-10", end: "2030-12-11" }, attendees: ["bob"],
+    descriptionLines: [{ runs: [{ text: "@bob", person: "bob" }, { text: "@hedy", person: "hedy" }] }],
+  }, ada);
+  const held = await until(() => pending(ada), result => result.mentions.length > 0);
+  assert.deepEqual(held.mentions.map(row => row.person.id), ["bob"]);
+  await ok("calendar.event.update", { event: event.id, expectedVersion: 1, description: "Ask @bob" }, ada);
+  await until(() => pending(ada), result => result.mentions.length === 0);
+  assert.deepEqual((await pending(bob)).mentions, []);
+});
+
+test(database + ": a Chat read position clears only covered alerts and keeps mention history", async context => {
+  const { ok, ada, bob, list, delay } = await workspace(context, database);
+  await delay(0, 0);
+  const { id } = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Plans", people: ["bob"] }, ada);
+  const resource = { workspace: "default", type: "chat.conversation", id };
+  const send = (text: string) => ok<{ id: string }>("chat.message.send", { conversation: id, text, mentions: [
+    { ref: { kind: "person", id: "bob", resource }, start: 0, length: 4 },
+  ] }, ada);
+  const first = await send("@bob first");
+  const second = await send("@bob second");
+  await until(() => list(bob), result => result.unread === 2);
+  await ok("chat.read.mark", { conversation: id, message: first.id }, bob);
+  const result = await until(() => list(bob), result => result.unread === 1);
+  assert.ok(result.notifications.find(row => row.link?.endsWith(first.id))?.readAt);
+  const history = await ok<{ id: string; unreadMention: boolean }[]>("chat.mention.list", {}, bob);
+  assert.deepEqual(history.map(row => [row.id, row.unreadMention]), [[second.id, true], [first.id, false]]);
+});
+
 test(database + ": a mention is told only after the organization's delay, and one undone, removed or no longer readable before it ends is never told, over HTTP and MCP", async (context) => {
   const { app, ok, tool, capability, hedy, ada, bob, pending, list, events, delay } = await workspace(context, database);
   // The default is Gmail's five seconds; an administrator changes it, within 0 to 30, and nobody else does.

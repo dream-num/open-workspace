@@ -113,7 +113,7 @@ export const chat: AppManifest = {
   prepareChatDraft: async input => (await import("./local")).prepareChatDraft(input),
   title: (route, _files, t) => {
     const view = route.split("?")[0].split("/")[2];
-    return view === "agent" ? t("chat.privateAgent") : view === "mentions" ? t("chat.mentions") : view === "starred" ? t("chat.starred") : view === "search" ? t("chat.searchResults")
+    return view === "apps" ? t("chat.apps") : view === "agent" ? t("chat.privateAgent") : view === "mentions" ? t("chat.mentions") : view === "starred" ? t("chat.starred") : view === "search" ? t("chat.searchResults")
       : view === "browse" ? t("chat.browseSpaces") : undefined;
   },
   // Conversations with something unread, each once, muted ones not (CHAT-031, CAT-14).

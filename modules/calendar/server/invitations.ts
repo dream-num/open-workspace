@@ -192,7 +192,9 @@ export function createInvitations(options: {
           const calendar = invitation?.(batch[0]);
           requests.push({
             recipients: batch, app: "calendar", category: "invitation", key: keyOf(kind, event), actor: context.actor.id,
-            resource: { type: "calendar.event", id: event.id }, link: `/#/calendar/day/${date}`,
+            // A cancellation belongs to the former invitee even when the event no longer exists.
+            ...(kind === "cancelled" ? {} : { resource: { type: "calendar.event", id: event.id } }),
+            link: `/#/calendar/day/${date}`,
             title: { id: title, params: { actor: { person: context.actor.id }, title: event.title, hasTitle: event.title ? "yes" : "no" } },
             body: { id: "calendar.invitation.when", params: { start, allDay: event.time.kind === "allDay" ? "yes" : "no", repeats: event.repeats && !event.recurrenceId ? "yes" : "no" } },
             // Nothing is pushed to a phone about an event that is already over.

@@ -398,8 +398,12 @@ test("Sheets: a person picked with the mouse in a new thread is taken back by Un
   await gracePage.bringToFront();
   await visit(gracePage, "#/files");
   await gracePage.getByRole("button", { name: /^Notifications: [1-9]/ }).click();
+  const opened = gracePage.waitForEvent("popup");
   await gracePage.getByRole("list", { name: "Notifications" }).getByText("Ada Lovelace mentioned you in a comment").click();
-  await expect(gracePage.locator('[data-u-comp="sidebar"] [data-comment-active="true"]')).toContainText("please", { timeout: 20_000 });
+  const editor = await opened;
+  await expect(editor.locator('[data-u-comp="sidebar"] [data-comment-active="true"]')).toContainText("please", { timeout: 20_000 });
+  await editor.close();
+  await expect(gracePage).toHaveURL(/#\/files$/);
 });
 
 test("an edited comment tells only whom it newly names; the SDK's own Reply button mentions the comment's author", async () => {

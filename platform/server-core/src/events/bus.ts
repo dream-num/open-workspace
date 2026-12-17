@@ -1,4 +1,5 @@
 import { AsyncResource } from "node:async_hooks";
+import { channel as diagnostics } from "node:diagnostics_channel";
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ValidateFunction } from "ajv";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -9,6 +10,8 @@ import { formatCloudEventsTraceExtensions } from "@open-workspace/core/trace-pro
 import { token } from "../module.ts";
 import type { Tasks } from "../tasks/queue.ts";
 import type { OutboxRepository } from "./repository.ts";
+
+const publication = diagnostics("open-workspace.live.publication");
 
 /*
  * Events (W7, decision 0021). A module publishes the kinds of event its manifest declares, in the transaction of
@@ -276,7 +279,10 @@ export function createEvents(options: {
     if (!relay) return;
     const send = (topic: string, text: string) => {
       void relay.bus.publish(topic, text)
-        .then(ok => { if (!ok) rememberGap(Date.parse(event.time)); })
+        .then(ok => {
+          if (publication.hasSubscribers) publication.publish({ step: "relayed", event: event.id, ok });
+          if (!ok) rememberGap(Date.parse(event.time));
+        })
         .catch((error: unknown) => { rememberGap(Date.parse(event.time)); relay.log?.(error); });
     };
     const text = encoded ?? JSON.stringify({ from: relay.node, event, liveCandidates } satisfies Relayed);
@@ -323,6 +329,7 @@ export function createEvents(options: {
           const waiting = batch.splice(0, 100);
           const committed = await confirm(waiting);
           for (const { event, liveCandidates, encoded } of committed) {
+            if (publication.hasSubscribers) publication.publish({ step: "committed", event: event.id, request: event.requestid });
             tell(event, liveCandidates);
             forward(event, liveCandidates, encoded);
           }

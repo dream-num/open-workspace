@@ -461,7 +461,7 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
               defaultBusy={!allDay || eventKind !== "default"} reminders={event ? event.reminderMinutes !== undefined : calendars.some(entry => entry.remindersAvailable)}
               options={options} change={setOptions}/>
             <div className="cal-row"><AlignLeft size={20} aria-hidden/>
-              <DescriptionEditor lines={lines} text={description} locked={saving} change={next => { setLines(next); setDescription(descriptionText(next)); }}/>
+              <DescriptionEditor guests={guests.filter(guest => guest.id !== me && !guest.id.startsWith("google-guest:") && !guest.id.startsWith("group:"))} lines={lines} text={description} locked={saving} change={next => { setLines(next); setDescription(descriptionText(next)); }}/>
             </div>
             <AttachmentField services={services} value={files} change={setFiles} title={title}/>
             {!event && writableExternalAccounts.length > 0 && (

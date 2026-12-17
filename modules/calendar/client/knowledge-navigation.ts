@@ -44,10 +44,10 @@ function plainDateFromOccurrence(occurrence: string | undefined, timeZone: TimeZ
  */
 export function calendarEventHref(
   anchor: CalendarEventAnchor,
-  options?: { timeZone?: TimeZoneId; passageId?: string },
+  options?: { timeZone?: TimeZoneId; passageId?: string; date?: PlainDate },
 ): string {
   const zone = options?.timeZone ?? "UTC";
-  const date = plainDateFromOccurrence(anchor.occurrence, zone);
+  const date = plainDateFromOccurrence(anchor.occurrence, zone) ?? options?.date;
   const params = new URLSearchParams();
   params.set("event", anchor.eventId);
   params.set("calendar", anchor.calendarId);

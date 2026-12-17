@@ -43,6 +43,7 @@ import { dueMarks, movedBlock, movedDue, placedBlock, tasksPlace } from "./tasks
 import { TimeInsightsDialog } from "./TimeInsightsDialog";
 import { DueMark, TodoBlock, type GridMove } from "./TodoMarks";
 import { TodoPanel, type TodoDraft } from "./TodoPanel";
+import { MentionNotice } from "@open-workspace/client-core/people/MentionNotice";
 import { TodoMentionNotice } from "./TodoMentionNotice";
 import { todosApi, type Todo, type TodoList } from "./todos";
 import { WorkLocationDialog } from "./WorkLocationDialog";
@@ -278,7 +279,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
         if (targetDate && !days.includes(targetDate)) {
           location.replace(calendarEventHref(
             { kind: "calendarEvent", calendarId: loaded.calendar, eventId: loaded.id, ...(targetOccurrence ? { occurrence: targetOccurrence } : {}) },
-            { timeZone: zone, passageId: calendarAnchor.passageId },
+            { timeZone: zone, passageId: calendarAnchor.passageId, date: targetDate },
           ));
           return;
         }
@@ -778,6 +779,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
         {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog zone={zone} reconnect={dialog.reconnect} result={dialog.result} accountId={dialog.account} onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); load(); }}/>}
         {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
           onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
+        <MentionNotice app="calendar"/>
         <TodoMentionNotice onChanged={loadTodos}/>
       </>}
     >

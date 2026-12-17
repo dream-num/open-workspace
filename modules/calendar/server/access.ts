@@ -1,3 +1,4 @@
+import { EVENT_RESOURCE_TYPE } from "@open-workspace/calendar-contracts/event";
 import { personInPerson } from "@open-workspace/core/agent-delegation";
 import type { Role, Subject } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -25,7 +26,7 @@ import { inviteesOf, type CalendarRecord, type CalendarRepository, type EventRec
 
 export const CALENDAR = "calendar.calendar";
 export const FREE_BUSY = "calendar.freebusy";
-export const EVENT = "calendar.event";
+export const EVENT = EVENT_RESOURCE_TYPE;
 
 export const roleOfLevel: Record<Exclude<AccessLevel, "freeBusy">, Role> = { read: "viewer", write: "editor", manage: "manager" };
 export function levelOfRole(role: Role | undefined): Exclude<AccessLevel, "freeBusy"> | undefined {

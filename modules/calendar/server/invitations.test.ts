@@ -43,6 +43,7 @@ test("an event in its own zone is one instant for every invitee, with its zone t
 
   await (await invitations.prepare(ada, "changed", { ...event, version: 2 }, ["bob"]))();
   await (await invitations.prepare(ada, "cancelled", { ...event, version: 3 }, ["bob"]))();
+  assert.equal(told.at(-1)?.resource, undefined, "a cancellation cannot offer actions on a deleted event");
   assert.deepEqual(told.slice(1).map((entry) => entry.key), ["calendar:e1:changed:2", "calendar:e1:cancelled"], "each change of time its own key, a cancellation one");
 });
 

@@ -8,6 +8,7 @@ import { namesAgent, personInPerson } from "@open-workspace/core/agent-delegatio
 import { CALL_ATTEND_DEFAULTS } from "@open-workspace/core/call-agent";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExternalWriteOutcome } from "@open-workspace/calendar-contracts/coexistence";
+import type { MentionCreated, MentionRef, MentionRemoved } from "@open-workspace/core/mention";
 import { bookingLink, descriptionText, type DescriptionLine } from "@open-workspace/calendar-contracts/booking";
 import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -319,7 +320,15 @@ export function eventCapabilities(options: {
       ...(!hidden && record.description ? { description: record.description } : {}), ...(!hidden && record.location ? { location: record.location } : {}),
       ...(!hidden && { guestPermissions: writer ? record.guestPermissions : guestActions(context, record) }),
       ...(!hidden && record.color && { color: record.color }),
-      ...(!hidden && record.descriptionLines && { descriptionLines: record.descriptionLines }),
+      ...(!hidden && record.descriptionLines && { descriptionLines: record.descriptionLines.map(line => ({
+        ...line, runs: line.runs.map(run => {
+          if (!run.person) return run;
+          const { person, ...plain } = run;
+          if (!record.attendees.includes(person) || (ownOnly && person !== context.actor.id)) return plain;
+          const name = known.get(person)?.name;
+          return name ? { ...run, text: "@" + name } : run;
+        }),
+      })) }),
       ...(!hidden && record.agenda ? { agenda: record.agenda } : {}),
       ...(record.defaults?.length ? { defaults: record.defaults } : {}), ...((reach.invited || (record.googleMeeting?.organizer === false && record.attendees.includes(context.actor.id))) ? { invited: true as const } : {}), ...(hidden ? { hidden: true as const } : {}),
       ...(!hidden && record.occurrences?.length ? {
@@ -593,6 +602,39 @@ export function eventCapabilities(options: {
     if (!data) return;
     return personalOpenings(time, from, to, zone, { busy: data.busy, rules: data.rules?.rules }, duration);
   };
+  // Mentions never grant access. Only an invited member can be addressed, once per event.
+  function mentionedGuests(record?: EventRecord) {
+    const guests = new Set(record?.attendees);
+    const people = new Set<string>();
+    for (const line of record?.descriptionLines ?? []) {
+      for (const { person, text } of line.runs) {
+        if (person && text.startsWith("@") && guests.has(person) && !person.startsWith("google-guest:")) people.add(person);
+      }
+    }
+    return people;
+  }
+
+  async function tellMentions(context: ExecutionContext, before?: EventRecord, after?: EventRecord) {
+    const previous = mentionedGuests(before), current = mentionedGuests(after);
+    const ref = (event: EventRecord, id: string): MentionRef => ({
+      kind: "person", id, resource: { workspace: context.workspace, type: EVENT, id: event.id },
+      anchor: { kind: "description", id: event.id },
+    });
+    // Splitting a series leaves the earlier event and its existing mentions intact.
+    if (before && (!after || before.id === after.id)) for (const person of previous) {
+      if (current.has(person)) continue;
+      const data: MentionRemoved = { mention: ref(before, person), reason: after ? "removed" : "deleted", order: after?.version ?? before.version + 1 };
+      await events.publish(context, calendarEvents.unmention.type, data, { subject: before.id });
+    }
+    if (after) for (const person of current) {
+      if (previous.has(person) || person === context.actor.id) continue;
+      const data: MentionCreated = {
+        mention: ref(after, person), author: { id: context.actor.id, kind: context.actor.kind }, readable: true, order: after.version,
+      };
+      await events.publish(context, calendarEvents.mention.type, data, { subject: after.id });
+    }
+  }
+
   // Keep plain text for invitations, search and clients that do not edit formatting.
   function eventDescription(input: EventInput, before?: EventRecord) {
     const lines = input.descriptionLines ?? (input.description === undefined ? before?.descriptionLines : undefined);
@@ -637,6 +679,7 @@ export function eventCapabilities(options: {
       await saveReminder(store, context, record.id, input.reminderMinutes);
       await recordFiles?.();
       await publish(context, calendarEvents.eventCreated.type, record, { event: record.id, version: 1 });
+      await tellMentions(context, undefined, record);
       await declineExistingOnOoo(store, events, time, context, record);
       await invite();
       return true;
@@ -1087,6 +1130,7 @@ export function eventCapabilities(options: {
           await publish(context, calendarEvents.eventUpdated.type, earlier, { event: earlier.id, version: earlier.version, scope, recurrenceId, fields: ["recurrence"] });
           await recordFiles?.();
           await publish(context, calendarEvents.eventCreated.type, later, { event: later.id, version: 1 });
+          await tellMentions(context, before, later);
           await declineExistingOnOoo(store, events, time, context, later);
           await moved();
           await invite();
@@ -1137,6 +1181,7 @@ export function eventCapabilities(options: {
         await saveReminder(store, context, after.id, input.reminderMinutes);
         await recordFiles?.();
         await publish(context, calendarEvents.eventUpdated.type, after, { event: after.id, version: after.version, scope: "all", fields });
+        await tellMentions(context, before, after);
         if (target) await publish(context, calendarEvents.eventDeleted.type, before, { event: before.id, version: after.version });
         await declineExistingOnOoo(store, events, time, context, after);
         await moved();
@@ -1173,6 +1218,7 @@ export function eventCapabilities(options: {
           await store.removeEvent(context.workspace, record.id);
           await syncMeeting(context, record, true);
           await publish(context, calendarEvents.eventDeleted.type, record, { event: record.id, scope: "all" });
+          await tellMentions(context, record);
           // An invitation nobody read yet is taken back; the cancellation is told instead.
           if (invitations && record.attendees.length) await invitations.withdraw(context, record.id);
           for (const entry of record.occurrences ?? []) await invitations?.withdraw(context, record.id, entry.recurrenceId);

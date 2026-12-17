@@ -31,6 +31,9 @@ test("calendarEventHref and parseCalendarEventRoute round-trip calendarEvent anc
   });
 
   // Without occurrence: navigates to /calendar with anchor params and resolves date later via live event fetch.
+  const moved = calendarEventHref({ kind: "calendarEvent", calendarId: "primary:ada", eventId: "evt-100" }, { date: "2030-04-01" });
+  assert.ok(moved.startsWith("#/calendar/day/2030-04-01?"));
+  assert.equal(parseCalendarEventRoute(moved.slice(1))?.eventId, "evt-100");
   const noOccHref = calendarEventHref({ kind: "calendarEvent", calendarId: "primary:ada", eventId: "evt-100" });
   assert.match(noOccHref, /^#\/calendar\?/);
   assert.deepEqual(parseCalendarEventRoute(noOccHref.slice(1)), {

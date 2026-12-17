@@ -42,7 +42,8 @@ export function useAnswer<T>(id: string | undefined, input: object = {}) {
  * Who is reading: their id, their role in the organization, and whether they administer the deployment. `administers`
  * also holds for a member whose admin role gives one of `privileges` over the whole organization (BP57), which is what
  * the page's own capabilities ask for; `holds` asks about one more privilege, and `whole` says the reader has the whole
- * organization's administration, which changing its administrators takes.
+ * organization's administration, which changing its administrators takes. `administrator` is
+ * the membership or the deployment alone: some capabilities ask for that and refuse every assigned role.
  */
 export function useReader(...privileges: readonly AdminPrivilegeId[]) {
   const who = useSession();
@@ -50,9 +51,10 @@ export function useReader(...privileges: readonly AdminPrivilegeId[]) {
   const principal = who?.principal;
   const role: WorkspaceRole | undefined = principal?.workspace?.role;
   const deployment = Boolean(principal?.scopes.includes("admin"));
-  const whole = deployment || administers(role) || isSuperAdministrator(grants);
+  const administrator = deployment || administers(role);
+  const whole = administrator || isSuperAdministrator(grants);
   const holds = (...asked: readonly AdminPrivilegeId[]) => whole || holdsPrivilege(grants, ...asked);
-  return { id: principal?.user.id, role, deployment, administers: holds(...privileges), whole, holds, owner: deployment || role === "owner" };
+  return { id: principal?.user.id, role, deployment, administers: holds(...privileges), administrator, whole, holds, owner: deployment || role === "owner" };
 }
 
 export function useDate() {

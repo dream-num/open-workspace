@@ -32,7 +32,9 @@ export default function AdminChat() {
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const request = useRef(0);
+  const managesSpaces = !grants || holdsPrivilege(grants, adminPrivilegeIds.chatSpacesManage);
   const readConversations = useCallback(async (after?: string) => {
+    if (!managesSpaces) return;
     const current = ++request.current;
     setLoading(true);
     try {
@@ -42,7 +44,7 @@ export default function AdminChat() {
       setMore(batch.length === 200);
     } catch (failure) { if (current === request.current) setError(errorText(failure)); }
     finally { if (current === request.current) setLoading(false); }
-  }, []);
+  }, [managesSpaces]);
   const load = useCallback(() => {
     void callCapability<Overview>("chat.admin.overview.get").then(setOverview, (failure) => setError(errorText(failure)));
     void readConversations();
@@ -69,7 +71,7 @@ export default function AdminChat() {
       onConflict={() => void readConversations()}/>}
     {more && <button type="button" className="text-button" disabled={loading} onClick={() => void readConversations(conversations?.at(-1)?.id)}>{t("chat.rules.moreConversations")}</button>}
     <AdminForwardRules/>
-    <h2>{t("chat.adminConversations")}</h2>
+    {managesSpaces && <h2>{t("chat.adminConversations")}</h2>}
     {conversations && !conversations.length && <p className="ad-message">{t("chat.adminNone")}</p>}
     {conversations && conversations.length > 0 && <div className="ad-scroll"><table className="ad-table" aria-label={t("chat.adminConversations")}>
       <thead><tr><th>{t("chat.adminName")}</th><th>{t("chat.adminKind")}</th><th>{t("chat.adminMembers")}</th><th>{t("chat.adminActivity")}</th><th/></tr></thead>

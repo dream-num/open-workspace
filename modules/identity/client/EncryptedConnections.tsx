@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { transportCapabilities, transportSettingKeys, type TransportPosture } from "@open-workspace/core/transport";
@@ -23,7 +23,11 @@ export default function EncryptedConnections() {
 
   const load = useCallback(async () => {
     const [listed, current] = await Promise.all([
-      callCapability<Setting[]>("admin.setting.list", { scope: "organization" }),
+      // A role may reach this page and no settings: what the posture says of the policy is shown then.
+      callCapability<Setting[]>("admin.setting.list", { scope: "organization" }).catch((error: unknown) => {
+        if (error instanceof CapabilityRefusal && error.code === "forbidden") return [];
+        throw error;
+      }),
       callCapability<TransportPosture>(transportCapabilities.get.id, {}),
     ]);
     setSetting(listed.find((entry) => entry.key === transportSettingKeys.requireEncrypted));
@@ -50,7 +54,7 @@ export default function EncryptedConnections() {
 
   const lock = setting?.effective.locked;
   const lockedAbove = lock && lock.by !== "organization" ? lock : undefined;
-  const required = setting?.effective.value === true;
+  const required = setting ? setting.effective.value === true : posture?.required === true;
 
   return <>
     <h1>{t("identity.transport.title")}</h1>

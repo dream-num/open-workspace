@@ -208,7 +208,6 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
   const canManageMembership = reader.holds(adminPrivilegeIds.departmentsMembership) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "departments.membership");
   const canManagePeople = reader.holds(adminPrivilegeIds.peopleManage) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "people.manage");
   const canEditPolicies = reader.holds(adminPrivilegeIds.settingsDepartment, adminPrivilegeIds.adminSettingsManage) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "settings.department");
-  const canManageDepartmentGroups = reader.holds(adminPrivilegeIds.groupsDepartment, adminPrivilegeIds.organizationGroupsManage) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "groups.department");
   const canImportCsv = reader.administers || Boolean(delegatedScopes?.length);
 
   const coveringAdmins = useMemo(() => {
@@ -472,7 +471,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                     <div className="og-dept-card">
                       <div className="og-dept-subhead">
                         <h3><MessageSquare size={16}/> {t("organization.departments.chatSpace")}</h3>
-                        {canManageDepartmentGroups && <div className="og-dept-actions">
+                        {canManageSelected && <div className="og-dept-actions">
                           {selected.chatSpaceId ? <>
                             <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(true)}>
                               <RefreshCw size={16}/>{t("organization.departments.chatSpaceSync")}
@@ -646,7 +645,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
       onSaved={reloadAll}
     />}
 
-    {assigningMember && <MemberDepartmentsDialog canReview={reader.administers}
+    {assigningMember && <MemberDepartmentsDialog canReview={reader.administrator}
       members={members}
       activeDepartments={activeDepartments}
       initialMember={assigningMember.member}

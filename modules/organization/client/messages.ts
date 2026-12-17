@@ -304,6 +304,7 @@ export default {
   "organization.users.transferChoose": "Choose a member",
   "organization.users.transferDrive": "Drive and Docs: files, folders, Sites and flows, and shared drives they manage alone",
   "organization.users.transferLead": "Links and sharing stay as they are, now from the new owner, and each file handed over is in the audit log. Copies already downloaded or printed cannot be taken back.",
+  "organization.users.transferNotYours": "Your admin role cannot hand over files. To give them to someone else, ask an organization administrator to transfer them before you remove this person.",
   "organization.users.transferTitle": "Transfer data",
   "organization.users.transferTo": "Transfer to",
   "organization.users.transferred": "{files, plural, one {# file} other {# files}} and {drives, plural, one {# shared drive} other {# shared drives}} handed over.",

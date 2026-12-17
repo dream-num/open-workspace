@@ -77,6 +77,8 @@ test("a member given an admin role finds the pages the role reaches, and no othe
       if (role === "user_management") {
         await visit(page, "#/admin/p/organization.users");
         await expect(page.getByRole("link", { name: "Bulk CSV import" }).first()).toBeVisible();
+        // Editing another's directory profile and name reading is refused to every assigned role, and is not offered.
+        await expect(page.getByRole("button", { name: "Directory profile" })).toHaveCount(0);
         // The role does not make administrators, and is not offered to.
         const own = page.getByRole("combobox", { name: "Role of Holder of user_management" });
         await expect(own).toBeVisible();
@@ -89,6 +91,25 @@ test("a member given an admin role finds the pages the role reaches, and no othe
         await dialog.getByRole("textbox").first().fill(invitee);
         await dialog.getByRole("button", { name: /^(Create link|Send invitation)/ }).click();
         await expect.poll(async () => (await call<{ email: string }[]>(hedy, "organization.invitation.list")).some((entry) => entry.email === invitee)).toBe(true);
+      }
+      if (role === "user_management") {
+        // Its holder removes a member without the step that hands over files, which is Drive's to allow.
+        const other = await memberWithRole(browser, hedy, "audit_reader");
+        await call(hedy, "admin.role.assignment.revoke", { id: other.assignment });
+        await other.context.close();
+        await page.reload();
+        await page.getByRole("button", { name: "Remove Holder of audit_reader from the organization" }).click();
+        const removal = page.getByRole("dialog");
+        await expect(removal).toContainText("Your admin role cannot hand over files.");
+        await removal.getByRole("button", { name: "Remove from organization" }).click();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await expect.poll(async () => (await call<{ userId: string; state: string }[]>(hedy, "organization.member.list")).some((entry) => entry.userId === other.id && entry.state === "active")).toBe(false);
+      }
+      if (role === "security") {
+        // The policy is shown as it stands, though this role cannot change it.
+        await call(hedy, "admin.setting.change", { key: "organization.trustedDomainsOnly", value: true, expectedVersion: 0 });
+        await visit(page, "#/admin/p/organization.trustedDomains");
+        await expect(page.locator(".ad-main input[type=checkbox]").first()).toBeChecked();
       }
       if (role === "audit_reader") {
         await call(hedy, "admin.role.assignment.revoke", { id: holder.assignment });

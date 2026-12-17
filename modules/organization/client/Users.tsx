@@ -20,7 +20,7 @@ import { departmentCapabilities, type Department } from "@open-workspace/core/de
 import type { MailSenderView } from "@open-workspace/core/notification";
 import { peopleCapabilities } from "@open-workspace/core/people";
 import type { DirectoryAttributeDefinition, DirectoryAttributeValue, SeatOverview } from "@open-workspace/core/directory-admin";
-import { administers, workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
+import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
 import { FormerMembersPanel, OffboardDialog } from "./FormerMembers";
 import {
@@ -221,8 +221,6 @@ export default function Users() {
   };
   const pending = invitations.answer ?? [];
   // Owners make owners; an administrator offers the roles below it.
-  // A recovery link is the administrators' own to issue, whatever role someone holds.
-  const mayRecover = reader.deployment || administers(reader.role);
   const offered = workspaceRoles.filter((role) => role === "owner" ? reader.owner : role === "admin" ? reader.whole : true);
 
   const change = (member: Member, patch: { role?: WorkspaceRole; state?: "active" | "suspended" }) => {
@@ -403,7 +401,7 @@ export default function Users() {
             <span><PersonName id={member.userId} entry={member}/>{self && <em>{t("organization.you")}</em>}
               {member.hiddenFromDirectory && <span className="ad-status og-suspended">{t("organization.users.hiddenBadge")}</span>}
               {member.reading && <small className="og-reading">{member.reading}</small>}</span>
-            {(self || reader.administers) && member.state === "active" && <button type="button" className="ad-button og-icon" title={t("organization.users.setReading")}
+            {(self || reader.administrator) && member.state === "active" && <button type="button" className="ad-button og-icon" title={t("organization.users.setReading")}
               aria-label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}><PenLine size={16}/></button>}</span></td>
           <td data-label={t("organization.email")}>{member.email ?? "—"}
             {reader.holds(adminPrivilegeIds.authorizationReviewRead) && member.state === "active" && <div><a className="og-link" href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(member.userId)}`}>{t("organization.groups.access")}</a></div>}
@@ -449,13 +447,13 @@ export default function Users() {
                 {t("organization.users.assignManager")}
               </button>
             )}
-            <button type="button" className="ad-button" onClick={() => setProfiling(member)}>{t("organization.users.directoryProfile")}</button>
+            {reader.administrator && <button type="button" className="ad-button" onClick={() => setProfiling(member)}>{t("organization.users.directoryProfile")}</button>}
             {!locked && !self && <>
             <button type="button" className="ad-button" onClick={() => change(member, { state: member.state === "active" ? "suspended" : "active" })}>
               {member.state === "active" ? t("organization.users.suspend") : t("organization.users.reactivate")}</button>
             <button type="button" className="ad-button" onClick={() => setOffboarding(member)}>
               {t("organization.users.markDeparted")}</button>
-            {own && mayRecover && !isPendingActivation && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
+            {own && reader.administrator && !isPendingActivation && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
             <button type="button" className="ad-button og-icon" aria-label={t("organization.users.removeName", { name: member.name })}
               title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={16}/></button>
           </>}</div></td>}
@@ -586,7 +584,7 @@ export default function Users() {
       reloadOnboarding();
       setFormerCount((prev) => (prev ?? 0) + 1);
     }}/>}
-    {removing && <Remove member={removing} members={members.answer ?? []} onClose={() => setRemoving(undefined)} onDone={() => { members.reload(); seats.reload(); reloadOnboarding(); }}/>}
+    {removing && <Remove mayTransfer={reader.holds(adminPrivilegeIds.driveSharingManage)} member={removing} members={members.answer ?? []} onClose={() => setRemoving(undefined)} onDone={() => { members.reload(); seats.reload(); reloadOnboarding(); }}/>}
   </>;
 }
 
@@ -720,11 +718,12 @@ function Reading({ member, self, onClose, onDone }: { member: Member; self: bool
  * Removing a member, with Google's "Transfer data" step of deleting a user (ENT-014): everything they own in My Drive,
  * Sites and flows among it, their place as the last manager of a shared drive, and what other modules keep in their
  * name, such as their flows, goes to a successor first, then the membership ends. The
- * handing over is Drive's capability; it runs first, so a refusal leaves the member as they were.
+ * handing over is Drive's capability; it runs first, so a refusal leaves the member as they were. Someone whose admin role does not reach Drive
+ * (`mayTransfer`) is told that the files stay with the account instead.
  */
-function Remove({ member, members, onClose, onDone }: { member: Member; members: Member[]; onClose: () => void; onDone: () => void }) {
+function Remove({ mayTransfer, member, members, onClose, onDone }: { mayTransfer: boolean; member: Member; members: Member[]; onClose: () => void; onDone: () => void }) {
   const t = useT();
-  const [transfer, setTransfer] = useState(true);
+  const [transfer, setTransfer] = useState(mayTransfer);
   const [successor, setSuccessor] = useState("");
   const others = members.filter((candidate) => candidate.userId !== member.userId && candidate.state === "active" && candidate.role !== "guest");
   const [handed, setHanded] = useState<{ files: number; drives: number; kept: number; more: number }>();
@@ -739,7 +738,7 @@ function Remove({ member, members, onClose, onDone }: { member: Member; members:
   return <FormDialog title={t("organization.users.removeTitle", { name: member.name })} action={t("organization.users.remove")} destructive
     disabled={transfer && !successor} onClose={onClose} onSubmit={remove}>
     <p>{t("organization.users.removeLead")}</p>
-    <fieldset className="og-transfer">
+    {!mayTransfer ? <p className="og-hint">{t("organization.users.transferNotYours")}</p> : <fieldset className="og-transfer">
       <legend>{t("organization.users.transferTitle")}</legend>
       <label className="og-check"><input type="checkbox" checked={transfer} onChange={(event) => setTransfer(event.target.checked)}/>
         {t("organization.users.transferDrive")}</label>
@@ -751,7 +750,7 @@ function Remove({ member, members, onClose, onDone }: { member: Member; members:
       <p className="og-hint">{t("organization.users.transferLead")}</p>
       {handed && <p role="status">{t("organization.users.transferred", { files: handed.files, drives: handed.drives })}
         {handed.more > 0 && ` ${t("organization.users.transferredMore", { count: handed.more })}`}</p>}
-    </fieldset>
+    </fieldset>}
   </FormDialog>;
 }
 

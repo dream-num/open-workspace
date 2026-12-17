@@ -545,6 +545,8 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
   useEffect(() => { setFocusedSetting(undefined); }, [route]);
 
   const assigned = Boolean(grants);
+  // What the server lists follows the privileges, so a role changed while the console is open reads the settings again.
+  const held = grants && JSON.stringify(grants.roleAssignments.map((entry) => [entry.id, entry.effectivePrivileges]));
   const load = useCallback(() => {
     capability<Setting[]>("admin.setting.list", { scope: "organization" })
       .then((answer) => { setSettings(answer); setForbiddenSettings(false); setFailure(undefined); })
@@ -557,7 +559,7 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
           ? t("admin.notAdministrator") : error instanceof Refusal && error.code === "internal" ? t("admin.noServer") : errorText(error));
       });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assigned]);
+  }, [held]);
   useEffect(load, [load]);
 
   const displayByModule = useMemo(() => {

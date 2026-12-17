@@ -319,6 +319,8 @@ export default {
   "flows.describe.target": "Which record should this flow use? Include a unique name or ID you can access.",
   "flows.describe.state": "Which status should trigger this flow? Use one status from the published record type.",
   "flows.describe.schedule": "When should this flow run? Specify a daily time, a day of the week or a date each month, with a valid time.",
+  "flows.describe.history": "For a historical lookup, specify the effective date or the date the workspace knew it (YYYY-MM-DD). Use one date per time axis. Check current records separately before changing anything.",
+  "flows.describe.effects": "Which changes should this flow make? List the actions to take and the results to display only.",
   "flows.describe.starter": "How should this flow start? Choose a manual start, a schedule or one available event.",
   "flows.describe.binding": "Which value should the next step use? Name the input or the result of an earlier step.",
   "flows.describe.action": "Which app and action should this flow use? Check that the action is available in Studio.",

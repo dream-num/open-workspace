@@ -8,6 +8,8 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 F2 (FLW-010, FAT-02) also checks local schedules, structured references, event fields, branch visibility and the difference between personal and named graph reads in `server/draft.test.ts`. `tests/flows-ai.spec.ts` checks a correction in both languages, the retained input and the absence of a saved flow.
 
+The same drafting tests cover nested references, result-only requests, in-person approvals and read-only historical queries with one or both time coordinates (BP68 U.1–U.4). The bilingual browser test covers invalid dates before saving. The existing Knowledge acceptance suite checks corrections and current access on both database engines.
+
 ## W7: One automation
 
 Needs: W7 of `platform/server-core`.

@@ -54,6 +54,8 @@ export function useCreateFlow(setProblem: (message: string) => void) {
 const templateText = (template: FlowTemplate, part: string, english: string) => translateText(`flows.template.${template.id}.${part}`, english);
 
 const draftHelp = {
+  history: "flows.describe.history",
+  effects: "flows.describe.effects",
   source: "flows.describe.source",
   target: "flows.describe.target",
   state: "flows.describe.state",

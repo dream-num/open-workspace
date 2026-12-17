@@ -111,6 +111,8 @@ test("an unavailable start prompts for clarification in the current language wit
   for (const [locale, description, help] of [
     ["en-US", "Daily at 27:80 list notes", "When should this flow run?"],
     ["zh-CN", "每天 27:80 列出笔记", "什么时候运行？"],
+    ["en-US", "List knowledge facts valid on 2025-02-29", "For a historical lookup"],
+    ["zh-CN", "查询知识库中 2025-02-29 有效的事实", "历史查询只读取工作区内保留的记录"],
   ]) {
     await setLanguage(request, locale);
     try {

@@ -303,6 +303,8 @@ export default {
   "flows.describe.target": "要处理哪一条记录？请填写你有权访问的唯一名称或编号。",
   "flows.describe.state": "在哪个状态下触发流程？请填写该记录类型已发布的一个状态。",
   "flows.describe.schedule": "什么时候运行？请写明每天、每周几或每月几号，并补充有效的运行时间。",
+  "flows.describe.history": "历史查询只读取工作区内保留的记录。请写明事实有效日期或系统已知日期（YYYY-MM-DD），每项限一个日期。要执行变更，请另行核对当前记录。",
+  "flows.describe.effects": "哪些操作可以修改数据？请说明要执行的动作和只需展示的结果。",
   "flows.describe.starter": "如何启动流程？请说明是手动启动、定时运行，还是由某个可用事件触发。",
   "flows.describe.binding": "下一步要用哪个值？请写明输入字段，或指出要使用哪个步骤的结果。",
   "flows.describe.action": "希望在哪个应用执行什么操作？请确认 Studio 中可以使用该操作。",

@@ -5,11 +5,12 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import {
-  NOTIFICATION_INBOX, PUSH_PAYLOAD_VERSION, notificationAlert, type DeviceRegistration, type DeviceView, type NotificationPage, type NotificationPreference,
+  NOTIFICATION_INBOX, PUSH_PAYLOAD_VERSION, notificationAlert, type NotificationBucket, type DeviceRegistration, type DeviceView, type NotificationPage, type NotificationPreference,
   type NotificationPreferences, type NotificationRequest, type NotificationView, type PushPayload, type PushService, type PushTestDelivery,
 } from "@open-workspace/core/notification";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
+import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Identity } from "@open-workspace/server-core/identity";
 import { productLocalization, type LocalizationService } from "@open-workspace/server-core/localization";
@@ -23,7 +24,7 @@ import type { PushMessage, PushProvider, PushSettings } from "./push/provider.ts
 import { checkManufacturerGateway, sendManufacturerCall } from "./push/makers.ts";
 import { personalSenders } from "./personal-agent.ts";
 import type { Renderer } from "./render.ts";
-import type { DeviceRevocation, NotificationsRepository, StoredAttentionItem, StoredDevice, StoredNotification } from "./repository.ts";
+import type { DeviceRevocation, NotificationFilter, NotificationsRepository, StoredAttentionItem, StoredDevice, StoredNotification } from "./repository.ts";
 
 /** Pre-resolved cross-repository inputs gathered outside `notifications.atomically` so joined transactions never nest reads. */
 export interface PreparedNotificationAttention {
@@ -114,8 +115,8 @@ export interface NotificationsService extends Notifications {
   withdraw(context: ExecutionContext, key: string, selection?: "unread" | "all"): Promise<void>;
   /** The apps whose notifications a person can choose about: those that registered texts or whose events are listened to. */
   source(app: string): void;
-  list(context: ExecutionContext, input: { limit?: number; before?: string; unread?: boolean; app?: string }): Promise<NotificationPage>;
-  count(context: ExecutionContext): Promise<{ unread: number }>;
+  list(context: ExecutionContext, input: Partial<NotificationFilter>): Promise<NotificationPage>;
+  count(context: ExecutionContext, bySource?: boolean): Promise<{ unread: number; sources?: NotificationBucket[] }>;
   read(context: ExecutionContext, input: { ids?: string[]; all?: boolean; read?: boolean }): Promise<{ changed: string[]; unread: number }>;
   remove(context: ExecutionContext, ids: string[]): Promise<{ removed: string[]; unread: number }>;
   preferences(context: ExecutionContext): Promise<NotificationPreferences>;
@@ -137,6 +138,8 @@ export interface NotificationsService extends Notifications {
 }
 
 export interface ServiceOptions {
+  authorization?(): Authorization | undefined;
+  requiresRead?(app: string, type: string): boolean;
   repository: NotificationsRepository;
   tasks: Tasks;
   renderer: Renderer;
@@ -221,6 +224,31 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
 
   /** Notifications as one reader sees them: every person named as the directory names them now. */
   async function views(workspace: string, stored: StoredNotification[], reader: LocalizationContext): Promise<NotificationView[]> {
+    // History outlives access. Check each protected target once per page, including a page hydrated for the bell.
+    const authorization = options.authorization?.();
+    const readable = new Map<string, boolean>();
+    const blocked = new Set<string>();
+    for (const row of stored) {
+      const resource = row.resource;
+      if (!resource || !options.requiresRead?.(row.app, resource.type)) continue;
+      if (!authorization) {
+        blocked.add(row.id);
+        continue;
+      }
+      const key = JSON.stringify([row.user, resource.type, resource.id]);
+      if (!readable.has(key)) {
+        try {
+          await authorization.check({
+            workspace, actor: { id: row.user, name: row.user, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID(),
+          }, { workspace, ...resource }, "read");
+          readable.set(key, true);
+        } catch (error) {
+          if (!(error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden"))) log(error);
+          readable.set(key, false);
+        }
+      }
+      if (!readable.get(key)) blocked.add(row.id);
+    }
     const kept = new Map<string, string>();
     const pictures = new Map<string, string>();
     const ids = stored.flatMap((entry) => [...renderer.people(entry.title), ...renderer.people(entry.body), ...(entry.actor ? [entry.actor.id] : [])]);
@@ -270,6 +298,10 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
         )
       : undefined;
     return stored.map((entry) => {
+      if (blocked.has(entry.id)) return {
+        id: entry.id, app: entry.app, category: entry.category, title: renderer.text({ id: "notifications.unavailable" }, reader, kept),
+        at: entry.at, urgency: entry.urgency, ...(entry.readAt !== undefined ? { readAt: entry.readAt } : {}),
+      };
       const rawPersonalAgent = senders.get(entry.id);
       const personalAgent = rawPersonalAgent
         ? { ...rawPersonalAgent, ...(recipientOwner ? { owner: recipientOwner } : {}) }
@@ -598,7 +630,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       // A delivery during localization belongs to the next page snapshot, including its unread count.
       const { found, unread } = await repository.atomically(async store => {
         const found = await store.list(context.workspace, user, {
-          limit: limit + 1, ...(input.before ? { before: input.before } : {}), ...(input.unread ? { unread: true } : {}), ...(input.app ? { app: input.app } : {}),
+          limit: limit + 1, sources: input.sources, since: input.since, ...(input.before ? { before: input.before } : {}), ...(input.unread ? { unread: true } : {}), ...(input.app ? { app: input.app } : {}),
         });
         return { found, unread: await store.unread(context.workspace, user) };
       });
@@ -608,7 +640,15 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
         ...(found.length > limit ? { next: page[page.length - 1].id } : {}),
       };
     },
-    async count(context) { return { unread: await repository.unread(context.workspace, person(context)) }; },
+    async count(context, bySource) {
+      const user = person(context);
+      if (!bySource) return { unread: await repository.unread(context.workspace, user) };
+      await sweep(context.workspace);
+      return repository.atomically(async store => ({
+        unread: await store.unread(context.workspace, user),
+        sources: await store.unreadBySource(context.workspace, user),
+      }));
+    },
 
     async read(context, input) {
       const user = person(context);

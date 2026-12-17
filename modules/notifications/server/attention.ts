@@ -377,6 +377,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     if (request.attention?.kind) return request.attention.kind;
     if (request.app === "requests") return "notifications.request.pending";
     if (request.app === "notices") return "notifications.notice";
+    if (request.category === "mention" && request.app !== "chat") return "notifications.mention";
     if (request.app === "todos") {
       if (request.category === "reminder") return "todos.task.due";
       if (request.category === "assignment") return "todos.task.assigned";
@@ -386,7 +387,6 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     if (request.app === "chat") return request.category === "mention" ? "chat.mention" : "chat.direct";
     if (request.app === "calendar") return request.category === "invitation" ? "calendar.invitation" : "calendar.reminder";
     if (request.app === "notifications" && request.category === "test") return "notifications.test";
-    if (request.category === "mention") return "notifications.mention";
     return "notifications.notice";
   }
 

@@ -4488,12 +4488,20 @@ export function createChat(deps: ChatDeps) {
     },
 
     async mentions(context: ExecutionContext, input: { before?: number; limit?: number }) {
+      const positions = new Map<string, Map<string, number>>();
       const found = await repository.mentioning(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100), now: now() });
       const out: ChatMessage[] = [];
       for (const message of found) {
         try {
           const { conversation, member } = await within(context, message.conversation);
-          out.push(...await messageViews(context, conversation, member, [message]));
+          let reads = positions.get(conversation.id);
+          if (!reads) {
+            const rows = await repository.reads(context.workspace, context.actor.id, conversation.id);
+            reads = new Map(rows.map(row => [row.thread, row.position]));
+            positions.set(conversation.id, reads);
+          }
+          const unreadMention = message.position > (reads.get(message.thread || "") ?? 0);
+          for (const view of await messageViews(context, conversation, member, [message])) out.push({ ...view, unreadMention });
         } catch (error) {
           if (!(error instanceof WorkspaceError)) throw error;
         }

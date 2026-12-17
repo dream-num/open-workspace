@@ -188,6 +188,7 @@ export const approvals: ServerModule = {
         ],
       },
     ],
+    notificationResources: [{ app: "approvals", type: APPROVAL_REQUEST_RESOURCE }],
     attentionKinds: [
       {
         id: "approvals.request.assigned",

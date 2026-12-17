@@ -22,7 +22,7 @@ import {
   type P0CapAlertRow,
 } from "../schema/attention.ts";
 import {
-  deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
+  activeNotification, sourceCondition, deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
   notificationRow, notificationValues, pendingMentionColumnCount, pendingMentionColumns, pendingMentionRow, pendingMentionValues, preferenceRow, preferenceValues,
   type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PendingMentionRow, type PreferenceRow,
 } from "../schema/notifications.ts";
@@ -44,9 +44,18 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
     add: async (on, entry) => (await on.query(`INSERT INTO notifications (${notificationColumns}) VALUES (${marks(notificationColumnCount)})
       ON CONFLICT (workspace_id, user_id, notification_key) DO NOTHING`, notificationValues(entry))).rowCount === 1,
     get: async (on, workspace, id) => { const row = (await on.query<NotificationRow>("SELECT * FROM notifications WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && notificationRow(row); },
-    list: async (on, workspace, user, { before, unread, app, limit }) => {
+    list: async (on, workspace, user, { before, unread, app, limit, sources, since, resourceId }) => {
       const where = ["workspace_id = $1", "user_id = $2", "listed = 1"];
       const values: unknown[] = [workspace, user];
+      if (sources) where.push(sourceCondition(sources, value => { values.push(value); return `$${values.length}`; }));
+      if (resourceId !== undefined) {
+        values.push(resourceId);
+        where.push(`resource_id = $${values.length}`);
+      }
+      if (since !== undefined) {
+        values.push(since);
+        where.push(`at >= $${values.length}`);
+      }
       if (before !== undefined) {
         values.push(before);
         where.push(`(at, id) < (SELECT at, id FROM notifications WHERE id = $${values.length} AND workspace_id = $1 AND user_id = $2)`);
@@ -56,6 +65,9 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       values.push(limit);
       return (await on.query<NotificationRow>(`SELECT * FROM notifications WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(notificationRow);
     },
+    unreadBySource: async (on, workspace, user) => (await on.query<{ app: string; category: string; unread: number }>(
+      `SELECT app, category, COUNT(*)::int AS unread FROM notifications WHERE workspace_id = $1 AND user_id = $2
+       AND read_at IS NULL AND listed = 1 AND ${activeNotification} GROUP BY app, category`, [workspace, user])).rows,
     unread: async (on, workspace, user) => Number((await on.query<{ n: string }>("SELECT COUNT(*) AS n FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NULL AND listed = 1", [workspace, user])).rows[0].n),
     mark: async (on, workspace, user, ids, readAt) => {
       if (ids && !ids.length) return [];

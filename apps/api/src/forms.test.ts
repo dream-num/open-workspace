@@ -940,7 +940,7 @@ copilotScenario("BP56 F.6: form created, published, answered and read over MCP; 
     {
       text: JSON.stringify({
         overview: "Respondents requested faster forms.",
-        themes: [{ theme: "Performance", count: 1, examples: ["Build faster forms"] }],
+        themes: [{ theme: "Performance", answers: [1, 1, 99] }],
       }),
     },
   ]);
@@ -985,6 +985,7 @@ copilotScenario("BP56 F.6: form created, published, answered and read over MCP; 
   }, ada);
   assert.match(summarized.overview, /faster forms/i);
   assert.equal(summarized.themes[0]?.theme, "Performance");
+  assert.equal(summarized.themes[0]?.count, 1);
 
   // 3) Copilot secretary ask-list default: forms.response.submit requires confirmation (`ask`) under copilot.agentSubmitForms!
   const explained = await ok<{ decision: string; rule: { key: string; value: string } }>(

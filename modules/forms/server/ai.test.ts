@@ -221,6 +221,26 @@ test("option suggestions exclude existing and repeated labels without changing t
   assert.deepEqual(await suggestOptionsWithModel(modelReturning({ options: ["bus"] }), ctx, form, "q1"), []);
 });
 
+test("retries classify only missing answers and cannot invent counts or example quotes", async () => {
+  const form = { title: "Survey", questions: [{ id: "q", title: "Feedback", type: "paragraph" }] } as unknown as FormDefinition;
+  const responses = ["Slow", "Slow", "Offline"].map(q => ({ answers: { q } })) as unknown as FormResponseView[];
+  let calls = 0;
+  const models = {
+    async generate(input: { messages: { content: string }[] }) {
+      calls++;
+      if (calls === 2) assert.doesNotMatch(input.messages[1].content, /Slow/);
+      return { output: { overview: "One hundred answers", themes: [
+        { theme: "Issues", answers: [1, 1, 9], count: 100, examples: ["Invented"] },
+      ] } };
+    },
+  } as unknown as ModelService;
+  const { overview, themes } = await summarizeResponsesWithModel(models, ctx, form, responses);
+  assert.equal(calls, 2);
+  assert.equal(overview, "Issues");
+  assert.deepEqual(themes, [{ theme: "Issues", count: 3, examples: ["Slow", "Offline"] }]);
+  await assert.rejects(summarizeResponsesWithModel(modelReturning({ overview: "Partial", themes: [] }), ctx, form, responses), /response summary/i);
+});
+
 test("response pages preserve question identity and all answers across a multilingual form", async () => {
   const seen: string[] = [];
   const models = {
@@ -228,7 +248,8 @@ test("response pages preserve question identity and all answers across a multili
       const text = input.messages[1].content;
       assert.ok(text.length < 8000);
       seen.push(...text.match(/answer-\d+-\d+/g) ?? []);
-      return { output: { overview: "Grouped responses", themes: [] } };
+      const answers = [...text.matchAll(/"id":(\d+)/g)].map(hit => Number(hit[1]));
+      return { output: { overview: "Grouped responses", themes: [{ theme: "Feedback", answers }] } };
     },
   } as unknown as ModelService;
   const questions = Array.from({ length: 10 }, (_, i) => ({ id: String(i), title: "Question " + i, type: "paragraph" }));
@@ -238,6 +259,8 @@ test("response pages preserve question identity and all answers across a multili
   })) as unknown as FormResponseView[];
   const answer = await summarizeResponsesWithModel(models, ctx, form, responses);
   assert.equal(answer.openQuestionsAnalyzed, 10);
+  assert.equal(answer.themes.length, 1);
+  assert.equal(answer.themes[0].count, 600);
   assert.equal(seen.length, 600);
   assert.equal(new Set(seen).size, 600);
 });

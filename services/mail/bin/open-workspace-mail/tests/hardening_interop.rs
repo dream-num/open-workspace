@@ -259,6 +259,10 @@ async fn start_mock_gateway(
     let app = Router::new()
         .route("/internal/mail-gateway/v1/route", post(route_fn))
         .route("/internal/mail-gateway/v1/auth", post(auth_fn))
+        .route(
+            "/internal/mail-gateway/v1/message",
+            post(|| async { Json(serde_json::json!({ "allowed": true })) }),
+        )
         .route("/internal/mail-gateway/v1/events/arrived", post(arrived_fn))
         .with_state(GwState {
             secret,

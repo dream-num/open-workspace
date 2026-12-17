@@ -156,7 +156,10 @@ export function mailPolicy({ configuration, repository, memberships, administrat
     const own = { inbound: input.inbound, domains: list, outbound: input.outbound };
     if (scope === "address") {
       if (!before.address || !options) throw invalid("Select a group address and its sending permissions.");
-      if (options.active !== false) await checkAddress(workspace, before.address);
+      // Pausing an existing route must work even after DNS verification lapses.
+      // An inactive route still reserves the address, so a new claim must be checked.
+      const current = options.active === false && before.version !== "0" ? await repository.groupRoute(before.address) : undefined;
+      if (current?.workspace !== workspace || current.groupId !== id) await checkAddress(workspace, before.address);
       const replyAddress = options.replyAddress?.trim().toLowerCase();
       if (options.reply === "custom" && (!replyAddress || !/^[^@\s<>,;]+@[^@\s<>,;]+$/.test(replyAddress))) throw invalid("Enter a valid reply address.");
       if (options.active !== false && options.sendAs === "members" && await memberships?.groupAllowsSelfJoin?.(workspace, id!)) throw forbidden();

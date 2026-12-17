@@ -605,6 +605,9 @@ impl SmtpInServer {
                 sender: input.mail_from.clone().unwrap_or_default(),
                 author: header_from.to_owned(),
                 message_id: parsed.message_id.clone(),
+                message_digest: Some(open_workspace_mail_store::repo::messages::message_digest(
+                    &input.raw_bytes,
+                )),
                 in_reply_to: parsed.in_reply_to.clone(),
                 subject: parsed.subject.clone(),
                 text: parsed.body_text.chars().take(20000).collect(),

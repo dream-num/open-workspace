@@ -393,6 +393,8 @@ export interface MailReplyRoute {
   messageId: string;
   peers: string[];
   externalSender?: string;
+  messageDigest?: string;
+  members?: string[];
   groupId?: string;
   topicId?: string;
   createdAt: number;

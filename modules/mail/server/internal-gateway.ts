@@ -267,7 +267,7 @@ export function registerMailInternalGateway(options: MailInternalGatewayOptions)
     workspace: string; address: string; sender: string; author: string; messageId: string;
     inReplyTo: string[]; subject: string; text: string; inbox: boolean; authenticationFailed: boolean;
     submittingUser?: string; recipients: string[]; verifiedSender?: boolean; submitted?: boolean; visible?: string[];
-    listReplyTo?: string; directRecipients?: string[]; discussion?: { groupId: string; topicId: string };
+    messageDigest?: string; listReplyTo?: string; directRecipients?: string[]; discussion?: { groupId: string; topicId: string };
   } }>("/internal/mail-gateway/v1/message", { schema: { hide: true } }, async (request, reply) => {
     if (!requireInternalAuth(request)) return reply.code(401).send({ error: "unauthorized" });
     const { external, repository } = options;
@@ -361,6 +361,8 @@ export function registerMailInternalGateway(options: MailInternalGatewayOptions)
       await external.checkAddress(workspace, address);
       const messageId = normalizedId(data.messageId);
       const known = messageId && await repository.replyRoute(workspace, address, messageId);
+      const mailboxes = await external.localMailboxes(workspace);
+      const members = [...new Set(group.recipients.flatMap(person => mailboxes.get(person.user) ?? []))];
       if (!known) {
         const context: ExecutionContext = {
           workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID(),
@@ -370,18 +372,19 @@ export function registerMailInternalGateway(options: MailInternalGatewayOptions)
           ...(authenticReply && previous?.topicId && { topicId: previous.topicId }),
         });
         if (!archived || archived.groupId !== route.groupId) return denied;
-        if (messageId) await repository.putReplyRoute({
+        if (messageId && !await repository.putReplyRoute({
           workspace, address, messageId, peers: [], externalSender: author, groupId: archived.groupId,
-          ...(archived.moderationState === "approved" && { topicId: archived.topicId }), createdAt: now(),
-        });
-        if (archived.moderationState !== "approved") return { allowed: true, members: [] };
-      } else {
-        // An SMTP retry must never deliver a different body under an already moderated Message-ID.
-        return { allowed: true, members: [] };
+          ...(archived.moderationState === "approved" && { topicId: archived.topicId, messageDigest: data.messageDigest, members }),
+          createdAt: now(),
+        })) return denied;
+        return { allowed: true, members: archived.moderationState === "approved" ? members : [] };
       }
-      const mailboxes = await external.localMailboxes(workspace);
-      const members = group.recipients.flatMap(person => mailboxes.get(person.user) ?? []);
-      return { allowed: true, members: [...new Set(members)] };
+      // A 451 can follow a partial fan-out. Native per-mailbox idempotency fills only
+      // missing copies. Reuse neither approval nor audience for a changed message.
+      if (!known.topicId || known.externalSender !== author || known.groupId !== route.groupId ||
+          !data.messageDigest || known.messageDigest !== data.messageDigest) return { allowed: true, members: [] };
+      const original = new Set(known.members);
+      return { allowed: true, members: members.filter(member => original.has(member)) };
     } catch (error) {
       if (error instanceof WorkspaceError && ["invalid_input", "forbidden", "conflict"].includes(error.code)) return denied;
       throw error;

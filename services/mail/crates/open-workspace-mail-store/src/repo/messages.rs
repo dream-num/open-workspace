@@ -70,6 +70,11 @@ pub struct IngestMessageResult {
     pub duplicate: bool,
 }
 
+/// Identify identical wire messages across temporary SMTP failures and import retries.
+pub fn message_digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
 impl MailStore {
     pub async fn ingest_message(
         &self,
@@ -87,8 +92,8 @@ impl MailStore {
     ) -> Result<IngestMessageResult, MailError> {
         let mut parsed = parse_rfc5322(&input.raw_bytes, &input.limits)?;
         if parsed.generated_message_id {
-            let digest = Sha256::digest(&input.raw_bytes);
-            parsed.message_id = format!("{}@imported.local", hex::encode(&digest[..12]));
+            let digest = message_digest(&input.raw_bytes);
+            parsed.message_id = format!("{}@imported.local", &digest[..24]);
         }
         self.ingest_parsed(input, parsed).await
     }

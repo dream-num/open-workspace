@@ -6,7 +6,9 @@ Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, de
 
 ## Group mail
 
-Google Groups shows an address and membership subscription in My groups. The Mail composer keeps the group address in From, separate from the personal mailbox where Sent is stored. Group conversations offer explicit reply targets. The administration panel uses the existing settings row, selection control, source labels and effective permissions table in both interface packs. The extra source table is an Open Workspace design. No new Google measurements were taken for it.
+Google Groups shows an address and membership subscription in My groups. The Mail composer keeps the group address in From, separate from the personal mailbox where Sent is stored. Group conversations offer explicit reply targets. The administration panel uses the existing settings row, selection control, source labels and effective permissions table in both interface packs. In the supplied 4288 × 2361 Google Groups reference the two-line group entry runs from y=424 to y=514 (90 image pixels), with a 56 image-pixel avatar and a separate subscription selector. These are screenshot pixels, without an assumed CSS scale.
+
+The source table and the administrator assistant are specific to Open Workspace. At 1440 × 900 in Chrome both packs use a 16 CSS px gap between form sections and a 12 CSS px inset for the selected-scope request. Opening the help text shows a read-only prompt with the exact target. Copying it never executes an action. The address can be paused while keeping internal discussions.
 
 ## The inbox
 

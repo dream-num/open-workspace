@@ -120,6 +120,7 @@ pub struct MessageCheck {
     pub authentication_failed: bool,
     pub verified_sender: bool,
     pub submitted: bool,
+    pub message_digest: Option<String>,
     pub list_reply_to: Option<String>,
     pub discussion: Option<ReplyDiscussion>,
     pub direct_recipients: Vec<String>,

@@ -208,8 +208,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("organization.group.member.role.set", { id, userId: "ada", role: "member" });
     assert.equal((await srv.capability("mail.message.send", send(BOB, "Revoked"), ada)).status, 403);
     assert.deepEqual((await get("user", "ada")).identities, []);
+    // The gateway may be retried after an individual mailbox temporarily failed.
+    const retry = async (messageDigest: string) => {
+      const response = await srv.call("POST", "/internal/mail-gateway/v1/message", {
+        workspace: "default", address: list, sender: peerAddress, author: peerAddress,
+        messageId: "retry@remote-peer.test", subject: "Retry", text: "Test", messageDigest,
+        inbox: true, authenticationFailed: false, inReplyTo: [], recipients: [list],
+      }, { authorization: "Bearer " + fixture.internalSecret });
+      assert.equal(response.status, 200);
+      return response.body.members as string[];
+    };
+    assert.deepEqual((await retry("a".repeat(64))).sort(), [ALICE, BOB].sort());
+    assert.deepEqual(await retry("b".repeat(64)), []);
     // The list policy does not opt members back in or bypass moderation.
     await ok("organization.group.preference.update", { id, subscription: "none" }, grace);
+    assert.deepEqual(await retry("a".repeat(64)), [ALICE]);
     assert.match(await inbound(smtpPort, peerAddress, list, "Subscription check"), /^250/);
     await inbox(ALICE, "Subscription check");
     const delivery = await ok<{ messages: unknown[] }>("mail.message.search", { mailbox: BOB, subject: "Subscription check" }, grace);
@@ -232,6 +245,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // A directory name cannot divert a real mailbox or an unowned address.
     for (const email of [BOB, peerAddress]) {
       const collision = await ok<{ id: string }>("organization.group.create", { name: "Collision " + email, email });
+      assert.equal((await srv.capability("mail.external.set", {
+        scope: "address", id: collision.id, version: "0", options: { active: false, sendAs: "off", reply: "sender" },
+      }, hedy)).status, 400);
       const sent = await ok<{ recipients: { address: string }[] }>("mail.message.send", {
         mailbox: ALICE, to: [email], subject: "Direct " + email, text: "Not a post",
       }, ada);

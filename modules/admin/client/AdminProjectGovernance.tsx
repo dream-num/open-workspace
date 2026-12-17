@@ -301,7 +301,7 @@ export default function AdminProjectGovernance() {
 
   return (
     <div data-testid="admin-decisions-page">
-      <h1>{t("admin.decisions.title")}</h1>
+      <h1>{t("admin.admin.projects.apps.name")}</h1>
       <p className="ad-lead">{t("admin.decisions.lead")}</p>
 
       {error && <div className="da-banner da-banner--error" role="alert">{error}</div>}

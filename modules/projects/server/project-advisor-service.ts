@@ -154,13 +154,17 @@ export function createGoalAdvisorService(options: GoalAdvisorServiceOptions) {
     if (context.actor.kind === "system") {
       const goal = await goalsRepository.getGoal(context.workspace, input.projectId);
       if (!goal) throw new WorkspaceError("not_found", `Project "${input.projectId}" was not found.`);
+      if (goal.state !== "active") throw new WorkspaceError("precondition_failed", "Only an active project can be changed.");
     } else {
       await goalsService.requireGoalAccess(context, input.projectId, "collect");
     }
 
     // Deduplicate identical open findings so repeated runs stay clean.
-    const existingOpen = await goalsRepository.listFindings(context.workspace, input.projectId, "open");
-    const duplicate = existingOpen.find((f) => f.kind === input.kind && f.title === title);
+    const existingOpen = context.actor.kind === "system"
+      ? await goalsRepository.listFindings(context.workspace, input.projectId, "open")
+      : await goalsService.visibleFindings(context, input.projectId, "open");
+    const anchorsJson = JSON.stringify(input.anchors ?? []);
+    const duplicate = existingOpen.find(f => f.kind === input.kind && f.title === title && f.anchorsJson === anchorsJson);
     if (duplicate) {
       return materializeGoalFinding(duplicate);
     }
@@ -174,7 +178,7 @@ export function createGoalAdvisorService(options: GoalAdvisorServiceOptions) {
       severity: input.severity,
       title,
       summary,
-      anchorsJson: JSON.stringify(input.anchors ?? []),
+      anchorsJson,
       status: "open",
       sourcePath: input.sourcePath ?? "rule",
       resolvedBy: null,
@@ -202,7 +206,7 @@ export function createGoalAdvisorService(options: GoalAdvisorServiceOptions) {
     if (status && !GOAL_ADVISOR_STATUSES.includes(status)) {
       throw new WorkspaceError("invalid_input", `Unsupported finding status: ${String(status)}`);
     }
-    const rows = await goalsRepository.listFindings(context.workspace, projectId, status);
+    const rows = await goalsService.visibleFindings(context, projectId, status);
     return rows.map(materializeGoalFinding);
   }
 
@@ -216,7 +220,7 @@ export function createGoalAdvisorService(options: GoalAdvisorServiceOptions) {
     if (!GOAL_ADVISOR_STATUSES.includes(status)) {
       throw new WorkspaceError("invalid_input", `Unsupported finding status: ${String(status)}`);
     }
-    const rows = await goalsRepository.listFindings(context.workspace, projectId);
+    const rows = await goalsService.visibleFindings(context, projectId);
     if (!rows.some(row => row.id === findingId)) {
       throw new WorkspaceError("not_found", "Finding unavailable in this project.");
     }
@@ -241,7 +245,7 @@ export function createGoalAdvisorService(options: GoalAdvisorServiceOptions) {
     const [bindings, linkedDecisionIds, existingFindings] = await Promise.all([
       goalsService.readableBindings(context, goal.id),
       goalsRepository.listLinkedDecisionIds(context.workspace, goal.id),
-      goalsRepository.listFindings(context.workspace, goal.id),
+      goalsService.visibleFindings(context, goal.id),
     ]);
     const decisionIds = [...new Set([
       ...(goal.primaryDecisionId ? [goal.primaryDecisionId] : []),
@@ -250,7 +254,7 @@ export function createGoalAdvisorService(options: GoalAdvisorServiceOptions) {
 
     const created: GoalAdvisorFinding[] = [];
     const emit = async (finding: Omit<RecordAdvisorFindingInput, "projectId">) => {
-      const before = await goalsRepository.listFindings(context.workspace, goal.id, "open");
+      const before = await goalsService.visibleFindings(context, goal.id, "open");
       const already = before.find((f) => f.kind === finding.kind && f.title === finding.title);
       if (already) return;
       const saved = await recordAdvisorFinding(context, { ...finding, projectId: goal.id });
@@ -493,7 +497,7 @@ export function createGoalAdvisorService(options: GoalAdvisorServiceOptions) {
     const modelSvc = options.models?.();
     if (modelSvc) {
       // A model finding is visible to the entire project. Keep personal source data out of its input.
-      const currentOpenFindings = await goalsRepository.listFindings(context.workspace, goal.id, "open");
+      const currentOpenFindings = await goalsService.visibleFindings(context, goal.id, "open");
       const alreadyHasOpenModelFinding = currentOpenFindings.some((f) => f.sourcePath === "model");
       if (!alreadyHasOpenModelFinding) {
         const advisorPayload = {

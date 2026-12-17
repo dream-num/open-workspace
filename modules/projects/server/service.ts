@@ -456,7 +456,7 @@ export function createProjectRecordsService(options: ProjectRecordsServiceOption
       return out;
     }
     if (options.isManagerVisibilityEnabled) {
-      const enabled = await options.isManagerVisibilityEnabled(context.workspace).catch(() => true);
+      const enabled = await options.isManagerVisibilityEnabled(context.workspace).catch(() => false);
       if (!enabled) return out;
     }
     if (options.memberships.reportIds) {
@@ -495,7 +495,7 @@ export function createProjectRecordsService(options: ProjectRecordsServiceOption
     if (!options.memberships || !ownerId || ownerId === context.actor.id) return false;
     if (context.actor.kind === "system" || context.role === "guest" || context.actor.kind === "service") return false;
     if (options.isManagerVisibilityEnabled) {
-      const enabled = await options.isManagerVisibilityEnabled(context.workspace).catch(() => true);
+      const enabled = await options.isManagerVisibilityEnabled(context.workspace).catch(() => false);
       if (!enabled) return false;
     }
     if (options.memberships.reportIds || options.memberships.memberProfiles) {

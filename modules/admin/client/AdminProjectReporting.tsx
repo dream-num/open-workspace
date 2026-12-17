@@ -153,7 +153,7 @@ export default function AdminProjectReporting() {
 
   return (
     <div data-testid="admin-decisions-reporting-page">
-      <h1>{t("admin.decisionsReport.title")}</h1>
+      <h1>{t("admin.admin.projects.reporting.name")}</h1>
       <p className="ad-lead">{t("admin.decisionsReport.lead")}</p>
 
       <div className="da-banner da-banner--info" data-testid="decisions-privacy-banner">

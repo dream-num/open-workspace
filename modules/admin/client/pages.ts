@@ -13,7 +13,7 @@ export const reportPages: AdminPage[] = [
   // Organization trend summary, app adoption & member/admin activity reports (BP16).
   { id: "console.reports", section: "reporting", name: "Reports", messages: "admin", order: 20, privileges: { organization: [ids.adminReportsRead, ids.reportsRead] }, Page: lazy(() => import("./org-reports")) },
   // Aggregate S.1-protected decision value measures by type & department (BP76; Z.9, Z.11).
-  { id: "projects.reporting", section: "reporting", name: "Projects", messages: "admin", order: 25, requiresSuite: FEATURE_SUITES.projectsGovernance, privileges: { organization: [ids.adminProjectsManage, ids.adminReportsRead] }, Page: lazy(() => import("./AdminProjectReporting")) },
+  { id: "projects.reporting", section: "reporting", name: "Project reports", messages: "admin", order: 25, requiresSuite: FEATURE_SUITES.projectsGovernance, privileges: { organization: [ids.adminProjectsManage, ids.adminReportsRead] }, Page: lazy(() => import("./AdminProjectReporting")) },
   // Member-submitted product feedback issues with optional edited screenshots (BP82; RD.3).
   { id: "console.feedback", section: "reporting", name: "Product feedback", messages: "admin", order: 28, privileges: { organization: [ids.adminReportsRead] }, Page: lazy(() => import("./AdminFeedback")) },
   // Security posture recommendations & score dashboard (BP31).

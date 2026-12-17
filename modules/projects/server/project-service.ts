@@ -21,6 +21,7 @@ import {
   type GoalAdvisorFinding,
   type GoalAdvisorFindingKind,
   type GoalAdvisorSeverity,
+  type GoalAdvisorStatus,
   type GoalBinding,
   type GoalBindingRole,
   type GoalInitiationMode,
@@ -44,6 +45,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
   materializeGoalBinding,
+  materializeGoalFinding,
   materializeGoalParticipant,
   type ProjectsRepository,
   type StoredProject,
@@ -149,6 +151,7 @@ export interface ProjectsServiceOptions {
   governanceRepository?: ProjectGovernanceRepository;
   retention?: () => RetentionPort | undefined;
   communication?: ReturnType<typeof projectCommunication>;
+  retentionTarget?(context: ExecutionContext, binding: GoalBinding): Promise<{ app: "drive"; resourceId: string; containerId?: string; userId?: string | null } | undefined>;
   preserve?(context: ExecutionContext, binding: GoalBinding): Promise<void>;
   release?(context: ExecutionContext, binding: GoalBinding): Promise<void>;
   savedIds?(workspace: string, projectId: string): Promise<string[]>;
@@ -376,7 +379,7 @@ export function createProjectsService(options: ProjectsServiceOptions) {
 
   async function managerVisibilityOn(workspaceId: string): Promise<boolean> {
     if (!options.isManagerVisibilityEnabled) return true;
-    return options.isManagerVisibilityEnabled(workspaceId).catch(() => true);
+    return options.isManagerVisibilityEnabled(workspaceId).catch(() => false);
   }
 
   async function reportingSubtreeOf(workspaceId: string, managerUserId: string): Promise<TeamMemberSummary[]> {
@@ -456,6 +459,7 @@ export function createProjectsService(options: ProjectsServiceOptions) {
     }
     const participants = await goalsRepository.listParticipants(context.workspace, goal.id);
     const directRole = await roleOfCallerInGoal(context, goal, participants);
+    if (requirement === "collect") requireActive(goal);
 
     if (authorization && context.actor.kind !== "system") {
       const action =
@@ -647,6 +651,30 @@ export function createProjectsService(options: ProjectsServiceOptions) {
     return result;
   }
 
+  // Approval events may outlive both a grant and the binding. Check the original source
+  // even on historical findings, before counting them or passing them to a model.
+  async function visibleFindings(context: ExecutionContext, projectId: string, status?: GoalAdvisorStatus) {
+    const rows = await goalsRepository.listFindings(context.workspace, projectId, status);
+    const approvals = new Map<string, Promise<boolean>>();
+    const result = [];
+    for (const row of rows) {
+      const { anchors } = materializeGoalFinding(row);
+      let visible = true;
+      for (const { resource } of anchors) {
+        if (resource.type !== "approvals.request") continue;
+        if (!approvals.has(resource.id)) {
+          approvals.set(resource.id, readSource(context, resource.type, resource.id).then(() => true, () => false));
+        }
+        if (resource.workspace !== context.workspace || !await approvals.get(resource.id)) {
+          visible = false;
+          break;
+        }
+      }
+      if (visible) result.push(row);
+    }
+    return result;
+  }
+
   async function readableBindings(context: ExecutionContext, projectId: string) {
     await requireGoalAccess(context, projectId, "read");
     return visibleBindings(context, projectId);
@@ -694,7 +722,7 @@ export function createProjectsService(options: ProjectsServiceOptions) {
       preloadedParticipants ? Promise.resolve(preloadedParticipants) : goalsRepository.listParticipants(workspaceId, goal.id),
       visibleBindings(context, goal.id),
       goalsRepository.listLinkedDecisionIds(workspaceId, goal.id),
-      goalsRepository.listFindings(context.workspace, goal.id, "open"),
+      visibleFindings(context, goal.id, "open"),
       goalsRepository.listWatches(workspaceId, { projectId: goal.id, status: "watching" }),
       goalsRepository.listReports(workspaceId, goal.id),
       options.savedIds?.(workspaceId, goal.id),
@@ -1095,12 +1123,23 @@ export function createProjectsService(options: ProjectsServiceOptions) {
       if (!hasSavedContent(binding)) continue;
       const source = binding.resourceType === COMMUNICATION
         ? await options.communication?.retentionTarget(context, materializeGoalBinding(binding))
-        : { app: "drive" as const, resourceId: binding.resourceId };
+        : await options.retentionTarget?.(context, materializeGoalBinding(binding));
       if (!source) throw held();
-      const result = await retention.canDeleteByPolicy(context, {
-        ...source, userIds: [...userIds, binding.addedBy], createdAt: binding.addedAt, asOf: now(),
-      });
-      if (!result.allowed) throw held();
+      const entry = source.app === "drive" ? await options.documents?.()?.entry(workspace, source.resourceId) : undefined;
+      const custodian = "userId" in source ? source.userId : undefined;
+      const owners = [...userIds, binding.addedBy];
+      if (custodian) owners.push(custodian);
+      if (entry?.owner) owners.push(entry.owner);
+      // A move or a change of ownership must not bypass holds on either drive.
+      const containers = new Set([source.containerId]);
+      if (entry) containers.add(entry.sharedDriveId ?? entry.driveId);
+      for (const containerId of containers) {
+        const result = await retention.canDeleteByPolicy(context, {
+          app: source.app, resourceId: source.resourceId, containerId, scope: containerId,
+          userIds: owners, createdAt: binding.addedAt, asOf: now(),
+        });
+        if (!result.allowed) throw held();
+      }
     }
     const decisions = new Set(goal.primaryDecisionId ? [goal.primaryDecisionId, ...linked] : linked);
     for (const id of decisions) {
@@ -1281,6 +1320,9 @@ export function createProjectsService(options: ProjectsServiceOptions) {
     const { goal, participants } = await requireGoalAccess(context, projectId, "manage");
     const goalRef: ResourceRef = { workspace: context.workspace, type: PROJECT_RESOURCE_TYPE, id: goal.id };
     if (!authorization) throw new WorkspaceError("unavailable", "Sharing is unavailable.");
+    if (subject.kind === "members" && role !== "viewer") {
+      throw new WorkspaceError("invalid_input", "Organization-wide project sharing is view-only.");
+    }
     const access = await authorization.grant(context, goalRef, subject, role);
     const grants = await enrichGrantSubjects(context.workspace, access.grants);
     const hydrated = await hydrateGoal(context, goal, participants);
@@ -1425,7 +1467,7 @@ export function createProjectsService(options: ProjectsServiceOptions) {
     const [bindings, decisionIds, findings, watches] = await Promise.all([
       visibleBindings(context, goal.id),
       goalsRepository.listLinkedDecisionIds(context.workspace, goal.id),
-      goalsRepository.listFindings(context.workspace, goal.id),
+      visibleFindings(context, goal.id),
       goalsRepository.listWatches(context.workspace, { projectId: goal.id }),
     ]);
     const allDecisionIds = [...new Set([
@@ -1545,7 +1587,7 @@ export function createProjectsService(options: ProjectsServiceOptions) {
   ): Promise<ActiveGoalSummary> {
     const [bindings, openFindings] = await Promise.all([
       visibleBindings(context, goal.id),
-      goalsRepository.listFindings(context.workspace, goal.id, "open"),
+      visibleFindings(context, goal.id, "open"),
     ]);
     return {
       id: goal.id,
@@ -1704,6 +1746,7 @@ export function createProjectsService(options: ProjectsServiceOptions) {
     requireGoalAccess,
     hydrateGoal,
     readableBindings,
+    visibleFindings,
     async canReadReport(context: ExecutionContext, type: string, id: string) {
       if (type !== "drive.file" && type !== "sites.site") return false;
       return readSource(context, type, id).then(() => true, () => false);

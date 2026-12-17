@@ -215,6 +215,8 @@ export function createGoalWatchService(options: GoalWatchServiceOptions) {
     detail: Record<string, unknown>,
   ): Promise<GoalWatch> {
     const at = now();
+    const project = await goalsRepository.getGoal(watch.workspaceId, watch.projectId);
+    if (project?.state !== "active") return materializeGoalWatch(watch);
     let linkedReviewId = watch.linkedReviewId;
 
     // A date reminder alone must not bring forward the review of an unrelated record.
@@ -343,7 +345,7 @@ export function createGoalWatchService(options: GoalWatchServiceOptions) {
     for (const b of bindings) {
       if (b.bindingRole !== "primary_artifact" || triggeredProjectIds.has(b.projectId)) continue;
       const goal = await goalsRepository.getGoal(workspaceId, b.projectId);
-      if (!goal) continue;
+      if (goal?.state !== "active") continue;
       const linkedIds = [...new Set([
         ...(goal.primaryDecisionId ? [goal.primaryDecisionId] : []),
         ...(await goalsRepository.listLinkedDecisionIds(workspaceId, goal.id)),

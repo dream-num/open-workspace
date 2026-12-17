@@ -33,7 +33,7 @@ async function fixture() {
     async release(_workspace, _project, id) { store.delete(id); },
     async savedIds() { return [...store.keys()]; },
   };
-  const message = { id: "note", conversation: "room", text: "First offer", sentAt: 100 };
+  const message = { sender: { id: "author" }, id: "note", conversation: "room", text: "First offer", sentAt: 100 };
   const state = { changed: false, temporary: false, withdrawn: false, protected: false, readable: true, held: false };
   const registry = {
     definitions: () => ["chat.message.get", "mail.anchor.resolve", "office.comment.list"]
@@ -59,6 +59,7 @@ async function fixture() {
     repository,
     registry: () => registry,
     documents: () => ({
+      async entry() { return { id: "file", owner: "author", sharedDriveId: "legal" }; },
       async find() { return { id: "file", protected: state.protected }; },
       async allowed() { return true; },
     }) as unknown as Documents,
@@ -71,6 +72,8 @@ async function fixture() {
     governanceRepository: memoryProjectGovernanceRepository(),
     retention: () => ({
       async canDeleteByPolicy(_context, input) {
+        if (state.held && input.app === "chat" && input.userIds?.includes("author")) return { allowed: false };
+        if (state.held && input.app === "drive" && input.containerId === "legal") return { allowed: false };
         return { allowed: !(state.held && input.app === "mail" && input.resourceId === "email" && input.containerId === "sales@example.test") };
       },
     }) as RetentionPort,
@@ -99,6 +102,9 @@ test("a project keeps only the selected message and checks source access after e
   assert.equal((await service.bindResource(owner, project.id, input)).id, linked.id);
   assert.equal(store.size, 1);
   assert.doesNotMatch(JSON.stringify(changes), /First offer|room|"note"/);
+  state.held = true;
+  await assert.rejects(service.unbindResource(owner, project.id, linked.resource, linked.id), { code: "conflict" });
+  state.held = false;
   state.changed = true;
   const [original] = (await get()).bindings;
   assert.equal(anchorQuoteOf(original.communication!.anchor)?.exact, "First offer");
@@ -134,7 +140,7 @@ test("mail and comment links verify the exact text, omit surrounding content and
   state.protected = true;
   await assert.rejects(service.bindResource(owner, project.id, file), { code: "not_found" });
   state.protected = false;
-  await service.bindResource(owner, project.id, file);
+  const comment = await service.bindResource(owner, project.id, file);
   assert.equal((await get()).bindings.length, 2);
   assert.doesNotMatch(JSON.stringify([...store.values()]), /Secret|Private|Separate reply/);
   assert.doesNotMatch(JSON.stringify(changes), /sales@example|Email offer|File offer/);
@@ -144,6 +150,7 @@ test("mail and comment links verify the exact text, omit surrounding content and
   state.readable = true;
   state.held = true;
   await assert.rejects(service.unbindResource(owner, project.id, linked.resource, linked.id), { code: "conflict" });
+  await assert.rejects(service.unbindResource(owner, project.id, comment.resource, comment.id), { code: "conflict" });
   assert.equal(store.has(linked.id), true);
   assert.equal((await get()).bindings.length, 2);
   assert.deepEqual((await get(viewer)).bindings, []);

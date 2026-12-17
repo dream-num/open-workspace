@@ -42,7 +42,8 @@ test("GoalReportService generates SmartDoc, Slides, and Briefing Site with compa
     events,
     authorization: {
       register() {},
-      async check(ctx: ExecutionContext) {
+      async check(ctx: ExecutionContext, _source: unknown, action: string) {
+        if (ctx.actor.id === "viewer" && action === "read") return { role: "viewer", capabilities: {} };
         if (ctx.actor.id !== "ada") throw new Error("Access denied");
         return { role: "manager", capabilities: { canManageAccess: true } };
       },
@@ -168,6 +169,11 @@ test("GoalReportService generates SmartDoc, Slides, and Briefing Site with compa
     ],
   });
 
+  await assert.rejects(reportService.generateReport(asUser("viewer", "Viewer"), {
+    projectId: goal.id, format: "smartdoc",
+  }), /Access denied/);
+  assert.equal(executedCalls.length, 0);
+
   // 1. Smart Doc report (model-synthesized, with outer idempotencyKey derived for nested artifact call)
   const docReport = await reportService.generateReport(
     { ...ada, idempotencyKey: "copilot.run:r1:call1" },
@@ -252,5 +258,11 @@ test("GoalReportService generates SmartDoc, Slides, and Briefing Site with compa
   assert.match(String(escapedCall.input.text), /14\\:30/);
   assert.match(String(escapedCall.input.text), /1\\:2/);
 
+  await goalsService.archiveGoal(ada, goal.id);
+  const count = executedCalls.length;
+  await assert.rejects(reportService.generateReport(ada, {
+    projectId: goal.id, format: "smartdoc",
+  }), { code: "precondition_failed" });
+  assert.equal(executedCalls.length, count);
   assert.equal(publishedEvents.filter((e) => e.type === "projects.project.report.generated").length, 4);
 });

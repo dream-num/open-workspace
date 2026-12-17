@@ -1293,6 +1293,7 @@ export const projects: ServerModule = {
         registry: getCapabilities,
       }),
       preserve: materials.preserve,
+      retentionTarget: materials.retentionTarget,
       release: materials.release,
       savedIds: materials.savedIds,
       goalsRepository,
@@ -1376,12 +1377,6 @@ export const projects: ServerModule = {
               ? "returned"
               : "withdrawn";
         const isRisk = outcome !== "approved";
-        const detailNote =
-          typeof data.comment === "string" && data.comment.trim()
-            ? data.comment.trim()
-            : typeof data.reason === "string" && data.reason.trim()
-              ? data.reason.trim()
-              : "";
         const systemCtx: ExecutionContext = {
           workspace: event.workspace,
           actor: { kind: "system", id: "projects.approvals-sync", name: "Project Approval Sync" },
@@ -1396,17 +1391,14 @@ export const projects: ServerModule = {
         };
 
         for (const binding of bindings) {
-          const label = binding.title || requestId;
           if (isRisk) {
             await goalAdvisorService
               .recordAdvisorFinding(systemCtx, {
                 projectId: binding.projectId,
                 kind: "policy_breach",
                 severity: "high",
-                title: `OA approval "${label}" was ${outcome}`,
-                summary: detailNote
-                  ? `Linked OA approval workflow ended as "${outcome}": ${detailNote}`
-                  : `Linked OA approval workflow "${label}" transitioned to "${outcome}" and needs attention.`,
+                title: "A linked approval needs attention",
+                summary: "Open the approval to review the outcome and next steps.",
                 anchors: [anchor],
                 sourcePath: "rule",
               })
@@ -1418,7 +1410,7 @@ export const projects: ServerModule = {
                 {
                   eventType: event.type,
                   actorId: event.actorid,
-                  summary: `OA approval "${label}" was ${outcome}${detailNote ? `: ${detailNote}` : ""}`,
+                  summary: "A linked approval needs attention.",
                 },
               )
               .catch(() => undefined);
@@ -1428,8 +1420,8 @@ export const projects: ServerModule = {
                 projectId: binding.projectId,
                 kind: "attending_agent_recap",
                 severity: "info",
-                title: `OA approval "${label}" approved`,
-                summary: `Linked OA approval workflow "${label}" completed with outcome "approved".`,
+                title: "A linked approval was approved",
+                summary: "Open the approval for details.",
                 anchors: [anchor],
                 sourcePath: "rule",
               })

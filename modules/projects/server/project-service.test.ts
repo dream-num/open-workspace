@@ -196,6 +196,7 @@ function buildHarness(
   } as unknown as Authorization;
   const goalsService = createProjectsService({
     authorization,
+    async retentionTarget(_context, binding) { return { app: "drive", resourceId: binding.resource.id }; },
     governanceRepository,
     retention: () => ({
       async canDeleteByPolicy(_context: ExecutionContext, input: { app: string; resourceId: string }) {
@@ -204,6 +205,7 @@ function buildHarness(
     }) as unknown as RetentionPort,
     async release(_context, binding) { extra?.released?.push(binding.id); },
     documents: () => ({
+      async entry(_workspace: string, id: string) { return { id, owner: "ada" }; },
       async find(_caller: unknown, id: string) {
         if (id === "terms") return { id, name: "Terms.pdf", kind: "upload", createdAt: 1, savedAt: 1710000000000 };
         return { id, name: "Quote.xlsx", kind: "sheet", createdAt: 1 };
@@ -226,7 +228,7 @@ function buildHarness(
         if (cap === "office.version.snapshot") return {
           fileId: input.id, kind: "sheet", nativeRevision: input.nativeRevision, currentRevision: 4, snapshot: {},
         };
-        if (cap === "approvals.request.get") return { id: input.id };
+        if (cap === "approvals.request.get" && c.actor.id === "ada") return { id: input.id };
         return extra?.capabilities?.execute(cap, input, c);
       },
     }) as unknown as CapabilityRegistry,
@@ -281,6 +283,30 @@ function buildHarness(
 }
 
 describe("ProjectsService + Advisor + Post-Decision Watch (ADR 0122)", () => {
+  it("keeps approval findings private and stops advisor writes after archiving", async () => {
+    const h = buildHarness(new Set(["ada"]));
+    const ada = ctx("ada");
+    const bob = ctx("bob");
+    const project = await h.goalsService.createGoal(ada, {
+      title: "Renewal", participants: [{ userId: "bob", role: "contributor" }],
+    });
+    const finding = await h.advisorService.recordAdvisorFinding(ada, {
+      projectId: project.id, kind: "policy_breach", severity: "high",
+      title: "Approval returned", summary: "Private justification",
+      anchors: [{
+        resource: { workspace: ada.workspace, type: "approvals.request", id: "secret" },
+        anchor: { kind: "source", href: "#/approvals/secret" },
+      }],
+    });
+    assert.equal((await h.advisorService.listFindings(ada, project.id)).length, 1);
+    assert.deepEqual(await h.advisorService.listFindings(bob, project.id), []);
+    assert.equal((await h.goalsService.getGoal(bob, project.id)).openFindingsCount, 0);
+    await assert.rejects(h.advisorService.updateFindingStatus(bob, project.id, finding.id, "resolved"), { code: "not_found" });
+    await h.goalsService.archiveGoal(ada, project.id);
+    await assert.rejects(h.advisorService.runAdvisor(ada, project.id), { code: "precondition_failed" });
+    await assert.rejects(h.watchService.evaluateWatches(ada, project.id), { code: "precondition_failed" });
+  });
+
   it("delivers only due project reminders and rechecks linked file access", async () => {
     let read = true;
     let deliver: (input: { watchId: string }, runtime: { context: ExecutionContext }) => Promise<void>;

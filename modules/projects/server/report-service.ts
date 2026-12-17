@@ -770,7 +770,8 @@ footer { max-width: 980px; margin: 0 auto 36px; padding: 0 32px; color: var(--ow
       throw new WorkspaceError("unavailable", "Capability registry is not available for report generation.");
     }
 
-    // Verify caller can read the goal under live rights.
+    // A report writes a lasting project record. Check before creating a file or calling a model.
+    await goalsService.requireGoalAccess(context, input.projectId, "collect");
     const goal = await goalsService.getGoal(context, input.projectId);
 
     // Gather caller-authorized decisions, evidence, advisor findings, watches, and companion reports.

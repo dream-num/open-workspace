@@ -38,6 +38,12 @@ export const accessReviewViaKinds = [
   "audience",
   "members",
   "organization",
+  "membership",
+  "participant",
+  "assignment",
+  "approver",
+  "respondent",
+  "parent",
   "module_subject",
   "owner",
   "container",
@@ -53,7 +59,7 @@ export const accessReviewSubjectKinds = [
 ] as const;
 export type AccessReviewSubjectKind = (typeof accessReviewSubjectKinds)[number];
 
-const publicationActions = ["view", "view_closed_form", "respond", "book"] as const;
+export const publicationActions = ["view", "view_closed_form", "respond", "book"] as const;
 
 /** A public surface is separate from all signed-in grants. Never include a URL, token or visitor identity. */
 export interface ReviewPublication {
@@ -96,7 +102,7 @@ export interface AccessReviewResource {
 export interface AccessReviewDecision {
   name?: string;
   owner?: boolean;
-  actions?: AccessExplanation["actions"];
+  actions?: Partial<AccessExplanation["actions"]>;
   /** Folder or drive names for the restrictions in actions. */
   limitNames?: Record<string, string>;
   protected?: boolean;
@@ -230,7 +236,7 @@ export function formatByPersonReviewCsv(result: AccessReviewByPersonResult): { c
         entry.role,
         entry.owner ? "yes" : "",
         source.inheritedFrom?.id ?? "",
-        entry.actions ? actions.filter(action => entry.actions?.[action].allowed).join("; ") : "",
+        entry.actions ? actions.filter(action => entry.actions?.[action]?.allowed).join("; ") : "",
         entry.protected ? "yes" : "",
       ].map(escapeCsvCell).join(","));
     }
@@ -509,7 +515,7 @@ export const accessReviewCapabilities = {
     idempotent: true,
     requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: AUTHORIZATION_REVIEW_RESOURCE }],
-    description: "Reviews everything a person can reach across every workspace app by expanding direct grants, nested standard groups, department groups, dynamic groups, functional organization roles (with department holder scope), target audiences, workspace-wide grants, and scoped admin roles, returning structured and human-readable explanations. Requires authorization.review.read or audit.read and writes an audit record.",
+    description: "Reviews signed-in access through registered resource resolvers, including ownership, shared groups, inherited permission paths and protected parts. Lists public surfaces and scoped administrator roles separately. Requires authorization.review.read or audit.read and writes an audit record.",
     input: {
       type: "object",
       additionalProperties: false,

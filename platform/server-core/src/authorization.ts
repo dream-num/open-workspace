@@ -19,6 +19,8 @@ import { token } from "./module.ts";
 export interface AccessBoundary {
   id: string;
   role?: Role;
+  /** Why the container supplied this role. It never grants access on its own. */
+  reviewSource?: "owner" | "membership" | "participant" | "assignment" | "approver" | "respondent" | "organization" | "parent";
   /** The caller is outside the container's policy, even if an old file grant still exists. */
   hidden?: boolean;
   actions?: Partial<Record<Action, boolean>>;
@@ -93,9 +95,16 @@ export interface ReviewCatalog {
 export type ReviewPublications = (workspace: string) => Promise<import("@open-workspace/core/access-review").ReviewPublication[]>;
 
 export interface ResourceResolver {
+  /** Additional candidates such as owned lists and assigned requests. The normal resolver must still allow each one. */
+  reviewResources?(context: ExecutionContext, id?: string): Promise<Map<string, string>>;
+  /** The operations this application exposes on this kind of resource, using its normal authorization answers. */
+  reviewActions?: readonly Action[];
+  /** Narrow the engine's answers when the operation also checks a source or a stricter role. */
+  reviewDecision?(context: ExecutionContext, id: string, decision: AccessExplanation): Promise<AccessExplanation | undefined>;
   /** The same placements used for ordinary checks. Pass an id for a single resource with its ancestor names. */
   reviewCatalog?(context: ExecutionContext, id: string | undefined, departments: string[] | undefined,
-    source: (type: string, id: string) => Promise<{ name?: string; owner?: string; capabilities?: FileCapabilities }>): Promise<ReviewCatalog>;
+    source: (type: string, id: string) => Promise<{ name?: string; owner?: string; role?: Role; capabilities?: FileCapabilities }>,
+    readable: (type: string) => Promise<string[]>, groups?: string[]): Promise<ReviewCatalog>;
   /** `<module>.<type>`, such as `drive.file`. */
   type: string;
   /** The placement of each of these resources of the organization that exists. */

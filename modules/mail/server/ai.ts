@@ -1,3 +1,4 @@
+import { excerpts } from "@open-workspace/server-core/models";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -104,10 +105,11 @@ function threadParticipants(messages: MailMessage[], excludeMailbox?: string): {
 
 function formatThreadDigest(thread: MailThread): string {
   const recent = thread.messages.slice(-MAX_THREAD_MESSAGES);
+  const bodies = excerpts(recent.map(msg => clip(msg.text || "(empty message)", MAX_MESSAGE_CHARS)), "", 4500);
   return recent.map((msg, index) => {
     const header = `[#${index + 1}] From: ${msg.from} | To: ${msg.to.join(", ") || "(none)"} | Subject: ${msg.subject}`;
     const cards = (msg.cards ?? []).filter((card) => card.access === "open" && card.name).map((card) => `Linked Drive file: ${card.name}`);
-    const body = clip(msg.text || "(empty message)", MAX_MESSAGE_CHARS);
+    const body = bodies[index];
     return [header, ...cards, body].join("\n");
   }).join("\n\n---\n\n");
 }
@@ -718,8 +720,9 @@ export function createMailAi(deps: MailAiDeps) {
       }
     }
 
+    const evidence = excerpts(sources.map(entry => clip(entry.message.text || "(empty)", MAX_MESSAGE_CHARS)), question, 4500);
     const evidenceText = sources.length
-      ? sources.map((entry) => `[Source ${entry.index}] From: ${entry.message.from} | Subject: ${entry.threadSubject}\n${clip(entry.message.text || "(empty)", MAX_MESSAGE_CHARS)}`).join("\n\n---\n\n")
+      ? sources.map((entry, index) => `[Source ${entry.index}] From: ${entry.message.from} | Subject: ${entry.threadSubject}\n${evidence[index]}`).join("\n\n---\n\n")
       : "(No matching readable messages found in this mailbox.)";
     const crmSnippet = formatCrmSnippet(crmResult);
 

@@ -10,6 +10,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayTimeZone } from "@open-workspace/client-core/localization";
 import { formatActivity, formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { AtSign, Check, Clock3, EllipsisVertical, Mail, MailOpen, MessageCircleReply, MessageSquare, Pin, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -119,8 +120,7 @@ export function ConversationRow({ view, thread, me, split, active, onUnread, hom
     {home && (toggle || canReadAll || onUnread) && <div className="ch-home-actions">
       {onUnread && <button type="button" className="ch-icon-button" aria-label={t("chat.askUnread", { name })} title={t("chat.askUnread", { name })}
         onClick={onUnread}><AgentEntryMark size={20}/></button>}
-      {toggle && <button type="button" className="ch-icon-button" aria-label={label} data-tooltip={label} onClick={toggle}>
-        <Icon size={18}/></button>}
+      {toggle && <IconButton size="sm" icon={Icon} label={label} data-tooltip={label} onClick={toggle}/>}
       {(toggle || canReadAll) && <Popover className="ch-nav-more" label={t("chat.sections.conversationActions", { name })} icon={<EllipsisVertical size={16}/>}>
         {toggle && <button type="button" onClick={toggle}><Icon size={18}/>{label}</button>}
         {canReadAll && <button type="button" onClick={() => home.save(chatApi.readAll(view.id))}>

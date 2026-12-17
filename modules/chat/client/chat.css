@@ -134,8 +134,7 @@
 .ch-nav-row:has(.ch-row-popup):is(:hover, :focus-within, :has(.popover.open), :has(.ch-thread-dot)) { --ch-popup-space: 28px; }
 .ch-nav-row:has(.ch-thread-dot) { --ch-dot-space: 28px; }
 .ch-nav-row .ch-nav-item { flex: 1; min-width: 0; padding-inline-end: calc(36px + var(--ch-huddle-space, 0px) + var(--ch-popup-space, 0px) + var(--ch-dot-space, 0px)); }
-.ch-thread-dot { position: absolute; inset-inline-end: calc(34px + var(--ch-huddle-space, 0px) + var(--ch-popup-space, 0px)); display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
-.ch-thread-dot:hover { background: var(--ow-color-state-hover-variant); }
+.ch-nav-row > .ch-thread-dot { position: absolute; inset-inline-end: calc(34px + var(--ch-huddle-space, 0px) + var(--ch-popup-space, 0px)); width: 28px; min-height: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; }
 .ch-nav-row > .ch-nav-huddle { position: absolute; inset-inline-end: 32px; width: 28px; height: 28px; color: var(--ow-color-primary); }
 .ch-nav-more { position: absolute; inset-inline-end: 4px; top: calc(50% - 14px); opacity: 0; }
 .ch-nav-row:hover .ch-nav-more, .ch-nav-row:focus-within .ch-nav-more, .ch-nav-more:has([aria-expanded="true"]) { opacity: 1; }
@@ -219,7 +218,7 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-home .ch-row { align-items: flex-start; padding: 10px; border-radius: var(--ow-radius-12); }
 .ch-home .ch-rows > li { position: relative; }
 .ch-home-actions { display: flex; align-items: center; position: absolute; inset-inline-end: 6px; inset-block: 0; }
-.ch-home-actions .ch-icon-button { width: 32px; height: var(--ow-control-height-32); }
+.ch-home-actions > button:is(.ch-icon-button, .ow-ui-icon-btn) { width: 32px; height: var(--ow-control-height-32); }
 .ch-home-actions .ch-nav-more { position: relative; inset: auto; opacity: 1; }
 .ch-home li:has(.ch-home-actions) .ch-row { padding-inline-end: 70px; }
 .ch-home li:has(.ch-home-actions > :nth-child(3)) .ch-row { padding-inline-end: 102px; }

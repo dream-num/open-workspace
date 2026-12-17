@@ -1,3 +1,4 @@
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { chatPlace, chatRoute, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, type ChatInvitationView, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
@@ -563,10 +564,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {view.muted && <span className="ch-ignored-icon" role="img" title={t("chat.notify.ignored")} aria-label={t("chat.notify.ignored")}><BellOff size={16}/></span>}
         {unreadSummary([view], false)}
       </a>
-      {dot && <button type="button" className="ch-thread-dot" aria-label={dot} data-tooltip={dot}
+      {dot && <Button className="ch-thread-dot" aria-label={dot} data-tooltip={dot}
         onClick={() => setThreadBrowser({ room: view.id, fromDrawer: true, unreadFollowed: true })}>
         <span className="ch-dot"/>
-      </button>}
+      </Button>}
       {view.huddle && calls.ready && view.may.call.allowed && <IconButton className="ch-nav-huddle" size="sm"
         icon={Headphones} label={t("chat.huddle.joinIn", { name })}
         onClick={() => { closeNarrowDrawer(); calls.open(view.huddle!); }}/>}

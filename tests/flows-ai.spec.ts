@@ -397,11 +397,15 @@ test("Studio links an enabled manual flow to a skill and Copilot runs it with na
   await expect(editor.getByRole("textbox", { name: "Instructions" })).toHaveValue(instructions);
   await expect(editor.getByText("Inputs: topic")).toBeVisible();
   const skillUrl = page.url();
+  const skills = await capability<{ id: string; name: string }[]>(request, "copilot.skill.list");
+  const skill = skills.find(entry => entry.name === name)!;
   expect(await capability(request, "automation.run.list", { format: "document", flow: flow.id })).toEqual([]);
 
   await page.goto("/#/copilot");
   const composer = page.getByRole("textbox", { name: /^Ask / });
   await script([
+    { toolCalls: [{ name: "read_workspace_context", arguments: { source: "skills" } }] },
+    { toolCalls: [{ name: "read_workspace_context", arguments: { source: "skill/" + skill.id } }] },
     { toolCalls: [{ name: "automation_flow_get", arguments: { id: flow.id, revision: flow.draftRevision } }] },
     { toolCalls: [{ name: "automation_flow_run", arguments: { id: flow.id, mode: "live", manualRevision: flow.draftRevision, input: { topic: "Budget" } } }] },
     { say: "Queued the team digest." },
@@ -411,7 +415,12 @@ test("Studio links an enabled manual flow to a skill and Copilot runs it with na
   await expect(page.getByRole("note").filter({ hasText: `Skill used: ${name}` })).toBeVisible();
   await expect.poll(() => chatTexts(request, "team"), { timeout: 20_000 }).toEqual([...previous, "Budget"]);
   const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { messages?: { role: string; content: unknown }[] }[];
-  expect(requests.some(r => r.messages?.some(m => m.role === "system" && JSON.stringify(m.content).includes(flow.id)))).toBe(true);
+  const turns = requests.filter(r => r.messages?.some(m => m.role === "user" && JSON.stringify(m.content).includes(name)));
+  expect(JSON.stringify(turns[0].messages)).not.toContain(instructions);
+  expect(JSON.stringify(turns[1].messages?.at(-1)?.content)).toContain("skill/" + skill.id);
+  const body = JSON.stringify(turns[2].messages?.at(-1)?.content);
+  expect(body).toContain(instructions);
+  expect(body).toContain(flow.id);
 
   await capability(request, "automation.flow.turnoff", { id: flow.id });
   await page.goto(skillUrl);

@@ -2238,7 +2238,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           return view(record, live);
         }
         // The catalog has already been restricted to the selected sources or mention.
-        const scopedDiscovery = !!(provider.toolDiscovery && (sources || connectorMention) && !bounded);
+        const scopedDiscovery = !!(provider.toolDiscovery && (sources || mention) && !bounded);
         const lookup = meeting && searchable ? lookupSources(prompt) : undefined;
         const search = lookup ? await copilotMessages(context) : undefined;
         if (lookup) live.searchQuotes = new Map([...lookup].map(id => [id, undefined]));

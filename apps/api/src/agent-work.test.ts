@@ -140,19 +140,27 @@ copilotScenario("a private task handed to the agent applies the same active Stud
     name: "Team digest", description: "When preparing a team digest.", instructions: "Use the purple heading."
   }, ada);
   await ok("copilot.skill.turnon", { id: skill.id }, ada);
-  const run = async (topic: string) => {
+  const run = async (topic: string, enabled: boolean) => {
     const task = `@Team digest ${topic}`;
-    await script([{ text: "Prepared it." }]);
+    const read = (source: string) => ({ toolCalls: [{ name: "read_workspace_context", arguments: { source } }] });
+    await script([...(enabled ? [read("skills"), read("skill/" + skill.id)] : []), { text: "Prepared it." }]);
     await ok("copilot.agent.wake", { task }, ada);
     const requests = async () => (await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as { messages?: { role: string; content: unknown }[] }[];
     const matches = (request: Awaited<ReturnType<typeof requests>>[number]) => request.messages?.some(m => m.role === "user" && JSON.stringify(m.content).includes(task));
-    const calls = await until(requests, found => found.some(matches), "the agent reads the private task");
+    const calls = await until(requests, found => found.filter(matches).length >= (enabled ? 3 : 1), "the agent reads the private task");
     await idle(ada);
-    return JSON.stringify(calls.find(matches)?.messages?.find(m => m.role === "system")?.content);
+    const matching = calls.filter(matches);
+    assert.doesNotMatch(JSON.stringify(matching[0].messages), /Use the purple heading/);
+    if (enabled) {
+      const catalog = JSON.stringify(matching[1].messages?.at(-1)?.content);
+      assert.ok(catalog.includes("skill/" + skill.id));
+      assert.doesNotMatch(catalog, /Use the purple heading/);
+    }
+    return JSON.stringify(matching.at(-1)?.messages);
   };
-  assert.match(await run("Monday"), /Use the purple heading/);
+  assert.match(await run("Monday", true), /Use the purple heading/);
   await ok("copilot.skill.turnoff", { id: skill.id }, ada);
-  assert.doesNotMatch(await run("Tuesday"), /Use the purple heading/);
+  assert.doesNotMatch(await run("Tuesday", false), /Use the purple heading/);
 });
 
 copilotScenario("wakes with nothing new make no model call; the Agent page reads proactive mode, its state and budget, and the mode turned off says so (WAT-11, WAT-19, WSA-016)", async (context, db) => {
@@ -183,6 +191,7 @@ copilotScenario("Ada's agent's proposal is a request only she decides, over HTTP
   const bob = await server.person("bob", "member");
   // Under For me, inviting someone speaks for Ada: the agent proposes it and goes on.
   await script([
+    { toolCalls: [{ name: "find_workspace_tools", arguments: { query: "calendar.event.create" } }] },
     { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Acme review", time: { kind: "zoned", start: "2027-06-01T15:00", end: "2027-06-01T15:30", timeZone: "UTC" }, attendees: ["bob"] } }] },
     { text: "I proposed the review to Ada." },
   ]);

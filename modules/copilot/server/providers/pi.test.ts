@@ -622,6 +622,22 @@ test("a local lookup alongside one verified read preserves its value without hid
   }
 });
 
+test("direct duplicate searches cannot race for a single source in a verified plan", async () => {
+  const { models } = scriptedModels([
+    { toolCalls: ["Budget", "Expenses"].map(query => ({ id: query, name: "drive_file_search", input: { query } })) },
+  ]);
+  const { hooks, after } = recorder();
+  const tools = ["drive_file_search", "chat_message_search"].map(name => ({
+    ...sheetRead, name, capability: name.replaceAll("_", "."),
+  }));
+  const run = await piProvider(models).start({
+    system: "S", history: [], prompt: "Search files and chat", use: "copilot.chat", maxTurns: 2, context,
+    searchReadback: () => undefined,
+  }, tools, hooks).done;
+  assert.equal(run.state, "failed");
+  assert.deepEqual(after, []);
+});
+
 test("a search plan overlaps independent reads after the gates and publishes only the verified result", async () => {
   const sources = ["drive_file_search", "chat_message_search"];
   const { models, asked } = scriptedModels([

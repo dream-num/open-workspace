@@ -11,7 +11,7 @@ import {
   type Api, type AssistantMessage, type JsonObject, type Message as PiMessage, type Model, type TextContent, type ToolCall as PiToolCall, type Usage,
 } from "@earendil-works/pi-ai";
 import type { GenerateResult, Message, MessagePart, ModelService, ToolDefinition } from "@open-workspace/server-core/models";
-import { searchCalls, searchPlan } from "../search-evidence.ts";
+import { isSourceSearch, searchCalls, searchPlan } from "../search-evidence.ts";
 import { FIND_TOOLS, matchingTools } from "../tool-discovery.ts";
 import { completeSummaryText, writeConversationSummary } from "./conversation-summary.ts";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "../agent.ts";
@@ -343,6 +343,12 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           calls = searchCalls(calls[0].input, plan.input.properties.sources.items.enum)
             .map(call => ({ ...call, id: randomUUID() }));
         }
+        if (task.searchReadback) {
+          // Providers may bypass the plan or request follow-up reads directly.
+          // Two concurrent writes to the same evidence slot would race.
+          const names = calls.map(call => call.name).filter(isSourceSearch);
+          if (new Set(names).size !== names.length) throw new Error("Repeated source in a workspace search.");
+        }
         if (compose) {
           const proposed = calls.length === 1 && calls[0].name === draft.name ? calls[0] : undefined;
           let body = proposed?.input;
@@ -485,8 +491,8 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       const required = new Set<string>();
       // Only the four independent read-only searches in a single verified plan can overlap.
       // pi checks every gate before it starts the batch and orders results by call.
-      const searches = new Set(["drive.file.search", "mail.message.search", "chat.message.search", "knowledge.search"]);
-      const parallel = (tool: AgentTool) => !!task.searchReadback && tool.effect === "none" && searches.has(tool.capability);
+      const parallel = (tool: AgentTool) => !!task.searchReadback && tool.effect === "none" && isSourceSearch(tool.name)
+        && tool.name === tool.capability.replaceAll(".", "_");
       const registered = tools.map(tool => piTool(tool, parallel(tool), (call, result) => {
         if (result.readback) verified.set(call, result.readback);
         if (result.pending) {

@@ -44,6 +44,10 @@ const searchFields = new Map([
   ["knowledge_search", "query"],
 ]);
 
+export function isSourceSearch(name: string) {
+  return searchFields.has(name);
+}
+
 /** The model chooses the query and sources together. Each read still runs through its own validation and gates. */
 export function searchPlan(names: string[]) {
   const sources = names.filter(name => searchFields.has(name));

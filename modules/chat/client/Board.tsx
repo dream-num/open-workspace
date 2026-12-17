@@ -10,23 +10,30 @@ import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { ChevronDown, FolderOpen, Link, Pin, Plus, Users, X } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState } from "react";
 import { chatApi, type Member } from "./api";
-import { ConversationFileAccess } from "./Dialogs";
+import { ConversationFileAccess, MemberSources } from "./Dialogs";
 import { conversationHref, useHomePane } from "./home-pane";
 import { messageId } from "./local";
 import { AuthorName, Avatar, Card, External } from "./Message";
 import { MessageText } from "./Text";
+
+const membershipEvents = ["conversation.changed", "member.added", "member.removed", "member.changed"].map(name => "chat." + name);
 
 export function MemberPanel({ conversation, onAdd, addReason, onManage, onClose }: {
   conversation: ConversationView; onAdd(): void; addReason?: string; onManage(): void; onClose(): void;
 }) {
   const t = useT();
   const [members, setMembers] = useState<Member[]>();
+  const [version, setVersion] = useState(0);
+  const refresh = () => setVersion(value => value + 1);
+  useLiveEvents(membershipEvents, event => {
+    if ((event.data as { conversation?: string }).conversation === conversation.id) refresh();
+  }, refresh);
   const [error, setError] = useState("");
   useEffect(() => {
     let live = true;
     void chatApi.members(conversation.id).then(rows => { if (live) { setError(""); setMembers(rows); } }, failure => { if (live) setError(errorText(failure)); });
     return () => { live = false; };
-  }, [conversation.id, conversation.memberCount, conversation.role]);
+  }, [conversation.id, conversation.memberCount, conversation.role, version]);
   return <aside className="ch-side" aria-label={t("chat.people")}>
     <header><h2>{t("chat.members", { count: members?.length ?? conversation.memberCount })}</h2>
       <IconButton icon={X} label={t("chat.close")} onClick={onClose}/></header>
@@ -40,6 +47,7 @@ export function MemberPanel({ conversation, onAdd, addReason, onManage, onClose 
       <span className="ch-side-info">
         <strong>{member.name}{member.external && <External/>}</strong>
         <small>{member.email}</small>
+        <MemberSources sources={member.sources}/>
       </span>
       {member.role === "manager" && <small>{t("chat.manager")}</small>}
     </li>)}</ul>

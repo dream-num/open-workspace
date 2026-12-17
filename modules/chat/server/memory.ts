@@ -20,6 +20,7 @@ interface Tables {
   rules: Map<string, StoredForwardRule>;
   forwardBindings: Map<string, string>;
   forwards: Map<string, ForwardDelivery>;
+  spaceGroups: Map<string, import("./repository.ts").StoredSpaceGroups>;
   conversations: Map<string, StoredConversation>;
   members: Map<string, StoredMember>;
   messages: Map<string, StoredMessage>;
@@ -87,7 +88,7 @@ const copy = <T>(value: T): T => structuredClone(value);
 export function memoryChat(): ChatRepository {
   let tables: Tables = {
     rules: new Map(), forwardBindings: new Map(), forwards: new Map(),
-    conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), emojis: new Map(), reactions: new Map(), reads: new Map(), receipts: new Map(), receiptPreferences: new Map(), follows: new Map(),
+    spaceGroups: new Map(), conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), emojis: new Map(), reactions: new Map(), reads: new Map(), receipts: new Map(), receiptPreferences: new Map(), follows: new Map(),
     notifications: new Map(), mentionHolds: new Set(), pauses: new Map(), streams: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
     subscribers: new Map(), digests: new Map(), decisions: new Map(),
     todoReminders: new Map(), todoPrefs: new Map(), todoWeeklies: new Map(), spaceMeetings: new Map(),
@@ -427,6 +428,13 @@ export function memoryChat(): ChatRepository {
         let forgotten = 0;
         for (const [id, entry] of t().unprompted) if (entry.workspace === workspace && entry.at < before) { t().unprompted.delete(id); forgotten += 1; }
         return forgotten;
+      },
+      spaceGroups: async (workspace, conversation) => copy([...t().spaceGroups.values()].filter(row =>
+        row.workspace === workspace && (conversation === undefined || row.conversation === conversation))),
+      async putSpaceGroups(entry) {
+        const id = key(entry.workspace, entry.conversation);
+        if (!entry.links.length && !entry.removing.length) t().spaceGroups.delete(id);
+        else t().spaceGroups.set(id, copy(entry));
       },
       conversation: async (workspace, id) => copy(t().conversations.get(key(workspace, id))),
       activeConversations: async (workspace, user) => (await repository.activeConversationMemberships(workspace, user)).map(row => row.conversation),

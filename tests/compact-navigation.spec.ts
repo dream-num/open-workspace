@@ -58,11 +58,15 @@ test("a narrow product search can be used without covering the account", async (
 test("empty directories and mailbox setup keep the next action reachable on a phone", async ({ page }) => {
   await page.goto("/#/groups");
   const create = page.getByRole("button", { name: "创建群组", exact: true });
-  const filters = page.getByRole("group", { name: "筛选群组" });
+  const filters = page.getByRole("combobox", { name: "筛选群组" });
   await expect(create).toBeInViewport({ ratio: 1 });
   await expect(filters).toBeInViewport({ ratio: 1 });
-  expect((await create.boundingBox())!.y).toBeLessThan((await filters.boundingBox())!.y);
-  await filters.getByRole("button", { name: "我的群组" }).click();
+  const filterBox = (await filters.boundingBox())!;
+  expect(filterBox.x + filterBox.width).toBeLessThan((await create.boundingBox())!.x);
+  await filters.selectOption("all");
+  await expect(page.getByRole("heading", { name: "所有群组" })).toBeVisible();
+  await filters.selectOption("my_groups");
+  await expect(page.getByRole("heading", { name: "我的群组" })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "没有匹配的群组" })).toBeVisible();
   await create.click();
   await expect(page.getByRole("dialog")).toBeVisible();

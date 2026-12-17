@@ -10,6 +10,7 @@ import type { Role } from "@open-workspace/core/access";
 import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { ChatPollView, ChatSurveyView } from "@open-workspace/core/space-async";
 import type { Availability } from "@open-workspace/core/capability";
+import { groupSpaces } from "./group-spaces.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, domainOf, type WorkspaceRole } from "@open-workspace/core/organization";
@@ -1320,6 +1321,33 @@ export function createChat(deps: ChatDeps) {
     if (conversation.room) await provider.setMembers(conversation.workspace, conversation.room, await providerMembers(conversation.workspace, members));
   }
 
+  async function repairMembers(workspace: string, id: string) {
+    const room = await repository.conversation(workspace, id);
+    if (room?.room && !room.deletedAt) await carryMembers(room, await repository.members(workspace, id));
+  }
+
+  async function restoreMembers(context: ExecutionContext, conversation: StoredConversation) {
+    if (conversation.kind !== "space" || !conversation.room) return;
+    try {
+      await repairMembers(context.workspace, conversation.id);
+    } catch {
+      await publish(context, "chat.conversation.changed", { conversation: conversation.id, fields: ["membershipRepair"] }, conversation.id);
+    }
+  }
+
+  // Matrix is external to the membership transaction. A concurrent withdrawal can invalidate an
+  // invitation or group revision while the provider is updating, so restore the committed roster.
+  async function commitMembers(context: ExecutionContext, conversation: StoredConversation, next: StoredMember[],
+    change: (store: ChatRepository) => Promise<void>) {
+    try {
+      await carryMembers(conversation, next);
+      await repository.atomically(context.workspace, change);
+    } catch (cause) {
+      await restoreMembers(context, conversation);
+      throw cause;
+    }
+  }
+
   /** The first position a person added now may read, by what they were given (CHAT-004). */
   async function firstPositionFor(store: ChatRepository, conversation: StoredConversation, grant: HistoryGrant) {
     if (grant.mode === "all") return 0;
@@ -1364,8 +1392,9 @@ export function createChat(deps: ChatDeps) {
     if (!domain || !rules.domains.includes(domain)) throw new WorkspaceError("forbidden", `Guests can be added only from ${rules.domains.join(", ")}.`);
   }
 
-  async function addPeople(context: ExecutionContext, conversation: StoredConversation, people: string[], asked: HistoryGrant | undefined, role: ConversationRole = "member", forceActive = false) {
+  async function addPeople(context: ExecutionContext, conversation: StoredConversation, people: string[], asked: HistoryGrant | undefined, role: ConversationRole = "member", forceActive = false, syncRevision?: number) {
     const { workspace } = context;
+    const exclusive = conversation.kind === "space" && await linkedGroups.checkAdmission(workspace, conversation.id, people, repository, syncRevision);
     const [roles, history, policies, existing] = await Promise.all([
       rolesOf(workspace, people),
       settings.history(workspace),
@@ -1395,12 +1424,21 @@ export function createChat(deps: ChatDeps) {
     const toJoin = shouldInvite ? candidates.filter(({ user }) => user === context.actor.id) : candidates;
     const toInvite = shouldInvite ? candidates.filter(({ user }) => user !== context.actor.id) : [];
 
+    async function activeUsers(store: ChatRepository) {
+      const members = await store.members(workspace, conversation.id);
+      return new Set(members.filter(member => member.state === "active").map(member => member.user));
+    }
+
     const createdInvites: StoredChatInvitation[] = [];
     if (toInvite.length) {
-      const existingPending = await repository.invitationsForConversation(workspace, conversation.id, "pending");
       await repository.atomically(workspace, async (store) => {
+        if (conversation.kind === "space") await linkedGroups.checkAdmission(workspace, conversation.id, people, store, syncRevision);
+        const active = await activeUsers(store);
+        const pending = await store.invitationsForConversation(workspace, conversation.id, "pending");
+        const byUser = new Map(pending.map(entry => [entry.user, entry]));
         for (const { user, grant } of toInvite) {
-          const already = existingPending.find((entry) => entry.user === user);
+          if (active.has(user)) continue;
+          const already = byUser.get(user);
           if (already) {
             createdInvites.push(already);
             continue;
@@ -1423,19 +1461,36 @@ export function createChat(deps: ChatDeps) {
       workspace, conversation: conversation.id, user, role, state: "active", firstPosition: 0, history: grant, addedBy: context.actor.id, addedAt: at,
       notify: "default", muted: false, starred: false, changedAt: at,
     }))];
-    await carryMembers(conversation, next);
-    await repository.atomically(workspace, async (store) => {
+    // A strict group may repopulate an empty room after its last manager left.
+    if (exclusive && !next.some(entry => entry.state === "active" && entry.role === "manager")) {
+      const manager = next.find(entry => entry.state === "active" && roles.has(entry.user) && roles.get(entry.user) !== "guest");
+      if (manager) manager.role = "manager";
+    }
+    const added: typeof toJoin = [];
+    await commitMembers(context, conversation, next, async (store) => {
+      // The API and a worker can deliver the same revision. Preserve the first grant and
+      // history boundary even if the other process finished while Matrix was updating.
+      let present: Set<string> | undefined;
+      if (conversation.kind === "space") {
+        await linkedGroups.checkAdmission(workspace, conversation.id, people, store, syncRevision);
+        present = await activeUsers(store);
+        if (syncRevision !== undefined) {
+          for (const invite of await store.invitationsForConversation(workspace, conversation.id, "pending")) present.add(invite.user);
+        }
+      }
       for (const { user, grant } of toJoin) {
+        if (present?.has(user)) continue;
+        added.push({ user, grant });
         // The first message they may read is found in the transaction that makes them a member: a message is then
         // either before both or after both, which a confirmed message's audience relies on (projection.ts).
         const member = { ...next.find((entry) => entry.user === user)!, firstPosition: await firstPositionFor(store, conversation, grant) };
         await store.putMember(member);
-        await publish(context, "chat.member.added", { conversation: conversation.id, user, role, history: grant.mode, count: grant.count ?? null }, conversation.id);
+        await publish(context, "chat.member.added", { conversation: conversation.id, user, role: member.role, history: grant.mode, count: grant.count ?? null }, conversation.id);
         await publish(context, "chat.membership.changed", { conversation: conversation.id, member: true }, user);
       }
       // One notice for the people added together with one grant: "Mei was added and can see the last 50 messages".
       const groups = new Map<string, { grant: HistoryGrant; people: string[] }>();
-      for (const { user, grant } of toJoin) {
+      for (const { user, grant } of added) {
         const key = JSON.stringify(grant);
         groups.set(key, { grant, people: [...groups.get(key)?.people ?? [], user] });
       }
@@ -1443,10 +1498,11 @@ export function createChat(deps: ChatDeps) {
         for (const { grant, people: users } of groups.values()) await notice(store, context, conversation, { kind: "added", by: context.actor.id, people: users, history: grant });
       }
     });
-    return { added: toJoin, invited: createdInvites };
+    if (added.length !== toJoin.length) await restoreMembers(context, conversation);
+    return { added, invited: createdInvites };
   }
 
-  async function removePerson(context: ExecutionContext, conversation: StoredConversation, user: string, reason: "left" | "removed" | "membership" | "guests_off") {
+  async function removePerson(context: ExecutionContext, conversation: StoredConversation, user: string, reason: "left" | "removed" | "membership" | "guests_off", syncRevision?: number) {
     const { workspace } = context;
     const members = await repository.members(workspace, conversation.id);
     const target = members.find((member) => member.user === user && member.state === "active");
@@ -1462,9 +1518,13 @@ export function createChat(deps: ChatDeps) {
         next = next.map((member) => member.user === candidate.user ? promoted! : member);
       }
     }
-    await carryMembers(conversation, next);
-    await repository.atomically(workspace, async (store) => {
+    await commitMembers(context, conversation, next, async (store) => {
+      if (syncRevision !== undefined) {
+        await linkedGroups.checkRevision(store, workspace, conversation.id, syncRevision);
+        if ((await store.member(workspace, conversation.id, user))?.state !== "active") return;
+      }
       await store.putMember(next.find((member) => member.user === user)!);
+      if (conversation.kind === "space" && reason !== "membership") await linkedGroups.forgetManaged(store, workspace, conversation.id, [user]);
       await publish(context, "chat.member.removed", { conversation: conversation.id, user, reason }, conversation.id);
       await publish(context, "chat.membership.changed", { conversation: conversation.id, member: false }, user);
       if (promoted) {
@@ -1920,7 +1980,33 @@ export function createChat(deps: ChatDeps) {
     return revision;
   }
 
+  const linkedGroups: ReturnType<typeof groupSpaces> = groupSpaces({
+    repository, directory: memberships, now,
+    create: async (context, name): Promise<string> => (await service.create(context, { kind: "space", name, people: [] })).id,
+    add: async (context, space, users, revision) => { await addPeople(context, space, users, undefined, "member", false, revision); },
+    remove: (context, space, user, revision) => removePerson(context, space, user, "membership", revision),
+    async checkGuests(context, space, users) {
+      const { member } = await within(context, space.id);
+      must((await permissions(context, space, member)).addGuests);
+      for (const user of users) await checkExternalGuest(context.workspace, user, "space");
+    },
+    async guestAllowed(workspace, user) {
+      if ((await guestRules(workspace)).whoMayAdd === "none") return false;
+      try {
+        await checkExternalGuest(workspace, user, "space");
+        return true;
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "forbidden") return false;
+        throw error;
+      }
+    },
+    invite: async workspace => !(await settings.policies(workspace)).autoAcceptInvitations,
+    changed: (context, conversation) => publish(context, "chat.conversation.changed", { conversation, fields: ["groupLinks"] }, conversation),
+  });
+
   const service = {
+    linkedGroups,
+    repairMembers,
     emoji: emojiService,
     repository,
     rolesOf,
@@ -2396,15 +2482,24 @@ export function createChat(deps: ChatDeps) {
       const conv = await repository.conversation(context.workspace, entry.conversation);
       if (!conv || conv.deletedAt) throw notFound();
       const at = now();
+      const checkPending = async (store: ChatRepository) => {
+        if ((await store.invitation(context.workspace, entry.id))?.state !== "pending") {
+          throw new WorkspaceError("conflict", "This invitation is no longer pending.");
+        }
+        if (conv.kind === "space" && input.accept) await linkedGroups.checkAdmission(context.workspace, conv.id, [entry.user], store);
+      };
       if (!input.accept) {
         await repository.atomically(context.workspace, async (store) => {
+          await checkPending(store);
           await store.putInvitation({ ...entry, state: "declined", respondedAt: at });
+          if (conv.kind === "space") await linkedGroups.forgetManaged(store, context.workspace, conv.id, [entry.user]);
           await publish(context, "chat.invitation.responded", {
             invitation: entry.id, conversation: conv.id, user: context.actor.id, accepted: false,
           }, context.actor.id);
         });
         return { invitation: entry.id, conversation: conv.id, accepted: false };
       }
+      const exclusive = conv.kind === "space" && await linkedGroups.checkAdmission(context.workspace, conv.id, [entry.user]);
       const existing = await repository.members(context.workspace, conv.id);
       if (role === "guest") {
         if (!admitsGuests(conv)) throw new WorkspaceError("forbidden", "This conversation does not allow guests.");
@@ -2427,14 +2522,17 @@ export function createChat(deps: ChatDeps) {
           workspace: context.workspace, conversation: conv.id, user: context.actor.id, role: entry.role, state: "active",
           firstPosition: 0, history: entry.history, addedBy: entry.invitedBy, addedAt: at, notify: "default", muted: false, starred: false, changedAt: at,
         };
+        if (exclusive && role !== "guest" && !existing.some(member => member.state === "active" && member.role === "manager")) {
+          joined.role = "manager";
+        }
         const nextMembers = [...existing.filter((member) => member.user !== context.actor.id), joined];
-        await carryMembers(conv, nextMembers);
-        await repository.atomically(context.workspace, async (store) => {
+        await commitMembers(context, conv, nextMembers, async (store) => {
+          await checkPending(store);
           const member = { ...joined, firstPosition: await firstPositionFor(store, conv, entry.history) };
           await store.putMember(member);
           await store.putInvitation({ ...entry, state: "accepted", respondedAt: at });
           await publish(context, "chat.member.added", {
-            conversation: conv.id, user: context.actor.id, role: entry.role, history: entry.history.mode, count: entry.history.count ?? null,
+            conversation: conv.id, user: context.actor.id, role: member.role, history: entry.history.mode, count: entry.history.count ?? null,
           }, conv.id);
           await publish(context, "chat.membership.changed", { conversation: conv.id, member: true }, context.actor.id);
           await publish(context, "chat.invitation.responded", {
@@ -2443,6 +2541,7 @@ export function createChat(deps: ChatDeps) {
         });
       } else {
         await repository.atomically(context.workspace, async (store) => {
+          await checkPending(store);
           await store.putInvitation({ ...entry, state: "accepted", respondedAt: at });
           await publish(context, "chat.invitation.responded", {
             invitation: entry.id, conversation: conv.id, user: context.actor.id, accepted: true,
@@ -2787,12 +2886,14 @@ export function createChat(deps: ChatDeps) {
       const members = (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active");
       const roles = await rolesOf(context.workspace, members.map((member) => member.user));
       const people = await peopleOf(context.workspace, members.map((member) => member.user));
+      const source = conversation.kind === "space" ? await linkedGroups.sources(context, conversation.id) : undefined;
       return members.filter((member) => {
         if (roles.has(member.user)) return true;
         const state = people.get(member.user)?.state;
         return conversation.kind === "direct" && (state === "departed" || state === "erased");
       }).map((member) => ({
         ...personOf(people, member.user), role: member.role, addedAt: member.addedAt, history: member.history,
+        ...(source && { sources: source(member.user) }),
       }));
     },
 
@@ -2803,6 +2904,9 @@ export function createChat(deps: ChatDeps) {
       if (input.people.some((user) => roles.get(user) === "guest")) must(may.addGuests);
       if (input.people.some((user) => roles.get(user) !== "guest")) must(may.addMembers);
       const { added, invited } = await addPeople(context, conversation, input.people, input.history);
+      if (conversation.kind === "space" && member.role === "manager") {
+        await repository.atomically(context.workspace, store => linkedGroups.forgetManaged(store, context.workspace, conversation.id, input.people));
+      }
       return {
         conversation: conversation.id,
         added: added.map(({ user, grant }) => ({ user, history: grant, describes: describeHistory(grant) })),

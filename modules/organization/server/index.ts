@@ -14,7 +14,7 @@ import { DEPARTMENT_CHAT_SPACES, type DepartmentChatSpaces } from "@open-workspa
 import { ADDRESS_BOOK_DIRECTORY } from "@open-workspace/server-core/address-book";
 import { ADMIN_PRIVILEGES, isUnrestrictedOrgAdmin, originalWorkspaceRole, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
-import { EVENTS } from "@open-workspace/server-core/events";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -31,7 +31,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SETUP } from "@open-workspace/server-core/setup";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
-import { directoryCapabilities, groupSight } from "./people.ts";
+import { directoryCapabilities, groupSight, visibleDirectoryGroups } from "./people.ts";
 import { trustedDomainEvents } from "@open-workspace/core/trusted-domains";
 import { ancestorIdsOf, departmentEvents, formatDepartmentPath } from "@open-workspace/core/departments";
 import { directoryAdminEvents, seatEvents } from "@open-workspace/core/directory-admin";
@@ -539,6 +539,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
 
 /** The organization's capabilities: its profile, members, invitations, domains and groups. */
 export function organizationCapabilities(repository: OrganizationRepository, options: {
+  events?: Events;
   verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews; organizationNews?: OrganizationNews;
   configuration?: ConfigurationService;
   /** Personal sign-in methods supplied by the active identity provider; accountless workspaces have one organization. */
@@ -1010,6 +1011,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         ...(policyOnly || existing?.policyOnly ? { policyOnly: true } : {}),
       };
       await repository.putGroup(saved);
+      await options.events?.publish(context, groupBusinessEvents.directoryChanged.type, { groupId: saved.id }, { subject: saved.id });
       noteAudit(context, {
         service: "organization",
         resource: { workspace: context.workspace, type: "organization.group", id: saved.id },
@@ -1040,6 +1042,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         }
         await assertCanModifyRoleAssignedGroup(store, context, id, options.adminPrivileges);
         await store.removeGroup(context.workspace, id);
+        await options.events?.publish(context, groupBusinessEvents.directoryChanged.type, { groupId: id }, { subject: id });
         await syncDynamicGroups(store, context.workspace);
       });
       noteAudit(context, {
@@ -1125,6 +1128,8 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           }
         }
         await store.addGroupMember(context.workspace, id, kind, member);
+        await options.events?.publish(context, groupBusinessEvents.groupMemberChanged.type,
+          { groupId: id, action: "added", kind, memberId: member }, { subject: id });
         await syncDynamicGroups(store, context.workspace);
         noteAudit(context, {
           service: "organization",
@@ -1171,6 +1176,8 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         }
         await assertCanModifyRoleAssignedGroup(store, context, id, options.adminPrivileges);
         await store.removeGroupMember(context.workspace, id, kind, member);
+        await options.events?.publish(context, groupBusinessEvents.groupMemberChanged.type,
+          { groupId: id, action: "removed", kind, memberId: member }, { subject: id });
         await syncDynamicGroups(store, context.workspace);
         noteAudit(context, {
           service: "organization",
@@ -1543,6 +1550,16 @@ export const organization: ServerModule = {
         return map;
       },
       applyScimEnterpriseUser: (caller, userId, input) => departments.applyScimEnterpriseUser(caller, userId, input),
+      canManageGroup: groupsBusiness.canManageGroup,
+      async visibleMembershipNames(context, ids) {
+        const names = new Map<string, string>();
+        for (const group of await visibleDirectoryGroups(repository, context, undefined, ids)) {
+          if (await groupsBusiness.canSeeGroupMembers(context, group.id)) names.set(group.id, group.name);
+        }
+        return names;
+      },
+      departmentSpaceIds: async workspace => new Set((await repository.departments(workspace, { includeArchived: false }))
+        .flatMap(dept => dept.chatSpaceId ? [dept.chatSpaceId] : [])),
       groupMemberUsers: groupsBusiness.groupMemberUsers,
       canSeeGroupMembers: groupsBusiness.canSeeGroupMembers,
       expandGroupAddresses: groupsBusiness.expandGroupAddresses,
@@ -1803,6 +1820,6 @@ export const organization: ServerModule = {
       void groupsBusiness.sendDigests(Date.now()).catch(log);
     }, 60 * 60_000);
     digestTimer?.unref();
-    return { close() { if (digestTimer) clearInterval(digestTimer); }, capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, adminPrivileges, log }), ...departed.capabilities, ...groupsBusiness.capabilities, ...dynamicGroups.capabilities, ...privacy.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...starterPacks.capabilities, ...csvImport, ...directory] };
+    return { close() { if (digestTimer) clearInterval(digestTimer); }, capabilities: [...organizationCapabilities(repository, { events, news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, adminPrivileges, log }), ...departed.capabilities, ...groupsBusiness.capabilities, ...dynamicGroups.capabilities, ...privacy.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...starterPacks.capabilities, ...csvImport, ...directory] };
   },
 };

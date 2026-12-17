@@ -189,7 +189,44 @@ export interface TargetAudience {
   updatedAt: number;
 }
 
+/** A space may take membership from several independent groups alongside direct invitations. */
+export interface GroupSpaceSettings {
+  mode: "incremental" | "strict";
+  add: boolean;
+  remove: boolean;
+}
+
+export interface GroupSpaceOption {
+  id: string;
+  name: string;
+  link?: GroupSpaceSettings;
+  exclusive: boolean;
+}
+
+export interface GroupSpacePlan {
+  groupId: string;
+  conversation?: string;
+  name?: string;
+  mode: GroupSpaceSettings["mode"] | "unlink";
+  add: boolean;
+  remove: boolean;
+}
+
+export interface GroupSpacePreview {
+  token: string;
+  existing: number;
+  adding: number;
+  keeping: number;
+  removing: { id: string; name: string }[];
+  invite: boolean;
+}
+
 export const groupBusinessEvents = {
+  directoryChanged: {
+    type: "organization.group.directory.changed", version: 1, resource: "organization.group",
+    description: "A directory update, deletion or provisioning change requires consumers to refresh transitive group membership.",
+    data: { type: "object", required: ["groupId"], properties: { groupId: { type: "string" } } },
+  },
   preferenceChanged: {
     type: "organization.group.preference.changed", resource: "organization.group", version: 1,
     description: "A member changed private group preferences. Preference values remain private.",

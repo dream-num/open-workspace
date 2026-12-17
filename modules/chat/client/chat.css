@@ -827,6 +827,22 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
 .ch-people-found span, .ch-member-name { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .ch-people-found small, .ch-member-name small { color: var(--ow-color-on-surface-variant); }
 .ch-members li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.ch-members:has(.ch-member-sources) { max-height: min(440px, 55dvh); }
+.ch-member-name:has(.ch-member-sources) { overflow-wrap: anywhere; }
+.ch-side-info > .ch-member-sources { grid-column: 1 / -1; }
+.ch-member-sources { display: flex; flex-flow: row wrap; gap: 4px; margin-block-start: 4px; }
+.ch-member-sources small, .ch-side > ul .ch-side-info .ch-member-sources small {
+  padding: 2px 8px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-tonal);
+  font-size: var(--ow-font-size-12);
+  line-height: var(--ow-font-line-16);
+}
+.ow-slack-root .ch-member-sources small { border-radius: var(--ow-radius-sm); }
+@media (max-width: 540px) {
+  .ch-members li:has(.ch-member-sources) { flex-wrap: wrap; gap: 8px; }
+  .ch-member-name:has(.ch-member-sources) { flex-basis: 70%; }
+}
 
 /* Admin */
 .ch-admin-facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 16px 0 24px; padding: 16px 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }

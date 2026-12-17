@@ -567,6 +567,7 @@ export default {
   "flows.event.organization.group.dynamic.changed": "动态群组已更改",
   "flows.event.organization.group.join.decided": "入群设置已决定",
   "flows.event.organization.group.join.requested": "入群设置收到申请",
+  "flows.event.organization.group.directory.changed": "群组目录已更改",
   "flows.event.organization.group.member.changed": "群组成员已更改",
   "flows.event.organization.group.moderation.decided": "群组审核已决定",
   "flows.event.organization.group.post.created": "群组帖子已创建",

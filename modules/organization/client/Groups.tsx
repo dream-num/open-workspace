@@ -5,9 +5,10 @@ import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
-import { ArrowLeft, Bolt, Building, Lock, RefreshCw, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Bolt, Building, Lock, RefreshCw, Search, ShieldCheck, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
 import { collaborationGroup, type ExpandedGroupMember } from "@open-workspace/core/groups";
 import type { Group, GroupMember } from "@open-workspace/core/organization";
+import { GroupSpaces } from "./GroupSpaces";
 import { DynamicGroupDialog, type DynamicGroupDetail } from "./DynamicGroupRuleEditor";
 import { capability, Failure, FormDialog, Heading, useAnswer, useReader, useRefusal } from "./shared";
 
@@ -50,12 +51,22 @@ function GroupList() {
         <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><GroupIcon size={16}/>{t("organization.groups.create")}</button>
       </>}
     </Heading>
-    <div className="og-inline">
-      {["collaboration", "policy", "departments"].map(kind => kind === "departments" && !groups.answer?.some(group => group.kind === "department") ? null :
-        <button key={kind} className={purpose === kind ? "ad-button primary" : "ad-button"} aria-pressed={purpose === kind}
-          onClick={() => { setPurpose(kind); setSource(""); }}>{t(`organization.groups.${kind}`)}</button>)}
-      <input className="ad-input" type="search" aria-label={t("organization.groups.app.searchPlaceholder")}
-        placeholder={t("organization.groups.app.searchPlaceholder")} value={query} onChange={e => setQuery(e.target.value)}/>
+    <div className="og-group-purposes" role="group" aria-label={t("organization.groups.title")}>
+      {(["collaboration", "policy", "departments"] as const).map(kind => {
+        if (kind === "departments" && !groups.answer?.some(group => group.kind === "department")) return null;
+        const Icon = kind === "departments" ? Building : kind === "policy" ? ShieldCheck : GroupIcon;
+        return <button key={kind} type="button" className="ow-ui-tab" aria-pressed={purpose === kind}
+          onClick={() => { setPurpose(kind); setSource(""); }}>
+          <Icon size={18}/>{t(`organization.groups.${kind}`)}
+        </button>;
+      })}
+    </div>
+    <div className="og-group-search">
+      <label>
+        <Search size={18}/>
+        <input className="ad-input" type="search" aria-label={t("organization.groups.app.searchPlaceholder")}
+          placeholder={t("organization.groups.app.searchPlaceholder")} value={query} onChange={e => setQuery(e.target.value)}/>
+      </label>
       {purpose !== "departments" && <SelectControl className="ad-input" aria-label={t("organization.groups.source")} value={source} onChange={e => setSource(e.target.value)}>
         <option value="">{t("organization.groups.source")}</option>
         <option value="standard">{t("organization.groups.manual")}</option>
@@ -65,26 +76,26 @@ function GroupList() {
     <Failure text={groups.failure}/>
     {!groups.answer && !groups.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
     {filtered && (filtered.length === 0 ? <p className="ad-message">{t("organization.groups.none")}</p>
-      : <div className="ad-scroll"><table className="ad-table ad-records og-table" aria-label={t("organization.groups.title")}>
-        <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.members")}</th><th>{t("organization.groups.source")}</th><th>{t("organization.description")}</th></tr></thead>
+      : <div className="ad-scroll"><table className="ad-table ad-records og-table og-group-table" aria-label={t("organization.groups.title")}>
+        <thead><tr><th>{t("organization.name")}</th><th>{t("organization.groups.members")}</th><th>{t("organization.groups.source")}</th><th>{t("organization.description")}</th></tr></thead>
         <tbody>{filtered.map((group) => <tr key={group.id}>
           <td className="ad-record-title">
-            <a className="og-link" href={`${here}/${encodeURIComponent(group.id)}`}>{group.name}</a>
-            {group.kind === "department" && <span className="og-dept-badge og-dept-group-badge">
-              <Building size={14}/>{t("organization.groups.departmentBadge")}
-            </span>}
-            {group.kind === "dynamic" && <span className="og-dept-badge og-dynamic-group-badge">
-              <Bolt size={14}/>{t("organization.groups.dynamicBadge")}
-            </span>}
+            <div className="og-review-item">
+              <span className="og-resource-icon">{group.kind === "department" ? <Building size={20}/> :
+                group.policyOnly ? <ShieldCheck size={20}/> : <GroupIcon size={20}/>}</span>
+              <div>
+                <a className="og-link" href={`${here}/${encodeURIComponent(group.id)}`}>{group.name}</a>
+                {group.email && <span className="og-reading">{group.email}</span>}
+              </div>
+            </div>
             {group.membershipLocked && <span className="og-dept-badge og-it-lock" title={group.membershipLockSettings?.join(", ")}>
               <Lock size={14}/>{t("organization.groups.itLockedBadge")}
             </span>}
           </td>
-          <td data-label={t("organization.email")}>{group.email ?? "—"}</td>
           <td data-label={t("organization.groups.members")}>{group.memberCount}</td>
-          <td data-label={t("organization.groups.source")}>{t(group.kind === "department" ? "organization.groups.sync" : group.kind === "dynamic" ? "organization.groups.rule" : "organization.groups.manual")}</td>
-          <td>
-            {group.description ?? ""}
+          <td data-label={t("organization.groups.source")}><span className="og-dept-badge">{group.kind === "dynamic" && <Bolt size={14}/>}{t(group.kind === "department" ? "organization.groups.sync" : group.kind === "dynamic" ? "organization.groups.rule" : "organization.groups.manual")}</span></td>
+          <td data-label={t("organization.description")}>
+            {group.description ?? "—"}
             {group.kind === "dynamic" && group.ruleExpression && (
               <span className="og-reading"><code className="ad-code">{group.ruleExpression}</code></span>
             )}
@@ -172,6 +183,7 @@ function GroupPage({ id }: { id: string }) {
     </Heading>
     <Failure text={groups.failure || members.failure || failure}/>
     {group && <p className="og-hint">{t("organization.groups.purpose")} · {t(group.policyOnly ? "organization.groups.policy" : isDepartmentGroup ? "organization.groups.departments" : "organization.groups.collaboration")}</p>}
+    {reader.administers && group && !isDepartmentGroup && !group.policyOnly && <GroupSpaces group={group}/>}
     {reader.administers && group?.kind === "department" && group.includeDescendants && <DepartmentMail key={group.email} group={group} saved={reload}/>}
     {isDepartmentGroup && <div className="og-info-banner" role="status">
       <Building size={16}/>

@@ -3,9 +3,20 @@ import { test } from "node:test";
 import type { KnowledgePassage } from "../../platform/core/src/knowledge.ts";
 import { activities, requireAgentResult, requireFlowResult, suiteOwner } from "./enterprise-suite.mts";
 import { checkAgent } from "./enterprise-agent.mts";
-import { checkResults, postStages, reachableAudience, resetCategory, suiteSchedule, walDifference, workdayApi, workdayLimits, workdayPlacement, workdayRoom } from "./enterprise-workday.mts";
+import { checkResults, liveProbe, postStages, reachableAudience, resetCategory, suiteSchedule, walDifference, workdayApi, workdayLimits, workdayPlacement, workdayRoom } from "./enterprise-workday.mts";
 
 import { queryDifference, queryGroup } from "./postgres-calls.mts";
+
+test("a quiet socket must answer the current probe even if its handshake succeeded", () => {
+  const quiet = liveProbe(0, 50);
+  assert.equal(quiet.check(5049), undefined);
+  assert.equal(quiet.check(5050), 1);
+  quiet.frame({ type: "pong", sequence: 1 }, 5100);
+  assert.equal(quiet.check(10100), 2);
+  quiet.frame({ type: "pong", sequence: 1 }, 10500);
+  assert.equal(quiet.check(14099), undefined);
+  assert.equal(quiet.check(14100), "timeout");
+});
 
 test("a workday burst returns to the same rate with a separate observation window", () => {
   const workload = { rates: [20, 200, 20], seconds: 10 };

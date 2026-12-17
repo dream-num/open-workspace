@@ -947,6 +947,7 @@ export default {
   "flows.actionInput.chat.reaction.add.message.hint": "从消息列表获取消息标识。",
   "flows.actionInput.chat.reaction.remove.conversation.hint": "从会话列表或创建结果获取会话标识。",
   "flows.actionInput.chat.reaction.remove.message.hint": "从消息列表获取消息标识。",
+  "flows.actionInput.chat.read.mark.all.hint": "同时标记全部话题。启用后请留空话题和消息。",
   "flows.actionInput.chat.read.mark.conversation.hint": "从会话列表或创建结果获取会话标识。",
   "flows.actionInput.chat.read.mark.message.hint": "标记已读至此消息，默认为最新消息。",
   "flows.actionInput.chat.read.mark.thread.hint": "填写要标记的话题根消息。",

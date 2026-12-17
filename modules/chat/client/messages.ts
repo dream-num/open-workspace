@@ -1234,6 +1234,8 @@ export default {
   "chat.makeDecision": "Mark as a decision",
   "chat.deleteMessage": "Delete",
   "chat.linkCopied": "Link copied",
+  "chat.markAllAsRead": "Mark all as read",
+  "chat.markAsRead": "Mark as read",
   "chat.markAsUnread": "Mark as unread",
   "chat.markedAsUnread": "Marked as unread",
   "chat.message.star": "Star",

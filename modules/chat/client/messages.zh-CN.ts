@@ -1237,6 +1237,8 @@ export default {
   "chat.makeDecision": "标记为决策",
   "chat.deleteMessage": "删除",
   "chat.linkCopied": "已复制链接",
+  "chat.markAllAsRead": "全部标为已读",
+  "chat.markAsRead": "标为已读",
   "chat.markAsUnread": "标为未读",
   "chat.markedAsUnread": "已标为未读",
   "chat.message.star": "加星标",

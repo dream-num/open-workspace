@@ -82,6 +82,7 @@ function apply(turn: Turn, event: RunEvent): Turn {
       break;
     case "run.finished":
       next.run.state = event.state;
+      if (event.searchSources) next.run.searchSources = true;
       if (event.error) next.run.error = event.error;
       if (event.flowDraft) next.run.flowDraft = event.flowDraft;
       if (event.slideParagraphs && next.run.context) next.run.context = { ...next.run.context, slideParagraphs: event.slideParagraphs };
@@ -148,14 +149,14 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       stop();
       // An answer that arrived just now is read to a person who chose that, while they follow the conversation (V5).
       const finished = state.turns.find((each) => each.run.id === runId)?.run;
-      if (finished?.sourceSelection?.length) checkedAnswers.finished(runId);
+      if (finished?.sourceSelection?.length || finished?.searchSources) checkedAnswers.finished(runId);
       else if (finished && event.state === "done") answered(finished, voiceOwner);
     };
     source.onerror = () => {
       // The stream ended or broke: read the run as it is, and follow it again while it goes on.
       stop();
       const current = state.turns.find(turn => turn.run.id === runId)?.run;
-      if (current?.sourceSelection?.length) {
+      if (current?.sourceSelection?.length || current?.searchSources) {
         void callCapability<SessionView>("copilot.session.read", { id: current.session, deferSourceAnswers: true }).then(view => {
           const run = view.turns.find(turn => turn.id === runId);
           if (!run) return;
@@ -320,8 +321,9 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
   function restore(kept: SessionView, before = state.turns) {
     // A turn still going is replayed from its first event, so that its text is not shown twice.
     const turns = kept.turns.map(turn => {
-      const current = mode === "private" || turn.sourceSelection?.length ? state.turns.find(each => each.run.id === turn.id) : undefined;
-      if (turn.sourceSelection?.length && ended(turn)) return current && ended(current.run) ? current : keptTurn(turn);
+      const checked = turn.sourceSelection?.length || turn.searchSources;
+      const current = mode === "private" || checked ? state.turns.find(each => each.run.id === turn.id) : undefined;
+      if (checked && ended(turn)) return current && ended(current.run) ? current : keptTurn(turn);
       if (current && (!ended(turn) || ended(current.run) || following.has(turn.id))) return current;
       // Reopening a run needs its earlier events, including a pending confirmation.
       following.get(turn.id)?.close();

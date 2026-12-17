@@ -53,7 +53,7 @@ let turn = 0;
 const attending = new Map<symbol, number>();
 let speakingFor: symbol | undefined;
 let scopedReading: { id: string; answer: string } | undefined;
-type ReadableAnswer = Pick<RunView, "id" | "answer" | "sourceSelection">;
+type ReadableAnswer = Pick<RunView, "id" | "answer" | "sourceSelection" | "searchSources">;
 
 export function recheckSpokenSource(owner: symbol, id: string, answer?: string) {
   if (speakingFor === owner && scopedReading?.id === id && scopedReading.answer !== answer) stopReading();
@@ -131,7 +131,7 @@ export function readCallOpening(id: string, deviceGreeting: string, owner: symbo
 async function speak(run: ReadableAnswer, owner: symbol, fromServer: () => Promise<SpokenAnswer>) {
   stopReading();
   speakingFor = owner;
-  if (run.sourceSelection?.length) scopedReading = { id: run.id, answer: run.answer };
+  if (run.sourceSelection?.length || run.searchSources) scopedReading = { id: run.id, answer: run.answer };
   const mine = ++turn;
   // What the workspace last said holds through a reading; only what is read changes.
   const kept = () => ({ available: state.available, choice: state.choice });
@@ -160,7 +160,7 @@ async function speak(run: ReadableAnswer, owner: symbol, fromServer: () => Promi
     const voice = voiceFor(await deviceVoices(), engine);
     if (mine !== turn) return;
     if (!speech || !voice) return fail("noVoice");
-    if (run.sourceSelection?.length) {
+    if (run.sourceSelection?.length || run.searchSources) {
       const checked = await callCapability<{ run: RunView }>("copilot.run.read", { id: run.id });
       if (mine !== turn) return;
       if (!checked.run.answer || checked.run.answer !== run.answer) return fail("nothing");

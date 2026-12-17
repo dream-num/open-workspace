@@ -254,7 +254,7 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
   const input = ask?.input;
   const folder = ask?.capability === "drive.folder.create" && input && typeof input === "object" ? input : undefined;
   const article = useRef<HTMLElement>(null);
-  const scoped = Boolean(run.sourceSelection?.length);
+  const scoped = Boolean(run.sourceSelection?.length || run.searchSources);
   useEffect(() => {
     const element = article.current;
     if (!scoped || !element) return;
@@ -448,7 +448,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const identity = sessionScope(who);
   const scope = !setupStore && identity && who?.principal?.workspace?.role !== "guest"
     ? JSON.stringify([identity, privateThread?.session ?? "regular", privateThread?.generation ?? 0]) : undefined;
-  const hasSources = conversation.turns.some(turn => turn.run.sourceSelection?.length);
+  const hasSources = conversation.turns.some(turn => turn.run.sourceSelection?.length || turn.run.searchSources);
   const showsNotice = privateThread?.notices.some(notice => notice.preparation || notice.minutes || notice.todo || notice.followup || notice.report || notice.highlight);
   useSourceRefresh(hasSources ? store.checkedAnswers : undefined, showsNotice ? privateThread?.refresh : undefined);
   const turnSources = useTurnSources(scope, picking || hasSources || draft.includes("@"));

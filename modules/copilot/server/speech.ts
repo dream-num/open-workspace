@@ -63,7 +63,7 @@ export function createReadAloud({ runs, models, configuration }: ReadAloudParts)
       if (view.state === "running" || view.state === "waiting") throw new WorkspaceError("conflict", "Copilot is still writing this answer. It can be read aloud once it has ended.");
       const text = spokenText(view.answer);
       if (!text) throw new WorkspaceError("invalid_input", "This run has no answer a voice could read: it gave no text, or only code.");
-      const authorize = view.sourceSelection && (async () => {
+      const authorize = (view.sourceSelection || view.searchSources) && (async () => {
         const current = await runs.read(run, context);
         if (current.state !== "done" || current.answer !== view.answer) throw new WorkspaceError("forbidden", "The sources of this answer are no longer available.");
       });

@@ -36,7 +36,10 @@ export interface StoredRun {
   answer: string;
   target?: RunTarget;
   /** Task-only source receipts and turn attachments share the stored context JSON with ordinary runs' editor context. Absence means unknown. */
-  context?: (NonNullable<RunView["context"]> & { attachments?: RunAttachment[] }) | { attachments: RunAttachment[] } | { mentionRead: ResourceRef[] } | SelectedRunSources;
+  context?: ((NonNullable<RunView["context"]> & { attachments?: RunAttachment[] }) | { attachments: RunAttachment[] }
+    | { mentionRead: ResourceRef[] } | SelectedRunSources | { searchPassages: SelectedRunSources["passages"] }) & {
+      searchPassages?: SelectedRunSources["passages"];
+    };
   profileVersion: string;
   provider: string;
   use: string;

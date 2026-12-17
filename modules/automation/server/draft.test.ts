@@ -853,3 +853,25 @@ test("a historical search phrase is not a type, exact predicate or database key"
     assert.deepEqual(read.task.with, { ...selector, asOf: "2026-05-10" });
   }
 });
+
+test("next steps use only visible catalog context and accept distinct ready candidates", async () => {
+  const choice = { id: "chat.message.send", reason: "Notify the space." };
+  const { suggest, asked, verified } = drafts([
+    { suggestions: [choice, choice, { id: "automation.approvals.step", reason: "Reserved" }] },
+    { suggestions: [{ id: "secret.vault.read", reason: "Blocked" }, { id: "automation.ai.research", reason: "Disabled" }] },
+    { suggestions: [{ id: "checkIf", reason: " " }] }, { invalid: true },
+  ], { entries: [...entries, entry("automation.approvals.step"), entry("demo.erase", { effect: "destructive" }),
+    entry("demo.access.remove", { acts: [{ act: "manage_access", resource: "demo.item" }] })] });
+  const input = { goal: "Notify a chat space", starter: "secret.vault.opened", previous: ["sheets.row.add", "secret.vault.read", "unknown"] };
+  assert.deepEqual(await suggest(input, ada), { suggestions: [choice] });
+  assert.equal(asked[0].use, aiUses.draft);
+  assert.equal(asked[0].tools, undefined);
+  const prompt = String(asked[0].messages[1].content);
+  assert.doesNotMatch(prompt, /secret\.vault|approvals\.step|demo\.erase|demo\.access|ai\.research|unknown/);
+  assert.deepEqual(JSON.parse(prompt).previous, [{ id: "sheets.row.add", outputs: ["id"] }]);
+  for (let index = 0; index < 3; index++) assert.deepEqual(await suggest(input, ada), { suggestions: [] });
+  assert.deepEqual(verified, []);
+  const disabled = drafts([], { allowed: false });
+  await assert.rejects(disabled.suggest(input, ada), { code: "forbidden" });
+  assert.deepEqual(disabled.asked, []);
+});

@@ -1,14 +1,15 @@
 import { Suspense, useMemo, useState } from "react";
-import { useSession } from "@open-workspace/client-core/account";
+import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { Popover } from "@open-workspace/client-core/shell";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { currentPack, useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { BookOpen, CircleCheckBig, Compass, ConversionPath, Link, Menu, Plus } from "@open-workspace/client-core/ui/icons";
+import { BookOpen, CircleCheckBig, Compass, ConversionPath, LayoutGrid, Link, Menu, Plus } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
 import { StudioConnections } from "./Connections";
+import { CapabilityLibrary } from "./CapabilityLibrary";
 import { FlowEditor } from "./Editor";
 import { ExternalReferenceView } from "./ExternalReferenceView";
 import { Activity, Discover, MyFlows, useCreateFlow } from "./Home";
@@ -47,8 +48,9 @@ export default function Flows({ app, route }: AppPageProps) {
   const contributed = place === "connections" || place === "skills" || place === "approvals";
   const Content = place === "skills" ? Skills : Approvals;
   const links = [
-    { href: "#/flows", label: "flows.nav.discover", Icon: Compass, current: !editor && !library && !contributed },
+    { href: "#/flows", label: "flows.nav.discover", Icon: Compass, current: !editor && !library && !contributed && place !== "catalog" },
     { href: "#/flows/mine", label: "flows.nav.label", Icon: ConversionPath, current: editor || library },
+    { href: "#/flows/catalog", label: "flows.catalog.title", Icon: LayoutGrid, current: place === "catalog" },
     ...(Skills ? [{ href: "#/flows/skills", label: "flows.nav.skills", Icon: BookOpen, current: place === "skills" }] : []),
     ...(Approvals ? [{ href: "#/flows/approvals", label: "flows.nav.approvals", Icon: CircleCheckBig, current: place === "approvals" }] : []),
     { href: "#/flows/connections", label: "flows.connectors.title", Icon: Link, current: place === "connections" },
@@ -85,9 +87,9 @@ export default function Flows({ app, route }: AppPageProps) {
     barNavigation={toggle} chrome={{ bodyClassName: "fl-body" }}>
     {editor ? <div className="fl-editor-page">{problem && <p role="alert" className="fl-error">{problem}</p>}
       <FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div> :
-    <div key={library ? "library" : place} className={`fl-main ${library || contributed ? "fl-library" : ""} ${place === "skills" ? "fl-skills" : ""}`}>
+    <div key={library ? "library" : place} className={`fl-main ${library || contributed || place === "catalog" ? "fl-library" : ""} ${place === "skills" ? "fl-skills" : ""}`}>
       {problem && <p role="alert" className="fl-error">{problem}</p>}
-      {place === "connections" ? <StudioConnections tab={id}/> : contributed ? <Suspense fallback={<p role="status">{t("flows.loading")}</p>}>
+      {place === "catalog" ? <CapabilityLibrary key={sessionScope(session)}/> : place === "connections" ? <StudioConnections tab={id}/> : contributed ? <Suspense fallback={<p role="status">{t("flows.loading")}</p>}>
         {Content ? <Content base={`/flows/${place}`} route={route}/> : <p role="status">{t("flows.nav.unavailable")}</p>}
       </Suspense> : library ? <main>
         <h1>{t("flows.nav.label")}</h1>

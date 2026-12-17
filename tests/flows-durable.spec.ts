@@ -1,3 +1,4 @@
+import { chooseEvent } from "./support/flow-starter";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { SERVER, startEmpty } from "./support/workspace";
 
@@ -40,7 +41,7 @@ test.describe("Durable runs in Flows", () => {
     await page.goto(`/#/flows/f/${flow.id}`);
     await page.locator('[data-pointer="starter"]').click();
     const panel = page.getByRole("complementary", { name: "Step" });
-    await panel.getByRole("combobox", { name: "Starts" }).selectOption("calendar.occurrence.due");
+    await chooseEvent(page, "calendar.occurrence.due");
     await panel.getByRole("combobox", { name: "Calendar", exact: true }).selectOption(calendar);
     await panel.getByLabel("Meeting time").selectOption("end");
     await panel.getByLabel("When to run").selectOption("after");

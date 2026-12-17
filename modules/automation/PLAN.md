@@ -24,7 +24,7 @@ Needs: W5, W7, W14.
 
 1. The document types and the capability and event schemas in `contracts/`. File revisions, the document runner, capability checks and the new tables on both databases are implemented. The verifier checks the pinned DSL 1.0.0 schema. Migration 71 preserves W7 flows and pending deliveries on SQLite and PostgreSQL.
 2. The editor draws the stored definition, inserts steps at a chosen position and builds each form from the function schema.
-3. My flows, Activity, the panel and Admin use the same server operations as HTTP and MCP. The browser acceptance scenarios are in `tests/flows.spec.ts`.
+3. My flows, Activity, the panel and Admin use the same server operations as HTTP and MCP. The Capability library and editor share app, type and keyword filters for events and steps. Add a step ranks ready choices by the starter and in-scope outputs. Browser acceptance scenarios in `tests/flows.spec.ts` and `tests/flows-ai.spec.ts` cover local suggestions and availability with model features enabled or disabled. The optional goal field uses the drafting model only on submit. The server and picker both reject unavailable results. The HTTP and MCP scenarios in `apps/api/src/flows-ai.test.ts` check availability, validation and the absence of saved flows and runs.
 4. The [knowledge search scenario](../../apps/api/src/knowledge-flow-search.test.ts) publishes a catalogued `knowledge.search:1@default` step and runs it as an organization service account on both databases. The source file's sharing controls the citation returned on each run.
 
 ## X6: Outside connections
@@ -93,6 +93,7 @@ Needs: F1, G1, G2.
 2. Turning on fixes the schedule; one waiting task per flow starts one run per planned occurrence; missed occurrences by policy; new time zone rules worked out again at start. Done in `server/schedule.ts`, on both databases (migration 166)
 3. `automation.schedule.preview` and the schedule in a flow's view, over HTTP, MCP and the command line. Done
 4. The page shows a schedule as the starter. Done; the form that edits it is open in the design
+5. The runner and variable picker expose local day boundaries for scheduled lookups. The scheduled-run scenario in `server/durable.test.ts` checks late delivery across the 23-hour and 25-hour days. Draft scenarios cover calendar access and the subject of an individual message.
 
 Proves: GAT-15 and GAT-16 for automation, GAT-17 for a schedule's calendar version, GAT-18 for schedules.
 

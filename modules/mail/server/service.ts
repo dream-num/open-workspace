@@ -10,7 +10,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP, type LookupFunction } from "node:net";
 import type { Availability } from "@open-workspace/core/capability";
-import { materialBudget, textCost, textParts, type GenerateInput, type ModelService } from "@open-workspace/server-core/models";
+import { materialBudget, preservesFigures, textCost, textParts, type GenerateInput, type ModelService } from "@open-workspace/server-core/models";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { defaultExplicitLabel, hasExplicitAiDisclosureText, type FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
@@ -1584,6 +1584,8 @@ export function createMail(deps: {
         text += corrected;
         for (const notice of answer.notices ?? []) notices.add(notice);
       }
+      // Removing a separator can join two numbers on opposite sides of a page.
+      if (proofread && !preservesFigures(content, text)) throw new WorkspaceError("unavailable", "The correction changed a figure in the draft.");
       return { text, notices: [...notices], ...(proofread && { changes: proofreadingChanges(content, text, context.localization?.uiLocale) }) };
     },
 

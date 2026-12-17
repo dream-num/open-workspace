@@ -115,6 +115,22 @@ export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" |
     assert.ok(parts.length > 1);
     assert.equal(parts.join(""), scalar.repeat(4000));
     assert.ok(parts.every(part => !part.includes("\ufffd")));
+    // Each fragment can preserve its own figures yet lose a separator when joined.
+    const scripted = await fetch("http://127.0.0.1:" + model.port + "/stub/script", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4.1", responses: [
+        { text: JSON.stringify({ text: "There are 45 items." }) },
+        { text: JSON.stringify({ changes: [] }) },
+        { text: JSON.stringify({ changes: [{ original: " and ", replacement: "" }] }) },
+      ] }),
+    });
+    assert.equal(scripted.status, 200);
+    for (const draft of ["There are 42 items.", "\u4f60".repeat(3599) + " 42 and 3 items"]) {
+      const result = await suggest(shared, draft, grace);
+      assert.equal(result.status, 503);
+      assert.equal(result.body.text, undefined);
+    }
+    assert.equal(heard.at(-1), " and 3 items");
     for (const body of [" ", "x".repeat(4001), scalar.repeat(4001)]) assert.equal((await suggest(shared, body, grace)).status, 400);
     assert.equal((await site.capability(feature, { mailbox: shared, body: "Hello", bcc: [alice] }, grace)).status, 400);
     const result = await site.mcp("tools/call", { name: "mail_draft_proofread", arguments: input(shared, "Check this body.") }, grace);

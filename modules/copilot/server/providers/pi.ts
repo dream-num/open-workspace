@@ -1,6 +1,7 @@
 import { findParameters, readParameters, readPage, READ_CONTEXT, toolPage, type ContextPage, type ToolSearch } from "@open-workspace/server-core/agent-access";
+import { copilotMessages } from "../run-messages.ts";
 import { pageResults } from "../context-pages.ts";
-import { preservesFigures, textCost } from "@open-workspace/server-core/models";
+import { materialBudget, preservesFigures, textCost } from "@open-workspace/server-core/models";
 import { randomUUID } from "node:crypto";
 import { documentRoute } from "@open-workspace/core/navigation";
 import { Agent, type AgentMessage, type AgentTool as PiTool, type StreamFn } from "@earendil-works/pi-agent-core";
@@ -155,7 +156,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         let messages = modelMessages(transcript.messages);
         const unread = pending?.entries().next().value;
         if (task.contextSources) pageResults(messages, task.contextSources, required);
-        let schemaRoom = 6000;
+        let schemaRoom = materialBudget;
         const tools: ToolDefinition[] = getCurrentTools(transcript.messages)
           .filter(tool => {
             if (tool.name === READ_CONTEXT && task.contextSources) return Object.keys(task.contextSources).length > 0;
@@ -400,8 +401,27 @@ function discoveryTool(prompt: string, tools: AgentTool[], visible: Set<string>,
       const matches = matchingTools(tools, input.query);
       // A model may search for a file's name. Retry discovery with the user's task, never an unknown API id.
       const fallback = !matches.length && !input.offset && !/[._]/.test(input.query);
-      const page = toolPage(fallback ? matchingTools(tools, prompt) : matches, input, 1 + reserved);
+      const candidates = fallback ? matchingTools(tools, prompt) : matches;
+      // Page by the same serialized cost used on the wire. A name on this page must actually be callable.
+      const size = new Map<string, number>();
+      const byName = new Map(tools.map(tool => [tool.name, tool]));
+      for (const name of candidates) {
+        const tool = byName.get(name);
+        if (!tool) continue;
+        const cost = textCost(JSON.stringify({ name, description: tool.description, input: tool.input }));
+        if (cost <= materialBudget) size.set(name, cost);
+      }
+      const page = toolPage([...size.keys()], input, 1 + reserved);
       const names = page.available;
+      let room = materialBudget;
+      for (const [index, name] of names.entries()) {
+        room -= size.get(name)!;
+        if (room < 0) {
+          names.length = index;
+          page.next = (input.offset ?? 0) + index;
+          break;
+        }
+      }
       if (names.length) {
         visible.clear();
         visible.add(FIND_TOOLS);
@@ -492,7 +512,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           const tool = byName.get(toolCall.name);
           if (tool) await hooks.after({ id: toolCall.id, tool, input: args }, { text: textOf(result.content), isError });
           if (isError && (result.terminate || toolCall.name === "call_workspace_tool")) {
-            incompleteSource = result.terminate ? textOf(result.content) : "The workspace operation failed.";
+            incompleteSource = result.terminate ? textOf(result.content) : (await copilotMessages(task.context))("copilot.lookup.operation");
           }
           if (!isError && task.sourceRead?.replyDraft?.name === toolCall.name && args && typeof args === "object" && "text" in args && typeof args.text === "string") savedReply = args.text;
           return undefined;
@@ -503,6 +523,8 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           const reading = task.searchReadback?.() ?? (calls.length === 1 && !task.sourceRead && !task.authorizeSources && verified.get(calls[0].id));
           verified.clear();
           if (reading) {
+            // A search can acquire citations during the turn. Recheck them before emitting any evidence.
+            await task.authorizeSources?.();
             publishedRead = true;
             texts.length = 0;
             texts.push(reading);
@@ -549,22 +571,22 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         }
       });
       const answer = () => texts.join("\n\n");
-      const done: AgentRun["done"] = (task.images?.length ? agent.prompt(task.prompt, task.images) : agent.prompt(task.prompt)).then(() => {
+      const done: AgentRun["done"] = (task.images?.length ? agent.prompt(task.prompt, task.images) : agent.prompt(task.prompt)).then(async () => {
         const last = [...agent.state.messages].reverse().find((entry) => entry.role === "assistant") as AssistantMessage | undefined;
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (incompleteSource) return { answer: "", state: "failed" as const, error: incompleteSource };
         if (last?.stopReason === "error") return { answer: required.size ? "" : answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
-        if (task.searchReadback && !publishedRead) return { answer: "", state: "failed" as const, error: "Could not verify every requested search." };
+        if (task.searchReadback && !publishedRead) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
         if (task.requireReadback && !publishedRead) {
-          return { answer: "", state: "failed" as const, error: "The requested cells could not be verified. Check the sheet and range." };
+          return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.cells") };
         }
-        if (task.authorizeSources) {
+        if (task.authorizeSources && !publishedRead) {
           // Text written while choosing tools may predate every read. Only the final answer can cite their results.
           const final = last?.stopReason === "stop" && textOf(last.content).trim();
           return final ? { state: "done" as const, answer: final } : { state: "failed" as const, answer: "" };
         }
-        if (limited && pending.size) return { answer: "", state: "failed" as const, error: "The result could not be read completely. Select a smaller range." };
-        if ((task.sourceRead || task.contextSources) && limited && !texts.length) return { answer: "", state: "failed" as const, error: "The assistant could not finish using the selected content." };
+        if (limited && pending.size) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.partial") };
+        if ((task.sourceRead || task.contextSources) && limited && !texts.length) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.incomplete") };
         return { answer: answer(), state: "done" as const, ...(limited ? { error: `It stopped after ${task.maxTurns} model calls. Ask it to go on.` } : {}) };
       }, (error: unknown) => ({ answer: answer(), state: aborted ? "cancelled" as const : "failed" as const, error: error instanceof Error ? error.message : String(error) }));
       return {

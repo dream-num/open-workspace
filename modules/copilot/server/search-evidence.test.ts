@@ -32,6 +32,7 @@ test("literal search answers require a matching query, source and safe value", (
   const page = { connector: "Example", outsideOrg: true, data: [{ title: "Forecast" }], sentArguments: { query: "climate" } };
   const read = (change: object, prompt = ask) => exactResult(prompt, "automation.connection.read", { ...page, ...change });
   assert.equal(read({}), "Forecast");
+  assert.equal(read({ data: [{ title: "" }] }), null);
   for (const change of [
     { connector: "Another" }, { sentArguments: { query: "markets" } }, { injectionFlagged: true }, { requiresDetailReview: true },
     { data: [{ title: "[link](url)" }] }, { data: [{ title: "word\n# Heading" }] }, { failed: true }, { error: "Unavailable" },

@@ -105,7 +105,10 @@ export function exactResult(prompt: string, capability: string, result: unknown,
   if (title && Array.isArray(data) && !data[0]?.injectionFlagged && typeof source.connector === "string"
     && source.connector.toLowerCase() === title[2].toLowerCase()) {
     const query = (source.sentArguments as Row)?.query;
-    if (typeof query === "string" && query.toLowerCase() === title[1].toLowerCase()) return plainValue(data[0]?.title);
+    if (typeof query === "string" && query.toLowerCase() === title[1].toLowerCase()) {
+      if (!data[0]?.title) return null;
+      return plainValue(data[0].title);
+    }
   }
   if (!data || typeof data !== "object") return;
   const { files, repository, sourceType } = data as Row;

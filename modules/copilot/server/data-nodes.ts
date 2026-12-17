@@ -169,6 +169,14 @@ export function nodeReadback(prompt: string, result: unknown, offset?: number, p
   const question = prompt.toLowerCase();
   // A one-row preview is not necessarily the whole result. Bind explicit filters as well.
   const filters = Object.entries(parameters ?? {});
+  const words: string[] = question.match(/[\p{L}\p{N}_-]+/gu) ?? [];
+  // Reject inferred filters and partial token matches ("it" is not "units").
+  const mentions = (value: unknown) => {
+    if (typeof value !== "string" && typeof value !== "number") return false;
+    const term = String(value).toLowerCase();
+    return words.includes(term) || (/\p{Script=Han}/u.test(term) && question.includes(term));
+  };
+  if (filters.some(([, value]) => !mentions(value))) return;
   const single = page?.rowCount === 1 && page.offset === 0 && page.next === undefined && !page.truncated
     && page.sampleRows?.length === 1 && filters.length === 1 && filters.every(([key, value]) =>
       typeof value === "string" && value.length && question.includes(key.toLowerCase() + " " + value.toLowerCase() + "?"))
@@ -185,6 +193,6 @@ export function nodeReadback(prompt: string, result: unknown, offset?: number, p
   }
   const aggregate = page?.aggregate;
   if (typeof aggregate?.value === "number" && aggregate.operation === "sum" && aggregate.column
-    && question.includes(aggregate.column.toLowerCase())
+    && mentions(aggregate.column)
     && requestsSum(question)) return String(aggregate.value);
 }

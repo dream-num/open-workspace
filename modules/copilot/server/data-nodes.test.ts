@@ -35,3 +35,13 @@ test("a filtered literal must match the entire result and the requested paramete
     assert.equal(nodeReadback(prompt, { ...page, ...changes }, undefined, parameters), undefined);
   }
 });
+
+test("verified rows and sums reject unrelated filters and substring matches", () => {
+  const prompt = "Sum the units across all North sales. Only the number.";
+  const aggregate = { column: "units", operation: "sum", value: 100 };
+  assert.equal(nodeReadback(prompt, { aggregate }, undefined, { region: "North" }), "100");
+  assert.equal(nodeReadback(prompt, { aggregate }, undefined, { region: "South" }), undefined);
+  assert.equal(nodeReadback(prompt, { aggregate: { ...aggregate, column: "it" } }), undefined);
+  const page = { offset: 26, sampleRows: [{ label: "Wrong" }] };
+  assert.equal(nodeReadback("27th item in North. Return just the label.", page, 26, { region: "South" }), undefined);
+});

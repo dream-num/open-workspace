@@ -1,6 +1,6 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
 import { exactResult, lookupSources, sourceQuotes } from "./search-evidence.ts";
-import { compactEvidence, excerpts, textCost } from "@open-workspace/server-core/models";
+import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
 import { randomUUID } from "node:crypto";
@@ -59,9 +59,7 @@ import { ordinaryDocumentContext, referencedDocuments, selectedDocument, selecte
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
-import { moduleMessages } from "@open-workspace/server-core/localization";
-import english from "./messages.ts";
-import chinese from "./messages.zh-CN.ts";
+import { copilotMessages } from "./run-messages.ts";
 import { attachmentsBlock, instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
 import { attachmentReadCapability, enrichRunAttachments, isRasterImageType, loadAttachmentImages, recordAttachments, resolveTurnAttachments, selectedAttachment, titleUploads, uploadFolderOf, type AttachmentDocuments } from "./attachments.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
@@ -260,7 +258,6 @@ const DAY = 24 * 60 * 60_000;
 const taskSession = (request: AgentRunRequest) => request.connector !== undefined
   ? `mention-${fingerprintOf(request.connector, request.task)}` : `own-${fingerprintOf("own", request.task)}`;
 
-const copilotMessages = moduleMessages(english, { "zh-CN": chinese });
 
 /** Keep source names in the private history title, separate from the instructions sent to the model. */
 async function summaryTitle(context: ExecutionContext, file: string | undefined, action: StartRun["chatAction"], resolved?: ResolvedContext) {
@@ -1076,6 +1073,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             : live.flowProposal?.input(entry.id) ?? (live.bounded ? live.bounded.check(entry.id, supplied as Record<string, unknown>) : supplied);
           let input = (entry.id === sourceSearch || entry.id === "knowledge.answer") && !live.bounded && requested && typeof requested === "object"
             ? { expandEntities: true, ...requested } : requested;
+          if (live.lookupSheet && entry.id === "office.sheet.read" && input && typeof input === "object") {
+            const { name, id } = live.lookupSheet;
+            if (("sheet" in input && input.sheet !== name) || ("sheetId" in input && input.sheetId !== id)) {
+              return { text: (await copilotMessages(live.base))("copilot.lookup.worksheet"), isError: true, incompleteSource: true };
+            }
+            input = { ...input, sheet: name, ...(id && { sheetId: id }), ...(sheetLookup(live.record.prompt) === "rows" && { includeSheets: true }) };
+          }
           if (live.setup) {
             if (entry.id === "admin.setting.change") live.setup = await readSetupSettings(registry, acting(live));
             checkSetupCall(entry.id, input as Record<string, unknown>, live.setup);
@@ -1214,10 +1218,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             const readback = nodeReadback(live.record.prompt, material, offset, (input as { parameters?: Record<string, unknown> }).parameters);
             if (readback !== undefined) return { text: JSON.stringify(material), isError: false, readback };
             if (requestsSum(live.record.prompt)) {
-              return { text: "The requested total could not be verified.", isError: true, incompleteSource: true };
+              return { text: (await copilotMessages(live.base))("copilot.lookup.total"), isError: true, incompleteSource: true };
             }
-            if (offset !== undefined && !(material as { sampleRows?: unknown[] })?.sampleRows?.length) {
-              return { text: "The requested row is unavailable.", isError: true, incompleteSource: true };
+            if (offset !== undefined && (!(material as { sampleRows?: unknown[] })?.sampleRows?.length || /\b(?:return|give|show) (?:just |only )/i.test(live.record.prompt))) {
+              return { text: (await copilotMessages(live.base))("copilot.lookup.row"), isError: true, incompleteSource: true };
             }
           }
           if (live.searchQuotes?.has(entry.id)) {
@@ -1228,6 +1232,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if ((filename || entry.id === "automation.connection.read") && live.conversation && !live.shared && !live.bounded
             && !live.background && !connector && !sources && !live.searchQuotes && textCost(serialized) <= pageBudget) {
             const readback = exactResult(live.record.prompt, entry.id, material, filename || undefined, given);
+            if (readback === null) return { text: (await copilotMessages(live.base))("copilot.lookup.title"), isError: true, incompleteSource: true };
             if (readback) return { text: serialized, isError: false, readback };
           }
           const target = live.record.target?.resource;
@@ -1239,7 +1244,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               snapshot = { range: cell.cell, values: [[(material as { value?: unknown })?.value]] };
             }
             const readback = sheetReadback(live.record.prompt, snapshot, TOOL_TEXT);
-            if (readback === null) return { text: "The requested cell is empty.", isError: true, incompleteSource: true };
+            if (readback === null) return { text: (await copilotMessages(live.base))("copilot.lookup.emptyCell"), isError: true, incompleteSource: true };
             if (readback) return { text: readback, isError: false, readback };
           }
           if (live.contextSources && textCost(serialized) > pageBudget) {
@@ -2226,12 +2231,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           } else await finish(live, { state: "cancelled", answer: "" });
           return view(record, live);
         }
+        // The catalog has already been restricted to the selected sources or mention.
+        const scopedDiscovery = !!(provider.toolDiscovery && (sources || connectorMention) && !bounded);
         const lookup = meeting && searchable ? lookupSources(prompt) : undefined;
         const search = lookup ? await copilotMessages(context) : undefined;
         if (lookup) live.searchQuotes = new Map([...lookup].map(id => [id, undefined]));
         const availableTools = identity ? [] : await toolsFor(
           live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows,
-          bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable,
+          bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable || scopedDiscovery,
         );
         const tools = lookup ? availableTools.filter(tool => lookup.has(tool.capability) || tool.capability === "mail.mailbox.list") : availableTools;
         if (includePlan && !lookup) tools.push(planTool(live));
@@ -2250,8 +2257,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const loadedImages = !fileSummary && storedAttachments?.length
           ? await loadAttachmentImages({ documents: options.documents, blobs: options.blobs }, context, storedAttachments, supportsImages)
           : undefined;
-        const discover = searchable && tools.length > CONVERSATION_TOOLS;
+        const discover = ((searchable || scopedDiscovery) && tools.length > CONVERSATION_TOOLS) ||
+          (scopedDiscovery && textCost(JSON.stringify(tools.map(({ name, description, input }) => ({ name, description, input })))) > materialBudget);
         let initialTools = discover ? initialConversationTools(tools, prompt, resolved, storedAttachments).slice(0, CONVERSATION_TOOLS - 2) : undefined;
+        if (discover && scopedDiscovery && tools.length < CONVERSATION_TOOLS) initialTools = tools.map(tool => tool.name);
         const serverSkills = sources || bounded || setup || live.namedFlow ? [] : serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, provider.toolDiscovery ? "" : prompt);
         const pages = provider.toolDiscovery && !sources && !bounded && !identity && !connectorMention && !fileSummary
           ? skillSources(context, chosen, serverSkills) : undefined;
@@ -2320,7 +2329,6 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           pages && !profile.items.language.value && !input.language && /\p{Script=Han}{2}/u.test(prompt) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prompt)
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",
           pages ? "" : serverSkillsBlock(serverSkills, discover),
-          (setup || meeting) && discover ? "If essential details are missing, respond only with a short question naming the task and the missing inputs. Skip introductions, optional details, examples and proposed defaults." : "",
           discover ? `Answer self-contained questions directly. Skip preambles before calls. Ask for missing details in one short question. The open app is background context only. Use tools only when the request needs workspace data or actions. If the required tool is missing, call ${FIND_TOOLS} with its exact name or English keywords to load matching tools for the next step.` : "",
         ].filter(Boolean).join("\n\n");
         const exists = await repository.run(record.workspace, record.id);
@@ -2420,7 +2428,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             },
           }),
           contextSources: pages, history: history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
-          prompt: recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses." : prompt,
+          prompt: recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses."
+            : (setup || meeting) && provider.toolDiscovery && !search ? prompt + "\nIf details are missing, ask one short question naming the task and essential inputs only. Omit greetings, examples and defaults." : prompt,
           ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
           onModelSource: (src) => { live.modelSource = src; },
         }, tools, hooks(live));

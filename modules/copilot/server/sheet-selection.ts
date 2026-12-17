@@ -22,7 +22,7 @@ export function sheetLookup(prompt: string) {
     const ordinal = (part: string) => Number(part) || "\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341".indexOf(part) + 1;
     return { row: ordinal(coordinates[1]), column: ordinal(coordinates[2]) };
   }
-  if (!/^(?:please\s+)?(?:read|show|display|list)\s+(?:the\s+)?(?:selected\s+)?(?:rows|values|cells|data)(?:\s+(?:in|of|from)\s+(?:(?:this|the|my)\s+)?(?:sheet|selection|table|spreadsheet))?[.!? ]*$|^(?:\u8bf7)?(?:\u8bfb\u53d6|\u663e\u793a|\u5217\u51fa)(?:\u5f53\u524d|\u8fd9\u5f20)?(?:\u8868\u683c?|\u9009\u533a)(?:\u4e2d|\u7684)?(?:\u6570\u636e|\u6240\u6709\u884c)?[\u3002\uff01]?$/iu.test(prompt.trim())) return;
+  if (!/^(?:please\s+)?(?:read|show|display|list)\s+(?:the\s+)?(?:rows|values|cells|data)(?:\s+(?:in|of|from)\s+(?:(?:this|the|my)\s+)?(?:sheet|table|spreadsheet))?[.!? ]*$|^(?:\u8bf7)?(?:\u8bfb\u53d6|\u663e\u793a|\u5217\u51fa)(?:\u5f53\u524d|\u8fd9\u5f20)?\u8868\u683c?(?:\u4e2d|\u7684)?(?:\u6570\u636e|\u6240\u6709\u884c)?[\u3002\uff01]?$/iu.test(prompt.trim())) return;
   return "rows" as const;
 }
 
@@ -47,8 +47,8 @@ export function sheetReadback(prompt: string, output: unknown, limit: number): s
   }
   const { sheet, sheets } = output as { sheet?: string; sheets?: { name: string; rows: number; columns: number }[] };
   const dimensions = Array.isArray(sheets) && sheets.find(item => item.name === sheet);
-  if (dimensions && /\b(?:sheet|spreadsheet)\b|\u8868\u683c?/iu.test(prompt) &&
-      (first !== 1 || column(start[1]) !== 1 || values.length < dimensions.rows || values.some(row => row.length < dimensions.columns))) return;
+  if (!dimensions || first !== 1 || column(start[1]) !== 1 || values.length < dimensions.rows
+    || values.some(row => row.length < dimensions.columns)) return;
   // JSON quoting prevents cell values from injecting Markdown or line breaks.
   // Refer to an identical earlier value by coordinate rather than clipping it.
   const seen = new Map<string, { row: number; column: number }>();

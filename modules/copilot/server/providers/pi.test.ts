@@ -634,3 +634,46 @@ test("outside failures cannot publish a guess or turn the upstream diagnostic in
     assert.equal(asked.length, 1);
   }
 });
+
+test("a search readback with newly acquired evidence reauthorizes before publication", async () => {
+  for (const revoked of [false, true]) {
+    const { models } = scriptedModels([{ toolCalls: [{ id: "lookup", name: sheetRead.name, input: { id: "book" } }] }]);
+    let ready = false;
+    let checked = false;
+    const tool: AgentTool = { ...sheetRead, execute: async () => {
+      ready = true;
+      return { text: "data", isError: false };
+    } };
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Find notes", use: "copilot.chat", maxTurns: 3, context,
+      searchReadback: () => ready ? "verified" : undefined,
+      get authorizeSources() {
+        return ready ? async () => {
+          checked = true;
+          if (revoked) throw new Error("revoked");
+        } : undefined;
+      },
+    }, [tool], recorder().hooks).done;
+    assert.ok(checked);
+    assert.equal(result.state, revoked ? "failed" : "done");
+    assert.equal(result.answer, revoked ? "" : "verified");
+  }
+});
+
+test("schema paging skips a tool that cannot fit and keeps the next scoped operation reachable", async () => {
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "find", name: "find_workspace_tools", input: { query: "*" } }] },
+    { toolCalls: [{ id: "continue", name: "find_workspace_tools", input: { query: "*", offset: 1 } }] },
+    { text: "Done" },
+  ]);
+  const tools = Array.from({ length: 70 }, (_, index) => ({
+    ...sheetRead, name: "scoped_" + index, capability: "automation.connection.read",
+    description: "A".repeat(index ? 10500 : 21000),
+  }));
+  await piProvider(models).start({ system: "S", history: [], prompt: "Search the selected account", use: "copilot.chat",
+    maxTurns: 3, context, initialTools: [] }, tools, recorder().hooks).done;
+  for (const [index, expected] of ["scoped_1", "scoped_2"].entries()) {
+    assert.deepEqual(asked[index + 1].tools?.map(tool => tool.name), [expected, "find_workspace_tools"]);
+    assert.doesNotMatch(JSON.stringify(asked[index + 1].messages), /scoped_0"/);
+  }
+});

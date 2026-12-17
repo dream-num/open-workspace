@@ -12,7 +12,11 @@ test("readback addresses the authorized range with its row and column offsets", 
   assert.equal(sheetReadback("Calculate the sum of AA21 and Z20", read, 100), undefined);
   assert.equal(sheetReadback("Read the rows in this sheet.", { ...read, sheet: "Data", sheets: [{ name: "Data", rows: 21, columns: 27 }] }, 500), undefined);
   assert.equal(sheetReadback("Read the rows in this sheet.", read, 8), undefined);
-  assert.match(sheetReadback("Read the rows in this sheet.", read, 500)!, /verified/);
+  assert.equal(sheetReadback("Read the rows in this sheet.", read, 500), undefined);
+  const full = { ...read, range: "A1:B2", sheet: "Data", sheets: [{ name: "Data", rows: 2, columns: 2 }] };
+  assert.match(sheetReadback("Read the rows in this sheet.", full, 500)!, /verified/);
+  assert.equal(sheetReadback("Read the selected rows.", full, 500), undefined);
+  assert.equal(sheetReadback("Read the rows in this sheet.", { ...full, values: [[1]] }, 500), undefined);
 });
 
 test("only the complete selected worksheet result fits at the serialized input boundary", () => {

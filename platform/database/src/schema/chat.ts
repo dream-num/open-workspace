@@ -1143,11 +1143,12 @@ export function advancePosition(workspace: string) {
     ON CONFLICT (workspace_id) DO UPDATE SET value = chat_counters.value + 1 RETURNING value`, workspace);
 }
 
-function writeMessage(entry: Positioned<StoredMessage>) {
+export function writeMessages(entries: Positioned<StoredMessage>[]) {
+  const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
   return q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
         removed_kind, removed_mode, history_enabled, expires_at, unread_expires_at, read_triggered_at, has_image, has_video, has_link, has_file, classified_at,
         mentions, everyone, files, links, shared, meeting, notice, voice, clip, app, state_sequence, preview_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ${entries.map(() => row).join(", ")}
       ON CONFLICT (workspace_id, id) DO UPDATE SET conversation_id = excluded.conversation_id, event_id = excluded.event_id, position = excluded.position,
         thread_id = excluded.thread_id, sender = excluded.sender, sent_at = excluded.sent_at, edited_at = excluded.edited_at, edit_event = excluded.edit_event,
         removed_at = excluded.removed_at, removed_by = excluded.removed_by, removed_kind = excluded.removed_kind, removed_mode = excluded.removed_mode,
@@ -1155,11 +1156,13 @@ function writeMessage(entry: Positioned<StoredMessage>) {
         has_image = excluded.has_image, has_video = excluded.has_video, has_link = excluded.has_link, has_file = excluded.has_file, classified_at = excluded.classified_at,
         mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files, links = excluded.links, shared = excluded.shared,
         meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice, clip = excluded.clip, app = excluded.app, state_sequence = excluded.state_sequence, preview_json = excluded.preview_json`,
-    entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
-    entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode,
-    entry.historyEnabled, entry.expiresAt, entry.unreadExpiresAt, entry.readTriggeredAt,
-    Boolean(entry.hasImage), Boolean(entry.hasVideo), Boolean(entry.hasLink), Boolean(entry.hasFile), entry.classifiedAt,
-    JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.links), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.clip), json(entry.app), entry.stateSequence, json(entry.linkPreview));
+    ...entries.flatMap(entry => [
+      entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
+      entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode,
+      entry.historyEnabled, entry.expiresAt, entry.unreadExpiresAt, entry.readTriggeredAt,
+      Boolean(entry.hasImage), Boolean(entry.hasVideo), Boolean(entry.hasLink), Boolean(entry.hasFile), entry.classifiedAt,
+      JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.links), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.clip), json(entry.app), entry.stateSequence, json(entry.linkPreview),
+    ]));
 }
 
 export function writeRead(entry: Positioned<ReadPosition>, share?: ReceiptShare) {
@@ -1179,10 +1182,14 @@ export function writeRead(entry: Positioned<ReadPosition>, share?: ReceiptShare)
       entry.workspace, entry.conversation, entry.user, entry.thread, entry.position, entry.at,
       share.policy, share.revision, share.joined, share.floor, entry.position);
   }
-  return q(`INSERT INTO chat_reads (workspace_id, conversation_id, user_id, thread_id, position, at, marked_unread) VALUES (?, ?, ?, ?, ?, ?, 0)
+  return writePlainReads([entry]);
+}
+
+export function writePlainReads(entries: Positioned<ReadPosition>[]) {
+  return q(`INSERT INTO chat_reads (workspace_id, conversation_id, user_id, thread_id, position, at, marked_unread) VALUES ${entries.map(() => "(?, ?, ?, ?, ?, ?, 0)").join(", ")}
       ON CONFLICT (workspace_id, conversation_id, user_id, thread_id) DO UPDATE SET position = excluded.position, at = excluded.at, marked_unread = 0
       WHERE chat_reads.position < excluded.position OR (chat_reads.marked_unread = 1 AND chat_reads.position <= excluded.position) RETURNING position`,
-    entry.workspace, entry.conversation, entry.user, entry.thread, entry.position, entry.at);
+    ...entries.flatMap(entry => [entry.workspace, entry.conversation, entry.user, entry.thread, entry.position, entry.at]));
 }
 
 export function clearNotifications(workspace: string, user: string, conversation: string, thread: string, upTo: number | typeof allocatedPosition, at: number) {
@@ -1193,13 +1200,17 @@ export function clearNotifications(workspace: string, user: string, conversation
 /** Independent writes under the Chat writer lock, after the message and provider ids have been checked. */
 export function plainMessageWrites(entry: Positioned<StoredMessage>, at: number, latest = entry.sentAt) {
   const { workspace, conversation, position, sender: user, thread } = entry;
-  const activity = q(`UPDATE chat_conversations SET last_position = ?, changed_at = ?,
-    last_activity_at = CASE WHEN last_activity_at < ? THEN ? ELSE last_activity_at END
-    WHERE workspace_id = ? AND id = ?`, position, at, latest, latest, workspace, conversation);
   return {
-    message: writeMessage(entry), activity, read: writeRead({ workspace, conversation, position, user, thread, at }),
+    message: writeMessages([entry]), activity: advanceConversation(workspace, conversation, position, at, latest),
+    read: writeRead({ workspace, conversation, position, user, thread, at }),
     notifications: clearNotifications(workspace, user, conversation, thread, position, at),
   };
+}
+
+export function advanceConversation(workspace: string, conversation: string, position: number | typeof allocatedPosition, at: number, latest: number) {
+  return q(`UPDATE chat_conversations SET last_position = ?, changed_at = ?,
+    last_activity_at = CASE WHEN last_activity_at < ? THEN ? ELSE last_activity_at END
+    WHERE workspace_id = ? AND id = ?`, position, at, latest, latest, workspace, conversation);
 }
 
 export function insertNotifications(workspace: string, batch: Positioned<StoredNotification>[], readAt?: ReadonlyMap<string, number>) {
@@ -1977,7 +1988,7 @@ export const chatStatements: ChatStatements = {
     return position;
   },
   *putMessage(entry) {
-    yield writeMessage(entry);
+    yield writeMessages([entry]);
     yield q("DELETE FROM chat_mentions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     for (const user of new Set(entry.mentions)) {
       yield q("INSERT INTO chat_mentions (workspace_id, message_id, user_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, user, entry.conversation, entry.position);

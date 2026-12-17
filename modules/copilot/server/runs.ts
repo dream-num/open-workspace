@@ -1,5 +1,5 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
-import { evidenceLinks, exactResult, lookupSources, sourceQuotes } from "./search-evidence.ts";
+import { evidenceLinks, exactResult, lookupSources, requestsExactLink, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
@@ -1230,7 +1230,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (quotes !== undefined) live.searchQuotes.set(entry.id, quotes);
           }
           if (entry.id === "automation.connection.read" && live.conversation && !live.bounded && !live.shared && !sources
-            && !live.background && !connector && /\b(?:return|give|reply with) only (?:its |the )?(?:exact )?url[.!]?$/i.test(live.record.prompt)) {
+            && !live.background && !connector && requestsExactLink(live.record.prompt)) {
             live.linkEvidence ??= new Set();
             for (const link of evidenceLinks(material)) live.linkEvidence.add(link);
           }
@@ -2263,6 +2263,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const loadedImages = !fileSummary && storedAttachments?.length
           ? await loadAttachmentImages({ documents: options.documents, blobs: options.blobs }, context, storedAttachments, supportsImages)
           : undefined;
+        // Suppress model-only guesses before an explicit outside lookup, even if no read is attempted.
+        if (searchable && /\b(?:find|look up|search|fetch)\b/i.test(prompt) && requestsExactLink(prompt)
+          && matchingReads(tools, prompt).length) live.linkEvidence = new Set();
         const discover = ((searchable || scopedDiscovery) && tools.length > CONVERSATION_TOOLS) ||
           (scopedDiscovery && textCost(JSON.stringify(tools.map(({ name, description, input }) => ({ name, description, input })))) > materialBudget);
         let initialTools = discover ? initialConversationTools(tools, prompt, resolved, storedAttachments).slice(0, CONVERSATION_TOOLS - 2) : undefined;

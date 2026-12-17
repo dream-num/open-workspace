@@ -120,20 +120,48 @@ export function exactResult(prompt: string, capability: string, result: unknown,
   }
 }
 
+export function requestsExactLink(prompt: string) {
+  return /\b(?:return|give|reply with) only (?:its |the )?(?:exact )?url[.!]?$/i.test(prompt);
+}
+
 /** Keep verbatim links from successful responses apart from outgoing query arguments.
  * Treat delimiters as boundaries. A prefix of a different path is not a citation. */
 export function evidenceLinks(result: unknown) {
   const source = result as Row;
   if (!source?.outsideOrg || source.failed || source.error || source.injectionFlagged || source.requiresDetailReview) return [];
-  return links(JSON.stringify(source.data ?? null));
+  const pending = [source.data];
+  const found = new Set<string>();
+  while (pending.length) {
+    const item = pending.pop();
+    if (typeof item === "string") {
+      // Some MCP servers return their structured result as a JSON text block.
+      if (/^\s*[[{]/.test(item)) {
+        try {
+          pending.push(JSON.parse(item));
+          continue;
+        } catch { /* A plain text excerpt can start with a bracket too. */ }
+      }
+      for (const link of links(item)) found.add(link);
+    } else if (item && typeof item === "object") {
+      for (const [key, value] of Object.entries(item)) {
+        if (/^(?:citations?|sent_?arguments|arguments|query|request|input|metadata|_meta)$/i.test(key)) continue;
+        pending.push(value);
+      }
+    }
+  }
+  return [...found];
 }
 
 function links(text: string) {
-  const found = text.match(/https?:\/\/[^\s<>"'\x60\\()[\]]+/giu) ?? [];
-  return found.map(link => link.replace(/[.,;\u3002\uff0c]+$/u, "")).filter(link => {
+  const found: string[] = [];
+  for (const hit of text.matchAll(/https?:\/\/[^\s<>"\x60\\]+/giu)) {
+    // Parentheses and terminal punctuation may be part of the actual address or signature.
+    const markdown = text.slice(Math.max(0, hit.index - 2), hit.index) === "](";
+    const link = markdown && hit[0].endsWith(")") ? hit[0].slice(0, -1) : hit[0];
     const url = URL.parse(link);
-    return url && !url.username && !url.password;
-  });
+    if (url && !url.username && !url.password) found.push(link);
+  }
+  return found;
 }
 
 export function verifiedLink(answer: string, evidence: ReadonlySet<string>) {

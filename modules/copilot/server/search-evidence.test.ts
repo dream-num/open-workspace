@@ -77,3 +77,17 @@ test("one returned URL must match a complete unflagged source link rather than a
   assert.equal(verifiedLink("https://example.org/item?q=123 https://other.org/", evidence), undefined);
   assert.deepEqual(evidenceLinks({ ...page, injectionFlagged: true }), []);
 });
+
+test("query metadata and prefixes of signed or parenthesized links are never evidence", () => {
+  const query = "https://unverified.example/ask";
+  const first = "https://example.org/article_(one)";
+  const second = "https://example.org/report?signed=a,b,";
+  const data = { citation: { sentArguments: { query } }, text: JSON.stringify({ input: query, results: [{ url: first }, { url: second }] }) };
+  const sources = new Set(evidenceLinks({ outsideOrg: true, data }));
+  assert.deepEqual(sources, new Set([first, second]));
+  assert.equal(verifiedLink("[item](" + first + ")", sources), first);
+  assert.equal(verifiedLink(second, sources), second);
+  for (const value of [query, "https://example.org/article_", second.slice(0, -1)]) {
+    assert.equal(verifiedLink(value, sources), undefined);
+  }
+});

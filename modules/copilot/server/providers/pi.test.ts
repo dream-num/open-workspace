@@ -691,3 +691,15 @@ test("only an authorized link from the result reaches an exact URL answer", asyn
     assert.equal(result.answer, allowed ? url : "");
   }
 });
+
+test("an exact outside URL without a read has no speculative text events", async () => {
+  const { models } = scriptedModels([{ text: "https://example.org/guess" }]);
+  const { hooks, events } = recorder();
+  const result = await piProvider(models).start({
+    system: "S", history: [], prompt: "Find an article. Return only its exact URL.", use: "copilot.chat", maxTurns: 2, context,
+    linkEvidence: new Set<string>(),
+  }, [], hooks).done;
+  assert.equal(result.state, "failed");
+  assert.equal(result.answer, "");
+  assert.equal(events.some(event => event.type === "text.delta" || event.type === "text.done"), false);
+});

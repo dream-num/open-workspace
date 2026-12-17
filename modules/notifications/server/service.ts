@@ -419,6 +419,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       if (!devices.length) return { skipped: "Its person has no device registered." };
       const reader = await options.localization?.resolve({ workspace: context.workspace, user: stored.user }) ?? productLocalization;
       const [view] = await views(context.workspace, [stored], reader);
+      if (stored.resource && !view.resource) return { skipped: "The recipient can no longer read the target." };
       const unread = await repository.unread(context.workspace, stored.user);
       const ttl = await configuration.value<number>("notifications.push.ttlSeconds", placesOf(context.workspace)) ?? 2_419_200;
       const ends = stored.call?.expiresAt ?? stored.expiresAt;
@@ -490,6 +491,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       // Written for the recipient as they are now: their language, their format region, their zone (GLB-025).
       const reader = await options.localization?.resolve({ workspace: context.workspace, user: stored.user }) ?? productLocalization;
       const [view] = await views(context.workspace, [stored], reader);
+      if (stored.resource && !view.resource) return { skipped: "The recipient can no longer read the target." };
       const origin = options.origin?.()?.replace(/\/+$/, "");
       const none = new Map<string, string>();
       const text = [

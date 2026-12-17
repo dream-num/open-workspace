@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
+import type { AttentionItemView } from "@open-workspace/core/attention";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
@@ -112,6 +113,11 @@ test(database + ": app feeds share read state, filter before paging and hide a f
   await ok("drive.access.revoke", { id, subject }, ada);
   const hidden = (await read(page.next)).notifications[0];
   assert.deepEqual([hidden.link, hidden.resource, hidden.body], [undefined, undefined, undefined]);
+  const bell = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", { status: "all" }, bob);
+  const redacted = bell.items.find(item => item.id === shared.id)!;
+  assert.equal(redacted.title, hidden.title);
+  assert.doesNotMatch(JSON.stringify(redacted), /Launch plan/);
+  assert.deepEqual(redacted.secondLevelLinks, []);
   assert.equal((await ok<NotificationPage>("notifications.notification.list", { sources }, ada)).notifications.length, 0);
 });
 

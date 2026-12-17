@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { attentionEvents, type AttentionKindDeclaration } from "@open-workspace/core/attention";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { Authorization } from "@open-workspace/server-core/authorization";
 import { notificationEvents } from "@open-workspace/core/notification";
 import { deriveContext } from "@open-workspace/intl/context";
 import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
@@ -52,7 +54,7 @@ const KINDS: AttentionKindDeclaration[] = [
   { id: "notifications.digest", defaultLevel: "P3", decision: false, p0Criteria: "Never", description: "Digest" },
 ];
 
-async function setup() {
+async function setup(authorization?: Authorization) {
   await loadRenderer();
   // Tuesday 10:00 UTC (within default Mon–Fri 09:00–17:00 working hours).
   const clock = { now: Date.UTC(2026, 10, 24, 10, 0, 0) };
@@ -130,6 +132,8 @@ async function setup() {
   };
 
   const service = createNotifications({
+    authorization: () => authorization,
+    requiresRead: (app, type) => app === "todos" && type === "todos.item",
     repository,
     tasks,
     renderer,
@@ -174,6 +178,48 @@ async function setup() {
     setMinGroupSize: (n: number) => { minGroupSize = n; },
   };
 }
+
+test("Revoking a task hides its decision data on every attention surface and prevents action by id", async () => {
+  let allowed = true;
+  const { service, engine } = await setup({
+    async check(context: ExecutionContext) {
+      if (!allowed || context.actor.id !== "ada") throw new WorkspaceError("not_found", "No such task.");
+    },
+  } as unknown as Authorization);
+  const ada = as("ada");
+  await service.notify(as("bob"), {
+    app: "todos", category: "reminder", recipients: ["ada"], key: "due",
+    resource: { type: "todos.item", id: "private-task" }, link: "/#/calendar/tasks/item/private-task",
+    title: { id: "notifications.attention.custom", params: { text: "Private title" } },
+    attention: {
+      kind: "todos.task.due", decision: true, account: "Private notes",
+      actions: [{ id: "complete", label: "Complete", capability: "todos.item.complete", input: { item: "private-task" }, fingerprint: "private" }],
+      secondLevelLinks: [{ kind: "task", label: "Open", href: "/#/calendar/tasks/item/private-task" }],
+      evidence: [{ label: "Private details", status: "ok" }],
+    },
+  });
+  const [visible] = (await engine.list(ada, { status: "all" })).items;
+  assert.equal(visible.account, "Private notes");
+  const id = visible.id;
+  assert.equal((await engine.get(ada, id)).item.actions.length, 1);
+  allowed = false;
+  const [hidden] = (await engine.list(ada, { status: "all" })).items;
+  assert.equal(hidden.title, "Notification details are unavailable.");
+  assert.doesNotMatch(JSON.stringify(hidden), /private/i);
+  assert.equal(hidden.decision, false);
+  assert.deepEqual(hidden.actions, []);
+  assert.deepEqual((await engine.list(ada, { status: "todo" })).items, []);
+  assert.equal((await engine.nextCard(ada)).item, undefined);
+  await assert.rejects(engine.get(ada, id), { code: "not_found" });
+  await assert.rejects(engine.act(ada, { id, actionId: "hand_over", via: "panel" }), { code: "not_found" });
+  allowed = true;
+  assert.equal((await engine.get(ada, id)).item.account, "Private notes");
+  await engine.act(ada, { id, actionId: "hand_over", delegateUserId: "grace", via: "panel" });
+  const [delegated] = (await engine.list(as("grace"), { status: "all" })).items;
+  assert.equal(delegated.title, hidden.title);
+  assert.doesNotMatch(JSON.stringify(delegated), /private/i);
+  await assert.rejects(engine.get(as("grace"), delegated.id), { code: "not_found" });
+});
 
 test("All and Done page by notification time while To do keeps priority within a kind", async () => {
   const { engine, clock } = await setup();

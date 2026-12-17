@@ -38,9 +38,10 @@ copilotScenario("the inbox resolves its agent after a rename, including old requ
   await inbox("foreign", { ...conversation, key: "copilot.private:grace:due", title: { id: "copilot.notify.conversation.due" } });
   await inbox("failed", { app: "copilot", category: "reminder", key: "copilot.failure:blocked",
     title: { id: "copilot.notify.failure.unreadable", params: { agent: agent.name, subject: "Budget" } } });
-  const task = { app: "todos", category: "assignment", resource: { type: "todos.item", id: "report" } };
-  await inbox("draft", { ...task, key: "todos:report:draft:1", title: { id: "todos.notify.draft", params: { agent: agent.name, title: "Report" } } });
-  await inbox("assigned", { ...task, key: "todos:report:assigned", actor: { id: "grace", name: "Grace" },
+  const report = await read<{ id: string }>("todos.item.create", { title: "Report" });
+  const task = { app: "todos", category: "assignment", resource: { type: "todos.item", id: report.id } };
+  await inbox("draft", { ...task, key: `todos:${report.id}:draft:1`, title: { id: "todos.notify.draft", params: { agent: agent.name, title: "Report" } } });
+  await inbox("assigned", { ...task, key: `todos:${report.id}:assigned`, actor: { id: "grace", name: "Grace" },
     title: { id: "todos.notify.assigned", params: { actor: { person: "grace" }, title: "Report" } } });
   await inbox("chat", { app: "chat", category: "message", key: "chat:human", actor: { id: "grace", name: agent.name }, title: { id: "notifications.test.title" } });
 

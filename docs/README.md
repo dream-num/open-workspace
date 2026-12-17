@@ -162,6 +162,7 @@ Decisions so far:
 | [0115](decisions/0115-space-owned-agents.md) | A Chat space can own a credentialless agent with shared history and viewer access to its own file grants |
 | [0116](decisions/0116-chat-thread-navigation.md) | Chat threads use existing follows and per-reader search |
 | [0117](decisions/0117-decision-goals-identity-and-reports.md) | Decision goals (`DecisionGoal` aggregating `1..N` decisions), admin-configured initiation scope in authorization, shared client-core `DecisionIdentityService`, four-pillar asynchronous advisor (including reminder and incoming-call agent attendance gated by admin opt-in and model configuration, plus post-decision watches), flexible Sites/Docs/Slides goal reports, historical read-only snapshot viewing for live-authorized viewers, and Univer Edit History agent attribution under live human permissions |
+| [0120](decisions/0120-group-space-membership.md) | Optional Chat space sync with direct and group membership sources |
 
 ## Rules
 

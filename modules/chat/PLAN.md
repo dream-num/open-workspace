@@ -294,3 +294,7 @@ Decision stage: `discuss`.
 - [x] Contracts (`CHAT_CONVERSATION_AVATARS`, `collageRowPattern`, `collageMaxForSize`, `avatarUrl`, `avatarPeople`, `may.changeAvatar`, avatar timeline notice) and paired SQLite/PostgreSQL migration `833` (`chat_conversations.avatar_key`) with updated snapshots and upgrade test (`platform/database/src/chat-avatar-migration.test.ts`).
 - [x] Server sanitization, blob storage (`chat-avatars`), authenticated cover serving route, `groupManagerOf` inheritance + org admin permissions, `chat.conversation.avatar.set`/`.clear` over HTTP & MCP (`modules/chat/server/avatar.test.ts`).
 - [x] Client `<ConversationAvatar>` (Option A responsive 1..9 collage + custom cover override) and `<ConversationCoverEditor>` across drawer (`24px`), header (`32px`), Home/Browse (`40px`), Change cover dialog and Space settings (`56px`), EN + zh-CN messages, verified in Chrome desktop + phone (`tests/chat-group-avatars.spec.ts`).
+
+## Collaboration groups in Chat spaces
+
+- [x] GRP-001, CHAT-003/004 (discuss and review). [Decision 0120](../../docs/decisions/0120-group-space-membership.md) covers opt-in linking, admission, multiple sources and exclusive sync. The two-store HTTP and MCP scenarios are in [group-spaces.test.ts](../../apps/api/src/group-spaces.test.ts). [groups-business.spec.ts](../../tests/groups-business.spec.ts) covers the two interface packs and direct and group-only accounts.

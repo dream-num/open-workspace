@@ -27,6 +27,7 @@ type Lane = "refresh" | "delivery";
 const metrics = channel("open-workspace.live.authority");
 const MAX_SESSIONS = 256;
 const MAX_READERS = 1024;
+const MAX_AUDIENCES = 32;
 const MAX_HANDLES = 65536;
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 8192 && !/[\r\n]/.test(value);
@@ -58,14 +59,8 @@ export function liveCheckHandler(identify: Identify, authorization: () => Policy
     return { handle, principal, transport: (principal as WithTransport)[principalTransport] };
   }
 
-  return async (input: unknown) => {
-    if (!object(input)) throw new Error("Invalid Live request.");
-    const { lane, sessions, resource, readers } = input;
-    if (lane !== "refresh" && lane !== "delivery") throw new Error("Invalid Live queue.");
-    if (Array.isArray(sessions) && sessions.length && sessions.length <= MAX_SESSIONS && sessions.every(session)) {
-      return checkingLiveCredentials.run(lane, () => Promise.all(sessions.map(lookup)));
-    }
-    if (lane !== "delivery" || !object(resource) || !text(resource.workspace) || !text(resource.type) || !text(resource.id)
+  async function audience(resource: unknown, readers: unknown) {
+    if (!object(resource) || !text(resource.workspace) || !text(resource.type) || !text(resource.id)
       || !Array.isArray(readers) || !readers.length || readers.length > MAX_READERS || !readers.every(text)) {
       throw new Error("Invalid Live audience.");
     }
@@ -83,15 +78,38 @@ export function liveCheckHandler(identify: Identify, authorization: () => Policy
       if (!decisions || decisions.length !== contexts.length) return null;
       return Promise.all(decisions);
     });
+  }
+
+  return async (input: unknown) => {
+    if (!object(input)) throw new Error("Invalid Live request.");
+    const { lane, sessions, audiences } = input;
+    if (lane !== "refresh" && lane !== "delivery") throw new Error("Invalid Live queue.");
+    if (Array.isArray(sessions) && sessions.length && sessions.length <= MAX_SESSIONS && sessions.every(session)) {
+      return checkingLiveCredentials.run(lane, () => Promise.all(sessions.map(lookup)));
+    }
+    if (lane !== "delivery" || !Array.isArray(audiences) || !audiences.length || audiences.length > MAX_AUDIENCES) {
+      throw new Error("Invalid Live groups.");
+    }
+    let count = 0;
+    for (const group of audiences) {
+      if (!object(group) || !Array.isArray(group.readers)) throw new Error("Invalid Live group.");
+      count += group.readers.length;
+    }
+    if (count > MAX_READERS) throw new Error("Too many Live readers.");
+    // Each page has its own resource, order and fallback. Collecting pages
+    // together lets the primary combine independent small-room queries.
+    return Promise.all(audiences.map(group => audience(group.resource, group.readers)));
   };
 }
 
+type Page = { resource: ResourceRef; readers: string[]; resolve(value: boolean[] | undefined): void };
 type Waiting = { session: Session; resolve(value: Result): void; reject(error: unknown): void };
 
 export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }>, local: Identify) {
   const handles = new WeakMap<Principal, string>();
   const agents = {
-    delivery: new Agent({ keepAlive: true, maxSockets: 12 }),
+    delivery: new Agent({ keepAlive: true, maxSockets: 4 }),
+    audience: new Agent({ keepAlive: true, maxSockets: 8 }),
     refresh: new Agent({ keepAlive: true, maxSockets: 3 }),
   };
   let closed = false;
@@ -101,9 +119,9 @@ export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }
     try {
       if (closed) throw new Error("Live checks stopped.");
       const response = await callNode(link.identity, link.primary.address, "/cluster/live/checks", { lane, ...input },
-        { node: link.primary.node, agent: agents[lane], signal: AbortSignal.timeout(3000) });
+        { node: link.primary.node, agent: agents["audiences" in input ? "audience" : lane], signal: AbortSignal.timeout(3000) });
       if (response.status !== 200) throw new Error("Live authority unavailable.");
-      ok = response.body !== null;
+      ok = Array.isArray(response.body) && (!("audiences" in input) || response.body.every(Array.isArray));
       return response.body;
     } finally {
       metrics.publish({ lane, count, operation: "sessions" in input ? "sessions" : "readers", ok, ms: performance.now() - started });
@@ -132,6 +150,28 @@ export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }
       else timer ??= setTimeout(() => void flush(), 2);
     });
   }
+  // A burst of small rooms must not occupy the sockets needed to refresh
+  // the credentials of the devices waiting for those same decisions.
+  let pages: Page[] = [];
+  let size = 0;
+  let timer: NodeJS.Timeout | undefined;
+  async function flushPages() {
+    clearTimeout(timer);
+    timer = undefined;
+    const batch = pages;
+    const count = size;
+    pages = [];
+    size = 0;
+    const audiences = batch.map(({ resource, readers }) => ({ resource, readers }));
+    const results = await ask("delivery", { audiences }, count).catch(() => undefined);
+    for (const [index, page] of batch.entries()) {
+      const rows = Array.isArray(results) && results.length === batch.length ? results[index] : undefined;
+      if (Array.isArray(rows) && rows.length === page.readers.length && rows.every(v => typeof v === "boolean")) {
+        page.resolve(rows);
+      } else page.resolve(undefined);
+    }
+  }
+
   const collect = { refresh: collector("refresh"), delivery: collector("delivery") };
   return {
     async identify(request: IncomingMessage) {
@@ -153,16 +193,18 @@ export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }
     },
     async read(resource: ResourceRef, principals: Principal[]) {
       const readers = principals.map(p => handles.get(p));
-      if (resource.source || readers.length > MAX_READERS || !readers.every(Boolean)) return undefined;
-      const rows = await ask("delivery", { resource, readers }, readers.length).catch(() => null);
-      if (rows === null) return undefined;
-      if (!Array.isArray(rows) || rows.length !== readers.length || !rows.every(v => typeof v === "boolean")) {
-        return undefined;
-      }
-      return rows as boolean[];
+      if (resource.source || !readers.length || readers.length > MAX_READERS || !readers.every(text)) return undefined;
+      if (size + readers.length > MAX_READERS) void flushPages();
+      return new Promise<boolean[] | undefined>(resolve => {
+        pages.push({ resource, readers, resolve });
+        size += readers.length;
+        if (size === MAX_READERS || pages.length >= MAX_AUDIENCES) void flushPages();
+        else timer ??= setTimeout(() => void flushPages(), 2);
+      });
     },
     close() {
       closed = true;
+      agents.audience.destroy();
       agents.delivery.destroy();
       agents.refresh.destroy();
     },

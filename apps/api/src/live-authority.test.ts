@@ -31,9 +31,9 @@ test("Live checks pin the shard, retain the lane and recheck each audience in or
       lanes.push(checkingLiveCredentials.getStore());
       return req.headers.cookie === "revoked" ? undefined : person(req.headers.cookie!);
     }, () => ({
-      readBatch: async (_, readers) => {
+      readBatch: async (ref, readers) => {
         lanes.push(checkingLiveCredentials.getStore());
-        return readers.map(c => allow && c.actor.id === "one");
+        return readers.map(c => ref.id === "room" && allow && c.actor.id === "one");
       },
     }));
   const address = "127.0.0.1:" + listener.port;
@@ -45,10 +45,14 @@ test("Live checks pin the shard, retain the lane and recheck each audience in or
       Promise.all(["one", "two", "revoked"].map(id => remote.identify(request(id)))));
     assert.ok(one && two);
     assert.equal(revoked, undefined);
-    assert.deepEqual(await remote.read(resource, [two, one]), [false, true]);
+    assert.deepEqual(await Promise.all([
+      remote.read(resource, [two, one]),
+      remote.read({ ...resource, id: "other" }, [one]),
+      remote.read({ ...resource, workspace: "other" }, [two]),
+    ]), [[false, true], [false], undefined]);
     allow = false;
     assert.deepEqual(await remote.read(resource, [one]), [false]);
-    assert.deepEqual(lanes, ["refresh", "refresh", "refresh", "audience", "audience"]);
+    assert.deepEqual(lanes, ["refresh", "refresh", "refresh", "audience", "audience", "audience"]);
     assert.equal(local, 0);
     assert.equal(await remote.read(resource, [person("one")]), undefined);
     assert.equal((await callNode(node("other"), address, "/cluster/live/checks", {}, { node: primary.node })).status, 403);
@@ -67,11 +71,14 @@ test("expired, foreign and fabricated Live handles cannot obtain a read", async 
   const results = await handle({ lane: "delivery", sessions: [{ cookie: "one" }] });
   const row = results?.[0];
   assert.ok(row && typeof row === "object" && "handle" in row);
-  const read = { lane: "delivery", readers: [row.handle], resource };
-  assert.deepEqual(await handle(read), [true]);
-  assert.equal(await handle({ ...read, readers: ["unknown"] }), null);
-  assert.equal(await handle({ ...read, resource: { ...resource, workspace: "other" } }), null);
+  const group = { readers: [row.handle], resource };
+  const read = { lane: "delivery", audiences: [group] };
+  assert.deepEqual(await handle(read), [[true]]);
+  assert.deepEqual(await handle({ ...read, audiences: [group, { ...group, readers: ["unknown"] }] }), [[true], null]);
+  assert.deepEqual(await handle({ ...read, audiences: [{ ...group, resource: { ...resource, workspace: "other" } }] }), [null]);
+  await assert.rejects(handle({ ...read, audiences: Array(33).fill(group) }));
+  await assert.rejects(handle({ ...read, audiences: [{ ...group, readers: Array(1025).fill(row.handle) }] }));
   now = 5000;
-  assert.equal(await handle(read), null);
+  assert.deepEqual(await handle(read), [null]);
   await assert.rejects(handle({ ...read, lane: "refresh" }));
 });

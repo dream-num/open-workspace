@@ -946,6 +946,10 @@ test("CHAT-031: the drawer and Home mark a direct conversation or one Home threa
   await mainRow.getByRole("button", { name: "Mark as read", exact: true }).click();
   await expect(dot).toBeVisible();
   await expect(reply).toHaveClass(/unread/);
+  // Unfollowing hides the drawer dot, but the unread row on Home still belongs to this conversation.
+  await call(grace, "chat.thread.follow", { conversation, thread: topic.id, following: false });
+  await expect(dot).toHaveCount(0);
+  await expect(reply).toHaveClass(/unread/);
   await mainRow.getByRole("button", { name: /Conversation options/ }).click();
   await expect(home.getByRole("button", { name: "Mark all as read" })).toBeVisible();
   await info.attach("Home conversation menu", { body: await home.screenshot(), contentType: "image/png" });

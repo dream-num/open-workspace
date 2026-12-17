@@ -32,6 +32,7 @@ import { AuthorName, Avatar, External } from "./Message";
 interface HomeEntry {
   view: ConversationView;
   thread?: ChatMessage;
+  canReadAll?: boolean;
 }
 
 function homeTime({ view, thread }: HomeEntry) {
@@ -64,7 +65,7 @@ interface HomeActions {
   markUnread(conversation: string, message: string, thread?: string): void;
 }
 
-export function ConversationRow({ view, thread, me, split, active, onUnread, home }: HomeEntry & {
+export function ConversationRow({ view, thread, me, split, active, onUnread, home, canReadAll }: HomeEntry & {
   me: string; split?: boolean; active?: boolean; onUnread?(): void; home?: HomeActions;
 }) {
   const t = useT();
@@ -83,7 +84,6 @@ export function ConversationRow({ view, thread, me, split, active, onUnread, hom
     : target ? () => home?.markUnread(view.id, target, thread?.id) : undefined;
   const label = t(unread ? "chat.markAsRead" : "chat.markAsUnread");
   const Icon = unread ? MailOpen : Mail;
-  const canReadAll = !thread && (view.unread > 0 || view.threadUnread > 0 || view.mentions > 0);
   return <li data-pinned={view.pinned ? "true" : undefined}>
     <a className={`ch-row ${unread ? "unread" : ""}`} data-kind={view.kind} aria-current={active || undefined} href={conversationHref({ conversation: view.id, thread: thread?.id, message }, split)}>
       <span className="ch-row-avatar">
@@ -192,7 +192,8 @@ export function HomeList({ conversations, me, current, currentThread, split, act
     if (!view.muted && !threadsOnly && (!unreadOnly || view.unread)) {
       // Mentions in replies belong to their own rows. Starred and the drawer keep the combined count.
       const inThreads = threads.reduce((sum, root) => sum + (root.replies?.mentions ?? 0), 0);
-      add({ view: inThreads ? { ...view, mentions: Math.max(0, view.mentions - inThreads) } : view });
+      const canReadAll = view.unread > 0 || view.threadUnread > 0 || view.mentions > 0 || threads.some(root => root.replies?.unread);
+      add({ view: inThreads ? { ...view, mentions: Math.max(0, view.mentions - inThreads) } : view, canReadAll });
     }
     for (const thread of threads) {
       if (view.muted && !thread.replies?.following) continue;
@@ -202,8 +203,8 @@ export function HomeList({ conversations, me, current, currentThread, split, act
   function rows(entries: HomeEntry[], label: string) {
     const pinnedAt = (entry: HomeEntry) => entry.thread ? 0 : entry.view.pinnedAt ?? 0;
     entries.sort((a, b) => pinnedAt(b) - pinnedAt(a) || homeTime(b) - homeTime(a));
-    return <ul className="ch-rows" aria-label={label}>{entries.map(({ view, thread }) =>
-      <ConversationRow key={thread?.id ?? view.id} home={actions} view={view} thread={thread} me={me} split={split}
+    return <ul className="ch-rows" aria-label={label}>{entries.map(({ view, thread, canReadAll }) =>
+      <ConversationRow key={thread?.id ?? view.id} home={actions} canReadAll={canReadAll} view={view} thread={thread} me={me} split={split}
         active={current === view.id && currentThread === thread?.id}
         onUnread={!thread && offered && eligible(view) ? () => askUnread(view.id) : undefined}/>)}</ul>;
   }

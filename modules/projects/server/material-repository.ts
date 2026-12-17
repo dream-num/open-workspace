@@ -8,6 +8,8 @@ export interface PreservedMaterial {
   revision: string;
   digest: string;
   payload: string;
+  sourceOwner?: string | null;
+  sourceDrive?: string | null;
 }
 
 export interface ProjectMaterials {

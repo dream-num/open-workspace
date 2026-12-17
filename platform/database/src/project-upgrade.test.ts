@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { openPostgres } from "./postgres/database.ts";
+import { workspaceMigrations } from "./schema/index.ts";
+import { openDatabase } from "./sqlite/database.ts";
+import { removeTestDirectory } from "./testing/directory.ts";
+import { startTestPostgres } from "./testing/postgres.ts";
+
+const before = workspaceMigrations.filter(step => step.id < 862);
+const seed = [
+  "INSERT INTO workspaces (id, name, join_policy, created_at, created_by) VALUES ('ws', 'Example', 'invitation', 1, 'ada')",
+  `INSERT INTO workspace_feature_suites VALUES
+    ('ws', 'decisions.core', 0, 'ada', 5), ('ws', 'decisions.governance', 1, 'bob', 6), ('ws', 'policies', 0, 'ada', 7)`,
+  `INSERT INTO config_values (scope, scope_id, key, value, version, changed_by, changed_at) VALUES
+    ('workspace','ws','decisions.managerVisibility','false',1,'ada',5),
+    ('workspace','ws','workspace.servicesOff','["decisions","calendar"]',1,'ada',6),
+    ('user','alice','workspace.startPage','"decisions"',1,'alice',7)`,
+  `INSERT INTO config_history (scope, scope_id, key, value, version, changed_by, changed_at)
+    SELECT scope, scope_id, key, value, version, changed_by, changed_at FROM config_values`,
+  `INSERT INTO workspace_admin_roles (id, workspace_id, name, privileges_json, created_at, created_by, updated_at)
+    VALUES ('custom','ws','Custom','["admin.decisions.manage","admin.reports.read"]',1,'ada',1)`,
+];
+
+async function verify(query: (sql: string) => Promise<unknown[]>) {
+  const suites = await query("SELECT suite_id, enabled, updated_by FROM workspace_feature_suites ORDER BY suite_id");
+  assert.deepEqual(suites.map(item => ({ ...(item as object) })), [
+    { suite_id: "policies", enabled: 0, updated_by: "ada" },
+    { suite_id: "projects.core", enabled: 0, updated_by: "ada" },
+    { suite_id: "projects.governance", enabled: 1, updated_by: "bob" },
+  ]);
+  for (const table of ["config_values", "config_history"]) {
+    const settings = await query(`SELECT key, value FROM ${table} WHERE changed_by IN ('ada','alice') ORDER BY key`);
+    assert.deepEqual(settings.map(item => ({ ...(item as object) })), [
+      { key: "projects.managerVisibility", value: "false" },
+      { key: "workspace.servicesOff", value: '["projects","calendar"]' },
+      { key: "workspace.startPage", value: '"projects"' },
+    ]);
+  }
+  const [role] = await query("SELECT privileges_json FROM workspace_admin_roles WHERE id = 'custom'");
+  assert.deepEqual({ ...role as object }, { privileges_json: '["admin.projects.manage","admin.reports.read"]' });
+}
+
+test("SQLite upgrades existing project visibility, module preferences and custom roles", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "ows-projects-"));
+  t.after(() => removeTestDirectory(directory));
+  const previous = openDatabase(directory, before);
+  try {
+    for (const sql of seed) previous.prepare(sql).run();
+  } finally {
+    previous.close();
+  }
+  const database = openDatabase(directory, workspaceMigrations);
+  try {
+    await verify(async sql => database.prepare(sql).all());
+  } finally {
+    database.close();
+  }
+});
+
+test("PostgreSQL upgrades existing project visibility, module preferences and custom roles", async t => {
+  const pg = await startTestPostgres();
+  t.after(() => pg.stop());
+  const url = await pg.database();
+  const previous = await openPostgres(url, before);
+  try {
+    for (const sql of seed) await previous.pool.query(sql);
+  } finally {
+    await previous.close();
+  }
+  const database = await openPostgres(url, workspaceMigrations);
+  try {
+    await verify(async sql => (await database.pool.query(sql)).rows);
+  } finally {
+    await database.close();
+  }
+});

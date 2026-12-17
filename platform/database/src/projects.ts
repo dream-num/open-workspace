@@ -10,16 +10,16 @@ function queries(param: (n: number) => string) {
   const project = `workspace_id = ${param(1)} AND project_id = ${param(2)}`;
   const one = project + " AND binding_id = " + param(3);
   return {
-    insert: `INSERT INTO project_material_versions (workspace_id, project_id, binding_id, file_id, revision, digest, payload)
-      VALUES (${Array.from({ length: 7 }, (_, i) => param(i + 1)).join(", ")})`,
+    insert: `INSERT INTO project_material_versions (workspace_id, project_id, binding_id, file_id, revision, digest, payload, source_owner, source_drive)
+      VALUES (${Array.from({ length: 9 }, (_, i) => param(i + 1)).join(", ")})`,
     find: `SELECT workspace_id AS workspace, project_id AS "projectId", binding_id AS "bindingId", file_id AS "fileId",
-      revision, digest, payload FROM project_material_versions WHERE ${one}`,
+      revision, digest, payload, source_owner AS "sourceOwner", source_drive AS "sourceDrive" FROM project_material_versions WHERE ${one}`,
     savedIds: `SELECT binding_id FROM project_material_versions WHERE ${project}`,
     release: `DELETE FROM project_material_versions WHERE ${one}`,
   };
 }
 
-const values = (m: PreservedMaterial) => [m.workspace, m.projectId, m.bindingId, m.fileId, m.revision, m.digest, m.payload];
+const values = (m: PreservedMaterial) => [m.workspace, m.projectId, m.bindingId, m.fileId, m.revision, m.digest, m.payload, m.sourceOwner ?? null, m.sourceDrive ?? null];
 
 export function sqliteProjectMaterials(database: SqliteDatabase): ProjectMaterials {
   const sql = queries(() => "?");

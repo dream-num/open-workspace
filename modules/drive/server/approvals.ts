@@ -102,6 +102,8 @@ export interface FileApprovalService {
   lockSummary(workspace: string, fileId: string, store?: FilesRepository): Promise<FileLockSummary | undefined>;
   /** Attaches lock summaries to visible Drive file views (only when locked). */
   enrichViews(workspace: string, views: FileView[]): Promise<FileView[]>;
+  /** Enrich an already visible file. Empty lists need no additional permission or people lookups. */
+  forView(context: ExecutionContext, view: FileView): Promise<FileApprovalView[]>;
   /** Records a file content edit inside an open Drive transaction, bumps version, and resets active approvals. */
   onFileEditedInTransaction(
     store: FilesRepository,
@@ -214,6 +216,10 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
 
   async function enrichViews(workspace: string, views: FileView[]): Promise<FileView[]> {
     if (!views.length) return views;
+    if (views.length === 1) {
+      const lock = await lockSummary(workspace, views[0].id);
+      return lock ? [{ ...views[0], lock }] : views;
+    }
     const locked = await repository.allLockedFiles(workspace);
     if (!locked.length) return views;
     const byFile = new Map(locked.map((entry) => [entry.fileId, entry]));
@@ -1241,13 +1247,15 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
   async function listApprovals(
     context: ExecutionContext,
     filter: { fileId?: string; status?: FileApprovalStatus; role?: "all" | "requested" | "awaiting" | "decided"; limit?: number } = {},
+    view?: FileView,
   ): Promise<FileApprovalView[]> {
     const caller = callerOf(context);
     const { workspace, user } = caller;
     if (filter.fileId) {
       // Allow file readers OR directly visible participants (requester, decider, or active-step approver).
-      const mayRead = await access.may(caller, filter.fileId, "read");
       const allForFile = await repository.fileApprovals(workspace, { fileId: filter.fileId, status: filter.status });
+      if (!allForFile.length && view?.id === filter.fileId) return [];
+      const mayRead = await access.may(caller, filter.fileId, "read");
       const stepsAll = await repository.allFileApprovalSteps(workspace, allForFile.map((a) => a.id));
       const stepsById = new Map<string, StoredFileApprovalStep[]>();
       for (const s of stepsAll) {
@@ -2388,6 +2396,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     assertUnlocked,
     lockSummary,
     enrichViews,
+    forView: (context, view) => listApprovals(context, { fileId: view.id }, view),
     onFileEditedInTransaction,
     syncAfterEditReset,
     onExternalEdit,

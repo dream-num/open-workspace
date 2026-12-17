@@ -232,6 +232,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return res.body as T;
     };
 
+    // A generic JSON endpoint has no repository metadata. Test the configured
+    // address with its credentials and reject a diagnostic even under HTTP 200.
+    for (const path of ["/status", "/error"]) {
+      const generic = await ok<{ id: string }>("automation.admin.connector.create", {
+        kind: "http", name: "Status", address: fakeSearch.url + path, signIn: { kind: "key" },
+        audience: { everyone: true }, apiKey: SEARCH_API_KEY,
+      });
+      const before = fakeSearch.requests.length;
+      const result = await ok<{ ok: boolean }>("automation.admin.connector.refresh", { id: generic.id });
+      assert.equal(result.ok, path === "/status");
+      assert.deepEqual(fakeSearch.requests.slice(before).map(entry => entry.path), [path]);
+      await ok("automation.admin.connector.remove", { id: generic.id });
+    }
+
     for (const path of ["/unavailable", "/error"]) {
       const bad = await ok<{ id: string; health?: unknown }>("automation.admin.connector.create", {
         presetId: "tavily", kind: "http", name: "Unhealthy search", address: fakeSearch.url + path,

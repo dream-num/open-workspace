@@ -838,6 +838,10 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
       } else {
         await deps.checkSending(connector, context, [], {});
         await deps.checkAndRecordUsage(connector, context);
+        if (category === "general") {
+          await httpJsonRequest(context, connector, link, connector.address, { method: "GET" });
+          return;
+        }
         const repo = connector.code?.repository;
         const base = (connector.code?.baseUrl || connector.address).replace(/\/+$/, "");
         const url = repo ? base + "/repos/" + repo.split("/").map(encodeURIComponent).join("/") : base;

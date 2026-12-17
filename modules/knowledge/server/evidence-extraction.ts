@@ -1,3 +1,4 @@
+import { modelBatches } from "@open-workspace/server-core/models";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { API } from "@open-workspace/core/api";
@@ -2535,11 +2536,14 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
         }
       }
 
+      const decisionPages = modelBatches(decisionSummaries, 3000);
+      if (!decisionPages.length) decisionPages.push([]);
       for (const bucket of aclBuckets.values()) {
-        for (let offset = 0; offset < bucket.length; offset += MAX_CANDIDATES_PER_MODEL_CALL) {
-          const batch = bucket.slice(offset, offset + MAX_CANDIDATES_PER_MODEL_CALL);
-          const promptPayload = {
-            decisions: decisionSummaries,
+        for (let offset = 0; offset < bucket.length;) {
+          const [batch] = modelBatches(bucket.slice(offset, offset + MAX_CANDIDATES_PER_MODEL_CALL), 5000,
+            item => JSON.stringify([item.sourceKind, item.placeKey, item.basisLabel, item.text]));
+          offset += batch.length;
+          const candidates = {
             candidates: batch.map((c, idx) => ({
               candidateIndex: idx + 1,
               sourceKind: c.sourceKind,
@@ -2551,24 +2555,31 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
             })),
           };
 
-          const generated = await models.generate(
-            {
-              use: knowledgeEvidenceExtractUse,
-              output: MODEL_EXTRACTION_OUTPUT_SCHEMA,
-              priority: "batch",
-              signal,
-              messages: [
-                { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
-                { role: "user", content: JSON.stringify(promptPayload) },
-              ],
-            },
-            context,
-          );
+          const parsed: ModelExtractionOutput = { proposals: [], newDecisions: [] };
+          for (const [index, decisions] of decisionPages.entries()) {
+            const generated = await models.generate(
+              {
+                use: knowledgeEvidenceExtractUse,
+                output: MODEL_EXTRACTION_OUTPUT_SCHEMA,
+                priority: "batch",
+                signal,
+                messages: [
+                  { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
+                  { role: "user", content: JSON.stringify({ decisions, ...candidates }) },
+                ],
+              },
+              context,
+            );
 
-          const actualModelId = generated.source?.model ?? runRow.modelId;
-          if (actualModelId) runRow.modelId = actualModelId;
+            const actualModelId = generated.source?.model ?? runRow.modelId;
+            if (actualModelId) runRow.modelId = actualModelId;
 
-          const parsed = (generated.output ?? { proposals: [], newDecisions: [] }) as ModelExtractionOutput;
+            const part = (generated.output ?? { proposals: [], newDecisions: [] }) as ModelExtractionOutput;
+            const offered = new Set(decisions.map(decision => decision.id));
+            parsed.proposals.push(...(part.proposals ?? []).filter(proposal => offered.has(proposal.decisionId)));
+            // Each candidate may suggest a new decision only once, even across several decision pages.
+            if (!index) parsed.newDecisions = part.newDecisions ?? [];
+          }
 
           // Persist inferred evidence items strictly through `DECISION_EVIDENCE_PORT.addEvidence` (BP89).
           if (evidencePort && Array.isArray(parsed.proposals)) {

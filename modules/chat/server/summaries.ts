@@ -1,3 +1,4 @@
+import { highlights, messagePages } from "./summary-pages.ts";
 import { summaryReason } from "./summary-messages.ts";
 import { agentReader } from "./space-reader.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -294,8 +295,12 @@ export function spaceSummaries(deps: SummaryDeps) {
   async function itemsFor(context: ExecutionContext, messages: ChatMessage[], weekly: boolean, locale: string, authorize: () => Promise<void>, shown?: ReadonlySet<string>) {
     // Rules before a model: a period nothing was written in asks none (AGH-306).
     if (!messages.length) return [];
-    const answer = await generate(context, CHAT_SPACE_SUMMARIES_USE, digestInstructions(weekly), digestOutput, { language: locale, messages: material(messages, shown) }, authorize);
-    return itemsOf(answer, messages);
+    const items: DigestItem[] = [];
+    for (const { group, rows } of messagePages(messages, material(messages, shown))) {
+      const answer = await generate(context, CHAT_SPACE_SUMMARIES_USE, digestInstructions(weekly), digestOutput, { language: locale, messages: rows }, authorize);
+      items.push(...itemsOf(answer, group));
+    }
+    return highlights(items, ITEMS);
   }
 
   async function digest(input: Input, context: ExecutionContext) {
@@ -477,7 +482,13 @@ export function spaceSummaries(deps: SummaryDeps) {
     };
     const locale = context.localization?.uiLocale ?? (await localized(workspace)).uiLocale;
     const shown = new Set(await filesOf(workspace, space, messages, true));
-    const answer = await generate(context, CHAT_SPACE_SUMMARIES_USE, conclusionInstructions, conclusionOutput, { language: locale, messages: material(messages, shown) }, authorize) as
+    const groups = messagePages(messages, material(messages, shown));
+    let previous: unknown;
+    for (const { rows } of groups) {
+      previous = await generate(context, CHAT_SPACE_SUMMARIES_USE, conclusionInstructions, conclusionOutput,
+        { language: locale, messages: rows, ...(previous ? { previousConclusion: previous } : {}) }, authorize);
+    }
+    const answer = previous as
       { outcome?: unknown; decision?: unknown; decidedBy?: unknown; actions?: unknown } | undefined;
     if (!answer || typeof answer.outcome !== "string" || !answer.outcome.trim()) return undefined;
     const actions = Array.isArray(answer.actions) ? answer.actions.filter((each): each is { who: string; what: string } => typeof each?.who === "string" && typeof each?.what === "string") : [];

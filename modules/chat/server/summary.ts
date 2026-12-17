@@ -1,3 +1,4 @@
+import { highlights, messagePages } from "./summary-pages.ts";
 import { summaryReason } from "./summary-messages.ts";
 import {
   CHAT_CATCH_UP_USE, CONVERSATION,
@@ -319,32 +320,39 @@ export function conversationSummary(deps: ConversationSummaryDeps) {
       };
     });
 
-    const answer = await models.generate({
-      use: CHAT_CATCH_UP_USE,
-      output: summaryOutput,
-      signal,
-      authorize,
-      messages: [
-        { role: "system", content: summaryInstructions },
-        {
-          role: "user",
-          content: JSON.stringify({
-            language,
-            messages: materialMessages,
-            ...(included.length ? { attachedFiles: included.map(({ name, kind, excerpt }) => ({ name, kind, excerpt })) } : {}),
-          }),
-        },
-      ],
-    }, context);
+    const points: CatchUpPoint[] = [];
+    const notices = new Set<string>();
+    const records = materialMessages;
+    for (const { group, rows, files } of messagePages(messages, records, included)) {
+      const answer = await models.generate({
+        use: CHAT_CATCH_UP_USE,
+        output: summaryOutput,
+        signal,
+        authorize,
+        messages: [
+          { role: "system", content: summaryInstructions },
+          {
+            role: "user",
+            content: JSON.stringify({
+              language,
+              messages: rows,
+              ...(files.length ? { attachedFiles: files } : {}),
+            }),
+          },
+        ],
+      }, context);
+      points.push(...summaryPointsOf(answer.output, group));
+      for (const notice of answer.notices ?? []) notices.add(notice);
+    }
 
     await authorize();
     const includedFiles: ConversationSummaryFile[] = included.map(({ id: fileId, name, kind }) => ({ id: fileId, name, kind }));
     return {
       ...base,
-      points: summaryPointsOf(answer.output, messages),
+      points: highlights(points, SUMMARY_POINTS),
       includedFiles,
       skippedFiles: skipped,
-      ...(answer.notices?.length ? { notices: answer.notices } : {}),
+      ...(notices.size ? { notices: [...notices] } : {}),
     };
   }
 

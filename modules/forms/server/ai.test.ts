@@ -220,3 +220,24 @@ test("option suggestions exclude existing and repeated labels without changing t
   await assert.rejects(suggestOptionsWithModel(model, ctx, form, "missing"), /choose an existing/i);
   assert.deepEqual(await suggestOptionsWithModel(modelReturning({ options: ["bus"] }), ctx, form, "q1"), []);
 });
+
+test("response pages preserve question identity and all answers across a multilingual form", async () => {
+  const seen: string[] = [];
+  const models = {
+    async generate(input: { messages: { content: string }[] }) {
+      const text = input.messages[1].content;
+      assert.ok(text.length < 8000);
+      seen.push(...text.match(/answer-\d+-\d+/g) ?? []);
+      return { output: { overview: "Grouped responses", themes: [] } };
+    },
+  } as unknown as ModelService;
+  const questions = Array.from({ length: 10 }, (_, i) => ({ id: String(i), title: "Question " + i, type: "paragraph" }));
+  const form = { title: "Annual survey", questions } as unknown as FormDefinition;
+  const responses = Array.from({ length: 60 }, (_, index) => ({
+    answers: Object.fromEntries(questions.map(q => [q.id, "answer-" + q.id + "-" + index + " " + "\u6587".repeat(280)])),
+  })) as unknown as FormResponseView[];
+  const answer = await summarizeResponsesWithModel(models, ctx, form, responses);
+  assert.equal(answer.openQuestionsAnalyzed, 10);
+  assert.equal(seen.length, 600);
+  assert.equal(new Set(seen).size, 600);
+});

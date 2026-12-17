@@ -1,3 +1,4 @@
+import { highlights, messagePages } from "./summary-pages.ts";
 import { summaryReason } from "./summary-messages.ts";
 import { CHAT_CATCH_UP_USE, CONVERSATION, type CatchUp, type CatchUpPoint, type ChatMessage } from "@open-workspace/chat-contracts";
 import type { Availability, CapabilityDefinition } from "@open-workspace/core/capability";
@@ -145,19 +146,26 @@ export function catchUp(deps: CatchUpDeps) {
         }
       }
     };
-    const answer = await models.generate({
-      use: CHAT_CATCH_UP_USE, output, signal, authorize,
-      messages: [
-        { role: "system", content: instructions },
-        { role: "user", content: JSON.stringify({
-          language,
-          messages: material(messages, readableFileIds),
-          ...(attachedFiles.length ? { attachedFiles: attachedFiles.map(({ name, kind, excerpt }) => ({ name, kind, excerpt })) } : {}),
-        }) },
-      ],
-    }, context);
+    const points: CatchUpPoint[] = [];
+    const notices = new Set<string>();
+    const records = material(messages, readableFileIds);
+    for (const { group, rows, files } of messagePages(messages, records, attachedFiles)) {
+      const answer = await models.generate({
+        use: CHAT_CATCH_UP_USE, output, signal, authorize,
+        messages: [
+          { role: "system", content: instructions },
+          { role: "user", content: JSON.stringify({
+            language,
+            messages: rows,
+            ...(files.length ? { attachedFiles: files } : {}),
+          }) },
+        ],
+      }, context);
+      points.push(...pointsOf(answer.output, group));
+      for (const notice of answer.notices ?? []) notices.add(notice);
+    }
     await authorize();
-    return { ...base, points: pointsOf(answer.output, messages), ...(answer.notices?.length ? { notices: answer.notices } : {}) };
+    return { ...base, points: highlights(points, CATCH_UP_POINTS), ...(notices.size ? { notices: [...notices] } : {}) };
   }
 
   const definition: CapabilityDefinition = {

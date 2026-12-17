@@ -20,11 +20,24 @@ export function ExternalMailPolicy() {
   const [targets, setTargets] = useState<NonNullable<MailPolicyView["targets"]>>([]);
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<"copied" | "copyFailed">();
   const { scope, id } = query;
   const choices = targets.filter(item => item.scope === scope);
+  const request = t("mail.routing.request", {
+    scope: label(scope), target: view?.address ?? choices.find(item => item.id === id)?.name ?? label("organization"),
+  });
+  async function copyRequest() {
+    try {
+      await navigator.clipboard.writeText(request);
+      setCopied("copied");
+    } catch {
+      setCopied("copyFailed");
+    }
+  }
   useEffect(() => {
     let current = true;
     display(undefined);
+    setCopied(undefined);
     fail("");
     if (scope === "organization" || id) void mailApi.externalRules(query).then(result => {
       if (current) {
@@ -36,6 +49,18 @@ export function ExternalMailPolicy() {
   }, [query, id, scope]);
 
   return <div className="ml-routing">
+    <details className="ml-routing-guide">
+      <summary>{label("guide")}</summary>
+      <p className="ad-hint">{label("guideScope")}</p>
+      <p className="ad-hint">{label("guideAgent")}</p>
+      {view && <>
+        <p className="ml-routing-request">{request}</p>
+        <div className="ad-actions">
+          <button type="button" className="ad-button" onClick={() => void copyRequest()}>{label("copy")}</button>
+          {copied && <span className="ad-hint" role="status">{label(copied)}</span>}
+        </div>
+      </>}
+    </details>
     <div className="ml-routing-fields ml-routing-target">
       <label>{label("apply")}
         <SelectControl className="ad-input" value={scope} disabled={busy} onChange={event => {
@@ -70,7 +95,7 @@ function RuleEditor({ query, view, saved, busy, setBusy }: {
   const initial = () => ({
     inbound: view.own.inbound ?? (view.options && view.version === "0" ? "internal" : ""),
     outbound: view.own.outbound === undefined ? "" : view.own.outbound ? "allow" : "deny",
-    domains: view.own.domains?.join(", ") ?? "", options: view.options,
+    domains: view.own.domains?.join(", ") ?? "", options: view.options && { ...view.options, active: view.version === "0" || view.options.active },
   });
   const [draft, edit] = useState(initial);
   const [error, fail] = useState("");
@@ -99,7 +124,7 @@ function RuleEditor({ query, view, saved, busy, setBusy }: {
         domains: inbound === "domains" ? domains.split(/[,\s]+/).filter(Boolean) : undefined,
       });
       saved(next);
-      edit({ ...draft, options: next.options, domains: next.own.domains?.join(", ") ?? "" });
+      edit({ ...draft, options: next.options && { ...next.options, active: next.options.active }, domains: next.own.domains?.join(", ") ?? "" });
       notify(true);
     } catch (reason) {
       const code = (reason as { code?: string }).code;
@@ -130,6 +155,13 @@ function RuleEditor({ query, view, saved, busy, setBusy }: {
       </label>}
       {inbound === "replies" && <p className="ad-hint ml-routing-full">{label("replyHint")}</p>}
       {options && <>
+        <label className="ml-routing-full">{label("status")}
+          <SelectControl className="ad-input" value={options.active ? "active" : "paused"}
+            onChange={event => change({ options: { ...options, active: event.target.value === "active" } })}>
+            <option value="active">{label("active")}</option>
+            <option value="paused">{label("paused")}</option>
+          </SelectControl>
+        </label>
         <label>{label("sendAs")}
           <SelectControl className="ad-input" value={options.sendAs}
             onChange={event => change({ options: { ...options, sendAs: event.target.value as GroupMailOptions["sendAs"] } })}>
@@ -146,12 +178,12 @@ function RuleEditor({ query, view, saved, busy, setBusy }: {
           <TextField className="ad-input" type="email" required value={options.replyAddress ?? ""}
             onChange={event => change({ options: { ...options, replyAddress: event.target.value } })}/>
         </label>}
-        <p className="ad-hint ml-routing-full">{label(view.version === "0" ? "addressHint" : "addressSender")}</p>
+        <p className="ad-hint ml-routing-full">{label(!options.active ? "pauseHint" : view.version === "0" ? "addressHint" : "addressSender")}</p>
       </>}
     </fieldset>
     <section className="ml-routing-result" aria-label={label("effective")}>
       <header><strong>{label("effective")}</strong>{view.address && <span dir="ltr">{view.address}</span>}</header>
-      {options && view.version === "0" ? <p>{label("inactive")}</p> : <>
+      {options && !view.options?.active ? <p>{label("inactive")}</p> : <>
         <div><span>{label("inbound")}</span><b>{label(view.effective.inbound)}</b><small>{source("inbound")}</small></div>
         {view.effective.inbound === "domains" && <div><span>{label("domains")}</span><b>{view.effective.domains.join(", ")}</b><small>{source("domains")}</small></div>}
         {view.options && <div><span>{label("sendAs")}</span><b>{label(view.options.sendAs)}</b><small>{label("address")}</small></div>}

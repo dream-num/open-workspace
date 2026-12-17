@@ -21,3 +21,7 @@
   .ml-routing-result > div { grid-template-columns: 1fr 1fr; }
   .ml-routing-result small { grid-column: 1 / -1; text-align: start; }
 }
+
+.ml-routing-guide summary { cursor: pointer; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.ml-routing-guide p { margin: 8px 0 0; line-height: 1.5; }
+.ml-routing-request { padding: 12px; border-radius: 8px; background: var(--ow-color-surface-container-low); overflow-wrap: anywhere; user-select: text; }

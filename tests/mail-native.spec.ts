@@ -440,6 +440,10 @@ test("BP25 group mail rules, effective access and reply recipients", async ({ br
     const scope = panel.getByRole("combobox", { name: "Apply to" });
     const save = panel.getByRole("button", { name: "Save changes" });
     await expect(panel.locator(".ml-routing-result")).toBeVisible();
+    await panel.getByText("How to choose a scope or ask your assistant").click();
+    await expect(panel.getByText("@admin-group-mail", { exact: false })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Copy request for assistant" })).toBeEnabled();
+    await panel.getByText("How to choose a scope or ask your assistant").click();
     await scope.selectOption("department");
     await panel.getByRole("combobox", { name: "Incoming mail" }).selectOption("internal");
     await save.click();
@@ -515,6 +519,15 @@ test("BP25 group mail rules, effective access and reply recipients", async ({ br
     await expect(panel.locator(".ml-routing-result")).toContainText("仅允许外部回信");
     await panel.evaluate(element => element.scrollIntoView({ block: "center" }));
     await shot(admin, "mail-policy-zh");
+    await panel.getByText("如何选择范围或请秘书帮忙").click();
+    await expect(panel.locator(".ml-routing-request")).toContainText("@admin-group-mail 请检查群组邮箱（" + list + "）");
+    await expect(panel.getByRole("button", { name: "复制给秘书的请求" })).toBeVisible();
+    await panel.evaluate(element => element.scrollIntoView({ block: "center" }));
+    await shot(admin, "assistant-guide");
+    await panel.getByText("如何选择范围或请秘书帮忙").click();
+    await panel.getByRole("combobox", { name: "外部收信与群组代发" }).selectOption("paused");
+    await panel.locator("button[type=submit]").click();
+    await expect(panel.locator(".ml-routing-result")).toContainText("暂未启用外部投递");
   } finally {
     await Promise.all(pages.map(page => page.context().close()));
     await stack.stop();

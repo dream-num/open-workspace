@@ -1,6 +1,6 @@
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { approvalRequest, clauseBreak, createObject, draftKeywords, eventBoundary, eventClause, negativeAction, quotedMaterial, readOnlyRequest } from "./starter-words.zh-CN.ts";
+import { approvalRequest, clauseBreak, createObject, draftKeywords, eventBoundary, eventClause, humanDecision, negativeAction, quotedMaterial, readOnlyRequest, resultOnly } from "./starter-words.zh-CN.ts";
 
 export const draftFunctionLimit = 12;
 
@@ -66,7 +66,10 @@ export function draftIntent(description: string, entries: CatalogEntry[], events
     }
   }
   // An event supplies the subject for lookups. Its verb must never become a required mutation.
-  const actions = clauses.filter((part, index) => index !== triggerIndex && !negative(part));
+  const directives = clauses.filter((_, index) => index !== triggerIndex)
+    .flatMap(part => part.split(/\s+(?=(?:and )?(?:do not|don't|never|without)\b)/i))
+    .map(part => part.replace(/^and\s+/i, "").trim()).filter(Boolean);
+  const actions = directives.filter(part => !negative(part));
   const all = concepts(actions.join(" "));
   const subject = new Set([...triggers].filter(word => !["create", "delete", "update", "send", "add"].includes(word)));
   const evidence = new Set([...all, ...subject]);
@@ -75,13 +78,14 @@ export function draftIntent(description: string, entries: CatalogEntry[], events
     return { ...fn, overall: fn.score(evidence) };
   });
   const forbidden = new Set<string>();
-  const excluded = concepts(clauses.filter(negative).join(" "));
+  const excluded = concepts(directives.filter(negative).join(" "));
   for (const fn of functions) {
     if (excluded.has(fn.verb) && !all.has(fn.verb)) forbidden.add(fn.id);
     if (fn.overall > 0) prefer(fn.id, fn.overall);
   }
   const required = new Set<string>();
-  const humanReview = actions.some(part => approvalRequest.test(part) || /\b(?:ask (?:me|someone) to (?:approve|confirm)|(?:request|seek|await|for|human) approval)\b/i.test(part));
+  const requirePerson = actions.some(part => humanDecision.test(part) || /\b(?:human approval|(?:ask|have) me (?:personally )?to (?:confirm|approve)|my (?:explicit )?approval)\b/i.test(part));
+  const humanReview = requirePerson || actions.some(part => approvalRequest.test(part) || /\b(?:ask (?:me|someone) to (?:approve|confirm)|(?:request|seek|await|for|human) approval)\b/i.test(part));
   const approval = "automation.decision.ask";
   if (humanReview && entries.some(entry => entry.id === approval)) prefer(approval, 400);
   // Reserve data sources independently of mutations and text processing.
@@ -131,8 +135,12 @@ export function draftIntent(description: string, entries: CatalogEntry[], events
     }
   }
   const approvalRequired = humanReview && entries.some(entry => entry.id === approval);
-  const readOnly = readOnlyRequest.test(text) || /\bread[- ]only\b/i.test(text);
+  // A result confined to the run cannot create a document, post a message or change a record.
+  // Use declared effects, including writers with verbs other than "create".
+  const confined = actions.some(part => resultOnly.test(part) ||
+    /\b(?:only (?:return|display|show) (?:the |my )?(?:result|output|text|answer|summary)|(?:in (?:the )?)?run results? only|only in (?:the )?run results?)\b/i.test(part));
+  const readOnly = readOnlyRequest.test(text) || /\bread[- ]only\b/i.test(text) || (confined && !required.size && !humanReview);
   const expectedEvent = exactEvents.length === 1 ? exactEvents[0] : undefined;
   if (expectedEvent) prefer(expectedEvent, 400);
-  return { description, priority, required, approvalRequired, expectedEvent, forbidden, readOnly, triggered, trigger: clauses[triggerIndex] };
+  return { description, priority, required, approvalRequired, requirePerson, expectedEvent, forbidden, readOnly, actions, triggered, trigger: clauses[triggerIndex] };
 }

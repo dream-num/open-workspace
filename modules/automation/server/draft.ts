@@ -21,6 +21,7 @@ import { bindDraft, conditionText, dayInputs } from "./draft-bindings.ts";
 import { starterRequest } from "./draft-starter.ts";
 import { compileReferences, expressionInstructions } from "./draft-expressions.ts";
 import { clarify } from "./draft-clarification.ts";
+import { historicalRead } from "./draft-history.ts";
 import { draftFunctionLimit, draftIntent } from "./draft-intent.ts";
 import { businessIntent, compileBusinessScope } from "./business-constraints.ts";
 import { TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
@@ -380,10 +381,13 @@ export function startDrafts(options: DraftOptions) {
     const meeting = !!request;
     const incomingMail = start?.kind === "event" && start.event === "mail.message.arrived";
     const intent = draftIntent(description, entries, events, start?.kind);
-    const graph = await explore(context, catalog, description);
+    if (intent.requirePerson && !intent.approvalRequired) clarify("action");
+    if (intent.readOnly && (intent.required.size || intent.approvalRequired)) clarify("effects");
+    const history = historicalRead(intent, entries);
+    const graph = history ? undefined : await explore(context, catalog, description);
     if (graph) {
       rankGraph(graph, intent.priority);
-    } else if (!catalog.functions.has(knowledgeGraphCapabilities.context.id)) {
+    } else if (!history && !catalog.functions.has(knowledgeGraphCapabilities.context.id)) {
       await rankBusinessContext(registry, options.proactive, context, entries, description, intent.priority);
     }
     const business = await businessIntent(registry, context, description, graph, catalog.functions);
@@ -429,15 +433,22 @@ export function startDrafts(options: DraftOptions) {
     if (selected.length !== explicit.length || !entries.length) clarify("action");
     const select = relevant(description + " " + explicit.join(" "), undefined, intent.priority);
     const selectEvents = intent.trigger ? relevant(intent.trigger, undefined, intent.priority) : select;
+    const allowed = entries.filter(entry => {
+      if (intent.forbidden.has(entry.id) || (intent.readOnly && entry.effect !== "none")) return false;
+      if (history && !history.available.has(entry.id) && !entry.id.startsWith("automation.ai.")) return false;
+      return true;
+    });
+    if (!allowed.length) clarify("action");
     const listed = {
       events: manual || recurring ? [] : selectEvents(events, (event, rank) => rank(event.type, event.description), event => ({ type: event.type, when: firstSentence(event.description), data: fieldsOf(event.data as Record<string, unknown>) }), 6, 2600),
-      functions: select(entries.filter(entry => !intent.forbidden.has(entry.id) && (!intent.readOnly || entry.effect === "none")), (entry, rank) => rank(entry.id, entry.description), (entry: CatalogEntry) => ({
+      functions: select(allowed, (entry, rank) => rank(entry.id, entry.description), (entry: CatalogEntry) => ({
         id: entry.id, does: firstSentence(entry.description), input: fieldsOf(entry.input), output: outputOf(entry.output as Record<string, unknown>),
         ...(entry.effect === "external" ? { reachesOutside: true } : {}), ...(entry.effect === "destructive" ? { cannotBeUndone: true } : {}),
       }), draftFunctionLimit, 8500),
     };
     const offered = new Set(listed.functions.map(entry => entry.id));
     const guidance = [
+      history?.guidance,
       observes && "Start with the external observation. The server binds the authorized connection, record type and explicit status equality in the starter. Leave those filters to the server. Read the event fields directly for subsequent steps.",
       business?.lookup && !observes && "Use one knowledge.graph.context as the first step. This is the complete scoped read including relations, linked decisions and risks. Do not append an independent keyword search. Use its output directly for summarization.",
       business?.personal && !business.entity && "For a request about the runner's visible work, read knowledge.graph.context with empty input. Do not search for a keyword.",
@@ -500,7 +511,7 @@ export function startDrafts(options: DraftOptions) {
       if (plan === undefined) { try { plan = JSON.parse(result.text); } catch { plan = undefined; } }
       previousPlan = JSON.stringify(plan ?? {}).slice(0, 3500);
       // Compile the generator-only notation before checking the canonical FlowPlan contract.
-      problems = compileReferences(plan, PLAN_DEPTH, catalog.events);
+      problems = compileReferences(plan, PLAN_DEPTH, catalog.events, description);
       if (problems.length) {
         if (attempt + 1 === ATTEMPTS) clarify("binding");
         problems.push(expressionInstructions);
@@ -508,7 +519,11 @@ export function startDrafts(options: DraftOptions) {
       }
       if (!validPlan(plan)) { problems = [`The plan does not fit its schema: ${ajv.errorsText(validPlan.errors, { dataVar: "plan" })}.`]; continue; }
       const candidate = plan as unknown as FlowPlan;
-      if (!candidate.steps.length) clarify("action");
+      if (!candidate.steps.length) {
+        if (attempt + 1 === ATTEMPTS) clarify("action");
+        problems = ["Provide the requested steps using the available actions."];
+        continue;
+      }
       if (explicit.length === 1 && explicit[0] === aiSteps.ask.id) keepNamedAsk(candidate);
       // Some providers encode an explicit manual starter as an event. Never discard a filter or a real event.
       if (manual && !catalog.events.has("manual") && isDeepStrictEqual(candidate.starter, { kind: "event", event: "manual" })) {
@@ -552,10 +567,15 @@ export function startDrafts(options: DraftOptions) {
         problems = built.problems;
         continue;
       }
-      problems = compileBusinessScope(built.definition, business, catalog.functions);
+      problems = history ? history.bind(built.definition) : compileBusinessScope(built.definition, business, catalog.functions);
+      if (history && problems.length && attempt + 1 === ATTEMPTS) clarify("history");
       if (problems.length) continue;
-      problems = validateDraft(built.definition, intent, catalog.functions, catalog.events, offered, business);
-      if (problems.length) continue;
+      const validation = validateDraft(built.definition, intent, catalog.functions, catalog.events, offered, business, !!history);
+      problems = validation.problems;
+      if (problems.length) {
+        if (attempt + 1 === ATTEMPTS) clarify(validation.reason, "No flow could be drafted from this description. " + problems[0]);
+        continue;
+      }
       problems = await resolveResources(built.definition, description);
       if (problems.length) continue;
       // The checks of every flow, as the person: the proposal says what is still to fill in before it may be turned on.

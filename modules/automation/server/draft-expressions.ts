@@ -1,5 +1,5 @@
 import type { EventDefinition } from "@open-workspace/core/event";
-import { expressionBody, isExpression, parse, pathOf, valueOf, writePath, type Reference } from "@open-workspace/automation-contracts/expression";
+import { expressionBody, isExpression, parse, pathOf, valueOf, writePath, type Piece, type Reference } from "@open-workspace/automation-contracts/expression";
 
 // This notation is confined to generation. Saved flows use the editor's ordinary
 // variable chips and expressions, including inside nested paths and loops.
@@ -14,7 +14,7 @@ const object = (value: unknown): value is Fields => Boolean(value) && typeof val
 const operators = { eq: "==", ne: "!=", gt: ">", gte: ">=", lt: "<", lte: "<=" } as const;
 
 /** Compile only reserved, whole-field objects. Literal objects and existing expressions remain compatible. */
-export function compileReferences(plan: unknown, maxDepth: number, events: ReadonlyMap<string, EventDefinition>): string[] {
+export function compileReferences(plan: unknown, maxDepth: number, events: ReadonlyMap<string, EventDefinition>, description: string): string[] {
   if (!object(plan) || !object(plan.starter)) return [];
   const starter = plan.starter;
   const problems: string[] = [];
@@ -64,6 +64,21 @@ export function compileReferences(plan: unknown, maxDepth: number, events: Reado
         return { variable: "context", path: [source, ...parts] };
       }
     }
+    // Some providers spell chips like template tags. Accept paths only, in the
+    // same lexical scope as typed chips. Text supplied by the user stays literal.
+    function template(value: string) {
+      const pieces: Piece[] = [];
+      let offset = 0;
+      for (const match of value.matchAll(/\{\{([^{}]*)\}\}/g)) {
+        if (description.includes(match[0])) continue;
+        const ref = path({ $path: match[1].trim() });
+        if (!ref || value.includes("${")) return;
+        pieces.push(value.slice(offset, match.index), ref);
+        offset = match.index + match[0].length;
+      }
+      if (!offset) return value;
+      return valueOf([...pieces, value.slice(offset)].filter(Boolean));
+    }
     function field(value: unknown, level = 0): unknown {
       if (level > maxDepth) return;
       if (Array.isArray(value)) {
@@ -71,6 +86,7 @@ export function compileReferences(plan: unknown, maxDepth: number, events: Reado
         if (!items.includes(undefined)) return items;
         return;
       }
+      if (typeof value === "string" && value.includes("{{")) return template(value);
       if (!object(value)) return value;
       if (Object.hasOwn(value, "$text")) {
         if (Object.keys(value).length !== 1 || !Array.isArray(value.$text)) return;
@@ -107,8 +123,13 @@ export function compileReferences(plan: unknown, maxDepth: number, events: Reado
         if (object(step.input)) {
           for (const [key, value] of Object.entries(step.input)) {
             const compiled = field(value);
-            if (compiled === undefined) problems.push("Invalid binding for " + key + ". Use a declared input or a visible earlier result.");
-            else step.input[key] = compiled;
+            if (compiled === undefined) {
+              const sources = [...visible].filter(([, count]) => count === 1).map(([name]) => name);
+              if (starter.kind === "event") sources.push("event");
+              if (inputs.size) sources.push("input");
+              if (loop) sources.push("item");
+              problems.push("Invalid binding for " + key + ". Use only a declared field from these visible sources: " + (sources.join(", ") || "none") + ".");
+            } else step.input[key] = compiled;
           }
         }
         if (typeof step.name === "string") visible.set(step.name, (visible.get(step.name) ?? 0) + 1);

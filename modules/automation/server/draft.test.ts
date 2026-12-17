@@ -195,7 +195,7 @@ test("approval text keeps the label and binds a localized step name to the expor
   assert.equal(asked.length, 1);
   const { approve } = definition.do[1];
   assert.ok("with" in approve);
-  assert.deepEqual(approve.with, { message: '${ "请审批：\\($context.step.text)" }' });
+  assert.deepEqual(approve.with, { requirePerson: true, message: '${ "请审批：\\($context.step.text)" }' });
 });
 
 test("a draft never treats a filtered event as a manual starter or passes a literal reference to an approver", async () => {
@@ -723,5 +723,133 @@ test("a personal risk review uses caller scope and checks the sample before a wr
   assert.deepEqual(root.task.with, {});
   for (const risks of [0, 1]) {
     assert.equal(resolve(write.task.if, { input: null, variables: { context: { review: { sample: { risks } } } } }), risks > 0);
+  }
+});
+
+test("result-only requests exclude all writers, including hidden file creation inside a branch", async () => {
+  const entries = [entry(aiSteps.write.id, { effect: "none" }), entry(aiSteps.document.id)];
+  const write = { kind: "step", name: "outline", function: aiSteps.write.id, input: { instructions: "Prepare a summary" } };
+  const good = { name: "Review", starter: { kind: "manual" }, steps: [write] };
+  const bad = { ...good, steps: [write, { kind: "checkIf", when: "true", yes: { steps: [
+    { kind: "step", name: "persist", function: aiSteps.document.id },
+  ] }, otherwise: { steps: [] } }] };
+  for (const description of ['Manually summarize "save the update", only show the result', "手动写一段说明，仅在执行结果里显示"]) {
+    const { asked, draft, verified } = drafts([structuredClone(bad), structuredClone(good)], { entries });
+    const result = await draft(description, ada);
+    assert.equal(asked.length, 2);
+    assert.doesNotMatch(String(asked[0].messages[0].content), /"id":"automation.ai.document"/);
+    assert.equal(result.definition.do.length, 1);
+    assert.equal(verified.length, 1);
+  }
+  const { draft, verified } = drafts([bad, bad], { entries });
+  await assert.rejects(draft("Manually summarize, only return the answer", ada), (error: unknown) =>
+    error instanceof WorkspaceError && (error.toBody().detail as { draftNeeds: string }).draftNeeds === "effects");
+  assert.deepEqual(verified, []);
+});
+
+test("generator text tags bind visible fields at depth and preserve explicitly supplied literal templates", async () => {
+  const event = { ...events[0], type: "lab.packet.created" };
+  const { draft, asked } = drafts([{ name: "Report", starter: { kind: "event", event: event.type }, steps: [
+    { kind: "step", name: "read", function: "lab.get", input: { text: "{{event.id}}" } },
+    { kind: "step", name: "record", function: "lab.record", input: {
+      rows: [{ note: "Request {{ event.id }} / {{read.id}}", template: "{{literal}}" }],
+    } },
+  ] }], { entries: [entry("lab.get", { effect: "none" }), entry("lab.record")], events: [event] });
+  const { definition } = await draft('When a lab packet is created look it up and record the label "{{literal}}"', ada);
+  assert.equal(asked.length, 1);
+  const [read, record] = readFlow(definition);
+  assert.ok(read.kind === "call" && "with" in read.task && record.kind === "call" && "with" in record.task);
+  const scope = { input: null, variables: { workflow: { input: [{ data: { id: "A" } }] }, context: { read: { id: "B" } } } };
+  assert.deepEqual(resolve(read.task.with, scope), { text: "A" });
+  assert.deepEqual(resolve(record.task.with, scope), { rows: [{ note: "Request A / B", template: "{{literal}}" }] });
+});
+
+test("unavailable fields, scalar traversal and invented link hosts cannot hide in nested structures", async () => {
+  const entries = [entry("lab.packet.get", { effect: "none" }), entry("lab.post")];
+  const plan = (text: string) => ({ name: "Check", starter: { kind: "manual" }, steps: [
+    { kind: "step", name: "source", function: "lab.packet.get" },
+    { kind: "step", name: "post", function: "lab.post", input: { rows: [{ text }] } },
+  ] });
+  for (const text of ["{{later.id}}", "{{source.id | length}}", "${ $context.later.id }",
+    "${ $context.source.id.value }", "https://invented.example/doc/{{source.id}}"]) {
+    const { draft, verified } = drafts([plan(text), plan(text)], { entries });
+    await assert.rejects(draft("Manually get a lab packet and post its identifier", ada), (error: unknown) =>
+      error instanceof WorkspaceError && (error.toBody().detail as { draftNeeds: string }).draftNeeds === "binding");
+    assert.deepEqual(verified, []);
+  }
+});
+
+test("a historical fact lookup keeps valid time separate from knowledge time and skips live graph ranking", async () => {
+  const entries = [entry("knowledge.facts.list", { effect: "none" }), entry("knowledge.graph.context", { effect: "none" })];
+  for (const [request, time] of [
+    ["Manually list knowledge facts valid on 2024-02-29 as known on 2024-05-02", { asOf: "2024-02-29", knownAt: "2024-05-02" }],
+    ["手动查询 2025-08-31 生效的知识库事实", { asOf: "2025-08-31" }],
+    ["查询知识库中截至 2025-09-01 系统已知的事实", { knownAt: "2025-09-01" }],
+  ] as const) {
+    let explored = false;
+    const { draft, asked } = drafts([{ name: "Policy", starter: { kind: "manual" }, steps: [
+      { kind: "step", name: "audit", function: "knowledge.facts.list", input: { asOf: "2020-01-01", knownAt: "2021-01-01" } },
+    ] }], { entries, graph: () => { explored = true; } });
+    const { definition } = await draft(request, ada);
+    const [read] = readFlow(definition);
+    assert.ok(read.kind === "call" && "with" in read.task);
+    assert.deepEqual(read.task.with, time);
+    assert.equal(explored, false);
+    assert.doesNotMatch(String(asked[0].messages[0].content), /"id":"knowledge.graph.context"/);
+    assert.equal(workflowSchemaError(definition), undefined);
+  }
+});
+
+test("historical evidence must reach the summary along a visible path including a loop item", async () => {
+  const entries = [
+    entry("knowledge.facts.list", { effect: "none", output: { type: "object", properties: { facts: { type: "array", items: { type: "object" } } } } }),
+    entry(aiSteps.write.id, { effect: "none" }),
+  ];
+  const plan = (material: unknown) => ({ name: "Review", starter: { kind: "manual" }, steps: [
+    { kind: "step", name: "read", function: "knowledge.facts.list" },
+    { kind: "forEach", in: { $path: "read.facts" }, steps: [
+      { kind: "step", name: "process", function: aiSteps.write.id, input: { instructions: "Summarize", material } },
+      { kind: "step", name: "translate", function: aiSteps.write.id, input: { instructions: "Translate", material: { $path: "process.id" } } },
+    ] },
+  ] });
+  const { draft, asked, verified } = drafts([plan("invented evidence"), plan({ $path: "item" })], { entries });
+  const { definition } = await draft("List facts as of 2024-10-01 and translate a summary of each one", ada);
+  assert.equal(asked.length, 2);
+  assert.equal(verified.length, 1);
+  const [, , process] = walk(readFlow(definition));
+  assert.ok(process.kind === "call" && "with" in process.task);
+  assert.equal(process.task.with?.material, "${ $item | tostring }");
+});
+
+test("history never falls back to current observations or authorizes a mutation", async () => {
+  for (const description of [
+    "List knowledge facts valid on 2023-02-29", "List facts known on 2024-04-05 and known on 2024-04-07",
+    "Show external knowledge facts as of 2024-02-15", "List facts known at 2025-04-30T20:30:00Z",
+    "手动查询知识库在 2024-01-15 有效的事实，再发送邮件",
+  ]) {
+    const { draft, asked } = drafts([]);
+    await assert.rejects(draft(description, ada), (error: unknown) =>
+      error instanceof WorkspaceError && (error.toBody().detail as { draftNeeds: string }).draftNeeds === "history");
+    assert.deepEqual(asked, []);
+  }
+  const { draft, asked } = drafts([], { entries: [entry("knowledge.graph.context", { effect: "none" })] });
+  await assert.rejects(draft("Show facts as of 2024-03-10", ada), (error: unknown) =>
+    error instanceof WorkspaceError && (error.toBody().detail as { draftNeeds: string }).draftNeeds === "action");
+  assert.deepEqual(asked, []);
+});
+
+test("a historical search phrase is not a type, exact predicate or database key", async () => {
+  const entries = [entry("knowledge.facts.list", { effect: "none" })];
+  const plan = (input: object) => ({ name: "Audit", starter: { kind: "manual" }, steps: [
+    { kind: "step", name: "find", function: "knowledge.facts.list", input },
+  ] });
+  for (const [request, input, selector] of [
+    ['List facts about "Depot renewal" as of 2026-05-10', { predicate: "Depot renewal", subjectType: "contract", subjectId: "depot" }, { query: "Depot renewal" }],
+    ['List facts for factKey "Policy:steel" as of 2026-05-10', { factKey: "Policy:steel" }, { factKey: "Policy:steel" }],
+  ] as const) {
+    const { draft } = drafts([plan(input)], { entries });
+    const [read] = readFlow((await draft(request, ada)).definition);
+    assert.ok(read.kind === "call" && "with" in read.task);
+    assert.deepEqual(read.task.with, { ...selector, asOf: "2026-05-10" });
   }
 });

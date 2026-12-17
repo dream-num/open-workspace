@@ -54,8 +54,15 @@ export const chineseStarterWords: typeof englishStarterWords = {
 /** Only the trigger clause is evidence for an automatic start. */
 export const quotedMaterial = /"[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』/gu;
 export const clauseBreak = /[，。；、]|然后|接着|随后|并且/u;
-export const negativeAction = /^(?:请)?(?:无需|不用|别|不要|不需要|禁止|不得|不再|不允许)/u;
+export const negativeAction = /^(?:请)?(?:无需|不用|别|不要|不需要|禁止|不得|不再|不允许|不(?=创建|新建|添加|改|写入|发|保存|通知|删除|更新|分享))/u;
 export const readOnlyRequest = /只读|仅读取|仅查看/u;
+export const resultOnly = /(?:只|仅)(?:需|要)?(?:在(?:流程|运行|执行)?结果(?:中|里)?(?:查看|显示|可见)|(?:有我|供我|给我|让我)(?:能|可以)?(?:在(?:流程|运行|执行)?结果(?:中|里)?)?(?:看|查看|阅读|可见)|返回(?:结果|文本|内容|建议|分类)|保留结果)|结果(?:仅|只)?留在流程里/u;
+export const humanDecision = /(?:我本人|由我|人工|真人|亲自).{0,8}(?:审批|批准|确认|过目)/u;
+export const knowledgeRequest = /知识库|知识图谱|事实|关系图|业务图谱/u;
+export const factRequest = /事实/u;
+export const historyChange = /(?:创建|新建|新增|添加|修改|更新|提交|发送|删除|通知|发起审批|分享|发布)/u;
+export const validDate = /(?:有效时间|生效时间|业务日期)[：:=为是]?\s*(\d{4}-\d{1,2}-\d{1,2})|(\d{4}-\d{1,2}-\d{1,2})\s*(?:时|当天|仍)?(?:生效|有效|适用|成立)/gu;
+export const knownDate = /(?:获知时间|记录时间|知悉时间)[：:=为是]?\s*(\d{4}-\d{1,2}-\d{1,2})|(\d{4}-\d{1,2}-\d{1,2})\s*(?:时|当天|当时|之前|前)?(?:系统|工作区|我们)?(?:已知|知道|所知|获知|已记录|掌握)/gu;
 export const createObject = /(?:创建|新建|添加|建)(?!议|筑|设|立)/u;
 export const allRequired = /(?:均|都|全部|两项|所有字段)(?:为|是)?必填/u;
 export const eventClause = /^(?:请)?(?:每当|一旦|每次|只要|当(?!我|天|前)|有新|在.+时)|(?:时|之后|后)$/u;
@@ -63,8 +70,8 @@ export const eventBoundary = /(?<=时|之后|以后)(?=就|请|自动|立即|再
 export const automaticStart = /^(?:请|帮我|自动|在|当|每当|每次|一旦)*(?:收到|接收|有新).{0,12}(?:邮件|来信)|^(?:请|帮我)?(?:每当|当|每次|一旦)[^，。]{0,12}(?:新建|创建)/u;
 export const meetingStart = /^(?:请|帮我|在|每当|当|每次)*[^，。]{0,18}会议(?:开始|结束)(?:前|后)/u;
 export const manualStart = /^(?:我想|希望|请|帮我|由我|我|当我|在|每次|让我|自己)*(?:手动|手工|点(?:击)?(?:按钮|运行|启动)|(?:启动|运行)(?:时|的时候|流程时)(?:由我|请我|让我|我)?(?:填|输入)|发起时输入)|(?:由我|自己)(?:发起|启动|点击|运行)|手动(?:执行|运行|启动|发起)/u;
-export const recurringStart = /^(?:请|帮我|在|于|我想|希望)*(?:每个?工作日|每天|每日|每周|每个?月|每隔|工作日|周[一二三四五六日天])/u;
-export const ordinalWeek = /每个?月(?:的)?(?:第[一二三四五1-5]个?|最后一个?)周/u;
+export const recurringStart = /^(?:请|帮我|帮忙|在|于|我想|希望)*(?:每个?工作日|每天|每日|每周|每个?月|每隔|工作日|周[一二三四五六日天])/u;
+export const ordinalWeek = /每个?月(?:的)?(?:第[一二三四五1-5]个?|最后一个?)(?:周|星期|礼拜)/u;
 export const deferredChat = /(?:聊天空间|群聊|会话|收件人|接收人|发送目标|空间)[^，。]{0,12}(?:稍后|之后|后续|待选|待填|留空)|(?:稍后|之后|后续)[^，。]{0,6}(?:选择|指定)(?:聊天空间|群聊|会话|收件人)/u;
 export const numericCondition = /(?:大于|小于|超过|低于|不少于|不超过)\s*\d/u;
 export const approvalRequest = /(?:发起|提交|进行|等待|请求|交给|交由|请|向).{0,14}(?:审批|批准|确认|过目)|人工审批/u;
@@ -99,7 +106,7 @@ function numeral(text: string) {
 /** Only one recurring time in the leading clause can determine a schedule. */
 export function chineseWallTime(text: string) {
   const clause = text.split(/[,，。;；\n]/, 1)[0].trim().replace(/\s+/g, "");
-  const match = /^(?:请|帮我|在|于|我想|希望)*(?:每个?月(?:的)?([\d一二三四五六七八九十两]{1,3})[号日]|(?:每个?)?工作日|每[天日]|每?周([一二三四五六日天])(?:[至到-]周?([一二三四五六日天]))?)(?:的)?(凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)?([\d零一二三四五六七八九十两]{1,3})(?:点(?:([\d零一二三四五六七八九十两]{1,3})分|半|整|([一三])刻)?|[:：](\d{2}))/u.exec(clause);
+  const match = /^(?:请|帮我|帮忙|在|于|我想|希望)*(?:每个?月(?:的)?([\d一二三四五六七八九十两]{1,3})[号日]|(?:每个?)?工作日|每[天日]|每?周([一二三四五六日天])(?:[至到-]周?([一二三四五六日天]))?)(?:的)?(凌晨|清晨|早上|上午|中午|下午|傍晚|晚上)?([\d零一二三四五六七八九十两]{1,3})(?:点(?:([\d零一二三四五六七八九十两]{1,3})分|半|整|([一三])刻)?|[:：](\d{2}))/u.exec(clause);
   if (!match || /(?:\d|[一二三四五六七八九十两])(?:点|[:：]\d)|^(?:至|到|和|或|以及|[-~分秒])/u.test(clause.slice(match[0].length))) return;
   const [, day, first, last, period, hours, minutes, quarter, clock] = match;
   let hour = numeral(hours);

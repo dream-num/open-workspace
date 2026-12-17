@@ -5,7 +5,6 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { knowledgeGraphCapabilities as graph, type DescribedType, type GraphContext, type OntologyDescription } from "@open-workspace/core/knowledge";
 import { TRACE_REFS_DRIVERS_EVENTS } from "@open-workspace/core/trace-propagation";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import { expressionBody, isExpression, parse, references } from "@open-workspace/automation-contracts/expression";
 import { clarify } from "./draft-clarification.ts";
 import { negativeRisk, personalRisk, quotedMaterial, relatedRead, riskRead, riskRequired, stateEquality } from "./starter-words.zh-CN.ts";
 
@@ -72,14 +71,6 @@ export async function businessIntent(
   return { term, ambiguous: terms.length > 1, states: [...states], lookup, risk, personal, query, entity: target?.id };
 }
 
-function readsResult(input: unknown, name: string): boolean {
-  if (isExpression(input)) {
-    try { return references(parse(expressionBody(input))).some(ref => ref.variable === "context" && ref.path[0] === name); }
-    catch { return false; }
-  }
-  return !!input && typeof input === "object" && Object.values(input).some(value => readsResult(value, name));
-}
-
 function filters(term: DescribedType, state?: string) {
   return { connectionId: term.outside!.connectionId, recordType: term.outside!.recordType, ...(state && { lastSeenStatus: state }) };
 }
@@ -129,16 +120,6 @@ export function compileBusinessScope(document: FlowDocument, intent: BusinessInt
     root.task.with = {};
   } else if (intent.term) {
     clarify("target");
-  }
-  if (intent.entity || intent.term || intent.query || intent.personal) {
-    // A second unbound search can mix unrelated records into the result of an otherwise scoped lookup.
-    for (const call of calls.slice(1)) {
-      const id = call.function.split(":")[0];
-      const input = "with" in call.task ? call.task.with : undefined;
-      if (entries.get(id)?.effect === "none" && /\.(list|search|list[A-Z]\w*)$/.test(id) && !readsResult(input, root.name)) {
-        return ["Use the relations of the first graph read. Do not independently search or list unrelated records."];
-      }
-    }
   }
   if (intent.risk && changes.length) {
     if (!intent.entity && (!intent.personal || Object.keys(root.task.with ?? {}).length)) clarify("target");

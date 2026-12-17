@@ -1,5 +1,9 @@
 import type { JsonSchema } from "./capability.ts";
 
+/** Physical retention of dispatched events, separate from the outside subscription replay window. */
+export const EVENT_STORAGE_DAYS = { default: 90, options: [30, 90, 180, 365] } as const;
+export type EventStorageDays = typeof EVENT_STORAGE_DAYS.options[number];
+
 /*
  * Events: what a module tells the rest of the workspace has happened (architecture.md, section 16). A module
  * declares the kinds of event it publishes in its manifest, beside its capabilities and settings, so that the
@@ -36,8 +40,8 @@ export interface EventDefinition {
   data: JsonSchema & { type: "object" };
 }
 
-/** The form of an event's type: the same as a capability's id (plus spec-defined admin.featureSuites.updated, copilot.feedbackRequest.started/ended, calendar.externalAccount.synced, authorization.decisionRights.updated/deleted, automation.trace.spanRecorded, automation.externalRef.observed, automation.driver.handoverCompleted, and decisions.policy.inForce, decisions.agentDecision.*, and decisions.outcome.stepRecorded/stepWithdrawn). */
-export const EVENT_TYPE = /^(?:admin\.featureSuites\.updated|copilot\.feedbackRequest\.(?:started|ended)|calendar\.externalAccount\.synced|authorization\.decisionRights\.(?:updated|deleted)|automation\.(?:trace\.spanRecorded|externalRef\.observed|driver\.handoverCompleted)|decisions\.(?:policy\.inForce|agentDecision\.(?:proposed|decided|reopened)|outcome\.(?:stepRecorded|stepWithdrawn))|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
+/** The form of an event's type: the same as a capability's id (plus spec-defined admin.featureSuites.updated, copilot.feedbackRequest.started/ended, calendar.externalAccount.synced, authorization.decisionRights.updated/deleted, automation.trace.spanRecorded, automation.externalRef.observed, automation.driver.handoverCompleted, and projects.policy.inForce, projects.agentDecision.*, and projects.outcome.stepRecorded/stepWithdrawn). */
+export const EVENT_TYPE = /^(?:admin\.featureSuites\.updated|copilot\.feedbackRequest\.(?:started|ended)|calendar\.externalAccount\.synced|authorization\.decisionRights\.(?:updated|deleted)|automation\.(?:trace\.spanRecorded|externalRef\.observed|driver\.handoverCompleted)|projects\.(?:policy\.inForce|agentDecision\.(?:proposed|decided|reopened)|outcome\.(?:stepRecorded|stepWithdrawn))|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /**
  * An event as it is published: the attributes of CloudEvents 1.0 and, as CloudEvents extensions (lower-case

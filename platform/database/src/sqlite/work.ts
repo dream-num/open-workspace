@@ -122,12 +122,16 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
     dispatched: (ids, at) => { for (const id of ids) dispatched.run(at, id); },
     get: (id) => { const row = get.get(id) as { envelope: string } | undefined; return row && envelopeOf(row); },
     position: (workspace, id) => (position.get(workspace, id) as { position: string } | undefined)?.position,
-    purge: (before) => void sql("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < ?").run(before),
-    list: ({ workspace, type, before, since, limit, reader }) => {
+    expiring: (before) => sql("SELECT workspace_id AS workspace, MIN(dispatched_at) AS oldest FROM outbox WHERE dispatched_at < ? GROUP BY workspace_id")
+      .all(before) as { workspace: string; oldest: number }[],
+    purge: (before, workspace) => void sql("DELETE FROM outbox WHERE workspace_id = ? AND dispatched_at IS NOT NULL AND dispatched_at < ?").run(workspace, before),
+    list: ({ workspace, type, before, since, until, actorId, limit, reader }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (type) { where.push("type = ?"); values.push(type); }
       if (since !== undefined) { where.push("created_at >= ?"); values.push(since); }
+      if (until !== undefined) { where.push("created_at < ?"); values.push(until); }
+      if (actorId !== undefined) { where.push("json_extract(envelope,'$.actorid') = ?"); values.push(actorId); }
       if (reader) {
         where.push("(json_extract(envelope,'$.audience') IS NOT 'actor' OR (json_extract(envelope,'$.actorkind') = 'person' AND json_extract(envelope,'$.actorid') = ?))");
         values.push(reader.kind === "person" ? reader.id : null);

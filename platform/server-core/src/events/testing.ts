@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { OutboxRepository } from "./repository.ts";
+import { purgeExpiredEvents, type OutboxRepository } from "./repository.ts";
 
 /* What every outbox does, run against each (memory here, both databases in platform/database). */
 
@@ -14,6 +14,42 @@ const event = (id: string, change: Partial<EventEnvelope> = {}): EventEnvelope =
 });
 
 export function outboxContract(name: string, make: () => OutboxRepository | Promise<OutboxRepository>) {
+  test(`${name}: retention applies by workspace, by dispatch time and only to dispatched events`, async () => {
+    const store = await make();
+    const day = 86_400_000;
+    const now = 400 * day;
+    for (const workspace of ["default", "other"]) {
+      for (const age of [31, 90, 91, 181, 365, 366]) {
+        const id = workspace + age;
+        await store.add(event(id, { workspace }), 1);
+        await store.dispatched([id], now - age * day);
+      }
+    }
+    await store.add(event("queued"), 1);
+    await purgeExpiredEvents(store, now, async workspace => workspace === "other" ? 365 : 90);
+    const kept = async (workspace: string) => (await store.list({ workspace, limit: 10 })).map(row => row.id);
+    assert.deepEqual(await kept("default"), ["queued", "default90", "default31"]);
+    assert.deepEqual(await kept("other"), ["other365", "other181", "other91", "other90", "other31"]);
+    await purgeExpiredEvents(store, now, async () => 180);
+    assert.deepEqual(await kept("other"), ["other91", "other90", "other31"]);
+    await purgeExpiredEvents(store, now, async workspace => workspace === "default" ? 30 : 365);
+    assert.deepEqual(await kept("default"), ["queued"]);
+    assert.deepEqual(await kept("other"), ["other91", "other90", "other31"]);
+  });
+
+  test(`${name}: author and half-open publication interval filter before pagination and respect private audiences`, async () => {
+    const store = await make();
+    await store.add(event("old"), 9);
+    await store.add(event("first"), 10);
+    await store.add(event("second"), 11);
+    await store.add(event("other", { actorid: "grace" }), 11);
+    await store.add(event("private", { audience: "actor" }), 12);
+    await store.add(event("next"), 13);
+    const query = { workspace: "default", actorId: "ada", since: 10, until: 13, reader: { id: "grace", kind: "person" }, limit: 1 };
+    assert.deepEqual((await store.list(query)).map(row => row.id), ["second"]);
+    assert.deepEqual((await store.list({ ...query, before: "second" })).map(row => row.id), ["first"]);
+  });
+
   test(`${name}: outbox statistics follow pending timestamps independently of dispatch order`, async () => {
     const store = await make();
     assert.deepEqual(await store.stats(), { undispatched: 0 });
@@ -41,7 +77,7 @@ export function outboxContract(name: string, make: () => OutboxRepository | Prom
     assert.ok(await position("after") > consent);
     assert.equal(await store.position("other", "after"), undefined);
     await store.dispatched(["before", "consent", "after"], 11);
-    await store.purge(12);
+    await store.purge(12, "default");
     assert.equal(await store.position("default", "consent"), undefined);
     await store.add(event("later"), 10);
     assert.ok(await position("later") > consent);
@@ -59,7 +95,7 @@ export function outboxContract(name: string, make: () => OutboxRepository | Prom
     assert.deepEqual((await store.list({ workspace: "default", limit: 10 })).map((entry) => entry.id), ["e2", "e1"]);
     assert.deepEqual((await store.list({ workspace: "default", type: "drive.file.created", limit: 10 })).map((entry) => entry.id), ["e1"]);
     assert.deepEqual((await store.list({ workspace: "default", before: "e2", limit: 10 })).map((entry) => entry.id), ["e1"]);
-    await store.purge(11);
+    await store.purge(11, "default");
     assert.deepEqual([await store.get("e1"), (await store.get("e3"))?.id], [undefined, "e3"], "an event handed on is forgotten once it is old; one waiting is kept");
   });
 

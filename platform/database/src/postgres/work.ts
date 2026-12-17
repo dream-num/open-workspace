@@ -376,12 +376,21 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
       return envelope === undefined ? undefined : envelopeOf({ envelope });
     },
     async position(on, workspace, id) { return (await on.query<{ position: string }>("SELECT seq::text AS position FROM outbox WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]?.position; },
-    async purge(on, before) { await on.query("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < $1", [before]); },
-    list(on, { workspace, type, before, since, limit, reader }) {
+    async expiring(on, before) {
+      const result = await on.query<{ workspace: string; oldest: string }>(
+        "SELECT workspace_id AS workspace, MIN(dispatched_at) AS oldest FROM outbox WHERE dispatched_at < $1 GROUP BY workspace_id", [before]);
+      return result.rows.map(row => ({ workspace: row.workspace, oldest: Number(row.oldest) }));
+    },
+    async purge(on, before, workspace) {
+      await on.query("DELETE FROM outbox WHERE workspace_id = $1 AND dispatched_at IS NOT NULL AND dispatched_at < $2", [workspace, before]);
+    },
+    list(on, { workspace, type, before, since, until, actorId, limit, reader }) {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       if (type) { values.push(type); where.push(`type = $${values.length}`); }
       if (since !== undefined) { values.push(since); where.push(`created_at >= $${values.length}`); }
+      if (until !== undefined) { values.push(until); where.push("created_at < $" + values.length); }
+      if (actorId !== undefined) { values.push(actorId); where.push("envelope::json->>'actorid' = $" + values.length); }
       if (reader) {
         values.push(reader.kind === "person" ? reader.id : null);
         where.push(`(envelope::json->>'audience' IS DISTINCT FROM 'actor' OR (envelope::json->>'actorkind' = 'person' AND envelope::json->>'actorid' = $${values.length}))`);

@@ -1,4 +1,6 @@
 import { REQUEST_LIFE_DAYS, REQUEST_LIFE_SETTING } from "@open-workspace/core/request";
+import { EVENT_STORAGE_DAYS, type EventStorageDays } from "@open-workspace/core/event";
+import type { ConfigurationService } from "./service.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { isEmbedOrigin } from "@open-workspace/core/embedding";
 import { translateSettings, type ConfigDefinition, type ServiceDisplay } from "@open-workspace/core/configuration";
@@ -107,6 +109,12 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
  * it (ADM-06), and its brand (EXT-02, brand.ts).
  */
 export const organizationSettings: ServerConfigDefinition[] = translateSettings([{
+  key: "workspace.events.storageDays", env: "WORKSPACE_EVENTS_STORAGE_DAYS", version: 1, type: "enum", label: "Work activity retention",
+  description: "Sets the Workbench history window and the lifetime of dispatched events. Shortening it permanently removes older events on the next cleanup. Extending it cannot restore them. Audit records and subscription replay have separate rules.",
+  default: String(EVENT_STORAGE_DAYS.default), options: EVENT_STORAGE_DAYS.options.map(String),
+  optionLabels: Object.fromEntries(EVENT_STORAGE_DAYS.options.map(days => [String(days), days + " days"])),
+  scopes: ["organization"], effect: "live",
+}, {
   key: "workspace.embedOrigins", version: 1, type: "list", label: "Embedded portal origins",
   description: "Exact HTTPS origins that may host this organization's embedded picker and editor. A local development server may use a loopback HTTP origin.",
   default: [], scopes: ["organization"], effect: "live",
@@ -148,3 +156,11 @@ export const toolVariables = [
   "WORKSPACE_FEATURES",
   "WORKSPACE_E2E_PACK",
 ];
+
+/** Refuse an invalid value before a cleanup can shorten a workspace’s history. */
+export async function eventStorageDays(configuration: Pick<ConfigurationService, "value">, organization: string): Promise<EventStorageDays> {
+  const value = await configuration.value<string>("workspace.events.storageDays", { organization });
+  const days = EVENT_STORAGE_DAYS.options.find(days => String(days) === value);
+  if (!days) throw new WorkspaceError("invalid_input", "Unknown event storage period.");
+  return days;
+}

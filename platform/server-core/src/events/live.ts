@@ -59,6 +59,10 @@ export interface LivePeer {
   };
   /** The opaque key is shared only by sends of the same encoded event. */
   send(text: string, broadcast?: object): void;
+  /** A stream under pressure waits before starting the next access check. */
+  writable?(): Promise<void> | undefined;
+  /** Group synchronous writes on this socket without changing frame boundaries. */
+  batch?(write: () => void): void;
   /** Bytes sent and not taken by the client yet. */
   buffered(): number;
   /** Ends the connection once what was sent has gone. */
@@ -492,7 +496,7 @@ export function createLiveHub(options: {
       if (audience >= CREDENTIAL_BATCH && pending.length < READ_BATCH && requested < audience) {
         // A transport may acknowledge a room across several pipe reads.
         // Allow a partial shard to regroup without delaying a full cohort.
-        collecting ??= setTimeout(flush, audience >= READ_BATCH ? 100 : 8);
+        collecting ??= setTimeout(flush, 8);
         return;
       }
       clearTimeout(collecting);
@@ -579,17 +583,21 @@ export function createLiveHub(options: {
     const allowed = await Promise.all(batch.map(item => item.read(connection)));
     // After any wait, validate the actual queue head before each write.
     let consumed = 0;
-    for (const [i, item] of batch.entries()) {
-      if (connection.closed || connection.focus || queue[i]?.broadcast !== item || !typeMatches(connection.types, item.event.type)
-        || !usable(connection, approval, now())) break;
-      if (allowed[i] && !connection.recent.has(item.event.id)) {
-        const encoded = item.encode();
-        if (!canWrite(connection) || !usable(connection, approval, now())) break;
-        write(connection, { type: "event", event: item.event }, encoded, item.encode);
-        remember(connection, item.event);
+    const writeApproved = () => {
+      for (const [i, item] of batch.entries()) {
+        if (connection.closed || connection.focus || queue[i]?.broadcast !== item || !typeMatches(connection.types, item.event.type)
+          || !usable(connection, approval, now())) break;
+        if (allowed[i] && !connection.recent.has(item.event.id)) {
+          const encoded = item.encode();
+          if (!canWrite(connection) || !usable(connection, approval, now())) break;
+          write(connection, { type: "event", event: item.event }, encoded, item.encode);
+          remember(connection, item.event);
+        }
+        consumed++;
       }
-      consumed++;
-    }
+    };
+    if (connection.peer.batch) connection.peer.batch(writeApproved);
+    else writeApproved();
     if (consumed > 1 && queue.length > 1) discard(connection, 1, consumed - 1);
     return consumed > 0;
   }
@@ -598,6 +606,17 @@ export function createLiveHub(options: {
   async function drain(connection: Connection) {
     while (connection.queue.length) {
       const head = connection.queue[0];
+      // Wait on this socket alone and before authorization. A blocked writer
+      // retains the same bounded queue and cannot hold another reader's grant.
+      if (connection.peer.writable) {
+        if (!canWrite(connection)) return;
+        const ready = connection.peer.writable();
+        if (ready) {
+          try { await ready; }
+          catch { if (!connection.closed) unconfirmed(connection); return; }
+          continue;
+        }
+      }
       try {
         const together = head.broadcast && connection.queue.length > 1 && !connection.focus && !connection.peer.queued
           && fresh(connection) && typeMatches(connection.types, head.broadcast.event.type)
@@ -619,7 +638,19 @@ export function createLiveHub(options: {
     for (const connection of ready) void drain(connection);
   }
 
-  function enqueue(connection: Connection, work: Delivery, sharedStall = false) {
+  // A large publication reserves its place in every device FIFO immediately,
+  // but starts only one authorization page per turn. Rotate publications so
+  // another room and point deliveries can run between pages.
+  const broadcasts: { readers: Connection[]; offset: number }[] = [];
+  function startBroadcasts() {
+    const page = broadcasts.shift()!;
+    const end = Math.min(page.readers.length, page.offset + READ_BATCH);
+    while (page.offset < end) void drain(page.readers[page.offset++]);
+    if (page.offset < page.readers.length) broadcasts.push(page);
+    if (broadcasts.length) setImmediate(startBroadcasts);
+  }
+
+  function enqueue(connection: Connection, work: Delivery, sharedStall = false, bulk?: Connection[]) {
     if (connection.closed) return;
     // Additional space is only for a cohort that can drain together.
     // A socket with a pending write, replay or private view has no reserve.
@@ -638,6 +669,10 @@ export function createLiveHub(options: {
       borrowed++;
     }
     if (connection.queue.push(work) !== 1) return;
+    if (bulk) {
+      bulk.push(connection);
+      return;
+    }
     starting.push(connection);
     if (starting.length === 1) queueMicrotask(startQueues);
   }
@@ -683,6 +718,7 @@ export function createLiveHub(options: {
     const interested = candidates.filter(connection => connection.workspace === event.workspace && typeMatches(connection.types, event.type));
     if (!interested.length) return;
     const dense = interested.length >= READ_BATCH;
+    const bulk: Connection[] | undefined = dense ? [] : undefined;
     const read = readsFor(event, interested.length);
     let encoded: string | undefined;
     const encode = () => encoded ??= JSON.stringify({ type: "event", event } satisfies LiveServerMessage);
@@ -702,8 +738,9 @@ export function createLiveHub(options: {
         // across dozens of different events, each with its own database queries.
         discard(connection, 1, connection.queue.length - 1);
         connection.queue.push(reload);
-      } else enqueue(connection, work, sharedStall);
+      } else enqueue(connection, work, sharedStall, bulk);
     }
+    if (bulk?.length && broadcasts.push({ readers: bulk, offset: 0 }) === 1) setImmediate(startBroadcasts);
   }
 
   // A gap loses the publisher's routing hints. Look up each distinct small

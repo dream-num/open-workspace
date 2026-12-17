@@ -1330,7 +1330,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const principal = !hold.held() && await authenticateTask?.(request);
     if (principal && principal.kind === "person" && principal.workspace && principal.via?.task) return principal;
   };
-  serveCapabilities(context, registry, taskBearer);
+  serveCapabilities(context, registry, taskBearer, results);
   serveTools(context, registry, {
     version, ...guidance, results, taskBearer,
     hasAdminAccess: async (ctx) => (await adminPrivileges.myStanding(ctx)).orgWidePrivileges.length > 0,

@@ -234,6 +234,14 @@ export const mailCoreEvents: EventDefinition[] = [
     },
   },
   {
+    type: "mail.routing.policy.changed", version: 1,
+    description: "An administrator changed external mail or group sending permissions.",
+    data: {
+      type: "object", required: ["scope", "target"],
+      properties: { scope: { type: "string" }, target: { type: "string" } },
+    },
+  },
+  {
     type: "mail.access.policy.changed", version: 1,
     description: "An administrator updated the organization's external POP and IMAP client access policy.",
     data: {

@@ -1,10 +1,11 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { isInOwnConversation } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService, ConfigContext } from "@open-workspace/server-core/config/service";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Events } from "@open-workspace/server-core/events";
 import {
-  mailPolicyFields as fields, mailPolicySettingKeys as keys,
+  mailPolicyFields as fields, mailPolicySettingKeys as keys, validMailDomain, type GroupMailReview,
   isSelfHostedProvider, type GroupMailIdentity, type MailPolicyQuery, type MailPolicyUpdate,
   type MailPolicyValues, type MailPolicyView, type ExternalMailMode,
 } from "@open-workspace/mail-contracts";
@@ -13,7 +14,8 @@ import type { MailGroupRoute, MailRepository } from "./repository.ts";
 const conflict = () => new WorkspaceError("conflict", "Mail policy changed. Reload before saving.");
 const invalid = (reason: string) => new WorkspaceError("invalid_input", reason);
 const forbidden = () => new WorkspaceError("forbidden", "The mail policy does not allow this action.");
-type Directory = Pick<Memberships, "mailGroup" | "listMembersForReview" | "listGroupsForReview" | "listDepartments" | "groupAllowsSelfJoin" | "domainOwner">;
+type Directory = Pick<Memberships, "mailGroup" | "listMembersForReview" | "listGroupsForReview" | "listDepartments" | "groupAllowsSelfJoin" | "domainOwner" | "canSeeGroupMembers">;
+type MailGroup = NonNullable<Awaited<ReturnType<NonNullable<Directory["mailGroup"]>>>>;
 type Options = {
   repository: MailRepository;
   configuration?: ConfigurationService;
@@ -53,7 +55,7 @@ export function mailPolicy({ configuration, repository, memberships, administrat
     for (const p of people ?? []) if (p.state === "active" && p.role !== "guest") {
       result.push({ scope: "user", id: p.userId, name: p.email ? p.name + " · " + p.email : p.name });
     }
-    return result;
+    return { choices: result, groups };
   }
 
   async function checkAddress(workspace: string, address: string) {
@@ -106,11 +108,42 @@ export function mailPolicy({ configuration, repository, memberships, administrat
     return result;
   }
 
-  async function inspect(context: ExecutionContext, query: MailPolicyQuery): Promise<MailPolicyView> {
+  async function reviewGroup(context: ExecutionContext, id: string, group: MailGroup, view: MailPolicyView): Promise<GroupMailReview | undefined> {
+    if (!group.members || group.distributionEnabled === undefined || !group.moderationPolicy ||
+      !await memberships?.canSeeGroupMembers?.(context, id)) return;
+    const { workspace } = context;
+    const selfJoin = Boolean(await memberships?.groupAllowsSelfJoin?.(workspace, id));
+    const local = await localMailboxes(workspace);
+    const recipients = new Set(group.recipients.map(person => person.user));
+    const active = view.options?.active && view.options.sendAs !== "off" && await ownsAddress(workspace, group.email);
+    const members: GroupMailReview["members"] = [];
+    // Bound both policy lookups and assistant context. The person view remains available for anyone outside this preview.
+    for (const person of group.members.slice(0, 10)) {
+      const role = person.role ?? "member";
+      const personalOutbound = (await values(workspace, person.userId)).outbound;
+      const hasMailbox = local.has(person.userId);
+      const allowed = role === "owner" || role === "manager" || (view.options?.sendAs === "members" && !selfJoin);
+      let sendAs: GroupMailReview["members"][number]["sendAs"] = "off";
+      if (active && allowed && hasMailbox) sendAs = personalOutbound && view.effective.outbound ? "external" : "internal";
+      members.push({ name: person.name, role, hasMailbox, subscribed: recipients.has(person.userId), personalOutbound, sendAs });
+    }
+    return { distributionEnabled: group.distributionEnabled, moderationPolicy: group.moderationPolicy, selfJoin,
+      total: group.members.length, complete: members.length === group.members.length, members };
+  }
+
+  async function inspect(context: ExecutionContext, query: MailPolicyQuery, reading = true): Promise<MailPolicyView> {
     administrator(context, "review external mail policies");
     const { workspace } = context;
-    const { scope, id } = query;
-    const choices = await targets(workspace);
+    const { scope } = query;
+    let { id } = query;
+    const { choices, groups } = await targets(workspace);
+    // A read may resolve an exact address. A write always needs the stable ID examined during review.
+    const lookup = reading && scope === "address" && id?.includes("@") ? id.trim().toLowerCase() : undefined;
+    if (lookup) {
+      const matches = groups?.filter(g => !g.policyOnly && g.email?.toLowerCase() === lookup);
+      if (matches?.length !== 1) throw invalid("Choose one exact group address.");
+      id = matches[0].id;
+    }
     if (scope === "organization" ? Boolean(id) : !choices.some(item => item.scope === scope && item.id === id)) {
       throw invalid("Choose an active mail policy target.");
     }
@@ -120,7 +153,9 @@ export function mailPolicy({ configuration, repository, memberships, administrat
     const reader = await configuration.snapshot(at, keys);
     const fieldsAt = await Promise.all(keys.map(key => reader.resolve(key, at)));
     const route = scope === "address" ? (await repository.groupRoutes(workspace)).find(r => r.groupId === id) : undefined;
-    const address = scope === "address" ? (await memberships?.mailGroup?.(workspace, id!))?.email : undefined;
+    const group = scope === "address" ? await memberships?.mailGroup?.(workspace, id!) : undefined;
+    const address = group?.email;
+    if (lookup && address !== lookup) throw conflict();
     const local = scope === "address" ? [] : await Promise.all(keys.map(key => reader.stored(key, scope, at)));
     const own: MailPolicyValues = {};
     const effective: MailPolicyValues = {};
@@ -135,22 +170,49 @@ export function mailPolicy({ configuration, repository, memberships, administrat
       sources[key] = { layer: override ? "address" : resolved.source, names: ids.map(source =>
         choices.find(choice => (choice.scope === "group" || choice.scope === "department") && choice.id === source)?.name ?? source) };
     });
-    return {
-      own, effective: effective as Required<MailPolicyValues>, sources, targets: choices,
+    const view: MailPolicyView = {
+      own, effective: effective as Required<MailPolicyValues>, sources,
+      // The assistant resolves IDs on the organization read. Repeating the whole directory for each
+      // person can displace the address rules and the runbook from the conversation.
+      ...(scope === "organization" || !isInOwnConversation(context) ? { targets: choices } : {}),
       version: scope === "address" ? String(route?.version ?? 0) : local.map(entry => entry.version).join("."),
-      ...(scope === "address" && { address, options: { active: Boolean(route && route.active !== false && route.address === address), sendAs: route?.sendAs ?? "off", reply: route?.reply ?? "sender",
+      ...(scope === "address" && { groupId: id, address, options: { active: Boolean(route && route.active !== false && route.address === address), sendAs: route?.sendAs ?? "off", reply: route?.reply ?? "sender",
         ...(route?.replyAddress && { replyAddress: route.replyAddress }) } }),
       ...(scope === "user" && { identities: await identities(workspace, id!) }),
     };
+    if (reading && group) {
+      // The directory is already available here. Confirm an exact match without asking the
+      // caller to enumerate unrelated group addresses or use the display name as an identifier.
+      const sameNameCount = groups?.filter(g => !g.policyOnly && g.email && g.name === group.name).length ?? 0;
+      view.matchedGroup = { name: group.name, by: lookup ? "exactEmail" : "id", sameNameCount };
+      const review = await reviewGroup(context, id!, group, view);
+      if (review) view.review = review;
+    }
+    return view;
   }
 
   async function change(context: ExecutionContext, input: MailPolicyUpdate) {
     const { workspace } = context;
     const { id, scope, options } = input;
-    const before = await inspect(context, input);
+    const before = await inspect(context, input, false);
+    if ((options || input.expectedAddress !== undefined) && scope !== "address") throw invalid("Group address options require the address scope.");
+    if (input.expectedAddress !== undefined && before.address !== input.expectedAddress) throw conflict();
     if (before.version !== input.version) throw conflict();
+    if (input.inheritOutbound && (scope !== "address" || input.outbound !== undefined)) {
+      throw invalid("Only use inheritOutbound on an address, without outbound.");
+    }
+    // Older clients replace all local overrides. A model may omit an unchanged value in a replacement,
+    // which could otherwise reopen a blocked address or turn a local rule into an inherited one.
+    if (scope === "address" && isInOwnConversation(context)) {
+      if (!input.expectedAddress || options?.active === undefined) {
+        throw invalid("Include the reviewed expectedAddress and options.active.");
+      }
+      if (before.own.outbound !== undefined && input.outbound === undefined && !input.inheritOutbound) {
+        throw invalid("Copy own.outbound to keep it. Use inheritOutbound only to remove that override.");
+      }
+    }
     const list = input.domains && [...new Set(input.domains.map(domain => domain.trim().toLowerCase()))];
-    if (list?.some(domain => !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain))) throw invalid("Enter valid sender domains.");
+    if (list?.some(domain => !validMailDomain(domain))) throw invalid("Enter valid sender domains.");
     if (input.inbound === "domains" && !list?.length) throw invalid("Add at least one allowed domain.");
     const own = { inbound: input.inbound, domains: list, outbound: input.outbound };
     if (scope === "address") {
@@ -177,7 +239,7 @@ export function mailPolicy({ configuration, repository, memberships, administrat
       if (changes.length) await configuration!.changeMany(scope, at, changes, context);
     }
     await events?.publish(context, "mail.routing.policy.changed", { scope, target: id ?? workspace });
-    return inspect(context, input);
+    return inspect(context, input, false);
   }
 
   async function localMailboxes(workspace: string) {

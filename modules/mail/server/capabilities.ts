@@ -10,7 +10,7 @@ import { SENDING_ROLES } from "@open-workspace/core/file-sending";
 import { passageAnchorQuoteSchema, type PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { resourceRefSchema, type ResourceRef } from "@open-workspace/core/resource";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
-import { externalMailModes, groupMailSenders, groupReplyModes, MAILBOX_RESOURCE, MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
+import { externalMailModes, groupMailSenders, groupReplyModes, mailDomainLimit, MAILBOX_RESOURCE, MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
 import type { MailImports } from "./imports.ts";
 import type { MailImportJobsService } from "./import-jobs.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -234,15 +234,17 @@ const heldReceipt: JsonSchema = { type: "object", required: ["send", "task", "un
   properties: { send: { type: "string" }, task: { type: "string" }, undoUntil: { type: "integer" }, remainingMs: { type: "integer" } } };
 const heldOutcome: JsonSchema = { anyOf: [outcomeSchema, heldReceipt] };
 const policyTarget: Record<string, JsonSchema> = {
-  scope: { type: "string", enum: ["organization", "department", "group", "user", "address"] },
-  id: { type: "string", minLength: 1, maxLength: 256 },
+  scope: { type: "string", enum: ["organization", "department", "group", "user", "address"],
+    description: "Use address for a group email address. The group scope changes the personal mailboxes of group members." },
+  id: { type: "string", minLength: 1, maxLength: 256, description: "Omit for organization. Use the matching target ID from mail.external.get. For address use the group ID." },
 };
 const policyView: JsonSchema = {
   type: "object", required: ["version", "own", "effective", "sources"],
   properties: {
     version: { type: "string" }, own: { type: "object" }, effective: { type: "object" }, sources: { type: "object" },
     targets: { type: "array", items: { type: "object" } }, identities: { type: "array", items: { type: "object" } },
-    address: { type: "string" }, options: { type: "object" },
+    address: { type: "string" }, groupId: { type: "string" }, matchedGroup: { type: "object" },
+    options: { type: "object" }, review: { type: "object" },
   },
 };
 
@@ -1124,23 +1126,29 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     administrative({
       id: "mail.external.get", kind: "query", effect: "none", idempotent: true,
       acts: [{ act: "read", resource: "mail.server" }],
-      description: "Review effective external mail rules, their sources and the addresses a person can send from.",
-      input: { type: "object", additionalProperties: false, required: ["scope"], properties: policyTarget },
+      description: "Review external mail rules. Read address with the exact email for groupId, version, rules, sources and member permissions. Read user for individual identities or organization for the directory.",
+      input: { type: "object", additionalProperties: false, required: ["scope"], properties: {
+        ...policyTarget, id: { ...policyTarget.id, description: "For address, use the exact group email or group ID. Otherwise use a target ID. Omit for organization." },
+      } },
       output: policyView,
     }, (input, context) => mail.external.inspect(context, input as never)),
     administrative({
       id: "mail.external.set", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
       acts: [{ act: "set_policy", resource: "mail.server" }],
-      description: "Replace local external mail rules. Omitted values inherit. Group addresses have separate posting and reply settings.",
+      description: "Replace local external mail rules after confirmation. Copy own, edit only requested fields and include the current version. For address include groupId as id, expectedAddress and complete options including active.",
       input: {
         type: "object", required: ["scope", "version"], additionalProperties: false,
         properties: {
           ...policyTarget, version: { type: "string", maxLength: 128 },
-          inbound: { type: "string", enum: [...externalMailModes] }, outbound: { type: "boolean" },
-          domains: { type: "array", maxItems: 250, items: { type: "string", maxLength: 253 } },
+          expectedAddress: { type: "string", minLength: 1, maxLength: 254, description: "For address, repeat the reviewed email to detect a rename. Use groupId as id." },
+          inbound: { type: "string", enum: [...externalMailModes] },
+          outbound: { type: "boolean", description: "To preserve outbound, copy own.outbound exactly (true OR false). Omit only if absent from own. Never copy effective.outbound." },
+          inheritOutbound: { type: "boolean", enum: [true], description: "Address only. Use instead of outbound only when asked to remove an existing outbound override." },
+          domains: { type: "array", maxItems: mailDomainLimit, items: { type: "string", maxLength: 253 } },
           options: { type: "object", additionalProperties: false, required: ["sendAs", "reply"], properties: {
-            active: { type: "boolean" },
-            sendAs: { type: "string", enum: [...groupMailSenders] }, reply: { type: "string", enum: [...groupReplyModes] },
+            active: { type: "boolean", description: "Always include the intended address state, even if unchanged." },
+            sendAs: { type: "string", enum: [...groupMailSenders] },
+            reply: { type: "string", enum: [...groupReplyModes], description: "Use group for replies back to the group mailbox. Sender follows the original From address, which may be a person." },
             replyAddress: { type: "string", maxLength: 254 },
           } },
         },

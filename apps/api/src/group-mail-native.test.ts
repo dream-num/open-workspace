@@ -43,6 +43,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await ok("organization.group.member.add", { id, kind: "user", member, role: member === "ada" ? "manager" : "member" });
     }
     type View = {
+      groupId?: string; address?: string;
+      review?: { distributionEnabled: boolean; selfJoin: boolean; total: number; members: {
+        name: string; role: string; hasMailbox: boolean; subscribed: boolean; personalOutbound: boolean; sendAs: string;
+      }[] };
       version: string; effective: { inbound: string; outbound: boolean }; identities: { address: string; outbound: boolean }[];
       sources: { inbound: { layer: string; names: string[] } };
     };
@@ -60,7 +64,36 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return messages.find(m => m.subject === subject)!.id;
     };
     assert.equal((await srv.capability("mail.external.get", { scope: "organization" }, ada)).status, 403);
+    // The same id selects two different policies. Address options must never change the members' mailboxes.
+    const members = await get("group", id);
+    const wrongScope = await srv.capability("mail.external.set", {
+      scope: "group", id, version: members.version, inbound: "internal",
+      options: { active: true, sendAs: "managers", reply: "group" },
+    }, hedy);
+    assert.equal(wrongScope.status, 400);
+    assert.deepEqual(await get("group", id), members);
+    const exact = await tool("mail_external_get", { scope: "address", id: list.toUpperCase() });
+    assert.equal(exact.groupId, id);
+    assert.equal(exact.address, list);
+    assert.equal(exact.review.total, 3);
+    assert.equal(exact.review.complete, true);
+    assert.equal(exact.matchedGroup.by, "exactEmail");
+    assert.equal(exact.review.distributionEnabled, true);
+    assert.equal(exact.review.selfJoin, false);
+    assert.ok(exact.review.members.every((m: { sendAs: string }) => m.sendAs === "off"));
+    const write = { scope: "address", id, version: exact.version, expectedAddress: list, options: { active: true, sendAs: "managers", reply: "group" } };
+    assert.equal((await srv.capability("mail.external.get", { scope: "address", id: "desk" }, hedy)).status, 400);
+    assert.equal((await srv.capability("mail.external.get", { scope: "address", id: list }, grace)).status, 403);
+    assert.equal((await srv.capability("mail.external.set", { ...write, id: list }, hedy)).status, 400);
+    assert.equal((await srv.capability("mail.external.set", { ...write, expectedAddress: "another@openworkspace.test" }, hedy)).status, 409);
+    assert.equal((await get("address", id)).version, exact.version);
     await address("replies");
+    assert.equal((await srv.capability("mail.external.set", write, hedy)).status, 409);
+    const preview = (await get("address", list)).review!;
+    assert.equal(preview.members.find(m => m.role === "manager")?.sendAs, "external");
+    assert.equal(preview.members.find(m => m.role === "member")?.sendAs, "off");
+    assert.equal(preview.members.find(m => m.role === "owner")?.hasMailbox, false);
+    assert.ok(!JSON.stringify(preview).includes("@"));
     const original = await get("user", "ada");
     assert.equal(original.identities[0]?.address, list);
     assert.deepEqual((await get("user", "grace")).identities, []);
@@ -119,6 +152,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(inherited.effective.inbound, "internal");
     assert.equal(inherited.sources.inbound.layer, "department");
     assert.equal(inherited.identities[0].outbound, false);
+    const manager = (await get("address", list)).review!.members.find(m => m.role === "manager");
+    assert.equal(manager?.personalOutbound, false);
+    assert.equal(manager?.sendAs, "internal");
     assert.match(await inbound(smtpPort, peerAddress, ALICE, "Private"), /^550/);
     assert.equal((await srv.capability("mail.message.send", send(peerAddress, "Person denied"), ada)).status, 403);
     await set("group", id, { inbound: "replies", outbound: true });

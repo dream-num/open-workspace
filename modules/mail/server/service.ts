@@ -288,7 +288,7 @@ export function createMail(deps: {
   providers?: Partial<Record<Exclude<MailProviderKind, SelfHostedProviderKind>, MailProvider>>;
   accounts?: MailAccounts;
   serviceAccounts?: ServiceAccounts;
-  memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup" | "mailGroup" | "listMembersForReview" | "listGroupsForReview" | "listDepartments" | "groupAllowsSelfJoin">;
+  memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup" | "mailGroup" | "listMembersForReview" | "listGroupsForReview" | "listDepartments" | "groupAllowsSelfJoin" | "canSeeGroupMembers">;
   adminPrivileges?: AdminPrivilegeService;
   addressBook?: () => AddressBookPort | undefined;
   trustedDomains?: TrustedDomains;

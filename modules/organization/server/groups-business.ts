@@ -1914,11 +1914,13 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       ]);
       const lists = new Set(groups.map(g => g.email?.toLowerCase()));
       const managers = members.filter(m => m.direct && (m.role === "owner" || m.role === "manager"));
-      const recipients = effectiveSettingsOf(await repository.groupSettings(workspace, groupId)).distributionEnabled
+      const { distributionEnabled, moderationPolicy } = effectiveSettingsOf(await repository.groupSettings(workspace, groupId));
+      const recipients = distributionEnabled
         ? members.flatMap(m => m.email && !lists.has(m.email.toLowerCase()) && (preferences.get(m.userId)?.subscription ?? "each") === "each"
           ? [{ user: m.userId, email: m.email.toLowerCase() }] : []) : [];
       return {
         email: group.email.toLowerCase(), name: group.name, member: members.some(m => m.userId === user),
+        distributionEnabled, moderationPolicy, members,
         manager: managers.some(m => m.userId === user),
         managers: managers.flatMap(m => m.email ? [{ user: m.userId, email: m.email.toLowerCase() }] : []), recipients,
       };

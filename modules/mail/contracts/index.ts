@@ -2,6 +2,7 @@ import type { Availability } from "@open-workspace/core/capability";
 import type { SendingRole } from "@open-workspace/core/file-sending";
 import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import type { EventDefinition } from "@open-workspace/core/event";
+import type { GroupModerationPolicy, GroupRole } from "@open-workspace/core/groups";
 import { mailDeliverabilityEvents } from "./deliverability.ts";
 import { mailCoreEvents, type MailCalendarInvite } from "./policies.ts";
 import { mailImportJobEvents } from "./import-jobs.ts";
@@ -373,6 +374,10 @@ export const externalMailModes = ["internal", "replies", "domains", "all"] as co
 export type ExternalMailMode = (typeof externalMailModes)[number];
 export const groupMailSenders = ["off", "managers", "members"] as const;
 export const groupReplyModes = ["sender", "group", "managers", "custom"] as const;
+export const mailDomainLimit = 250;
+export function validMailDomain(domain: string) {
+  return domain.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain);
+}
 export type MailPolicyTarget = "organization" | "department" | "group" | "user" | "address";
 export interface MailPolicyValues {
   inbound?: ExternalMailMode;
@@ -391,7 +396,25 @@ export interface MailPolicyQuery {
 }
 export interface MailPolicyUpdate extends MailPolicyQuery, MailPolicyValues {
   version: string;
+  expectedAddress?: string;
+  /** Explicitly remove the address's outbound override in an assistant conversation. */
+  inheritOutbound?: true;
   options?: GroupMailOptions;
+}
+export interface GroupMailReview {
+  distributionEnabled: boolean;
+  moderationPolicy: GroupModerationPolicy;
+  selfJoin: boolean;
+  total: number;
+  complete: boolean;
+  members: {
+    name: string;
+    role: GroupRole;
+    hasMailbox: boolean;
+    subscribed: boolean;
+    personalOutbound: boolean;
+    sendAs: "off" | "internal" | "external";
+  }[];
 }
 export interface MailPolicyView {
   own: MailPolicyValues;
@@ -400,6 +423,9 @@ export interface MailPolicyView {
   version: string;
   options?: GroupMailOptions;
   address?: string;
+  groupId?: string;
+  matchedGroup?: { name: string; by: "exactEmail" | "id"; sameNameCount: number };
+  review?: GroupMailReview;
   targets?: { scope: MailPolicyTarget; id: string; name: string }[];
   identities?: GroupMailIdentity[];
 }

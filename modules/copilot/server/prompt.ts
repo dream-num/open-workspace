@@ -3,7 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { ROLE_INSTRUCTIONS_LIMIT } from "@open-workspace/core/skills";
 import type { ResolvedRoleSkill } from "@open-workspace/server-core/skills";
 import type { RunSkill, ServerSkillForRun } from "./skills.ts";
-import { agentPersonas, type AgentPersona, type ProfileInEffect, type ProfileStyle, type ResolvedContext, type RunAttachment, type RunTarget, type RunTime } from "@open-workspace/copilot-contracts";
+import { agentPersonas, choicesFence, draftFence, maxReplyLength, type AgentPersona, type ProfileInEffect, type ProfileStyle, type ResolvedContext, type RunAttachment, type RunTarget, type RunTime } from "@open-workspace/copilot-contracts";
 import { attachmentReadCapability } from "./attachments.ts";
 import { timeBlock } from "./time.ts";
 
@@ -24,6 +24,20 @@ const styles: Record<ProfileStyle, string> = {
 
 /** The person's Workspace Agent a run is (WA1): its name, its persona, and the notes it keeps on its person. */
 export interface AgentSelf { name: string; persona: AgentPersona; notes: string[] }
+
+/** Only for interactive answers. Generated files, calls, tool arguments and automation keep their own formats. */
+export const answerFormat = [
+  "For the final chat answer, lead with the result. Base claims on supplied facts or verified sources. Never invent figures, dates, owners, commitments or completed actions. Label suggestions and leave unknowns explicit.",
+  "In drafts, use the exact calendar dates from resolved time expressions. Do not add relative qualifiers such as 'this' or 'next' to a weekday.",
+  "Use Markdown with short headings, compact tables and fenced code labeled with its language. Show JSON examples in a json fence with two-space indentation. Respect explicit requests for raw data. Never output HTML controls. For local interactions follow the examples below in the person's language without repeating the content.",
+  "Editable plain-text message or email (local edit and copy only, no file or link):",
+  "```" + draftFence, "Hi Sam, can we review the plan on Friday?", "```",
+  `When asking the person to choose, always use this block instead of bullets. Give two or three distinct short replies, one per line, at most ${maxReplyLength} characters each. Selecting a reply only fills the composer:`,
+  "```" + choicesFence, "Review the plan", "Revise the timeline", "```",
+  "Checklists are separate from choices and drafts. Use ordinary Markdown for checklists, tables, links and outlines, with NO surrounding backticks. Example checklist:",
+  "- [x] Confirm the venue", "- [ ] Prepare materials",
+  "Controls never grant approval, send messages or perform work. Use tools for actions. Only report success or link files after a confirmed tool result.",
+].join("\n");
 
 /** The part that does not change between runs of the same person, so that it can be cached. */
 export function instructions(profile: ProfileInEffect, context: ExecutionContext, agent?: AgentSelf, asked?: string, includePersonalInstructions = true, setup = false): string {

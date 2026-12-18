@@ -72,6 +72,7 @@ test("timeline dates can supply missing labels without accepting malformed entri
   const timeline = { kind: "timeline", title: "Dates" };
   const view = (date: unknown) => block({ ...timeline, items: [{ date, text: "Review" }] });
   assert.equal(answerText(view("Aug 3")), "Dates\nAug 3 · Review");
+  assert.equal(answerText(block({ ...timeline, items: [{ date: "Oct 5", label: "Handover" }] })), "Dates\nOct 5 · Handover");
   assert.equal(answerBlock(view(" ")), undefined);
   assert.equal(answerBlock(view(12)), undefined);
   assert.equal(answerBlock(view("Aug 3").replace("timeline", "metrics")), undefined);

@@ -81,8 +81,12 @@ export function visual(source: string, impliedKind?: "form"): Visual | undefined
     case "gallery": {
       if (!list(items, 12)) return;
       // Some timelines name the date field directly. Validate it as a label before display or copy.
-      const entries = kind === "timeline" ? items.map(entry =>
-        record(entry) && entry.label === undefined ? { ...entry, label: entry.date } : entry) : items;
+      const entries = kind === "timeline" ? items.map(entry => {
+        if (!record(entry) || entry.date === undefined) return entry;
+        if (entry.label === undefined) return { ...entry, label: entry.date };
+        if (entry.text === undefined) return { ...entry, label: entry.date, text: entry.label };
+        return entry;
+      }) : items;
       if (entries.every(item) && (kind !== "gallery" || entries.every(i => i.image))) return { kind, title, items: entries };
     }
   }

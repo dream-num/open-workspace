@@ -15,7 +15,7 @@ import {
   teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
 } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, freedPartColumns, freedPartUpdates, freedPartValues, markOf, ownedEntry, partColumns, partValues,
+  catalogQuery, readerCatalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, freedPartColumns, freedPartUpdates, freedPartValues, markOf, ownedEntry, partColumns, partValues,
   settlement, storedContent, storedDraft, storedFreedPart, storedPart, storedUpload, uploadColumns, uploadValues,
   type ContentRow, type DraftRow, type FileRow, type FreedPartRow, type MarkRow, type PartRow, type UploadRow,
   storedSentPlace, type SentPlaceRow,
@@ -25,6 +25,15 @@ import { repositoryOf, type SqliteDatabase } from "./database.ts";
 export function sqliteFiles(database: SqliteDatabase): FilesRepository {
   const list = database.prepare("SELECT * FROM files WHERE workspace_id = ? AND owner = ?");
   const catalog = database.prepare(catalogQuery("?"));
+  // A workspace usually has many more files than team drives. Keep the drive table
+  // first so ordering the result does not force a scan of every file on each access check.
+  const teamDrives = database.prepare(`
+    SELECT d.*, f.name, f.trashed_at, m.role, m.user_id FROM team_drives d
+    CROSS JOIN files f ON f.workspace_id = d.workspace_id AND f.id = d.drive_id
+    LEFT JOIN team_drive_members m ON m.workspace_id = d.workspace_id AND m.drive_id = d.drive_id AND m.user_id = ?
+    WHERE d.workspace_id = ? ORDER BY f.created_at, f.id
+  `);
+  const forReader = database.prepare(readerCatalogQuery("?1", "?2", "SELECT value FROM json_each(?3)"));
   const catalogIds = database.prepare("SELECT id FROM files WHERE workspace_id=? AND id>? ORDER BY id LIMIT ?");
   const related = database.prepare(catalogQuery("?1", "SELECT value FROM json_each(?2)"));
   // An entry is replaced only within its organization, and keeps its owner.
@@ -53,7 +62,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       blob_key = excluded.blob_key, size = excluded.size, sha256 = excluded.sha256
     WHERE file_contents.workspace_id = excluded.workspace_id
   `);
-  const files = repositoryOf<FilesRepository>(database, {
+  const files = repositoryOf<FilesRepository & Required<Pick<FilesRepository, "catalogForReader">>>(database, {
     firstDayOwners(workspace, after, limit) {
       return (database.prepare(`SELECT f.user_id FROM drive_first_day_files f
         WHERE f.workspace_id = ? AND f.user_id > ? AND NOT EXISTS (
@@ -86,12 +95,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       database.prepare("INSERT INTO team_drive_members (workspace_id, drive_id, user_id, role) VALUES (?, ?, ?, 'manager')").run(workspace, id, creator);
     },
     teamDrives(workspace, user) {
-      return (database.prepare(`
-        SELECT d.*, f.name, f.trashed_at, m.role, m.user_id FROM team_drives d
-        JOIN files f ON f.workspace_id = d.workspace_id AND f.id = d.drive_id
-        LEFT JOIN team_drive_members m ON m.workspace_id = d.workspace_id AND m.drive_id = d.drive_id AND m.user_id = ?
-        WHERE d.workspace_id = ? ORDER BY f.created_at, f.id
-      `).all(user, workspace) as TeamDriveRow[]).map(teamDriveRow);
+      return (teamDrives.all(user, workspace) as TeamDriveRow[]).map(teamDriveRow);
     },
     teamDriveMembers(workspace, id) {
       return (database.prepare(`
@@ -186,6 +190,10 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     },
     list: (workspace, owner) => (list.all(workspace, owner) as FileRow[]).map(fileEntry),
     catalogIds: (workspace, after, limit) => (catalogIds.all(workspace, after, limit) as { id: string }[]).map(row => row.id),
+    catalogForReader(workspace, reader, shared) {
+      const rows = forReader.all(workspace, reader, JSON.stringify(shared));
+      return (rows as (FileRow & { owner_name: string | null })[]).map(ownedEntry);
+    },
     catalog: (workspace, ids) => {
       const rows = ids ? related.all(workspace, JSON.stringify(ids)) : catalog.all(workspace);
       return (rows as (FileRow & { owner_name: string | null })[]).map(ownedEntry);

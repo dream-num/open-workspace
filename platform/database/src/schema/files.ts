@@ -441,17 +441,31 @@ export const fileValues = (workspace: string, owner: string, file: WorkspaceFile
 ];
 /** An entry of the catalog with its owner and the owner's name, from `catalogQuery`. */
 export const ownedEntry = (row: FileRow & { owner_name: string | null }) => ({ ...fileEntry(row), owner: row.owner, ...(row.owner_name ? { ownerName: row.owner_name } : {}) });
-export const catalogRows = (workspace: string, condition?: string) => `SELECT files.*, users.name AS owner_name
-  FROM files LEFT JOIN users ON users.id = files.owner
-  WHERE files.workspace_id = ${workspace}${condition ? " AND (" + condition + ")" : ""} ORDER BY files.created_at, files.id`;
+const catalogRows = (workspace: string, related = false) => `SELECT files.*, users.name AS owner_name
+  FROM ${related ? "related CROSS JOIN " : ""}files LEFT JOIN users ON users.id = files.owner
+  WHERE files.workspace_id = ${workspace}${related ? " AND files.id = related.id" : ""} ORDER BY files.created_at, files.id`;
 
-export const catalogQuery = (workspace: string, requested?: string) => {
-  // UNION visits each id once, including when an older file has a cyclic parent chain.
-  const ancestors = requested ? `WITH RECURSIVE related(id) AS (
-    ${requested} UNION SELECT f.parent_id FROM files f JOIN related r ON f.id = r.id
-    WHERE f.workspace_id = ${workspace} AND f.parent_id IS NOT NULL
-  )` : "";
-  return ancestors + " " + catalogRows(workspace, requested && "files.id IN (SELECT id FROM related)");
-};
+// Drive the lookup from the small set of unique IDs. SQLite otherwise walks the entire
+// workspace in creation order for each page of search results.
+export const catalogQuery = (workspace: string, requested?: string) => !requested ? catalogRows(workspace) : `WITH RECURSIVE related(id) AS (
+    ${requested} UNION SELECT f.parent_id FROM related r CROSS JOIN files f
+    WHERE f.workspace_id = ${workspace} AND f.id = r.id AND f.parent_id IS NOT NULL
+  ) ` + catalogRows(workspace, true);
+
+// A folder grant reaches its subtree. Walk up separately for inherited restrictions
+// and trash, without pulling in private siblings. UNION also terminates legacy cycles.
+export const readerCatalogQuery = (workspace: string, reader: string, shared: string) => `WITH RECURSIVE roots AS MATERIALIZED (
+    SELECT id, parent_id FROM files WHERE workspace_id=${workspace}
+      AND (owner=${reader} OR id IN (${shared}) OR source_json IS NOT NULL OR kind='project')
+  ), descendants(id) AS (
+    SELECT id FROM roots
+    UNION SELECT f.id FROM descendants d CROSS JOIN files f WHERE f.workspace_id=${workspace} AND f.parent_id=d.id
+  ), ancestors(id) AS (
+    SELECT parent_id FROM roots WHERE parent_id IS NOT NULL
+    UNION SELECT f.parent_id FROM ancestors a CROSS JOIN files f
+      WHERE f.workspace_id=${workspace} AND f.id=a.id AND f.parent_id IS NOT NULL
+  ), related(id) AS (
+    SELECT id FROM descendants UNION SELECT id FROM ancestors
+  ) ` + catalogRows(workspace, true);
 export interface MarkRow { file_id: string; starred: number; opened_at: number | null }
 export const markOf = (row: MarkRow) => ({ ...(row.starred ? { starred: true } : {}), ...(row.opened_at !== null ? { openedAt: row.opened_at } : {}) });

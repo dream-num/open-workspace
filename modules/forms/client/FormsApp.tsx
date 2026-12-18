@@ -35,6 +35,8 @@ import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useFormList } from "./use-form-list";
 import { ACCENT_SWATCHES, FormBuilder } from "./FormBuilder";
 import { DraftDialog } from "./FormAssistant";
+import { TableFieldsDialog } from "./TableFieldsDialog";
+import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { TextStyles, typography } from "./FormTypography";
 import { FormRunner } from "./FormRunner";
 import { PublishDialog } from "./PublishDialog";
@@ -124,11 +126,16 @@ export default function FormsApp({ app, route }: AppPageProps) {
   if (parsed.view === "editor" && parsed.formId) {
     return <FormWorkspace key={parsed.formId} formId={parsed.formId} initialTab={parsed.tab} backHref="#/forms" />;
   }
-  return <FormsHome app={app} />;
+  return <FormsHome app={app} query={parsed.query} />;
 }
 
-function FormsHome({ app }: { app: AppPageProps["app"] }) {
+function FormsHome({ app, query }: { app: AppPageProps["app"]; query: string }) {
   const t = useT();
+  const params = new URLSearchParams(query);
+  const fromTable = params.get("baseFileId");
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string>();
+  const baseFileId = fromTable || picked;
   const { forms, refresh, error: listError } = useFormList();
   const [search, setSearch] = useState("");
   const [aiQuiz, setAiQuiz] = useState(false);
@@ -202,6 +209,9 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
         <div className="fm-gallery-inner">
           <div className="fm-gallery-head">
             <h2>{t("forms.home.startNew")}</h2>
+            <button type="button" className="fm-btn fm-btn-pill" disabled={busy} onClick={() => setPicking(true)}>
+              <ProductIcon kind="base" size={18} /> {t("forms.fields.fromTable")}
+            </button>
             <form
               className="fm-ai-bar"
               onSubmit={(e) => {
@@ -327,6 +337,18 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
           )}
         </div>
       </section>
+      {picking && <FilePicker kinds={["base"]} title={t("forms.fields.chooseFile")}
+        acceptsFile={(file) => file.capabilities?.canEdit !== false}
+        onClose={() => setPicking(false)} onPick={({ files: [file] }) => {
+          setPicking(false);
+          setPicked(file.id);
+        }} />}
+      {baseFileId && <TableFieldsDialog key={baseFileId} baseFileId={baseFileId}
+        tableId={params.get("tableId") ?? undefined}
+        onClose={() => {
+          if (fromTable) window.location.replace(`#/file/${encodeURIComponent(fromTable)}`);
+          else setPicked(undefined);
+        }} />}
       {drafting && <DraftDialog initialPrompt={aiPrompt.trim()} initialQuiz={aiQuiz} onClose={(prompt, quiz) => {
         setAiPrompt(prompt);
         setAiQuiz(quiz);

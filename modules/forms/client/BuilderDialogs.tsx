@@ -61,8 +61,9 @@ export function QuestionPreview({ question: q, type }: { question: FormQuestion;
   );
 }
 
-export function ImportDialog({ formId, onInsert, onClose }: {
+export function ImportDialog({ formId, onInsert, onClose, onFields }: {
   formId: string;
+  onFields: () => void;
   onInsert: (questions: FormQuestion[]) => void;
   onClose: () => void;
 }) {
@@ -113,6 +114,7 @@ export function ImportDialog({ formId, onInsert, onClose }: {
         </button>
       )}>
       <div className="fm-col">
+        <button type="button" className="fm-btn" onClick={onFields}>{t("forms.fields.add")}</button>
         <SelectControl className="fm-select" aria-label={t("forms.builder.sourceForm")} disabled={loading}
           value={source} onChange={(e) => { setSource(e.target.value); void load(e.target.value); }}>
           <option value="" disabled>{t("forms.builder.sourceForm")}</option>

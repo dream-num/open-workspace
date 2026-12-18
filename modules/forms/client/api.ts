@@ -14,6 +14,7 @@ import type {
   FormResponseSummary,
   FormResponseView,
   FormSection,
+  FormTableSchema,
   FormTemplateDefinition,
   FormTheme,
   PublicChallengePayload,
@@ -33,6 +34,7 @@ export interface FormListItem {
   id: string;
   fileId: string;
   baseFileId?: string;
+  tableId?: string;
   linkedSheetFileId?: string | null;
   title: string;
   description: string;
@@ -85,11 +87,14 @@ export const formsApi = {
   },
   list: (status?: string) => callCapability<{ forms: FormListItem[] }>("forms.form.list", status ? { status } : {}),
   get: (id: string) => callCapability<FormGetResult>("forms.form.get", { id }),
+  fields: (baseFileId: string, tableId?: string) =>
+    callCapability<FormTableSchema>("forms.form.fields", { baseFileId, tableId }),
   create: (input: {
     title: string;
     description?: string;
     folder?: string | null;
     baseFileId?: string;
+    tableId?: string;
     templateId?: string;
     fromAiDraft?: boolean;
     sections?: FormSection[];

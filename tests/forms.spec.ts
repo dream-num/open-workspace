@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openProduct, startEmpty } from "./support/workspace";
+import { downloadSnapshot, menu, openProduct, startEmpty, tool } from "./support/workspace";
 import { resetOrganizationLanguage, resetPreferences, setLanguage } from "./support/localization";
 
 /*
@@ -14,6 +14,218 @@ test.beforeEach(startEmpty);
 test.beforeEach(resetOrganizationLanguage);
 test.beforeEach(resetPreferences);
 test.afterEach(resetPreferences);
+
+test("selects existing smart table fields without copying columns, then submits into the selected table", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const { id } = await tool(request, "office_document_create", { kind: "base", name: "Recruiting" });
+  const reshape = (change: object) => tool(request, "office_base_reshape", { id, table: "Candidates", ...change });
+  await reshape({ change: "add_table", name: "Candidates" });
+  await reshape({ change: "add_field", name: "Position", type: "singleSelect", options: ["Engineering", "Design"] });
+  await reshape({ change: "add_field", name: "Contact", type: "email" });
+  await reshape({ change: "add_field", name: "Reviewed", type: "checkbox" });
+  const before = await tool(request, "office_base_read", { id, table: "Candidates" });
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const capture = async (name: string) => test.info().attach(name, { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
+  await page.goto("/#/forms");
+  await expect(button("From a smart table")).toBeVisible();
+  await capture("forms-home");
+  await button("From a smart table").click();
+  await expect(dialog.getByRole("option", { name: /Recruiting/ })).toBeVisible();
+  await capture("choose-file");
+  await dialog.getByRole("option", { name: /Recruiting/ }).dblclick();
+  await dialog.getByLabel("Select all visible fields").check();
+  await dialog.getByLabel("Data table").selectOption({ label: "Candidates" });
+  await expect(dialog.getByLabel(/Reviewed/)).toBeDisabled();
+  await expect(button("Create form")).toBeDisabled();
+  await dialog.getByLabel("Form title").fill("Join our team");
+  const search = dialog.getByRole("searchbox");
+  const top = (await search.boundingBox())!.y;
+  await search.fill("missing");
+  await expect(dialog.getByText("No matching fields")).toBeVisible();
+  expect((await search.boundingBox())!.y).toBe(top);
+  await capture("no-matches");
+  await search.fill("pos");
+  await dialog.getByLabel("Select all visible fields").check();
+  await dialog.getByLabel("Select all visible fields").uncheck();
+  await expect(button("Create form")).toBeDisabled();
+  await dialog.getByLabel("Select all visible fields").check();
+  await capture("filtered-selection");
+  await search.clear();
+  await dialog.getByRole("checkbox", { name: /^Name / }).check();
+  await expect(dialog.getByText("2 selected")).toBeVisible();
+  await capture("select-fields");
+  await button("Create form").click();
+  await expect(page.getByLabel("Question title")).toHaveText(["Name", "Position"]);
+  await page.getByLabel("Question title").first().fill("Your name");
+  await expect(page.getByLabel("Question type").nth(1).locator("option")).toHaveText(["Multiple choice", "Dropdown"]);
+  await page.getByLabel("Question type").nth(1).selectOption("dropdown");
+  await page.getByLabel("Question type").nth(1).selectOption("multiple_choice");
+  await button("Save").click();
+  await expect(page.getByRole("status")).toContainText("Form saved");
+  await capture("linked-questions");
+  await button("Add smart table fields").click();
+  await expect(dialog.getByRole("checkbox", { name: /Position Already added/ })).toBeDisabled();
+  await dialog.getByLabel(/Contact/).check();
+  await capture("add-fields");
+  await button("Insert selected (1)").click();
+  const contact = page.locator("[data-builder-question-id]").filter({ hasText: "Contact" });
+  await expect(contact.getByLabel("Question type")).toHaveValue("email");
+  await contact.getByRole("button", { name: "Delete question" }).click();
+  await button("Save").click();
+  await expect(page.getByRole("status")).toContainText("Form saved");
+  await button("Import questions").click();
+  await dialog.getByRole("button", { name: "Add smart table fields" }).click();
+  await expect(dialog.getByLabel(/Contact/)).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await button("Publish").click();
+  await button("Publish form").click();
+  await expect(dialog.getByRole("status")).toContainText("Form published.");
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await page.getByRole("link", { name: "Preview" }).click();
+  await page.getByLabel("Your name").fill("Taylor");
+  await page.getByLabel("Design", { exact: true }).check();
+  await capture("respond");
+  await button("Submit").click();
+  await expect(page.getByRole("status")).toContainText("recorded");
+  await capture("submitted");
+  const after = await tool(request, "office_base_read", { id, table: "Candidates" });
+  expect(after.fields).toEqual(before.fields);
+  expect(after.records.at(-1).values).toEqual({ Name: "Taylor", Position: "Design" });
+  await page.goto(`/#/file/${id}`);
+  await expect(button("Open form")).toBeVisible({ timeout: 30_000 });
+  await page.getByText("Candidates", { exact: true }).first().click();
+  // Grid cells are drawn on a canvas. Verify the editor's actual snapshot as well as the server record.
+  expect(JSON.stringify(await downloadSnapshot(page))).toContain("Taylor");
+  await capture("written-record");
+});
+
+test("reloading a changed table keeps the title, search and remaining choices", async ({ page, request }) => {
+  const { id } = await tool(request, "office_document_create", { kind: "base", name: "Attendees" });
+  await tool(request, "office_base_reshape", { id, change: "add_field", name: "Contact", type: "email" });
+  await page.goto(`/#/forms?baseFileId=${id}`);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Form title").fill("Guest list");
+  await dialog.getByRole("checkbox", { name: /^Name / }).check();
+  await dialog.getByLabel(/Contact/).check();
+  await dialog.getByRole("searchbox").fill("name");
+  await tool(request, "office_base_reshape", { id, change: "delete_field", field: "Contact" });
+  const create = dialog.getByRole("button", { name: "Create form", exact: true });
+  await create.click();
+  await expect(dialog.getByRole("alert")).toContainText("A linked field has changed");
+  await dialog.getByRole("button", { name: "Reload fields" }).click();
+  await expect(dialog.getByText("1 selected")).toBeVisible();
+  await expect(dialog.getByLabel("Form title")).toHaveValue("Guest list");
+  await expect(dialog.getByRole("searchbox")).toHaveValue("name");
+  await expect(dialog.getByRole("checkbox", { name: /^Name / })).toBeChecked();
+  await dialog.getByRole("searchbox").clear();
+  await expect(dialog.getByLabel(/Contact/)).toHaveCount(0);
+  await create.click();
+  await expect(page.getByLabel("Question title")).toHaveText("Name");
+  expect((await tool(request, "forms_form_list", {})).forms).toHaveLength(1);
+});
+
+test("starts on the active smart table, cancels without creating, and keeps Open form", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const { id } = await tool(request, "office_document_create", { kind: "base", name: "Event registration" });
+  await tool(request, "office_base_reshape", { id, change: "add_table", name: "Guests" });
+  await tool(request, "office_base_reshape", { id, table: "Guests", change: "add_field", name: "Email", type: "email" });
+  await page.goto(`/#/file/${id}`);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(button("Create form")).toBeVisible({ timeout: 30_000 });
+  await page.getByText("Guests", { exact: true }).first().click();
+  await test.info().attach("smart-table", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
+  await button("Create form").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel(/Email/)).toBeEnabled();
+  await test.info().attach("active-table", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
+  await button("Cancel").click();
+  await expect(button("Create form")).toBeVisible({ timeout: 30_000 });
+  expect((await tool(request, "forms_form_list", {})).forms).toHaveLength(0);
+  await menu(page, "Tools", "Create form from table");
+  await dialog.getByLabel("Data table").selectOption({ label: "Guests" });
+  await dialog.getByLabel(/Email/).check();
+  await button("Create form").click();
+  await expect(page.getByLabel("Question title")).toHaveText("Email");
+  const url = page.url();
+  await page.getByRole("link", { name: "Smart table" }).click();
+  await expect(button("Open form")).toBeVisible({ timeout: 30_000 });
+  await menu(page, "Tools", "Create form from table");
+  await expect(dialog.getByLabel("Data table")).toBeVisible();
+  await dialog.getByLabel("Data table").selectOption({ index: 0 });
+  await dialog.getByLabel("Form title").fill("Mailing list");
+  await dialog.getByRole("checkbox", { name: /^Name / }).check();
+  await button("Create form").click();
+  await expect(page.getByLabel("Question title")).toHaveText("Name");
+  await page.getByRole("link", { name: "Smart table" }).click();
+  await expect(button("Open form")).toBeVisible({ timeout: 30_000 });
+  await page.getByText("Guests", { exact: true }).first().click();
+  await button("Open form").click();
+  await expect(page).toHaveURL(url);
+  await setLanguage(request, "zh-CN");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await button("添加多维表格字段").click();
+  await expect(dialog.getByLabel(/Email/)).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /Name/ }).check();
+  await test.info().attach("mobile-fields", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
+  await button("取消").click();
+  await expect(page.getByLabel("题目标题")).toHaveCount(1);
+});
+
+test("an existing form can retry loading, add different field types and re-add a removed field", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const form = await tool(request, "forms_form_create", { title: "Workshop survey" });
+  const id = form.baseFileId;
+  const types = ["number", "currency", "rating", "date", "phone", "multiSelect"];
+  const names = ["Attendees", "Budget", "Score", "Visit date", "Phone number", "Topics"];
+  for (const [index, type] of types.entries()) {
+    await tool(request, "office_base_reshape", {
+      id, change: "add_field", name: names[index], type,
+      ...(type === "multiSelect" ? { options: ["Art", "Music"] } : {}),
+    });
+  }
+  const before = await tool(request, "office_base_read", { id });
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  for (const chinese of [false, true]) {
+    if (chinese) await setLanguage(request, "zh-CN");
+    await page.route("**/capabilities/forms.form.fields", (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
+    await page.goto(`/#/forms/${form.id}`);
+    if (chinese) await page.reload();
+    await button(chinese ? "添加多维表格字段" : "Add smart table fields").click();
+    await expect(dialog.getByRole("alert")).toContainText(chinese ? "无法加载字段" : "Couldn’t load the fields");
+    await test.info().attach(chinese ? "retry-zh" : "retry-en", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
+    await button(chinese ? "重新加载字段" : "Reload fields").click();
+    await expect(dialog.getByLabel(/Topics/)).toBeEnabled();
+    if (!chinese) await button("Cancel").click();
+  }
+  for (const name of names) await dialog.locator("label").filter({ hasText: name }).getByRole("checkbox").check();
+  await test.info().attach("field-types", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
+  await button("插入所选题目（6）").click();
+  await button("保存").click();
+  await expect(page.getByRole("status")).toContainText("表单已保存");
+  await setLanguage(request, "en-US");
+  await page.reload();
+  const card = page.locator("[data-builder-question-id]");
+  await expect(card).toHaveCount(7);
+  for (const [index, type] of types.entries()) {
+    await expect(card.nth(index + 1).getByLabel("Question type")).toHaveValue(type === "multiSelect" ? "checkboxes" : type);
+  }
+  await expect(card.last().locator(".fm-clean-option").first()).toHaveValue("Art");
+  await expect(card.last().locator(".fm-clean-option").first()).not.toBeEditable();
+  await card.last().getByRole("button", { name: "Delete question" }).click();
+  await button("Save").click();
+  await expect(page.getByRole("status")).toContainText("Form saved");
+  await button("Add smart table fields").click();
+  await dialog.getByLabel(/Topics/).check();
+  await button("Insert selected (1)").click();
+  await button("Save").click();
+  await expect(page.getByRole("status")).toContainText("Form saved");
+  const saved = await tool(request, "forms_form_get", { id: form.id });
+  expect(saved.form.questions.at(-1).baseFieldId).toBe(before.fields.at(-1).id);
+  expect((await tool(request, "office_base_read", { id })).fields).toEqual(before.fields);
+});
 
 test("builds a branching form, publishes, submits a response, views summary & links a spreadsheet", async ({ page }) => {
   await openProduct(page, "Forms");

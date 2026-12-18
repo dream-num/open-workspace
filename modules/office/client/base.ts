@@ -33,6 +33,7 @@ import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
 import { session as readAccountSession } from "@open-workspace/client-core/account";
+import { appById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translate } from "@open-workspace/client-core/i18n";
 import { recentPeople, searchPeople } from "@open-workspace/client-core/people/directory";
@@ -142,10 +143,8 @@ export interface ActiveBaseRecord {
 
 export interface BaseSession extends EditorSession {
   activeRecord: () => ActiveBaseRecord | undefined;
-  /** Bound Forms id when this smart table backs a form, if Forms is installed and visible. */
-  linkedFormId: () => string | undefined;
-  /** Opens the bound form or creates a new form bound 1:1 to this smart table. */
-  openOrCreateForm: (fileName: string) => Promise<void>;
+  openForm?: () => void;
+  createForm?: () => void;
 }
 
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
@@ -157,9 +156,9 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const joined = together && await together.collaborationPlugins("base", container, false, file.protected, file.id, options.view);
   const phone = await phoneFor(formFactor, () => import("./phone.base"));
-  const linkedFormPromise = callCapability<{ forms?: { id: string; baseFileId?: string }[] }>("forms.form.list", {})
-    .then((res) => (res?.forms ?? []).find((f) => f.baseFileId === file.id)?.id)
-    .catch(() => undefined);
+  const linkedFormPromise = callCapability<{ forms: { id: string; baseFileId?: string; tableId?: string }[] }>("forms.form.list", {})
+    .then((res) => res.forms.filter((f) => f.baseFileId === file.id))
+    .catch(() => []);
   const { univer, license: editorLicense, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
   let stopTheme: (() => void) | undefined;
   try {
@@ -200,24 +199,21 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
     if (together && !loaded) throw new Error("The workspace server could not give this smart table.");
     const initial = data ? rebindSnapshotUnitId(data as Snapshot, file.id) : getBasesEmptySnapshot(file.id);
     const base = loaded || api.createBase({ ...initial, id: file.id, name: file.name });
-    let boundFormId = await linkedFormPromise;
+    const linkedForms = await linkedFormPromise;
     return {
       api,
       commands: commandBridge(univer),
-      linkedFormId: () => boundFormId,
-      openOrCreateForm: async (fileName: string) => {
-        if (boundFormId) {
-          window.location.hash = `#/forms/${encodeURIComponent(boundFormId)}`;
-          return;
-        }
-        const cleanTitle = fileName.replace(/\s*\(Responses\)\s*$/i, "").trim() || "Untitled form";
-        const created = await callCapability<{ id: string }>("forms.form.create", {
-          title: cleanTitle,
-          baseFileId: file.id,
-        });
-        boundFormId = created.id;
-        window.location.hash = `#/forms/${encodeURIComponent(created.id)}`;
-      },
+      openForm: linkedForms.length ? () => {
+        const active = api.getBaseUI().getActiveTableId();
+        const form = linkedForms.find((entry) => entry.tableId === active) ?? linkedForms[0];
+        window.location.hash = `#/forms/${encodeURIComponent(form.id)}`;
+      } : undefined,
+      createForm: !options.view && appById("forms") ? () => {
+        const query = new URLSearchParams({ baseFileId: file.id });
+        const active = api.getBaseUI().getActiveTableId();
+        if (active) query.set("tableId", active);
+        window.location.hash = `#/forms?${query}`;
+      } : undefined,
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       // @ in a comment, on a smart table shared through the workspace server (MN3).
       ...(together && !options.view ? { mentionHost: { kind: "base" as const, isCommentEditor, injector: univer.__getInjector() } } : {}),
@@ -309,19 +305,14 @@ export function menus(session: BaseSession): MenuGroup<Context>[] {
       id: "tools",
       label: "Tools",
       entries: [
-        session.linkedFormId()
-          ? {
-              id: "tools.form.open",
-              label: "Open linked form",
-              phone: true,
-              run: ({ session: currentSession, file }: Context) => currentSession.openOrCreateForm(file.name),
-            }
-          : {
-              id: "tools.form.create",
-              label: "Create form from table",
-              phone: true,
-              run: ({ session: currentSession, file }: Context) => currentSession.openOrCreateForm(file.name),
-            },
+        ...(session.openForm ? [{
+          id: "tools.form.open", label: "Open linked form", phone: true,
+          run: session.openForm,
+        }] : []),
+        ...(session.createForm ? [{
+          id: "tools.form.create", label: "Create form from table", phone: true,
+          run: session.createForm,
+        }] : []),
         ...(hasDecisionEvidencePicker() ? [{
           id: "tools.use-as-evidence.record",
           label: "Use record as evidence…",
@@ -353,23 +344,13 @@ export function menus(session: BaseSession): MenuGroup<Context>[] {
 }
 
 export function actions(session: BaseSession): ToolEntry<Context>[] {
-  return [
-    session.linkedFormId()
-      ? {
-          type: "button",
-          id: "action.form.open",
-          label: "Open form",
-          icon: ClipboardList,
-          run: ({ session: currentSession, file }) => currentSession.openOrCreateForm(file.name),
-        }
-      : {
-          type: "button",
-          id: "action.form.create",
-          label: "Create form",
-          icon: ClipboardList,
-          run: ({ session: currentSession, file }) => currentSession.openOrCreateForm(file.name),
-        },
-  ];
+  if (session.openForm) {
+    return [{ type: "button", id: "action.form.open", label: "Open form", icon: ClipboardList, run: session.openForm }];
+  }
+  if (session.createForm) {
+    return [{ type: "button", id: "action.form.create", label: "Create form", icon: ClipboardList, run: session.createForm }];
+  }
+  return [];
 }
 
 export const toolbar = () => [];

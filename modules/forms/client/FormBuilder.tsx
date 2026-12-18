@@ -45,7 +45,9 @@ import {
 import { Popover } from "@open-workspace/client-core/ui/Popover";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
+  baseFieldTypeForQuestion,
   isSafeHttpUrl,
+  questionTypesForField,
   type FormBranchTarget,
   type FormDefinition,
   type FormLayoutBlock,
@@ -57,6 +59,7 @@ import {
 import { formsApi } from "./api";
 import { OptionSuggestions, QuestionSuggestions } from "./FormAssistant";
 import { ImportDialog, MediaDialog, useQuestionTypeLabel } from "./BuilderDialogs";
+import { TableFieldsDialog } from "./TableFieldsDialog";
 import { showSection } from "./FormTypography";
 import { TextField } from "./FormText";
 import { AttachButton, FileField, ImageButton } from "./FieldMedia";
@@ -149,6 +152,7 @@ export function FormBuilder({
   const [questions, setQuestions] = useState<FormQuestion[]>(form.questions);
   const [activeId, setActive] = useState<string | null>(form.questions[0]?.id ?? null);
   const [dialog, setDialog] = useState<"import" | FormLayoutBlock | null>(null);
+  const [fieldSection, setFieldSection] = useState<string>();
   const [assistant, setAssistant] = useState<"write" | "suggest" | "options" | null>(null);
   const setActiveId = (id: string | null) => {
     if (id !== activeId) setAssistant(null);
@@ -346,6 +350,7 @@ export function FormBuilder({
       ...q,
       id: nextId("q"),
       baseFieldId: undefined,
+      linkedField: undefined,
       quiz: form.quizConfig.enabled ? q.quiz : undefined,
       options: q.options?.map(({ id, label, image }) => ({ id, label, image })),
     }));
@@ -378,7 +383,7 @@ export function FormBuilder({
 
   const duplicateQuestion = (q: FormQuestion) => {
     // Option and grid IDs are scoped to a question and may be referenced by its answer key.
-    insertItems(q.sectionId, [{ ...structuredClone(q), id: nextId("q"), baseFieldId: undefined }], q.id);
+    insertItems(q.sectionId, [{ ...structuredClone(q), id: nextId("q"), baseFieldId: undefined, linkedField: undefined }], q.id);
   };
 
   const addLayoutBlock = (kind: "description" | "image" | "video") => {
@@ -705,6 +710,9 @@ export function FormBuilder({
                 const q = item;
                 const hasOptions = q.type === "multiple_choice" || q.type === "checkboxes" || q.type === "dropdown";
                 const canBranch = q.type === "multiple_choice" || q.type === "dropdown";
+                const types = q.linkedField
+                  ? questionTypesForField({ type: baseFieldTypeForQuestion(q.type), options: q.options?.map((o) => o.label) })
+                  : questionTypes;
                 const canValidate = ["short_answer", "paragraph", "number", "currency", "checkboxes", "line_items", "file_upload"].includes(q.type);
                 const valOpen = canValidate && (openValidation[q.id] ?? Boolean(q.validation));
                 const showDescription = descriptions[q.id] ?? Boolean(q.description);
@@ -740,11 +748,11 @@ export function FormBuilder({
                       <SelectControl
                         className="fm-select fm-question-type"
                         aria-label={t("forms.builder.questionTypeLabel")}
-                        disabled={!canEdit}
+                        disabled={!canEdit || types.length === 1}
                         value={q.type}
                         onChange={(e) => changeType(q, e.target.value as FormQuestionType)}
                       >
-                        {questionTypes.map((qt) => {
+                        {types.map((qt) => {
                           const Icon = questionIcons[qt];
                           return (
                             <option key={qt} value={qt} className={groupStarts.has(qt) ? "fm-type-group" : undefined}>
@@ -755,6 +763,7 @@ export function FormBuilder({
                       </SelectControl>
                     </div>
 
+                    {q.linkedField && <small className="fm-fields-note">{t("forms.fields.linked")}</small>}
                     {showDescription && (
                       <TextField
                         className="fm-clean-desc"
@@ -798,6 +807,7 @@ export function FormBuilder({
                             <input
                               className="fm-clean-option"
                               value={opt.label}
+                              readOnly={q.linkedField}
                               disabled={!canEdit}
                               onChange={(e) => {
                                 const next = [...(q.options ?? [])];
@@ -832,7 +842,7 @@ export function FormBuilder({
                                 ))}
                               </SelectControl>
                             )}
-                            {canEdit && (q.options?.length ?? 0) > 1 && (
+                            {canEdit && !q.linkedField && (q.options?.length ?? 0) > 1 && (
                               <button
                                 type="button"
                                 className="fm-btn fm-btn-icon"
@@ -860,7 +870,7 @@ export function FormBuilder({
                             )}
                           </div>
                         )}
-                        {canEdit && (
+                        {canEdit && !q.linkedField && (
                           <div className="fm-row fm-option-tools">
                             <button
                               type="button"
@@ -890,7 +900,7 @@ export function FormBuilder({
                             )}
                           </div>
                         )}
-                        {canEdit && isActive && assistant === "options" && (
+                        {canEdit && !q.linkedField && isActive && assistant === "options" && (
                           <OptionSuggestions questionId={q.id} suggest={suggest} onClose={closeAssistant}
                             onAdd={(labels) => {
                               const added = labels.map((label) => ({ id: nextId("opt"), label }));
@@ -1545,6 +1555,9 @@ export function FormBuilder({
                   <button type="button" className="fm-btn fm-btn-sm" onClick={() => addQuestion(sec.id)}>
                     <Plus size={16} /> {t("forms.builder.addQuestion")}
                   </button>
+                  <button type="button" className="fm-btn fm-btn-sm" onClick={() => setFieldSection(sec.id)}>
+                    <Table size={16} /> {t("forms.fields.add")}
+                  </button>
                 </div>
               )}
             </div>
@@ -1606,7 +1619,16 @@ export function FormBuilder({
         </aside>
       )}
       {dialog === "import" && (
-        <ImportDialog formId={form.id} onInsert={insertQuestions} onClose={() => setDialog(null)} />
+        <ImportDialog formId={form.id} onInsert={insertQuestions} onClose={() => setDialog(null)}
+          onFields={() => { setDialog(null); setFieldSection(activeSectionId); }} />
+      )}
+      {fieldSection && (
+        <TableFieldsDialog baseFileId={form.baseFileId} tableId={form.tableId}
+          existing={{ questions, sectionId: fieldSection, insert: (items) => {
+            setFieldSection(undefined);
+            insertItems(fieldSection, items);
+          } }}
+          onClose={() => setFieldSection(undefined)} />
       )}
       {dialog && typeof dialog !== "string" && (
         <MediaDialog block={dialog} onClose={() => setDialog(null)} onSave={(block) => {

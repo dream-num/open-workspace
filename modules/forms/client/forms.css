@@ -1012,6 +1012,124 @@ video.fm-media {
   overflow-y: auto;
 }
 
+.fm-fields-dialog.ow-ui-dialog {
+  width: min(520px, calc(100vw - 24px));
+}
+
+.fm-fields-dialog .ow-ui-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  font-size: var(--ow-font-size-14);
+  accent-color: var(--ow-color-tertiary);
+}
+
+.fm-fields-source,
+.fm-fields-all,
+.fm-fields-all label,
+.fm-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fm-fields-source > span,
+.fm-fields-source > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fm-fields-source > :last-child {
+  margin-inline-start: auto;
+  max-width: 52%;
+}
+
+.fm-fields-search {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.fm-fields-search svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  color: var(--ow-color-on-surface-variant);
+}
+
+.fm-fields-search .fm-input {
+  padding-inline-start: 38px;
+}
+
+.fm-fields-all {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-inline: 10px;
+}
+
+.fm-fields-list {
+  min-height: 48px;
+  box-sizing: border-box;
+  max-height: 34dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+}
+
+.fm-field-row {
+  box-sizing: border-box;
+  padding: 8px 10px;
+  min-height: 48px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.fm-field-row + .fm-field-row {
+  border-block-start: 1px solid var(--ow-color-divider-soft);
+}
+
+.fm-field-row:has(input:enabled):hover {
+  background: var(--ow-color-surface-container-low);
+}
+
+.fm-field-row:has(input:checked:enabled) {
+  background: color-mix(in srgb, var(--ow-color-tertiary) 9%, var(--ow-color-surface));
+}
+
+.fm-field-row:has(input:disabled) {
+  cursor: default;
+  color: var(--ow-color-on-surface-variant);
+}
+
+.fm-fields-dialog input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+.fm-field-row small {
+  max-width: 50%;
+  margin-inline-start: auto;
+  text-align: end;
+}
+
+.fm-fields-empty {
+  padding: 14px;
+  text-align: center;
+}
+
+.fm-fields-note,
+.fm-field-row small,
+.fm-fields-all span,
+.fm-fields-empty {
+  font-size: var(--ow-font-size-12);
+  color: var(--ow-color-on-surface-variant);
+}
+
 .fm-question-pick {
   display: flex;
   align-items: flex-start;

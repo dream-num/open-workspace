@@ -42,8 +42,12 @@ import villa from "./starter-photos/villa.webp?no-inline";
 import loft from "./starter-photos/loft.webp?no-inline";
 import cabin from "./starter-photos/cabin.webp?no-inline";
 import palm from "./starter-photos/palm.webp?no-inline";
+import sails from "./starter-photos/sails.webp?no-inline";
+import ascent from "./starter-photos/ascent.webp?no-inline";
+import circus from "./starter-photos/circus.webp?no-inline";
+import monster from "./starter-photos/monster.webp?no-inline";
 
-const photographs = { facade, wheel, soda, atelier, pour, river, concert, garden, cast, graduate, swatch, baristas, reading, sea, ginger, matcha, summit, atrium, trail, nightbus, lamp, maker, panels, wind, fashion, sofa, desk, council, lilies, prism, moss, milliner, mei, leon, imani, otto, asha, sam, bea, kit, villa, loft, cabin, palm };
+const photographs = { facade, wheel, soda, atelier, pour, river, concert, garden, cast, graduate, swatch, baristas, reading, sea, ginger, matcha, summit, atrium, trail, nightbus, lamp, maker, panels, wind, fashion, sofa, desk, council, lilies, prism, moss, milliner, mei, leon, imani, otto, asha, sam, bea, kit, villa, loft, cabin, palm, sails, ascent, circus, monster };
 export type Photograph = keyof typeof photographs;
 
 /** A created file owns its picture. Fit the photograph to the requested frame before embedding the bytes. */

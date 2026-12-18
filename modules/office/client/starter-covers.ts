@@ -98,6 +98,26 @@ import soundings from "./covers/base/soundings.webp?no-inline";
 import workorders from "./covers/base/workorders.webp?no-inline";
 import property from "./covers/base/property.webp?no-inline";
 import feedback from "./covers/base/feedback.webp?no-inline";
+import sailboat from "./covers/board/sailboat.webp?no-inline";
+import blackbox from "./covers/board/blackbox.webp?no-inline";
+import climb from "./covers/board/climb.webp?no-inline";
+import radial from "./covers/board/radial.webp?no-inline";
+import interviews from "./covers/board/interviews.webp?no-inline";
+import relay from "./covers/board/relay.webp?no-inline";
+import businessmodel from "./covers/board/businessmodel.webp?no-inline";
+import quadrant from "./covers/board/quadrant.webp?no-inline";
+import festival from "./covers/board/festival.webp?no-inline";
+import outcomes from "./covers/board/outcomes.webp?no-inline";
+import journey from "./covers/board/journey.webp?no-inline";
+import usecases from "./covers/board/usecases.webp?no-inline";
+import moodboard from "./covers/board/moodboard.webp?no-inline";
+import fishbone from "./covers/board/fishbone.webp?no-inline";
+import wireframes from "./covers/board/wireframes.webp?no-inline";
+import delivery from "./covers/board/delivery.webp?no-inline";
+import branching from "./covers/board/branching.webp?no-inline";
+import monsters from "./covers/board/monsters.webp?no-inline";
+import chapters from "./covers/board/chapters.webp?no-inline";
+import branches from "./covers/board/branches.webp?no-inline";
 
 /** Only URLs ship with the gallery. The browser loads editor captures on demand. */
 export const starterCovers: Record<string, string> = {
@@ -201,4 +221,24 @@ export const starterCovers: Record<string, string> = {
   workorders,
   property,
   feedback,
+  sailboat,
+  blackbox,
+  climb,
+  radial,
+  interviews,
+  relay,
+  businessmodel,
+  quadrant,
+  festival,
+  outcomes,
+  journey,
+  usecases,
+  moodboard,
+  fishbone,
+  wireframes,
+  delivery,
+  branching,
+  monsters,
+  chapters,
+  branches,
 };

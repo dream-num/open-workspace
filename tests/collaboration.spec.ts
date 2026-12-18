@@ -169,6 +169,9 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await call(ada, "drive.access.revoke", { id: sheet, subject: { kind: "user", id: graceId } });
   await expect(grace.getByText("You no longer have access to this file", { exact: true })).toBeVisible({ timeout: 5_000 });
   expect((await grace.request.post(api(`files/${sheet}/unit`), { data: {} })).status()).toBe(404);
+  // A fresh visit must not disclose whether this file ever existed.
+  await visit(grace, `#/file/${sheet}`);
+  await expect(grace.getByRole("heading", { name: "File unavailable", exact: true })).toBeVisible();
   // Only Grace is put out: Ada keeps working.
   await typeInto(ada, A2, "Still here");
   await expect.poll(async () => (await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A2" })).values, { timeout: 10_000 })

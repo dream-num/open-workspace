@@ -299,16 +299,26 @@ function WorkspacePage({ route: requested }: { route: string }) {
   const linked = first === "open" ? all.find((entry) => entry.id === id && !isTrashed(all, entry)) : undefined;
   useEffect(() => { if (linked) location.replace(filePath(linked)); }, [linked]);
   const opening = first === "file";
-  const file = opening ? all.find((entry) => entry.id === id && !isTrashed(all, entry) && !isContainer(entry.kind)) : undefined;
+  const candidate = opening ? all.find((entry) => entry.id === id) : undefined;
+  const file = candidate && !isTrashed(all, candidate) && !isContainer(candidate.kind) ? candidate : undefined;
+  // Live can remove the file from the catalog before the editor's next
+  // access check. Remember only this visit, never the previous file data.
+  const openFile = file?.id;
+  const [opened, setOpened] = useState<{ scope: string; id: string }>();
+  useEffect(() => {
+    if (openFile && scope && scope !== "offline") setOpened({ scope, id: openFile });
+    else setOpened(previous => opening && previous?.scope === scope && previous?.id === id ? previous : undefined);
+  }, [scope, opening, id, openFile]);
+  const lost = opening && !candidate && opened && opened.scope === scope && opened.id === id;
+  const unavailableTitle = lost ? "workspace.accessRemoved" : "workspace.fileUnavailable";
   const kind = file && kindById(file.kind);
   const app = opening ? file && appOfKind(file.kind) : appById(first) ?? homeApp();
   // The tab names the app, and before it what the app shows: the open file, or the page the app says it is on.
-  const subject = opening ? file?.name ?? t("workspace.fileUnavailable") : app?.title?.(route, all, t);
+  const subject = opening ? file?.name ?? t(unavailableTitle) : app?.title?.(route, all, t);
   // What is open, for a reader such as Copilot: the app and the page, or the file, and nothing of what is inside them.
   // An editor that can say what is selected in it describes its surface over this one (surface.ts).
   const organization = who?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   const openModule = (app && (app.service ?? app.id)) ?? "workspace";
-  const openFile = file?.id;
   useEffect(() => provideSurface(() => ({
     moduleId: openModule, surfaceId: openFile ? `file:${openFile}` : `#${route}`,
     resources: openFile ? [{ workspace: organization, type: FILE_RESOURCE, id: openFile }] : [], providerId: GENERAL_CONTEXT,
@@ -387,7 +397,7 @@ function WorkspacePage({ route: requested }: { route: string }) {
   if (!files || (landing && !error)) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
   // A file that opens nothing for this person may be one they can ask for: the app that keeps files says how (AGP-033).
   const Unavailable = scope !== "offline" && id ? unavailableFileOf() : undefined;
-  const unavailable = <main className="message"><h1>{t("workspace.fileUnavailable")}</h1>
+  const unavailable = <main className="message"><h1>{t(unavailableTitle)}</h1>
     {Unavailable && id && <Suspense fallback={null}><Unavailable key={id} id={id}/></Suspense>}
     <a href="#/files">{t("workspace.backToFiles")}</a></main>;
   if (first === "open") return linked ? <main className="message" role="status"/> : unavailable;

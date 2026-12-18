@@ -583,12 +583,23 @@ test("RT1: a busy route can queue recent throughput without taking the read rese
   first(true);
   const oldest = await waiting[0];
   assert.ok(oldest);
+  // The next turn moves into the regular window when the head leaves.
+  // It must free overflow even though it has not itself run yet.
+  waiting.push(acquire());
+  second(true);
+  const next = await waiting[1];
+  assert.ok(next);
   now = 1000;
   assert.equal(await acquire(), false);
-  socket.emit("close");
-  assert.deepEqual(await Promise.all(waiting.slice(1)), [false, false, false]);
   oldest();
-  second();
+  next();
+  const third = await waiting[2], fourth = await waiting[3];
+  assert.ok(third && fourth);
+  third();
+  const replacement = await waiting[4];
+  assert.ok(replacement);
+  fourth();
+  replacement();
 });
 
 test("RT1: a shared Live destination spreads bursts and releases control and closing streams", t => {
@@ -621,6 +632,15 @@ test("RT1: a shared Live destination spreads bursts and releases control and clo
   assert.equal(last.socket.writableCorked, 1);
   last.upstream.emit("data", Buffer.alloc(32));
   assert.equal(last.socket.writableCorked, 0);
+  const probe = links[450];
+  probe.socket.emit("data", Buffer.alloc(6));
+  assert.equal(probe.socket.writableCorked, 1);
+  probe.socket.emit("data", Buffer.alloc(36));
+  assert.equal(probe.socket.writableCorked, 0);
+  probe.upstream.emit("data", frame);
+  assert.equal(probe.socket.writableCorked, 0);
+  probe.upstream.emit("data", frame);
+  assert.equal(probe.socket.writableCorked, 1);
   links[500].upstream.emit("end");
   assert.equal(links[500].socket.writableCorked, 0);
   now = 2;

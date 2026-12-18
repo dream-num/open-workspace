@@ -72,15 +72,30 @@ export function liveEgress(now = () => performance.now()) {
     const group = destinations.get(address) ?? destination();
     destinations.set(address, group);
     group.connections++;
+    let replyUntil = 0;
+    function request(data: Buffer) {
+      // A peer can probe during fan-out. TCP can combine its response
+      // with a publication, so response length alone is insufficient.
+      if (group.connections < 512 || data.length <= 6 || data.length > 128) return;
+      replyUntil = now() + 250;
+      group.flush(socket);
+    }
     function prepare(data: Buffer) {
-      if (group.connections >= 512) group.beforeWrite(socket, data.length);
+      if (group.connections < 512) return;
+      if (replyUntil > now()) {
+        replyUntil = 0;
+        return group.flush(socket);
+      }
+      group.beforeWrite(socket, data.length);
     }
     // Install before pipe. A stream can occupy at most one place in the
     // queue and its own high water mark still pauses its upstream.
+    socket.on("data", request);
     upstream.on("data", prepare);
     const finish = () => group.flush(socket);
     upstream.once("end", finish);
     socket.once("close", () => {
+      socket.off("data", request);
       upstream.off("data", prepare);
       upstream.off("end", finish);
       finish();

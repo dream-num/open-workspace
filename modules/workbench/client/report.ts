@@ -1,17 +1,18 @@
-import type { Activity, Category, WorkWindow } from "./activity";
+import type { Formatters } from "@open-workspace/intl/format";
+import { workDates, type Activity, type Category, type WorkWindow } from "./activity.ts";
 import type { Results, Row } from "./sources";
 
 type Translate = (id: string, values?: { count: number }) => string;
 
-export function approvalCount(count: number, hasMore?: boolean) {
-  return String(count) + (hasMore ? "+" : "");
+export function approvalCount(count: number, hasMore?: boolean, formats?: Pick<Formatters, "number">) {
+  return (formats?.number(count) ?? String(count)) + (hasMore ? "+" : "");
 }
 
 /** Only confirmed final states belong in the results section. Activity remains supporting evidence. */
 export function reportDraft(kind: string, summary: { window: WorkWindow; recent: Activity[] }, data: Results,
-  incomplete: Category[], t: Translate) {
+  incomplete: Category[], t: Translate, formats?: Pick<Formatters, "number" | "plainDate">) {
   const { days, start, end } = summary.window;
-  const dates = days[0].date + " – " + days[days.length - 1].date;
+  const dates = workDates(days[0].date, days[days.length - 1].date, formats);
   const sections = [t(`workbench.report.${kind}`) + " · " + dates, t("workbench.instructions")];
   const projects = data.projects?.projects ?? [];
   const newest = days.slice().reverse();
@@ -20,7 +21,8 @@ export function reportDraft(kind: string, summary: { window: WorkWindow; recent:
     const project = projects.find(item => row.resource && item.resources.includes(row.resource));
     const at = row.at;
     const date = inPeriod(at) ? newest.find(day => day.start <= at)?.date : undefined;
-    return [date, project?.title, row.title, row.href, project?.href].filter(Boolean).join(" · ");
+    const label = date && (formats?.plainDate(date) ?? date);
+    return [label, project?.title, row.title, row.href, project?.href].filter(Boolean).join(" · ");
   };
   function include(title: string, rows: Row[], count?: string) {
     if (!rows.length) return;
@@ -46,7 +48,7 @@ export function reportDraft(kind: string, summary: { window: WorkWindow; recent:
     seen.add(item.resource);
   }
 
-  include("workbench.report.approved", approved, approvalCount(approved.length, data.approved?.truncated));
+  include("workbench.report.approved", approved, approvalCount(approved.length, data.approved?.truncated, formats));
   include("workbench.report.completed", completed);
   if (!approved.length && !completed.length) sections.push(t("workbench.report.unconfirmed"));
   include("workbench.report.files", files);

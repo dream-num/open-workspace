@@ -1,17 +1,155 @@
 import { expect, test } from "@playwright/test";
 import { instant } from "../platform/intl/src/time";
+import { preferences, resetPreferences } from "./support/localization";
 import { SERVER, madeSheet, openProduct, startEmpty, tool } from "./support/workspace";
 
 test.beforeEach(startEmpty);
 
+test("workbench and project counts and date ranges follow the format region independently of the UI language", async ({ page, request }) => {
+  const { preferences: initial } = await preferences(request);
+  const project = await tool(request, "projects_project_create", { title: "International customer support renewal and contract review" });
+  const task = await tool(request, "todos_item_create", { title: "Check contract terms" });
+  await tool(request, "todos_item_complete", { item: task.id });
+  await tool(request, "projects_project_bind", {
+    projectId: project.id, resource: { workspace: project.workspaceId, type: "todos.item", id: task.id }, bindingRole: "supporting",
+  });
+  try {
+    const saved = await request.post(SERVER + "/workspace-api/capabilities/localization.preferences.update", { data: { changes: {
+      uiLocale: { value: "zh-CN", expectedVersion: initial.uiLocale.version },
+      formatLocale: { value: "en-US-u-nu-arab", expectedVersion: initial.formatLocale.version },
+      timeZone: { value: "America/Los_Angeles", expectedVersion: initial.timeZone.version },
+    } } });
+    expect(saved.ok()).toBeTruthy();
+    await page.goto("/#/workbench");
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    const metric = page.getByRole("region", { name: "个人工作概览" }).getByRole("button", { name: /完成任务/ });
+    await expect(metric.locator("strong")).toHaveText(/^[\u0661-\u0669][\u0660-\u0669]*$/);
+    await expect(page.locator(".wb-tone-tasks.wb-metric")).toContainText(/待办 [\u0660-\u0669]+ · 逾期 [\u0660-\u0669]+/);
+    const ranges = page.getByRole("combobox", { name: "更多时间范围" });
+    await ranges.selectOption("thirty");
+    await expect(page.locator(".wb-feed-info > small")).toHaveText(/^[A-Za-z]+ [\u0660-\u0669]+, [\u0660-\u0669]{4} – .* · [\u0660-\u0669]+ 条记录$/);
+    await ranges.selectOption("custom");
+    await expect(page.getByLabel("开始日期", { exact: true })).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+    await page.getByRole("main").getByRole("button", { name: "应用", exact: true }).click();
+    await expect(page.locator(".wb-dates > button")).toContainText(/[\u0660-\u0669]{4} – /);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.locator(".wb-main").evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    await page.goto("/#/projects/p/" + project.id);
+    const distribution = page.getByRole("region", { name: "任务状态分布" });
+    await expect(distribution.getByRole("button", { name: /已完成/ })).toContainText("\u0661");
+    await expect(distribution).toContainText("未完成 \u0660 项");
+    expect(await page.locator(".po-summary").evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    const missing = await page.evaluate(() =>
+      (globalThis as unknown as { openWorkspaceMessages: { missing(locale: string): { id: string }[] } }).openWorkspaceMessages.missing("zh-CN"));
+    expect(missing.filter(({ id }) => /^(workbench|projects)\./.test(id))).toEqual([]);
+  } finally {
+    await resetPreferences({ request });
+  }
+});
+
+test("a busy agenda and project list can be explored beyond the first screen", async ({ page }) => {
+  const now = Date.now();
+  await page.route("**/capabilities/projects.project.list", route => route.fulfill({ json: {
+    goals: Array.from({ length: 13 }, (_, i) => ({
+      id: "project-" + i, title: "Workstream " + i, participants: [], bindings: [], updatedAt: instant(now - i),
+    })),
+  } }));
+  await page.route("**/capabilities/calendar.event.list", route => {
+    const { from } = route.request().postDataJSON();
+    const occurrences = Array.from({ length: 13 }, (_, i) => ({
+      calendar: "schedule", event: "session-" + i, title: "Session " + i, recurrenceId: "single", invited: true,
+      start: instant(Date.parse(from) + (i + 1) * 3600000), end: instant(Date.parse(from) + (i + 1) * 3600000 + 60000),
+      time: { kind: "instant" },
+    }));
+    return route.fulfill({ json: { occurrences } });
+  });
+  await page.route("**/capabilities/calendar.event.get", route => route.fulfill({ json: { attendees: [] } }));
+  await page.goto("/#/workbench");
+  for (const [name, title] of [["Next 7 days", "Session 12"], ["My active projects", "Workstream 12"]]) {
+    const section = page.getByRole("region", { name });
+    await section.getByRole("button", { name: "Show more" }).click();
+    const last = section.getByRole("link", { name: new RegExp(title) });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    await expect(section.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  }
+});
+
+test("a due task moves between status lists while completion history survives reopening", async ({ page, request }) => {
+  const name = "Due for review " + Date.now();
+  // Resetting Drive does not discard tasks left by other scenarios in this workspace.
+  await page.route("**/capabilities/todos.item.list", async route => {
+    const response = await route.fetch();
+    const result = await response.json();
+    await route.fulfill({ response, json: { ...result, items: result.items.filter((task: { title: string }) => task.title === name) } });
+  });
+  await page.goto("/#/workbench");
+  await page.getByRole("button", { name: "Today", exact: true }).click();
+  const distribution = page.getByRole("region", { name: "Task status" });
+  const pending = page.getByRole("region", { name: "Needs attention" });
+  await distribution.getByRole("button", { name: "Add a task with a due date" }).click();
+  await pending.getByRole("textbox", { name: "Task title" }).fill(name);
+  await expect(pending.getByLabel("Due date")).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+  await pending.getByRole("button", { name: "Add", exact: true }).click();
+  const link = pending.getByRole("link", { name: new RegExp(name) });
+  await expect(link).toBeVisible();
+  const id = (await link.getAttribute("href"))!.split("/").at(-1);
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  const done = distribution.getByRole("button", { name: /Done/ });
+  const open = distribution.getByRole("button", { name: /Pending/ });
+  await expect(open).toContainText("1");
+  await expect(done).toBeDisabled();
+  await tool(request, "todos_item_complete", { item: id });
+  await refresh.click();
+  await done.click();
+  await expect(link).toBeVisible();
+  await expect(open).toBeDisabled();
+  await tool(request, "todos_item_reopen", { item: id });
+  await refresh.click();
+  await open.click();
+  await expect(link).toBeVisible();
+  await expect(done).toBeDisabled();
+  await expect(page.getByRole("region", { name: "Work history" }).getByText(name)).toBeVisible();
+  await page.route("**/capabilities/todos.item.list", route => route.fulfill({ status: 503, json: {} }));
+  await refresh.click();
+  await expect(distribution.getByRole("status")).toContainText("Couldn’t load");
+  await expect(distribution.getByRole("button")).toHaveCount(0);
+});
+
+test("approval highlights use final approval time, show overflow only on confirmation and drill into the original", async ({ page, request }) => {
+  const { ownerId } = await tool(request, "projects_project_create", { title: "Approval review" });
+  let hasMore = false;
+  await page.route("**/capabilities/approvals.request.list", async route => {
+    const { view, state, completedFrom, completedBefore, limit } = route.request().postDataJSON();
+    expect({ view, state, limit }).toEqual({ view: "sent", state: "approved", limit: 200 });
+    const items = Array.from({ length: limit }, (_, i) => ({
+      id: "request-" + i, title: "Approved budget " + i, link: "#/approvals/request-" + i,
+      requester: { id: ownerId }, status: "approved", completedAt: completedBefore - 1, createdAt: completedFrom - 86400000,
+    }));
+    await route.fulfill({ json: { items, hasMore } });
+  });
+  await page.goto("/#/workbench");
+  const counter = page.getByRole("button", { name: /My requests approved/ });
+  await expect(counter).toHaveAccessibleName("My requests approved · 200");
+  await counter.click();
+  await expect(page.getByRole("link", { name: /Approved budget 199/ })).toHaveAttribute("href", "#/approvals/request-199");
+  await page.keyboard.press("Escape");
+  hasMore = true;
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(counter).toHaveAccessibleName("My requests approved · 200+");
+});
+
 test("Workbench opens real tasks and projects without a secretary and isolates a failed section", async ({ page, request }) => {
-  const project = await tool(request, "projects_project_create", { title: "Renewal portfolio" });
-  const task = await tool(request, "todos_item_create", { title: "Check renewal terms", due: "2001-01-01" });
+  const run = Date.now();
+  const projectTitle = "Renewal portfolio " + run;
+  const taskTitle = "Check renewal terms " + run;
+  const project = await tool(request, "projects_project_create", { title: projectTitle });
+  const task = await tool(request, "todos_item_create", { title: taskTitle, due: "2001-01-01" });
   await openProduct(page, "Workbench");
   await expect(page.getByRole("heading", { name: "My work", level: 1 })).toBeVisible();
-  const taskLink = page.getByRole("link", { name: /Check renewal terms/ });
+  const taskLink = page.getByRole("link", { name: new RegExp(taskTitle) });
   await expect(taskLink).toHaveAttribute("href", "#/tasks/item/" + task.id);
-  const projectLink = page.getByRole("link", { name: /Renewal portfolio/ });
+  const projectLink = page.getByRole("link", { name: new RegExp(projectTitle) });
   await expect(projectLink).toHaveAttribute("href", "#/projects/p/" + project.id);
   await expect(page.getByRole("textbox", { name: "Ask the secretary" })).toHaveCount(0);
   const filter = page.getByRole("combobox", { name: "Filter work" });
@@ -39,20 +177,24 @@ test("Workbench opens real tasks and projects without a secretary and isolates a
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(calendar.getByText(/Couldn’t load/)).toHaveCount(0);
   await projectLink.click();
-  await expect(page.getByTestId("goal-dashboard-title")).toHaveText("Renewal portfolio");
+  await expect(page.getByTestId("goal-dashboard-title")).toHaveText(projectTitle);
 });
 
 test("personal activity drills into a date, a category and a project without changing upcoming work", async ({ page, request }) => {
-  const project = await tool(request, "projects_project_create", { title: "Support renewal" });
-  const completed = await tool(request, "todos_item_create", { title: "Reconcile service credits" });
+  const now = Date.now();
+  const projectTitle = "Support renewal " + now;
+  const taskTitle = "Reconcile service credits " + now;
+  const past = "Earlier pricing review " + now;
+  const future = "Next handoff " + now;
+  const project = await tool(request, "projects_project_create", { title: projectTitle });
+  const completed = await tool(request, "todos_item_create", { title: taskTitle });
   await tool(request, "todos_item_complete", { item: completed.id });
   await tool(request, "projects_project_bind", {
     projectId: project.id, resource: { workspace: project.workspaceId, type: "todos.item", id: completed.id },
     bindingRole: "supporting",
   });
-  const now = Date.now();
   const day = 86400000;
-  for (const [title, start] of [["Earlier pricing review", now - 14 * day], ["Next handoff", now + day]] as const) {
+  for (const [title, start] of [[past, now - 14 * day], ["Follow-up", now - 3 * day], [future, now + day]] as const) {
     await tool(request, "calendar_event_create", {
       title, time: { kind: "instant", start: instant(start), end: instant(start + 1800000) },
     });
@@ -60,27 +202,47 @@ test("personal activity drills into a date, a category and a project without cha
   await page.goto("/#/workbench");
   const feed = page.getByRole("region", { name: "Work history" });
   const stats = page.getByRole("region", { name: "Personal overview" });
-  const bars = feed.getByRole("group", { name: "Activity by day" }).getByRole("button");
-  const next = page.getByRole("region", { name: "Next 7 days" }).getByText("Next handoff");
+  const panel = page.getByRole("dialog", { name: "Scheduled events" });
+  const bars = panel.getByRole("group", { name: "Activity by day" }).getByRole("button");
+  const next = page.getByRole("region", { name: "Next 7 days" }).getByText(future);
   await expect(next).toBeVisible();
+  await expect(stats).toBeInViewport({ ratio: 1 });
+  expect((await stats.boundingBox())!.y).toBeLessThan((await next.boundingBox())!.y);
   await expect(page.getByRole("button", { name: "This week", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("combobox", { name: "More date ranges" }).selectOption("thirty");
+  const eventButton = stats.getByRole("button", { name: /Scheduled events/ });
+  const before = (await stats.boundingBox())!.y;
+  await eventButton.click();
+  await expect(panel).toBeInViewport();
   await expect(bars).toHaveCount(30);
-  await stats.getByRole("button", { name: /Scheduled events/ }).click();
   await expect(bars.nth(15)).toHaveAccessibleName(/ · [1-9]/);
   await bars.nth(15).click();
-  await expect(feed.getByText("Earlier pricing review")).toBeVisible();
-  await expect(feed.getByText("Next handoff")).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: new RegExp(past) })).toHaveAttribute("href", /#\/calendar\?.*event=/);
+  await expect(panel.getByText(future)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(eventButton).toBeFocused();
+  expect((await stats.boundingBox())!.y).toBeCloseTo(before);
+  await stats.getByRole("group", { name: "Scheduled events" }).getByRole("button").nth(15).click();
+  await expect(bars.nth(15)).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.getByRole("link", { name: new RegExp(past) })).toBeVisible();
+  await expect(panel.getByText("Follow-up", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await stats.getByRole("button", { name: /ahead in 7 days/ }).click();
+  await expect(page.getByRole("dialog").getByText(future)).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Today", exact: true }).click();
-  await expect(bars).toHaveCount(0);
-  await expect(feed.getByText("Earlier pricing review")).toHaveCount(0);
+  await expect(feed.getByRole("group", { name: "Activity by day" })).toHaveCount(0);
+  await expect(feed.getByText(past)).toHaveCount(0);
   await stats.getByRole("button", { name: /Tasks completed/ }).click();
-  const task = feed.getByRole("link", { name: /Reconcile service credits/ });
-  await expect(task).toHaveAttribute("href", "#/tasks/item/" + completed.id);
-  await page.getByRole("article").filter({ hasText: "Support renewal" }).getByRole("button").click();
+  const details = page.getByRole("dialog", { name: "Tasks completed" });
+  await expect(details.getByRole("link", { name: new RegExp(taskTitle) })).toHaveAttribute("href", "#/tasks/item/" + completed.id);
+  await details.getByRole("button", { name: "Close" }).click();
+  const task = feed.getByRole("link", { name: new RegExp(taskTitle) });
+  await page.getByRole("article").filter({ hasText: projectTitle }).getByRole("button").click();
   await expect(task).toBeVisible();
   await feed.getByRole("button", { name: /Clear filter/ }).click();
-  await feed.getByRole("button", { name: /Support renewal/ }).click();
+  await feed.getByRole("button", { name: new RegExp(projectTitle) }).click();
   await expect(task).toBeVisible();
   await expect(next).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -113,7 +275,7 @@ test("the communication summary prioritizes unread personal mail and counts beyo
   const mail = page.getByRole("button", { name: /Mail in and out/ });
   await expect(mail).toContainText("65");
   await mail.click();
-  const history = page.getByRole("region", { name: "Work history" });
+  const history = page.getByRole("dialog", { name: "Mail in and out" });
   await expect(history.getByText(/65 records/)).toBeVisible();
   await expect(history.getByRole("link").first()).toContainText("Budget update 0");
   await expect(page.getByText(/Keep this body/)).toHaveCount(0);
@@ -124,7 +286,7 @@ test("personal activity filters real Drive files by kind and keeps the original 
   await tool(request, "office_document_create", { kind: "doc", name: "Quote notes", text: "Review" });
   await page.goto("/#/workbench");
   await page.getByRole("region", { name: "Personal overview" }).getByRole("button", { name: /File activity/ }).click();
-  const feed = page.getByRole("region", { name: "Work history" });
+  const feed = page.getByRole("dialog", { name: "File activity" });
   const sheet = feed.getByRole("button", { name: /Spreadsheet/ });
   await expect(feed.getByText("Quote notes")).toBeVisible();
   await sheet.click();

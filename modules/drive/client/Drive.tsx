@@ -12,15 +12,14 @@ import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState,
 import { Overview, useSearchSources } from "./SearchSources";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
-import { Cover, hasCover } from "@open-workspace/client-core/covers";
+import { CatalogThumbnail, coverMargins } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
-import { appById, appName, appOfKind, apps, notificationStream, describe, fileKinds, kindById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
+import { appById, appName, appOfKind, apps, notificationStream, describe, fileKinds, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
-import { Miniature } from "@open-workspace/client-core/Miniature";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { CreationPolicy, LabelDefinition } from "@open-workspace/core/document-management";
 import { driveApprovalEvents, type DriveApprovalPolicy } from "@open-workspace/core/drive-approvals";
@@ -947,15 +946,12 @@ export function Drive({ app, route, files }: AppPageProps) {
     <div className="dr-card-head"><FileMark file={file}/><FileName file={file}/>
       {sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
-    <div className={`dr-card-thumb ${kindById(file.kind)?.margins || (file.kind === "upload" && uploadTone(file) === "sheet") ? "padded" : ""} ${file.kind === "project" ? "dr-drive-thumb" : ""}`}>
-      {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>
-        : isDocument(file.kind) ? <Cover file={file}>{file.preview || file.templateId
-          ? <Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/>
-          : <span className="dr-card-glyph"><FileMark file={file} size={40}/></span>}</Cover>
-        : file.kind === "project" ? <SharedDriveCover file={file}/>
-        : !driveList && file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
-          : !driveList && !file.protected && hasCover(file) ? <Cover file={file}>{uploadGlyph(file)}</Cover>
-          : uploadGlyph(file)}
+    <div className={`dr-card-thumb ${coverMargins(file) ? "padded" : ""} ${file.kind === "project" ? "dr-drive-thumb" : ""}`}>
+      {file.kind === "project" ? <SharedDriveCover file={file}/>
+        : driveList && !isDocument(file.kind) ? uploadGlyph(file)
+        : <CatalogThumbnail file={file}>{isDocument(file.kind)
+          ? <span className="dr-card-glyph"><FileMark file={file} size={40}/></span>
+          : uploadGlyph(file)}</CatalogThumbnail>}
     </div>
     {home && <div id={`dr-foot-${file.id}`} className="dr-card-foot"><Avatar user={me} size={24}/><span>{reason(file)}</span></div>}
   </div>;

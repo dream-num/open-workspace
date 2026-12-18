@@ -1,8 +1,41 @@
 import { expect, test } from "@playwright/test";
-import { cell, saved, madeSheet, openProduct, startEmpty, openDriveDocument } from "./support/workspace";
+import { cell, saved, madeSheet, openProduct, startEmpty, openDriveDocument, tool } from "./support/workspace";
 
-// The covers the server draws of files.
+// The covers the server draws of files. Use the explicit Drive route because a pack can land on Chat.
 test.beforeEach(startEmpty);
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
+
+test("the same saved cover appears in Drive, recent files and linked project materials", async ({ page, request }) => {
+  const { book } = await madeSheet(request);
+  const project = await tool(request, "projects_project_create", { title: "Budget review" });
+  await tool(request, "projects_project_bind", {
+    projectId: project.id, resource: { workspace: project.workspaceId, type: "drive.file", id: book.id }, bindingRole: "supporting",
+  });
+  const updated = await request.patch("/workspace-api/files/" + book.id, { data: { openedAt: Date.now() } });
+  expect(updated.ok()).toBe(true);
+  await page.route("**/workspace-api/server", async route => {
+    const response = await route.fetch();
+    const status = await response.json();
+    status.modules.covers = { ready: true };
+    await route.fulfill({ response, json: status });
+  });
+  await page.route("**/workspace-api/files/" + book.id + "/cover", route => route.fulfill({ contentType: "image/png", body: png }));
+  await page.goto("/#/");
+  await expect(cell(page, "Budget").locator("img.file-cover")).toBeVisible();
+  await page.goto("/#/workbench");
+  const recent = page.getByRole("region", { name: "Recent files" });
+  await expect(recent.locator("img.file-cover")).toBeVisible();
+  await page.goto("/#/projects/p/" + project.id);
+  const cover = page.getByRole("listitem").filter({ hasText: "Budget" }).locator("img.file-cover");
+  await expect(cover).toBeVisible();
+  expect(await cover.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(16);
+
+  // The current file's cached thumbnail must not stand in for the older linked version.
+  await tool(request, "office_sheet_write", { id: book.id, cell: "A1", rows: [["New item"]] });
+  await page.reload();
+  await expect(page.getByRole("link", { name: "View linked version" })).toBeVisible();
+  await expect(cover).toHaveCount(0);
+});
 
 test("draws a file's cover on the server once the file is left, not when it is opened", async ({ page, request }) => {
   const status = await request.get("/workspace-api/server").then((response) => response.json());
@@ -28,7 +61,7 @@ test("draws a file's cover on the server once the file is left, not when it is o
   expect(drawn).toEqual([]);
 
   // Leaving the editor asks for the cover; Drive shows it in place of the drawn miniature when it arrives.
-  await page.goto("/");
+  await page.goto("/#/");
   const cover = cell(page, "Cover check").locator("img.file-cover");
   if (!ready) {
     await expect(cell(page, "Cover check").locator(".file-cover-icon")).toBeVisible();
@@ -48,7 +81,7 @@ test("draws a file's cover on the server once the file is left, not when it is o
   const editor = await openDriveDocument(cell(page, "Cover check"));
   await saved(editor);
   await editor.close();
-  await page.goto("/");
+  await page.goto("/#/");
   await expect(cover).toBeVisible();
   await page.waitForTimeout(2500);
   expect(drawn).toHaveLength(requests);
@@ -66,10 +99,9 @@ test("a visible Drive card acquires its cover when the provider returns after tw
     await route.fulfill({ response, json: status });
   });
   // A local PNG keeps the provider's timing deterministic. The enabled-service case above draws the real file.
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
   await page.route("**/workspace-api/files/*/cover", (route) => route.fulfill({ contentType: "image/png", body: png }));
   await page.route("**/workspace-api/cover/sheet", (route) => route.fulfill({ contentType: "image/png", body: png }));
-  await page.goto("/");
+  await page.goto("/#/");
   const card = cell(page, "Budget");
   await expect(card.locator(".file-cover-icon")).toBeVisible();
   const initial = probes;
@@ -98,7 +130,6 @@ test("uploaded Office originals and PDFs render persisted covers in Drive and Se
   });
 
   const requested: string[] = [];
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
   await page.route("**/workspace-api/server", async (route) => {
     const response = await route.fetch();
     const status = await response.json();
@@ -110,7 +141,7 @@ test("uploaded Office originals and PDFs render persisted covers in Drive and Se
     return route.fulfill({ contentType: "image/png", body: png });
   });
 
-  await page.goto("/");
+  await page.goto("/#/");
   await expect(cell(page, "Handbook.pdf").locator("img.file-cover")).toBeVisible({ timeout: 15_000 });
   await expect(cell(page, "Pricing.xlsx").locator("img.file-cover")).toBeVisible({ timeout: 15_000 });
   expect(requested).toContain(`/workspace-api/files/${pdf.id}/cover`);
@@ -176,7 +207,7 @@ test("Forms and Drive show the same persisted image after a question is edited",
   expect(initial.headers()["x-cover-revision"]).toBe(String(form.version));
 
   const drive = await context.newPage();
-  await drive.goto("/");
+  await drive.goto("/#/");
   const grid = drive.getByRole("button", { name: "Grid layout", exact: true });
   if (await grid.count()) await grid.click();
   const formImage = formCard.locator("img.file-cover");

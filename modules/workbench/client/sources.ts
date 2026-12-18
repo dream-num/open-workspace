@@ -7,7 +7,8 @@ import { isContainer, trashedIds } from "@open-workspace/core/files";
 import type { GroupDetail } from "@open-workspace/core/groups";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import type { ProjectRecord } from "@open-workspace/core/projects";
-import { calendarDays, epochMilliseconds, instant } from "@open-workspace/intl/time";
+import { epochMilliseconds, instant } from "@open-workspace/intl/time";
+import { myTasks, type Task, type TaskState } from "./activity";
 import type { Activity, DayTotal, Fact, Recorded, WorkWindow } from "./activity";
 
 interface Guest { id: string; name?: string; picture?: string }
@@ -29,6 +30,7 @@ export interface Project extends Row {
 }
 export interface Batch {
   rows: Row[];
+  distribution?: Record<TaskState, Row[]>;
   history?: Activity[];
   daily?: DayTotal[];
   projects?: Project[];
@@ -46,10 +48,6 @@ export interface Batch {
   sendFrom?: string;
 }
 type Translate = (id: string) => string;
-interface Task {
-  id: string; title: string; state: string; due?: { date: string; at?: string }; overdue: boolean;
-  owner: { id: string }; assignedTo?: { id: string }; completedBy?: string; completedAt?: string;
-}
 interface Calendar { id: string; owner: { id: string }; access: string }
 interface Occurrence {
   calendar: string; event: string; recurrenceId: string; title: string; start: string; end: string;
@@ -93,7 +91,7 @@ export function recordedActivity(data: Results, files: Map<string, WorkspaceFile
 }
 
 function taskBatch(items: Task[], me: string | undefined, window: WorkWindow, locale: string, t: Translate): Batch {
-  const days = calendarDays(window.zone, window.now);
+  const distribution: Record<TaskState, Row[]> = { done: [], pending: [], overdue: [] };
   const lookup = new Map<string, Row>();
   const rows: Row[] = [];
   for (const item of items) {
@@ -101,12 +99,14 @@ function taskBatch(items: Task[], me: string | undefined, window: WorkWindow, lo
     const completedAt = item.state === "done" && item.completedAt && (!me || item.completedBy === me)
       ? epochMilliseconds(item.completedAt) : undefined;
     lookup.set(item.id, { ...base, completedAt });
-    if (item.state === "done" || item.state === "dismissed" || (me && (item.assignedTo ?? item.owner).id !== me)) continue;
-    const due = item.due?.at ? epochMilliseconds(item.due.at) : item.due ? days.start(item.due.date) : undefined;
-    rows.push({ ...base, at: due, overdue: item.overdue, detail: due === undefined ? undefined
-      : (item.overdue ? t("workbench.overdue") + " · " : "") + date(due, locale, !item.due?.at) });
   }
-  return { rows: rows.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity)), lookup };
+  for (const { task, due, state, inPeriod } of myTasks(items, me, window)) {
+    const row = { ...lookup.get(task.id)!, at: due, overdue: task.overdue, detail: due === undefined ? undefined
+      : (task.overdue ? t("workbench.overdue") + " · " : "") + date(due, locale, !task.due?.at) };
+    if (inPeriod) distribution[state].push(row);
+    if (state !== "done") rows.push(row);
+  }
+  return { rows, distribution, lookup };
 }
 
 function calendarBatch(occurrences: Occurrence[], calendars: Calendar[], me: string | undefined, window: WorkWindow, t: Translate) {
@@ -232,8 +232,8 @@ export function readers(window: WorkWindow, me: string | undefined, locale: stri
       return { rows: [], daily };
     },
     async approvals(): Promise<Batch> {
-      const { items } = await capability<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "awaiting_me", state: "pending", limit: 50 });
-      return { truncated: items.length === 50, rows: items.map(item => ({ title: item.title, href: item.link, detail: item.requester.name })) };
+      const { items } = await capability<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "awaiting_me", state: "pending", limit: 51 });
+      return { truncated: items.length > 50, rows: items.slice(0, 50).map(item => ({ title: item.title, href: item.link, detail: item.requester.name })) };
     },
     async approved(): Promise<Batch> {
       // The approval may have been submitted before this period and resolved by someone else.
@@ -249,8 +249,8 @@ export function readers(window: WorkWindow, me: string | undefined, locale: stri
       return { rows: rows.sort((a, b) => b.at! - a.at!), truncated: hasMore };
     },
     async sent(): Promise<Batch> {
-      const { items } = await capability<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "sent", state: "pending", limit: 5 });
-      return { truncated: items.length === 5, rows: items.map(item => ({ title: item.title, href: item.link, detail: item.currentStepLabel || item.templateName })) };
+      const { items } = await capability<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "sent", state: "pending", limit: 6 });
+      return { truncated: items.length > 5, rows: items.slice(0, 5).map(item => ({ title: item.title, href: item.link, detail: item.currentStepLabel || item.templateName })) };
     },
     async projects(): Promise<Batch> {
       const { goals } = await capability<{ goals: ProjectRecord[] }>("projects.project.list", { state: "active", scope: "mine", limit: 200 });
@@ -263,8 +263,8 @@ export function readers(window: WorkWindow, me: string | undefined, locale: stri
       return { rows: projects, projects };
     },
     async flows(): Promise<Batch> {
-      const runs = await capability<Run[]>("automation.run.list", { format: "document", state: "running", limit: 5 });
-      return { truncated: runs.length === 5, rows: runs.map(run => ({ title: run.name || t("workbench.untitled"), href: "#/flows/r/" + encode(run.id), detail: date(run.at, locale) })) };
+      const runs = await capability<Run[]>("automation.run.list", { format: "document", state: "running", limit: 6 });
+      return { truncated: runs.length > 5, rows: runs.slice(0, 5).map(run => ({ title: run.name || t("workbench.untitled"), href: "#/flows/r/" + encode(run.id), detail: date(run.at, locale) })) };
     },
     async groups(): Promise<Batch> {
       const groups = await capability<GroupDetail[]>("organization.group.browse", { filter: "my_groups" });

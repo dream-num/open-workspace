@@ -2,8 +2,11 @@
 
 | Scenario | Evidence |
 | --- | --- |
+| Inspect a summary total, secondary count and individual chart bucket. Keep the dashboard in place when dismissing the details. | [Workbench](../../tests/workbench.spec.ts) |
+| Open a recent document and see the same saved thumbnail in Drive and Projects. | [File covers](../../tests/covers.spec.ts) |
 | An administrator chooses the organization start page. Deep links, group settings and personal preferences continue to apply. | [Start page](../../tests/start-page.spec.ts) |
 | Open the app without a model, follow a real project, search by title, filter tasks and mail, check a task link and keep using available sections while Calendar fails. | [Workbench](../../tests/workbench.spec.ts) |
+| Check status changes, upcoming deadlines, local week boundaries, unique task ids, inaccessible sources and final approval counts with and without overflow. | [Activity](client/activity.test.ts) and [Workbench](../../tests/workbench.spec.ts) |
 | Switch between local periods, select a day and project, follow a completed task and keep the next event visible. | [Workbench](../../tests/workbench.spec.ts) |
 | Filter actual Drive files by kind, prioritize unread personal mail and count past the first 50 messages. | [Workbench](../../tests/workbench.spec.ts) |
 | Two members land on their own work histories and groups. | [Start page](../../tests/start-page.spec.ts) |

@@ -1,12 +1,43 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { deriveContext } from "@open-workspace/intl/context";
+import { formatters } from "@open-workspace/intl/format";
 import { addDays, epochMilliseconds } from "@open-workspace/intl/time";
-import { activityByDay, earliestDate, linkedWork, monthlyBuckets, validDates, workWindow, type Activity } from "./activity.ts";
+import { activityByDay, earliestDate, linkedWork, monthlyBuckets, myTasks, validDates, workWindow, type Activity, type Task } from "./activity.ts";
 import { reportDraft } from "./report.ts";
 import messages from "./messages.ts";
 
 const entry = (at: number, id: string): Activity => ({
   at, href: "#/file/" + id, title: id, action: "edited", kind: "drive", resource: "drive.file/" + id,
+});
+
+test("due dates span the whole local period while history stops at the observation time", () => {
+  const now = epochMilliseconds("2026-03-05T17:00:00Z");
+  const range = workWindow("America/New_York", now, "week", 1);
+  assert.equal(range.days[0].date, "2026-03-02");
+  assert.equal(range.end, now + 1);
+  assert.equal(range.dueThrough, "2026-03-08");
+  const base: Task = { id: "due", owner: { id: "me" }, title: "Check terms", state: "open", overdue: false, due: { date: "2026-03-05" } };
+  const rows = myTasks([
+    base, base,
+    { ...base, id: "done", state: "done", completedBy: "other" },
+    { ...base, id: "reopened", completedAt: "2026-03-04T10:00:00Z", overdue: true },
+    { ...base, id: "undated", due: undefined },
+    { ...base, id: "dismissed", state: "dismissed" },
+    { ...base, id: "delegated", assignedTo: { id: "other" } },
+    { ...base, id: "start", owner: { id: "other" }, assignedTo: { id: "me" }, due: { date: "2026-03-02" } },
+    { ...base, id: "last", due: { date: "2026-03-09", at: "2026-03-09T03:59:59Z" } },
+    { ...base, id: "next", due: { date: "2026-03-09", at: "2026-03-09T04:00:00Z" } },
+  ], "me", range);
+  assert.deepEqual(rows.filter(row => row.inPeriod).map(row => [row.task.id, row.state]), [
+    ["start", "pending"], ["due", "pending"], ["done", "done"], ["reopened", "overdue"], ["last", "pending"],
+  ]);
+  assert.deepEqual(rows.filter(row => !row.inPeriod).map(row => row.task.id), ["next", "undated"]);
+  assert.equal(workWindow(range.zone, now, "week", 7).dueThrough, "2026-03-07");
+  assert.equal(workWindow(range.zone, now, "month").dueThrough, "2026-03-31");
+  assert.equal(workWindow(range.zone, now, "lastMonth").dueThrough, "2026-02-28");
+  assert.equal(workWindow(range.zone, now, "seven").dueThrough, "2026-03-05");
+  assert.equal(workWindow(range.zone, now, { from: "2026-02-14", through: "2026-02-26" }).dueThrough, "2026-02-26");
 });
 
 test("retention windows include today and group long local ranges without merging the same month across years", () => {
@@ -57,6 +88,20 @@ test("weekly and monthly drafts prioritize verified outcomes, separate open work
     const unverified = reportDraft(kind, { window, recent }, {}, [], key => messages[key as keyof typeof messages]);
     assert.ok(unverified.includes(messages["workbench.report.unconfirmed"]));
   }
+});
+
+test("draft dates stay on the local work day when the format region differs from the time zone", () => {
+  const timeZone = "America/Los_Angeles";
+  const formats = formatters(deriveContext({ uiLocale: "en-US", formatLocale: "en-US-u-nu-arab", timeZone }).context);
+  const now = epochMilliseconds("2026-03-09T01:00:00Z");
+  const window = workWindow(timeZone, now, "today");
+  const draft = reportDraft("weekly", { window, recent: [] }, {
+    approved: { rows: [{ title: "Terms approved", href: "#/approvals/terms", at: now }], truncated: true },
+  }, [], key => messages[key as keyof typeof messages], formats);
+  const day = formats.plainDate("2026-03-08");
+  assert.ok(draft.startsWith(messages["workbench.report.weekly"] + " · " + day + "\n"));
+  assert.ok(draft.includes("\u0661+\n" + day + " · Terms approved"));
+  assert.doesNotMatch(draft, /2026-03-/);
 });
 
 test("personal history uses local day boundaries across DST and excludes future records", () => {

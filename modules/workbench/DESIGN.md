@@ -6,7 +6,15 @@ The server manifest makes the module known to the platform and the start page re
 
 ## Reads
 
+The inspector takes a selection from the dashboard's loaded records. It applies its own period, category and secondary filter. Opening or closing it does not change the main feed or require another event store.
+
 The shell supplies the file catalog. The client runs at most three source readers concurrently. The time window starts at local midnight using the viewer’s time zone and week preference. It ends at the next midnight after the last selected date or the current instant, inclusive, for today. Each range uses a half-open interval in epoch milliseconds. The upcoming agenda covers today and six more local dates. The page refreshes on a date change and on return after two minutes. Changing ranges cancels obsolete requests.
+
+## Current task distribution
+
+Read the existing Tasks list once. Use one row per task id, with the assignee taking precedence over the owner. Exclude dismissed items and tasks without due dates from the distribution. Date-only deadlines keep their civil date. Timed deadlines use the viewer's local date. Use the task service's overdue flag and put each remaining item in exactly one of done, overdue or pending. The current week and month include future deadlines up to their last calendar day. Refresh at midnight and at the next deadline. Status selection filters the live task list independently of the history chart.
+
+The creation highlight uses distinct accessible file ids and original creation timestamps before daily folding. The approvals highlight uses the same final resolution query as the secretary report, even without an assistant. Both open the source list. A failed read never becomes a zero. A bounded list needs a confirmed additional item before showing a plus.
 
 ## Personal overview
 
@@ -29,7 +37,7 @@ Only subjects, conversation names and correspondents appear in the communication
 
 ## Connections and current work
 
-Workbench matches the activity rows to the first 200 active projects returned for the viewer using resource type and ID. A file linked at several versions contributes once per project. Linking both a calendar and a series on it counts each occurrence once. The global total counts each source entry once, even across several projects. Project names and activity titles require separate successful reads. Up to four cards show the latest linked work, member counts and outstanding tasks.
+Workbench matches the activity rows to the first 200 active projects returned for the viewer using resource type and ID. A file linked at several versions contributes once per project. Linking both a calendar and a series on it counts each occurrence once. The global total counts each source entry once, even across several projects. Project names and activity titles require separate successful reads. Cards show the latest linked work, member counts and outstanding tasks. The agenda and project lists allow scrolling and show more in batches of twelve.
 
 The activity list starts with five rows and can expand. The Files category can filter the list and chart by registered file kind. Period and project selections leave open tasks, pending requests, active flows, the agenda and the three most recently opened files unchanged. Links lead to the owning apps for the full lists.
 

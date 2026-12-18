@@ -3,6 +3,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { appOfKind, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { displayFormats } from "@open-workspace/client-core/localization";
 import { useProjectIdentity } from "@open-workspace/client-core/project-identity";
 import { errorText, filePath, ProductIcon } from "@open-workspace/client-core/shell";
 import { createFile } from "@open-workspace/client-core/storage";
@@ -125,8 +126,9 @@ export function NewFile({ empty }: { empty: boolean }) {
   </>;
 }
 
-export function NewTask({ close, refresh }: { close(): void; refresh(): void }) {
+export function NewTask({ close, refresh, initialDue }: { close(): void; refresh(): void; initialDue?: string }) {
   const t = useT();
+  const [due, setDue] = useState(initialDue ?? "");
   const [task, setTask] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -135,7 +137,7 @@ export function NewTask({ close, refresh }: { close(): void; refresh(): void }) 
     setError("");
     setSaving(true);
     try {
-      await callCapability("todos.item.create", { title: task.trim() });
+      await callCapability("todos.item.create", { title: task.trim(), ...(due ? { due } : {}) });
       refresh();
       close();
     } catch (reason) {
@@ -146,6 +148,7 @@ export function NewTask({ close, refresh }: { close(): void; refresh(): void }) 
   return <form className="wb-task-form" onSubmit={event => { event.preventDefault(); void save(); }}>
     <input autoFocus aria-label={t("workbench.taskTitle")} placeholder={t("workbench.taskTitle")} value={task}
       onChange={event => setTask(event.target.value)} onKeyDown={event => { if (event.key === "Escape") close(); }}/>
+    <input type="date" aria-label={t("workbench.dueDate")} value={due} onChange={event => setDue(event.target.value)}/>
     <button type="submit" disabled={!task.trim() || saving}>{t("workbench.add")}</button>
     <button type="button" onClick={close}>{t("workbench.cancel")}</button>
     {error && <p role="alert">{error}</p>}
@@ -161,12 +164,12 @@ export function Reports({ summary, data, enabled, period, busy }: {
   function draft(kind: string) {
     const incomplete = enabled.filter(source => sourceStatus(data, source) !== "ready");
     if (data.approved === null && !incomplete.includes("approvals")) incomplete.push("approvals");
-    focusSecretaryComposer({ starter: reportDraft(kind, summary, data, incomplete, t) });
+    focusSecretaryComposer({ starter: reportDraft(kind, summary, data, incomplete, t, displayFormats()) });
   }
   if (busy) return null;
   const approved = data.approved;
   return <>
-    {!!approved?.rows.length && <small>{t("workbench.report.count", { count: approvalCount(approved.rows.length, approved.truncated) })}</small>}
+    {!!approved?.rows.length && <small>{t("workbench.report.count", { count: approvalCount(approved.rows.length, approved.truncated, displayFormats()) })}</small>}
     <SectionMenu label={t("workbench.reportMore")} className="wb-reports"
       trigger={<>{t(`workbench.report.${main}`)}<ChevronDown size={14}/></>}>
       {[main, "pending", "next", "project"].map(kind => <button type="button" key={kind} onClick={() => draft(kind)}>

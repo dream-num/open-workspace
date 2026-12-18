@@ -1,5 +1,11 @@
 import { EVENT_STORAGE_DAYS, type EventStorageDays } from "@open-workspace/core/event";
-import { addDays, addMonths, calendarDays, daysBetween, isPlainDate, weekDayOf } from "@open-workspace/intl/time";
+import type { Formatters } from "@open-workspace/intl/format";
+import { addDays, addMonths, calendarDays, daysBetween, epochMilliseconds, isPlainDate, weekDayOf } from "@open-workspace/intl/time";
+
+export function workDates(from: string, through: string, formats?: Pick<Formatters, "plainDate">) {
+  const label = (day: string) => formats?.plainDate(day) ?? day;
+  return from === through ? label(from) : label(from) + " – " + label(through);
+}
 
 export const categories = ["tasks", "calendar", "drive", "mail", "chat", "approvals"] as const;
 export type Category = typeof categories[number];
@@ -38,6 +44,7 @@ export interface WorkWindow {
   zone: string;
   start: number;
   nextWeek: number;
+  dueThrough: string;
   days: { date: string; start: number }[];
 }
 
@@ -72,8 +79,32 @@ export function workWindow(zone: string, now: number, period: Period = "week", f
   });
   return {
     now, zone, today, start: days[0].start, end: through === today ? now + 1 : calendar.start(addDays(through, 1)),
+    // Due dates span the entire selected calendar period. Past activity still stops at now.
+    dueThrough: period === "week" ? addDays(week, 6) : period === "month" ? addDays(addMonths(month, 1), -1) : through,
     nextWeek: calendar.start(addDays(today, 7)), days,
   };
+}
+
+export const taskStates = ["done", "pending", "overdue"] as const;
+export type TaskState = typeof taskStates[number];
+
+export interface Task {
+  id: string; title: string; state: string; due?: { date: string; at?: string }; overdue: boolean;
+  owner: { id: string }; assignedTo?: { id: string }; completedBy?: string; completedAt?: string;
+}
+
+export function myTasks(items: Task[], me: string | undefined, window: WorkWindow) {
+  const days = calendarDays(window.zone, window.now);
+  const unique = new Map(items.map(task => [task.id, task]));
+  const result: { task: Task; due?: number; state: TaskState; inPeriod: boolean }[] = [];
+  for (const task of unique.values()) {
+    if (task.state === "dismissed" || (me && (task.assignedTo ?? task.owner).id !== me)) continue;
+    const due = task.due?.at ? epochMilliseconds(task.due.at) : task.due ? days.start(task.due.date) : undefined;
+    const date = due === undefined ? undefined : days.day(due);
+    const state = task.state === "done" ? "done" : task.overdue ? "overdue" : "pending";
+    result.push({ task, due, state, inPeriod: !!date && date >= window.days[0].date && date <= window.dueThrough });
+  }
+  return result.sort((a, b) => (a.due ?? Infinity) - (b.due ?? Infinity));
 }
 
 export function activityByDay(window: WorkWindow, records: Activity[], insights: DayTotal[] = []) {

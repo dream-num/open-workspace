@@ -3,9 +3,11 @@ import type { Duplex } from "node:stream";
 // A dense Live publication makes thousands of otherwise independent TCP
 // streams writable together. Spread the first flushes to the same next hop
 // across turns. Keep pipe's ordering, backpressure and shutdown semantics.
-const BURST = 64;
-const WRITES_PER_MS = 16;
-const MAX_DELAY_MS = 500;
+// Leave room for acknowledgements and HTTP on the shared link. The
+// deadline must span an entire fan-out, or all remaining peers flush at once.
+const BURST = 32;
+const WRITES_PER_MS = 8;
+const MAX_DELAY_MS = 1500;
 
 export function liveEgress(now = () => performance.now()) {
   const destinations = new Map<string, ReturnType<typeof destination>>();

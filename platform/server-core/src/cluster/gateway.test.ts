@@ -625,9 +625,9 @@ test("RT1: a shared Live destination spreads bursts and releases control and clo
   assert.equal(links[500].socket.writableCorked, 0);
   now = 2;
   t.mock.timers.tick(2);
-  assert.equal(links[65].socket.writableCorked, 0);
+  assert.equal(links[33].socket.writableCorked, 0);
   assert.equal(links[400].socket.writableCorked, 1);
-  now = 501;
+  now = 1501;
   t.mock.timers.tick(2);
   assert.ok(links.every(({ socket }) => !socket.writableCorked));
 });

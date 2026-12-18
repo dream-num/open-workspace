@@ -157,7 +157,12 @@ export function usePromptDraft(onEdit: (text: string) => void) {
     setCaret(input.selectionStart);
     onEdit(input.value);
   }
-  function update(text: string) { apply(changed(draft, text)); }
+  function update(text: string, cursor?: number) {
+    const edit = changed(draft, text);
+    // The transcript's cursor precedes any space inserted to separate the next word.
+    if (cursor !== undefined) edit.caret = cursor;
+    apply(edit);
+  }
   function serialize(text = draft.text) {
     // Typing or dictating directly before a chip must not turn it into an email-like string.
     // Add the boundary only when sending so it never moves the caret or enters undo history.

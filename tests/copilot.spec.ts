@@ -997,6 +997,7 @@ test.describe("voice input in the composer (V2)", () => {
     await expect(composer(page)).toHaveValue("Plan very carefully the team offsite");
     // The cursor is after what was said, so typing goes on from there.
     await expect(composer(page)).toBeFocused();
+    expect(await composer(page).evaluate((input: HTMLTextAreaElement) => input.selectionStart)).toBe("Plan very carefully".length);
     await composer(page).pressSequentially(" and kindly");
     await expect(composer(page)).toHaveValue("Plan very carefully and kindly the team offsite");
     // To the end of the text, wherever its lines break.

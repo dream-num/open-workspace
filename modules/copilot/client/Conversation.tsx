@@ -933,10 +933,10 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
    * is a proposal: it waits in the composer, with the words as said beside it, until the person sends or undoes it,
    * whatever the ending. When it changes nothing, or cannot be had, the words go as they would without tidying.
    */
-  const heard = (text: string, ending: VoiceEnding, _cursor?: number, said?: VoiceHeard) => {
+  const heard = (text: string, ending: VoiceEnding, cursor: number, said: VoiceHeard) => {
     const land = () => {
       if (ending === "send") return void deliver(prompt.serialize(text), "voice");
-      prompt.update(text);
+      prompt.update(text, cursor);
       setDictated(true);
     };
     settled.current += 1;
@@ -946,7 +946,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     // The words as said are in the composer while the model works. Ended with Send, the voice input's own last
     // word, "Sent", would not be true of them, so it starts afresh; ended with Stop, at its limit or by a failure,
     // its word is why the words are there to review, and stays.
-    prompt.update(text);
+    prompt.update(text, cursor);
     setDictated(true);
     setTidying(true);
     if (ending === "send") setSends((count) => count + 1);

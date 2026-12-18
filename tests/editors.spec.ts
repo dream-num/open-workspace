@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { navigation, row, saved, openProduct, menu, resource, downloadSnapshot, madeSheet, startEmpty } from "./support/workspace";
+import { resetPreferences } from "./support/localization";
 
 // The editors in the editor shell: what a person does in a file, and what the shell does around it.
 test.beforeEach(startEmpty);
@@ -162,6 +163,145 @@ test("builds a paged document with a table, a code block and a word count", asyn
   await expect(page.getByRole("button", { name: "Number format", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("renders Google Docs visual list grids, skips empty lines in lists, and exposes spacing, indent and page numbers", async ({ page, request }, info) => {
+  try {
+    await openProduct(page, "Docs");
+    await page.getByRole("button", { name: /Blank document/ }).click();
+    await saved(page);
+
+    const canvas = page.locator(".univer-host canvas:visible").last();
+    await canvas.click({ position: { x: 320, y: 120 } });
+
+    // Toolbar button tooltips carry keyboard shortcuts via data-tooltip with no native title leak.
+    const boldBtn = page.getByRole("button", { name: "Bold", exact: true });
+    const bulletBtn = page.getByRole("button", { name: "Bulleted list", exact: true });
+    await expect(boldBtn).toHaveAttribute("data-tooltip", /Bold \(.+\)/);
+    await expect(boldBtn).not.toHaveAttribute("title");
+    await expect(bulletBtn).toHaveAttribute("data-tooltip", /Bulleted list \(.+\)/);
+    await expect(bulletBtn).not.toHaveAttribute("title");
+
+    // Bulleted list dropdown opens a 3x2 visual preset grid rather than text labels.
+    await page.getByRole("button", { name: "Bulleted list: more options", exact: true }).click();
+    const bulletGrid = page.locator(".ow-preset-grid");
+    await expect(bulletGrid).toBeVisible();
+    const bulletTiles = bulletGrid.locator(".ow-preset-tile");
+    await expect(bulletTiles).toHaveCount(6);
+    await expect(bulletTiles.first()).toHaveAttribute("aria-label", "Filled circles");
+    await expect(bulletTiles.first()).toHaveAttribute("data-tooltip", "Filled circles");
+    await expect(bulletTiles.first()).not.toHaveAttribute("title");
+    await expect(bulletTiles.first()).toHaveText("●○■");
+    await bulletTiles.first().hover();
+    await expect(page.locator(".ow-tooltip")).toHaveText("Filled circles", { timeout: 5_000 });
+    await info.attach("docs-bullet-grid-en", { body: await page.screenshot(), contentType: "image/png" });
+    await page.keyboard.press("Escape");
+
+    // Numbered list dropdown opens a 3x2 visual preset grid.
+    await page.getByRole("button", { name: "Numbered list: more options", exact: true }).click();
+    const orderGrid = page.locator(".ow-preset-grid");
+    await expect(orderGrid).toBeVisible();
+    const orderTiles = orderGrid.locator(".ow-preset-tile");
+    await expect(orderTiles).toHaveCount(6);
+    await expect(orderTiles.nth(2)).toHaveText("1.1.1.1.1.1.");
+    await page.keyboard.press("Escape");
+
+    // Format › Bullets & numbering › Bulleted list submenu renders the same 3x2 visual grid.
+    await page.getByRole("menubar").getByRole("menuitem", { name: "Format", exact: true }).click();
+    await page.getByRole("menu").locator(".ow-menu-label").getByText("Bullets & numbering", { exact: true }).hover();
+    await page.getByRole("menu").locator(".ow-menu-label").getByText("Bulleted list", { exact: true }).hover();
+    await expect(page.locator(".ow-preset-grid .ow-preset-tile")).toHaveCount(6);
+    await expect(page.locator(".ow-preset-grid .ow-preset-tile").first()).not.toHaveAttribute("title");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+
+    // Multi-paragraph selection with blank lines skips empty lines when applying bulleted or numbered lists.
+    await canvas.click({ position: { x: 320, y: 120 } });
+    await page.keyboard.type("First requirement");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Second requirement");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Third requirement");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Fourth requirement");
+
+    await menu(page, "Edit", "Select all");
+    await bulletBtn.click();
+    await expect(bulletBtn).toHaveAttribute("aria-pressed", "true");
+
+    const inspectParagraphs = (snapshot: { data: { body: { dataStream: string; paragraphs: { startIndex: number; bullet?: { listType?: string; listId?: string } }[] } } }) => {
+      const paragraphs = snapshot.data.body.paragraphs;
+      const stream = snapshot.data.body.dataStream;
+      return paragraphs.map((paragraph, index) => {
+        const start = index > 0 ? paragraphs[index - 1].startIndex + 1 : 0;
+        return { text: stream.slice(start, paragraph.startIndex).trim(), listType: paragraph.bullet?.listType, listId: paragraph.bullet?.listId };
+      });
+    };
+
+    const bulleted = inspectParagraphs(await downloadSnapshot(page));
+    expect(bulleted.filter((p) => p.text.length > 0)).toHaveLength(4);
+    expect(bulleted.filter((p) => p.text.length > 0).every((p) => p.listType === "BULLET_LIST")).toBe(true);
+    expect(bulleted.filter((p) => p.text.length === 0).length).toBeGreaterThanOrEqual(2);
+    expect(bulleted.filter((p) => p.text.length === 0).every((p) => !p.listType)).toBe(true);
+    await info.attach("docs-bullet-no-empty-lines", { body: await page.screenshot(), contentType: "image/png" });
+
+    // Choosing a numbered preset from the 3x2 grid keeps empty lines unnumbered and shares one listId.
+    await page.getByRole("button", { name: "Numbered list: more options", exact: true }).click();
+    await page.locator(".ow-preset-grid .ow-preset-tile").nth(2).click();
+    await expect(page.getByRole("button", { name: "Numbered list", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+    const ordered = inspectParagraphs(await downloadSnapshot(page));
+    const orderedNonEmpty = ordered.filter((p) => p.text.length > 0);
+    expect(orderedNonEmpty.every((p) => p.listType === "ORDER_LIST_2")).toBe(true);
+    expect(new Set(orderedNonEmpty.map((p) => p.listId)).size).toBe(1);
+    expect(ordered.filter((p) => p.text.length === 0).every((p) => !p.listType)).toBe(true);
+
+    // Toggling off clears the list cleanly.
+    await page.getByRole("button", { name: "Numbered list", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Numbered list", exact: true })).toHaveAttribute("aria-pressed", "false");
+
+    // Align opens a horizontal 4-icon strip, line spacing sets Double + space before, and plain-paragraph indent works.
+    await page.getByRole("button", { name: "Align", exact: true }).click();
+    await expect(page.locator(".ow-tool-row .ow-row-item")).toHaveCount(4);
+    await page.getByRole("menuitemcheckbox", { name: "Center", exact: true }).click();
+
+    await page.getByRole("button", { name: "Line & paragraph spacing", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Double", exact: true }).click();
+    await page.getByRole("button", { name: "Line & paragraph spacing", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Add space before paragraph", exact: true }).click();
+
+    await page.getByRole("button", { name: "Increase indent", exact: true }).click();
+    const formatted = await downloadSnapshot(page);
+    const firstStyle = formatted.data.body.paragraphs[0].paragraphStyle;
+    expect(firstStyle.horizontalAlign).toBe(2);
+    expect(firstStyle.lineSpacing).toBe(2);
+    expect(firstStyle.spaceAbove?.v).toBe(10);
+    expect(firstStyle.indentStart?.v).toBe(36);
+
+    // Page number inserts a dynamic PAGE field into the footer.
+    await menu(page, "Insert", "Page elements", "Page number");
+    const withPageNumber = await downloadSnapshot(page);
+    const footers = Object.values(withPageNumber.data.footers ?? {}) as { body?: { customRanges?: { properties?: { fieldType?: string } }[] } }[];
+    expect(footers.some((footer) => footer.body?.customRanges?.some((range) => range.properties?.fieldType === "PAGE"))).toBe(true);
+
+    // In Chinese, the bulleted list dropdown renders the 3x2 visual grid with no visible Chinese labels.
+    await menu(page, "File", "Language", "简体中文");
+    await expect(page.getByRole("menubar").getByRole("menuitem", { name: "格式", exact: true })).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: /项目符号列表/ }).nth(1).click();
+    const zhGrid = page.locator(".ow-preset-grid");
+    await expect(zhGrid).toBeVisible();
+    await expect(zhGrid).not.toContainText("实心圆点");
+    await expect(zhGrid.locator(".ow-preset-tile").first()).toHaveAttribute("aria-label", "实心圆点");
+    await expect(zhGrid.locator(".ow-preset-tile").first()).toHaveAttribute("data-tooltip", "实心圆点");
+    await expect(zhGrid.locator(".ow-preset-tile").first()).not.toHaveAttribute("title");
+    await info.attach("docs-bullet-grid-zh", { body: await page.screenshot(), contentType: "image/png" });
+  } finally {
+    await resetPreferences({ request });
+  }
 });
 
 test("writes a smart doc on one page without page-only entries", async ({ page }) => {

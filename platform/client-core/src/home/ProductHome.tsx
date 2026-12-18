@@ -219,20 +219,20 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const Home = homeFrame();
   const Bar = shellBarFrame();
   const searchBox = <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
-    <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={24}/></button>
+    <button type="submit" aria-label={t("workspace.search")} data-tooltip={t("workspace.search")}><Search size={24}/></button>
     <input ref={search} type="search" placeholder={t("workspace.search")} aria-label={t("workspace.search")} value={query}
       onChange={(event) => setQuery(event.target.value)}/>
-    {query && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
+    {query && <button type="button" aria-label={t("workspace.clearSearch")} data-tooltip={t("workspace.clearSearch")}
       onClick={() => { setQuery(""); search.current?.focus(); }}><X size={24}/></button>}
   </form>;
   return <PageSurface mode="workspace" app={app} title={product} barSearch={searchBox} chrome={{ bar: false }}>
     <Home variants={[`ph-frame-${made.frame ?? "page"}`, ...(made.margins ? ["ph-margins"] : [])]} style={{ "--product": app.color } as CSSProperties}
       bar={<Bar
-        drawer={<button ref={navButton} type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")}
+        drawer={<button ref={navButton} type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} data-tooltip={t("workspace.mainMenu")}
           aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={24}/></button>}
-        mark={<a className="ph-logo" href={appPath(app)} title={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>}
+        mark={<a className="ph-logo" href={appPath(app)} aria-label={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>}
         search={searchBox}
-        language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other.label}`} title={t("workspace.language")}
+        language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other.label}`} data-tooltip={t("workspace.language")}
           onClick={() => chooseInterfaceLocale(other.tag)}>{other.label}</button>}
         panels={<AppPanels current={app.id}/>}
         launcher={<AppsLauncher current={app.id}/>}
@@ -296,13 +296,13 @@ export default function ProductHome({ app, files }: AppPageProps) {
           {view === "list" && <span className="ph-sort-label">{t(sorts[sort])}</span>}
           <div className="ph-recent-tools">
             <button type="button" className="ph-icon-button" aria-label={t(view === "grid" ? "workspace.listView" : "workspace.gridView")}
-              title={t(view === "grid" ? "workspace.listView" : "workspace.gridView")} onClick={() => setView(view === "grid" ? "list" : "grid")}>
+              data-tooltip={t(view === "grid" ? "workspace.listView" : "workspace.gridView")} onClick={() => setView(view === "grid" ? "list" : "grid")}>
               {view === "grid" ? <List size={24}/> : <LayoutGrid size={24}/>}</button>
             <Popover className="ph-menu" label={t("workspace.sortOptions")} icon={<ArrowDownAZ size={24}/>}>
               {(Object.keys(sorts) as Sort[]).map((entry) => <button type="button" key={entry} role="menuitemradio" aria-checked={sort === entry}
                 onClick={() => writePreference("home-sort", entry)}>{sort === entry ? <Check size={18}/> : <i/>}{t(sorts[entry])}</button>)}
             </Popover>
-            <button type="button" className="ph-icon-button" aria-label={t("workspace.openFilePicker")} title={t("workspace.openFilePicker")}
+            <button type="button" className="ph-icon-button" aria-label={t("workspace.openFilePicker")} data-tooltip={t("workspace.openFilePicker")}
               onClick={() => setDialog("picker")}><Folder size={24}/></button>
           </div>
         </div></div>
@@ -340,7 +340,8 @@ export default function ProductHome({ app, files }: AppPageProps) {
       </section>}
     create={(phone || templatesHidden) && !searching && <button type="button" className="ph-fab" disabled={!mayCreateHere}
       aria-label={t("workspace.createNewKind", nounParams(label))}
-      title={creationDisabledReason ?? t("workspace.createNewKind", nounParams(label))} onClick={() => void create()}><Plus size={24}/></button>}
+      data-tooltip={creationDisabledReason ? undefined : t("workspace.createNewKind", nounParams(label))}
+      title={creationDisabledReason} onClick={() => void create()}><Plus size={24}/></button>}
     overlays={<>
       {notice && <div className="toast" role="status"><Check size={18}/>{t(notice)}</div>}
     {renaming && <FileDialog action={{ type: "name", file: renaming }} files={files} onClose={() => setRenaming(undefined)}

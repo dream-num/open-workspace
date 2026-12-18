@@ -121,7 +121,7 @@ export function Popover(props: PopoverProps) {
       type="button"
       className="popover-trigger"
       aria-label={label}
-      title={customTooltip ? undefined : (title ?? label)}
+      data-tooltip={customTooltip ? undefined : title}
       data-ow-custom-tooltip={customTooltip ? "" : undefined}
       aria-haspopup="dialog"
       aria-expanded="false"
@@ -148,7 +148,7 @@ export function HelpTrigger({ help }: { help?: { label: string; action: string; 
       <a href="#/help">{t("workspace.help.title")}</a>
     </Popover>
   ) : (
-    <a className="ow-help-trigger" href="#/help" aria-label={t("workspace.help.title")} title={t("workspace.help.title")} data-testid="topbar-help-button">
+    <a className="ow-help-trigger" href="#/help" aria-label={t("workspace.help.title")} data-tooltip={t("workspace.help.title")} data-testid="topbar-help-button">
       <CircleHelp size={24}/>
     </a>
   );
@@ -532,7 +532,7 @@ function LauncherApps({ current }: { current: string }) {
                     data-rail-pin={app.id}
                     aria-pressed={false}
                     aria-label={pinTitle}
-                    title={pinTitle}
+                    data-tooltip={pinTitle}
                     onClick={(event) => { event.preventDefault(); event.stopPropagation(); rail.togglePin(app.id); }}
                   >
                     <Pin size={16}/>
@@ -572,7 +572,7 @@ function LauncherApps({ current }: { current: string }) {
                     data-rail-pin={app.id}
                     aria-pressed={true}
                     aria-label={unpinTitle}
-                    title={unpinTitle}
+                    data-tooltip={unpinTitle}
                     onClick={(event) => { event.preventDefault(); event.stopPropagation(); rail.togglePin(app.id); }}
                   >
                     <PinOff size={16}/>
@@ -602,10 +602,10 @@ function LauncherApps({ current }: { current: string }) {
               <span>{label}</span>
             </button>
             <div className="apps-panel-actions">
-              {panel.route && <a className="apps-panel-full" href={panel.route} {...launch} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
+              {panel.route && <a className="apps-panel-full" href={panel.route} {...launch} aria-label={t("workspace.apps.openFullPage", { name: label })} data-tooltip={t("workspace.apps.openFullPage", { name: label })}>
                 <ExternalLink size={16}/>
               </a>}
-              <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}
+              <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} data-tooltip={pinTitle}
                 data-panel-pin={app.id} onClick={(event) => { event.stopPropagation(); togglePanelPinned(app); }}>
                 {pinned ? <PinOff size={16}/> : <Pin size={16}/>}
               </button>
@@ -653,10 +653,10 @@ function LauncherApps({ current }: { current: string }) {
             <span>{label}</span>
           </button>
           <div className="apps-panel-actions">
-            {panel.route && <a className="apps-panel-full" href={panel.route} {...launch} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
+            {panel.route && <a className="apps-panel-full" href={panel.route} {...launch} aria-label={t("workspace.apps.openFullPage", { name: label })} data-tooltip={t("workspace.apps.openFullPage", { name: label })}>
               <ExternalLink size={16}/>
             </a>}
-            <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}
+            <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} data-tooltip={pinTitle}
               data-panel-pin={app.id} onClick={(event) => { event.stopPropagation(); togglePanelPinned(app); }}>
               {pinned ? <PinOff size={16}/> : <Pin size={16}/>}
             </button>
@@ -741,7 +741,7 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
       })() : t("workspace.itemsWillBeDeleted", { count: action.files.length })}</p>
         : action.type === "move" ? <div className="move-browser">
           <div className="move-place">
-            {place !== undefined && <button type="button" aria-label={t("workspace.back")} title={t("workspace.back")}
+            {place !== undefined && <button type="button" aria-label={t("workspace.back")} data-tooltip={t("workspace.back")}
               onClick={() => setPlace(current && current.kind !== "project" ? current.parentId : undefined)}><ArrowLeft size={20} className="ow-mirror"/></button>}
             <strong>{place === undefined ? t("workspace.allLocations") : current ? <UserText>{current.name}</UserText> : t("workspace.myFiles")}</strong>
           </div>

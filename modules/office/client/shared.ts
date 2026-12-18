@@ -209,8 +209,8 @@ export function helpMenu<S extends EditorSession>(session: S, showPhoneLimits = 
 
 export function historyTools<S extends EditorSession>(): ToolEntry<Context<S>>[] {
   return [
-    { type: "button", id: "tool.undo", label: "Undo", icon: Undo2, run: ({ session }) => session.api.undo() },
-    { type: "button", id: "tool.redo", label: "Redo", icon: Redo2, run: ({ session }) => session.api.redo() },
+    { type: "button", id: "tool.undo", label: "Undo", icon: Undo2, shortcut: "Mod+Z", run: ({ session }) => session.api.undo() },
+    { type: "button", id: "tool.redo", label: "Redo", icon: Redo2, shortcut: "Mod+Y", run: ({ session }) => session.api.redo() },
   ];
 }
 
@@ -241,5 +241,5 @@ export function pickImage(): Promise<string | undefined> {
   });
 }
 
-export const fontOptions = fonts.map((font) => ({ value: font, label: font, literal: true }));
+export const fontOptions = fonts.map((font) => ({ value: font, label: font, literal: true, style: { fontFamily: font } }));
 export const sizeOptions = fontSizes.map((size) => ({ value: String(size), label: String(size), literal: true }));

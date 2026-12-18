@@ -1,10 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { findTooltipControl, findTooltipTarget, tooltipText } from "./tooltip";
 
 /*
  * Material Design 3 plain tooltips for icon-only buttons and links across every app.
  * Automatically activates on buttons/links that carry an icon or avatar with no visible label text
- * (reading `data-tooltip`, `title`, or `aria-label`), suppresses the delayed native browser tooltip
- * only while hovered, and clamps the floating label cleanly inside the viewport.
+ * (reading `data-tooltip`, `title`, or `aria-label`), keeps any native `title` suppressed for the
+ * entire hover (including across clicks, React re-renders, and open `aria-expanded="true"` menus),
+ * skips subtrees that render their own tooltips (such as `data-ow-custom-tooltip` and embedded
+ * Univer editors/portals), and clamps the floating label cleanly inside the viewport.
  */
 
 interface TooltipState {
@@ -15,47 +18,25 @@ interface TooltipState {
   ready: boolean;
 }
 
+interface SuppressedTitle {
+  el: HTMLElement;
+  title: string;
+  observer: MutationObserver;
+}
+
 const HOVER_DELAY_MS = 200;
 const WARM_WINDOW_MS = 350;
 const VIEWPORT_MARGIN = 8;
 const OFFSET_PX = 6;
 
-function hasVisibleText(node: Node): boolean {
-  if (node.nodeType === Node.TEXT_NODE) return Boolean(node.textContent?.trim());
-  if (node.nodeType !== Node.ELEMENT_NODE) return false;
-  const el = node as Element;
-  if (el.getAttribute("aria-hidden") === "true") return false;
-  if (el.classList.contains("sr-only") || el.classList.contains("nt-badge") || el.classList.contains("apps-count")) return false;
-  for (let child = el.firstChild; child; child = child.nextSibling) {
-    if (hasVisibleText(child)) return true;
-  }
-  return false;
-}
-
-function isIconOnlyControl(el: HTMLElement): boolean {
-  if (el.hasAttribute("data-tooltip")) return true;
-  if (!el.querySelector("svg, .cp-face, .avatar, .product-icon")) return false;
-  return !hasVisibleText(el);
-}
-
-function tooltipText(el: HTMLElement): string {
-  return (
-    el.getAttribute("data-tooltip")
-    ?? el.getAttribute("data-ow-title")
-    ?? el.getAttribute("title")
-    ?? el.getAttribute("aria-label")
-    ?? ""
-  ).trim();
+function findControl(node: EventTarget | null): HTMLElement | null {
+  if (!(node instanceof Element)) return null;
+  return findTooltipControl<HTMLElement>(node);
 }
 
 function findTarget(node: EventTarget | null): HTMLElement | null {
   if (!(node instanceof Element)) return null;
-  const el = node.closest<HTMLElement>("button, a[href], [data-tooltip]");
-  if (!el) return null;
-  if (el.hasAttribute("data-ow-custom-tooltip")) return null;
-  if (el.getAttribute("aria-expanded") === "true") return null;
-  if (!isIconOnlyControl(el)) return null;
-  return tooltipText(el) ? el : null;
+  return findTooltipTarget<HTMLElement>(node);
 }
 
 /** Global Material Design 3 plain tooltip layer for icon-only controls. */
@@ -65,13 +46,14 @@ export function TooltipHost() {
   const timerRef = useRef<number | undefined>(undefined);
   const lastShownRef = useRef(0);
   const activeTargetRef = useRef<HTMLElement | null>(null);
-  const suppressedRef = useRef<{ el: HTMLElement; title: string } | null>(null);
+  const suppressedRef = useRef<SuppressedTitle | null>(null);
 
   useEffect(() => {
     const restoreTitle = () => {
       const saved = suppressedRef.current;
       if (!saved) return;
       suppressedRef.current = null;
+      saved.observer.disconnect();
       saved.el.removeAttribute("data-ow-title");
       if (!saved.el.hasAttribute("title")) saved.el.setAttribute("title", saved.title);
     };
@@ -80,11 +62,26 @@ export function TooltipHost() {
       if (suppressedRef.current?.el === el) return;
       restoreTitle();
       const native = el.getAttribute("title");
-      if (native) {
-        suppressedRef.current = { el, title: native };
-        el.setAttribute("data-ow-title", native);
-        el.removeAttribute("title");
-      }
+      if (!native) return;
+      const entry: SuppressedTitle = {
+        el,
+        title: native,
+        observer: new MutationObserver(() => {
+          // If React re-applies or updates `title` while the pointer is still on `el`
+          // (e.g. clicking a toggle button or opening a menu), capture the latest text and
+          // strip `title` before the browser can show a native tooltip.
+          const latest = el.getAttribute("title");
+          if (latest !== null) {
+            entry.title = latest;
+            el.setAttribute("data-ow-title", latest);
+            el.removeAttribute("title");
+          }
+        }),
+      };
+      suppressedRef.current = entry;
+      el.setAttribute("data-ow-title", native);
+      el.removeAttribute("title");
+      entry.observer.observe(el, { attributes: true, attributeFilter: ["title"] });
     };
 
     const hide = (markWarm = false) => {
@@ -92,7 +89,6 @@ export function TooltipHost() {
       timerRef.current = undefined;
       if (markWarm && activeTargetRef.current) lastShownRef.current = Date.now();
       activeTargetRef.current = null;
-      restoreTitle();
       setTip(null);
     };
 
@@ -116,17 +112,27 @@ export function TooltipHost() {
 
     const onPointerOver = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
-      const target = findTarget(event.target);
-      if (!target) {
+      const control = findControl(event.target);
+      if (!control) {
+        restoreTitle();
         if (activeTargetRef.current) hide(true);
         return;
       }
-      if (activeTargetRef.current === target) return;
-      suppressTitle(target);
-      show(target, false);
+      suppressTitle(control);
+      if (control.getAttribute("aria-expanded") === "true") {
+        if (activeTargetRef.current) hide(false);
+        return;
+      }
+      if (activeTargetRef.current === control) return;
+      show(control, false);
     };
 
     const onPointerOut = (event: PointerEvent) => {
+      const suppressed = suppressedRef.current?.el ?? null;
+      if (suppressed && !(event.relatedTarget instanceof Node && suppressed.contains(event.relatedTarget))) {
+        const nextControl = findControl(event.relatedTarget);
+        if (nextControl !== suppressed) restoreTitle();
+      }
       const current = activeTargetRef.current;
       if (!current) return;
       if (event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return;
@@ -138,40 +144,76 @@ export function TooltipHost() {
     const onFocusIn = (event: FocusEvent) => {
       const target = findTarget(event.target);
       if (!target) return;
+      // Don't float a tooltip over text inputs while typing or tabbing into them.
+      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
       // Show on keyboard focus-visible only, not after a mouse click.
       let keyboardFocus = false;
       try { keyboardFocus = target.matches(":focus-visible"); } catch { keyboardFocus = false; }
       if (!keyboardFocus) return;
+      suppressTitle(target);
       show(target, true);
     };
 
-    const onFocusOut = () => { hide(false); };
-    const onPointerDown = () => { hide(false); };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") hide(false); };
+    const onFocusOut = (event: FocusEvent) => {
+      const current = activeTargetRef.current;
+      // Roving focus inside menus fires focusout on the previous node right after pointerover enters
+      // the newly hovered item; only hide when focus leaves the active tooltip target while unhovered.
+      if (current && event.target instanceof Node && current.contains(event.target)) {
+        let hovered = false;
+        try { hovered = current.matches(":hover"); } catch { hovered = false; }
+        if (!hovered) hide(false);
+      }
+      const saved = suppressedRef.current?.el;
+      if (saved) {
+        let hovered = false;
+        try { hovered = saved.matches(":hover"); } catch { hovered = false; }
+        if (!hovered) restoreTitle();
+      }
+    };
+    const isPopupTrigger = (el: HTMLElement) =>
+      el.hasAttribute("aria-haspopup") || el.getAttribute("aria-expanded") === "true";
+
+    const onPointerDown = () => {
+      hide(false);
+      // Keep native `title` suppressed on menu/popover triggers after click so it never floats
+      // over the menu that just opened; restore it on plain buttons so DOM title checks stay intact.
+      const saved = suppressedRef.current?.el;
+      if (saved && !isPopupTrigger(saved)) restoreTitle();
+    };
+    const onInput = () => { if (activeTargetRef.current) hide(false); };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" || (activeTargetRef.current && (activeTargetRef.current.tagName === "INPUT" || activeTargetRef.current.tagName === "TEXTAREA"))) {
+        hide(false);
+      }
+    };
     const onScroll = () => { if (activeTargetRef.current) hide(false); };
+    const onBlur = () => { hide(false); restoreTitle(); };
 
     document.addEventListener("pointerover", onPointerOver, true);
     document.addEventListener("pointerout", onPointerOut, true);
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("input", onInput, true);
     document.addEventListener("focusin", onFocusIn, true);
     document.addEventListener("focusout", onFocusOut, true);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onScroll);
-    window.addEventListener("hashchange", onScroll);
-    window.addEventListener("blur", onScroll);
+    window.addEventListener("hashchange", onBlur);
+    window.addEventListener("blur", onBlur);
     return () => {
       hide(false);
+      restoreTitle();
       document.removeEventListener("pointerover", onPointerOver, true);
       document.removeEventListener("pointerout", onPointerOut, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("input", onInput, true);
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("focusout", onFocusOut, true);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onScroll);
-      window.removeEventListener("hashchange", onScroll);
-      window.removeEventListener("blur", onScroll);
+      window.removeEventListener("hashchange", onBlur);
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 

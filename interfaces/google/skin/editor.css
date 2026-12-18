@@ -144,6 +144,9 @@
 /* A split control: the 30 px button, then a 24 px arrow that opens its list (WCAG 2.2 SC 2.5.8 target size). */
 .ow-tool.ow-split { margin-inline-end: 0; border-start-start-radius: var(--ow-radius-4); border-start-end-radius: var(--ow-radius-0); border-end-end-radius: var(--ow-radius-0); border-end-start-radius: var(--ow-radius-4); }
 .ow-tool.ow-split-arrow { min-width: var(--ow-control-height-24); width: var(--ow-control-height-24); margin-inline-start: 0; border-start-start-radius: var(--ow-radius-0); border-start-end-radius: var(--ow-radius-4); border-end-end-radius: var(--ow-radius-4); border-end-start-radius: var(--ow-radius-0); }
+.ow-tool.ow-split[aria-pressed="true"] + .ow-tool.ow-split-arrow { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ow-tool.ow-color-button { position: relative; flex-direction: column; gap: 0; }
+.ow-color-bar { position: absolute; inset-block-end: 3px; width: 16px; height: 3px; border-radius: var(--ow-radius-2); pointer-events: none; }
 /* A dropdown: the value at a fixed width where Google fixes it, then the triangle 5 px after it. */
 .ow-tool-select { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; height: var(--ow-control-height-30); margin: 0 1px; padding-block: 0; padding-inline: 11px 13px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); background: transparent; border: 0; border-radius: var(--ow-radius-4); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ow-tool-select:hover, .ow-tool-select[data-popup-open] { background: var(--ow-color-state-hover-variant); }
@@ -166,6 +169,27 @@
 .ow-list-item { display: flex; align-items: center; height: var(--ow-control-height-32); padding-block: 0; padding-inline: 13px 24px; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); white-space: nowrap; outline: 0; cursor: default; }
 .ow-list-item[data-highlighted] { background: var(--ow-color-state-hover-variant); }
 .ow-list-mark { display: inline-flex; flex: 0 0 25px; color: var(--ow-color-on-surface-variant); }
+.ow-list-shortcut { margin-inline-start: auto; padding-inline-start: 28px; font: inherit; color: var(--ow-color-on-surface-muted); }
+.ow-style-option { height: auto; min-height: var(--ow-control-height-32); padding-block: 6px; }
+/* Google Docs 3x2 visual preset grids (bulleted & numbered list dropdowns and submenus). */
+.ow-preset-grid { display: grid; grid-template-columns: repeat(3, 74px); gap: 6px; padding: 8px; }
+.ow-menu.ow-preset-grid { min-width: 0; padding: 8px; }
+.ow-preset-tile { box-sizing: border-box; display: flex; align-items: center; justify-content: center; width: 74px; height: var(--ow-control-height-56); padding: 6px 8px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-4); color: var(--ow-color-on-surface-variant); outline: 0; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-preset-tile:hover, .ow-preset-tile[data-highlighted] { background: var(--ow-color-state-hover-variant); border-color: var(--ow-color-outline); }
+.ow-preset-tile[data-checked] { background: var(--ow-color-primary-container); border-color: var(--ow-color-primary); color: var(--ow-color-on-primary-container); }
+.ow-preset-tile[data-disabled] { opacity: .45; cursor: default; }
+.ow-preset-preview { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.ow-preset-row { display: flex; align-items: center; gap: 4px; line-height: 1; }
+.ow-preset-row:nth-child(2) { padding-inline-start: 6px; }
+.ow-preset-row:nth-child(3) { padding-inline-start: 12px; }
+.ow-preset-marker { flex: 0 0 auto; font: var(--ow-font-weight-medium) 9px/1 var(--ow-font-family-body); color: currentColor; white-space: nowrap; }
+.ow-preset-line { flex: 1 1 auto; height: 2px; border-radius: var(--ow-radius-2); background: var(--ow-color-outline-variant); }
+.ow-preset-tile[data-checked] .ow-preset-line { background: var(--ow-color-primary); }
+/* Compact horizontal icon strip for toolbar Alignment dropdown (Google Docs 4-icon row). */
+.ow-tool-row { display: inline-flex; align-items: center; gap: 2px; padding: 4px; }
+.ow-row-item { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: var(--ow-control-height-32); color: var(--ow-color-on-surface-variant); background: transparent; border-radius: var(--ow-radius-4); outline: 0; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-row-item:hover, .ow-row-item[data-highlighted] { background: var(--ow-color-state-hover-variant); }
+.ow-row-item[data-checked] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ow-colors { padding: 8px; }
 
 /* Share the second row with the full menu when the presentation controls need the title row. */
@@ -187,12 +211,12 @@
 .ow-swatches { display: grid; grid-template-columns: repeat(10, 18px); gap: 3px; }
 .ow-swatch { width: 18px; height: var(--ow-control-height-18); padding: 0; border: 1px solid transparent; border-radius: var(--ow-radius-circle); }
 .ow-swatch[aria-label="#ffffff"] { border-color: var(--ow-color-swatch-outline); }
-.ow-swatch:hover { box-shadow: 0 0 0 2px var(--ow-color-swatch-ring); }
+.ow-swatch:hover, .ow-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ow-color-swatch-ring); }
 .ow-popover-custom { display: flex; align-items: center; justify-content: space-between; height: var(--ow-control-height-32); margin-top: 6px; padding: 0 8px; font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); letter-spacing: .8px; color: var(--ow-color-on-surface-variant); text-transform: uppercase; border-top: 1px solid var(--ow-color-divider); cursor: pointer; }
 .ow-popover-custom input { width: 28px; height: var(--ow-control-height-20); padding: 0; background: none; border: 0; cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   .editor-home, .editor-name > input, .editor-tool, .editor-round, .editor-header .secondary,
-  .editor-share > .popover-trigger, .ow-menubar-button, .ow-search, .ow-tool, .ow-tool-select { transition: none; }
+  .editor-share > .popover-trigger, .ow-menubar-button, .ow-search, .ow-tool, .ow-tool-select, .ow-preset-tile, .ow-row-item { transition: none; }
 }
 }

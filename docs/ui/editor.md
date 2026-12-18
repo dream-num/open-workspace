@@ -72,11 +72,16 @@ The glyphs inside the seven product icons are not Material Symbols. They are thi
 
 ### Format at the cursor
 
-All three toolbars show the format of the selection. Docs' Facade has no reader for the format at the cursor, so [doc.ts](../../modules/office/client/doc.ts) asks the SDK's selection service and reads the style of the text the selection covers with `getStyleInTextRange`; the paragraph style is the named style of the paragraph the cursor is in. A heading shows the size its text was given. The bold that comes with a heading style does not count as bold being pressed, as in Google.
+All three toolbars show the format of the selection. Docs' Facade has no reader for the format at the cursor, so [doc.ts](../../modules/office/client/doc.ts) asks the SDK's selection service and reads the style of the text the selection covers with `getStyleInTextRange`; the paragraph style, horizontal alignment, list preset, line spacing and paragraph spacing come from the first non-empty paragraph in the selection (`pickFormatParagraph` in [doc-list-plan.ts](../../modules/office/client/doc-list-plan.ts)). A heading shows the size its text was given. The bold that comes with a heading style does not count as bold being pressed, as in Google.
+
+Docs toolbar and Format menu controls follow Google Docs' visual menus:
+
+- **Bulleted and numbered list menus.** Both the toolbar split-button dropdowns and **Format › Bullets & numbering** open a 3×2 visual preset grid (74×56px tiles, 6px gap, 8px padding) showing miniature three-level nested list rows matching the SDK's exact `PRESET_LIST_TYPE` markers, with localized tooltips and `aria-label` names rather than visible words. Active list controls show the pressed state and highlight the active preset tile. Applying or switching lists across a multi-paragraph selection skips empty lines (while keeping single-blank-line list creation and clean toggle-off, via [doc-list.ts](../../modules/office/client/doc-list.ts)).
+- **Alignment, line spacing, colors, styles and tooltips.** The Docs Align toolbar menu opens a compact 4-icon horizontal strip and updates its trigger icon to the active alignment; Line & paragraph spacing offers Google Docs' quick presets (Single, 1.15, 1.5, Double, Add/Remove space before or after paragraph, Custom spacing); Text color and Highlight color show an indicator bar under the icon and highlight the active swatch; Paragraph style and Font family dropdowns preview heading proportions and font faces; toolbar button tooltips render via `data-tooltip` (with keyboard shortcuts and no native `title` overlap).
 
 Still different from Google:
 
-- The triangles of bullets and numbering list the SDK's six presets in words; Google shows pictures. The checklist has one preset and no triangle.
+- The checklist has one preset and no triangle (the SDK ships one checklist style).
 - The editing mode button is narrower than Google's 161px, and Suggesting and Viewing cannot be used.
 
 ## Mentions in the text

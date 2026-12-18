@@ -16,13 +16,15 @@ import {
 import { NamedStyleType, PresetListType, SectionType } from "@univerjs/core";
 import {
   AlignCenterCommand, AlignJustifyCommand, AlignLeftCommand, AlignRightCommand, BulletListCommand, CheckListCommand,
-  CreateDocTableCommand, DeleteLeftCommand, DocCopyCommand, DocCutCommand, DocPasteCommand, DocSelectAllCommand,
-  DocTableDeleteColumnsCommand, DocTableDeleteRowsCommand, DocTableDeleteTableCommand, DocTableInsertColumnLeftCommand,
-  DocTableInsertColumnRightCommand, DocTableInsertRowAboveCommand, DocTableInsertRowBellowCommand, HorizontalLineCommand,
-  OrderListCommand, ResetInlineFormatTextBackgroundColorCommand, ResetInlineFormatTextColorCommand, SetInlineFormatBoldCommand, SetInlineFormatFontFamilyCommand, SetInlineFormatFontSizeCommand,
+  CreateDocTableCommand, DeleteLeftCommand, DocCopyCommand, DocCreateTableOperation, DocCutCommand,
+  DocPasteCommand, DocSelectAllCommand, DocTableDeleteColumnsCommand, DocTableDeleteRowsCommand,
+  DocTableDeleteTableCommand, DocTableInsertColumnLeftCommand, DocTableInsertColumnRightCommand,
+  DocTableInsertRowAboveCommand, DocTableInsertRowBellowCommand, HorizontalLineCommand,
+  OrderListCommand, ResetInlineFormatTextBackgroundColorCommand, ResetInlineFormatTextColorCommand,
+  SetInlineFormatBoldCommand, SetInlineFormatFontFamilyCommand, SetInlineFormatFontSizeCommand,
   SetInlineFormatItalicCommand, SetInlineFormatStrikethroughCommand, SetInlineFormatSubscriptCommand,
-  SetInlineFormatSuperscriptCommand, SetInlineFormatTextBackgroundColorCommand, SetInlineFormatTextColorCommand, SetInlineFormatUnderlineCommand,
-  SetParagraphNamedStyleCommand,
+  SetInlineFormatSuperscriptCommand, SetInlineFormatTextBackgroundColorCommand, SetInlineFormatTextColorCommand,
+  SetInlineFormatUnderlineCommand, SetParagraphNamedStyleCommand,
 } from "@univerjs/docs-ui";
 import { DocumentEditArea } from "@univerjs/engine-render";
 import { translate } from "@open-workspace/client-core/i18n";
@@ -42,22 +44,46 @@ import {
 
 type Context = EditorContext<DocSession>;
 
-// The SDK's list presets, described as its own documentation describes them.
-const bullets = [
-  [PresetListType.BULLET_LIST, "Filled circles"], [PresetListType.BULLET_LIST_1, "Diamonds and arrows"], [PresetListType.BULLET_LIST_2, "Check marks"],
-  [PresetListType.BULLET_LIST_3, "Squares and diamonds"], [PresetListType.BULLET_LIST_4, "Stars"], [PresetListType.BULLET_LIST_5, "Arrows"],
-] as const;
-const numberings = [
-  [PresetListType.ORDER_LIST, "1, a, i"], [PresetListType.ORDER_LIST_1, "1), a), i)"], [PresetListType.ORDER_LIST_2, "1., 1.1., 1.1.1."],
-  [PresetListType.ORDER_LIST_3, "A, a, i"], [PresetListType.ORDER_LIST_4, "A, 1, i"], [PresetListType.ORDER_LIST_5, "01, a, i"],
-] as const;
-const styles = [
-  { value: String(NamedStyleType.NORMAL_TEXT), label: "Normal text" }, { value: String(NamedStyleType.TITLE), label: "Title" },
-  { value: String(NamedStyleType.SUBTITLE), label: "Subtitle" },
-  { value: String(NamedStyleType.HEADING_1), label: "Heading 1" }, { value: String(NamedStyleType.HEADING_2), label: "Heading 2" },
-  { value: String(NamedStyleType.HEADING_3), label: "Heading 3" }, { value: String(NamedStyleType.HEADING_4), label: "Heading 4" },
-  { value: String(NamedStyleType.HEADING_5), label: "Heading 5" },
+// The SDK's list presets, with their exact level 0/1/2 markers from `PRESET_LIST_TYPE` for Google Docs' 3x2 visual grid.
+const bullets: readonly { value: PresetListType; label: string; preview: readonly [string, string, string] }[] = [
+  { value: PresetListType.BULLET_LIST, label: "Filled circles", preview: ["●", "○", "■"] },
+  { value: PresetListType.BULLET_LIST_1, label: "Diamonds and arrows", preview: ["❖", "➢", "■"] },
+  { value: PresetListType.BULLET_LIST_2, label: "Check marks", preview: ["✔", "●", "◆"] },
+  { value: PresetListType.BULLET_LIST_3, label: "Squares and diamonds", preview: ["■", "◆", "○"] },
+  { value: PresetListType.BULLET_LIST_4, label: "Stars", preview: ["✦", "○", "■"] },
+  { value: PresetListType.BULLET_LIST_5, label: "Arrows", preview: ["➢", "○", "◆"] },
 ];
+const numberings: readonly { value: PresetListType; label: string; preview: readonly [string, string, string] }[] = [
+  { value: PresetListType.ORDER_LIST, label: "1., a., i.", preview: ["1.", "a.", "i."] },
+  { value: PresetListType.ORDER_LIST_1, label: "1), a), i)", preview: ["1)", "a)", "i)"] },
+  { value: PresetListType.ORDER_LIST_2, label: "1., 1.1., 1.1.1.", preview: ["1.", "1.1.", "1.1.1."] },
+  { value: PresetListType.ORDER_LIST_3, label: "A., a., i.", preview: ["A.", "a.", "i."] },
+  { value: PresetListType.ORDER_LIST_4, label: "A., 1., i.", preview: ["A.", "1.", "i."] },
+  { value: PresetListType.ORDER_LIST_5, label: "01., a., i.", preview: ["01.", "a.", "i."] },
+];
+const styles = [
+  { value: String(NamedStyleType.NORMAL_TEXT), label: "Normal text", shortcut: "Mod+Alt+0", style: { fontSize: "14px", fontWeight: 400 } },
+  { value: String(NamedStyleType.TITLE), label: "Title", style: { fontSize: "22px", fontWeight: 400, lineHeight: "28px" } },
+  { value: String(NamedStyleType.SUBTITLE), label: "Subtitle", style: { fontSize: "14px", fontWeight: 400, color: "var(--ow-color-on-surface-variant)" } },
+  { value: String(NamedStyleType.HEADING_1), label: "Heading 1", shortcut: "Mod+Alt+1", style: { fontSize: "19px", fontWeight: 400, lineHeight: "24px" } },
+  { value: String(NamedStyleType.HEADING_2), label: "Heading 2", shortcut: "Mod+Alt+2", style: { fontSize: "16px", fontWeight: 500, lineHeight: "22px" } },
+  { value: String(NamedStyleType.HEADING_3), label: "Heading 3", shortcut: "Mod+Alt+3", style: { fontSize: "14px", fontWeight: 500, color: "var(--ow-color-on-surface-variant)" } },
+  { value: String(NamedStyleType.HEADING_4), label: "Heading 4", shortcut: "Mod+Alt+4", style: { fontSize: "13px", fontWeight: 500, color: "var(--ow-color-on-surface-variant)" } },
+  { value: String(NamedStyleType.HEADING_5), label: "Heading 5", shortcut: "Mod+Alt+5", style: { fontSize: "12px", fontWeight: 500, color: "var(--ow-color-on-surface-variant)" } },
+];
+const lineSpacings = [
+  { id: "single", label: "Single", value: 1 },
+  { id: "1.15", label: "1.15", literal: true, value: 1.15 },
+  { id: "1.5", label: "1.5", literal: true, value: 1.5 },
+  { id: "double", label: "Double", value: 2 },
+] as const;
+const alignIcons = {
+  left: AlignLeft,
+  center: AlignCenter,
+  right: AlignRight,
+  justify: AlignJustify,
+} as const;
+const sameSpacing = (current: number | undefined, target: number) => current !== undefined && Math.abs(current - target) < 0.02;
 // Content controls of the SDK, the counterpart of Google's dropdown and date chips.
 const controls = [
   { kind: "text", label: "Plain text" }, { kind: "richText", label: "Rich text" }, { kind: "checkbox", label: "Checkbox" },
@@ -81,6 +107,9 @@ const commands = {
   sectionBreak: "docs.operation.insert-section-break",
   columnBreak: "docs.operation.insert-column-break",
   headerFooter: "doc.command.open-header-footer-panel",
+  headerFooterField: "doc.command.insert-header-footer-field",
+  pasteSpecial: "doc.command.paste-special",
+  paragraphSetting: "doc-paragraph-setting.command",
   tableOfContents: "doc.operation.insert-table-of-contents",
   footnote: "docs.operation.insert-footnote",
   endnote: "docs.operation.insert-endnote",
@@ -167,9 +196,9 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       command("edit.cut", "Cut", DocCutCommand, { shortcut: "Mod+X" }),
       command("edit.copy", "Copy", DocCopyCommand, { shortcut: "Mod+C" }),
       command("edit.paste", "Paste", DocPasteCommand, { shortcut: "Mod+V" }),
-      unavailable("edit.paste-plain", "Paste without formatting", "unsupported", "Mod+Shift+V"),
+      command("edit.paste-plain", "Paste without formatting", commands.pasteSpecial, { shortcut: "Mod+Shift+V", params: { value: "text" } }),
       "separator",
-      command("edit.select-all", "Select all", DocSelectAllCommand, { shortcut: "Mod+A" }),
+      command("edit.select-all", "Select all", DocSelectAllCommand, { shortcut: "Mod+A", params: { wholeDocument: true } }),
       command("edit.delete", "Delete", DeleteLeftCommand),
       "separator",
       findReplace(session),
@@ -188,8 +217,12 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
     { id: "insert", label: "Insert", entries: [
       command("insert.image", "Image", commands.image),
       driveImageEntry<DocSession>((session, part) => session.document.insertImage({ source: part, imageSourceType: session.api.Enum.ImageSourceType.UUID })),
-      { id: "insert.table", label: "Table", children: [2, 3, 4, 5].map((size) =>
-        ({ ...command(`insert.table.${size}`, `${size} × ${size}`, CreateDocTableCommand, { params: { rowCount: size, colCount: size } }), literal: true })) },
+      { id: "insert.table", label: "Table", children: [
+        ...[2, 3, 4, 5].map((size) =>
+          ({ ...command(`insert.table.${size}`, `${size} × ${size}`, CreateDocTableCommand, { params: { rowCount: size, colCount: size } }), literal: true })),
+        "separator",
+        command("insert.table.custom", "Custom table…", DocCreateTableOperation),
+      ] },
       // Univer's block types stand in for Google's building blocks.
       { id: "insert.blocks", label: "Building blocks", children: [
         command("insert.blocks.callout", "Callout", commands.callout),
@@ -217,7 +250,10 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       { id: "insert.page-elements", label: "Page elements", children: [
         command("insert.page-elements.header", "Header", commands.headerFooter, { params: { editArea: DocumentEditArea.HEADER }, ...needsPages }),
         command("insert.page-elements.footer", "Footer", commands.headerFooter, { params: { editArea: DocumentEditArea.FOOTER }, ...needsPages }),
-        { ...unavailable<Context>("insert.page-elements.number", "Page number", "unsupported"), ...needsPages },
+        {
+          id: "insert.page-elements.number", label: "Page number", reason: "plugin", ...needsPages,
+          run: session.commands.has(commands.headerFooterField) ? ({ session: current }) => current.insertPageNumber() : undefined,
+        },
       ] },
       command("insert.toc", "Table of contents", commands.tableOfContents, { params: { mode: "automatic" }, ...needsPages }),
       command("insert.footnote", "Footnote", commands.footnote, { shortcut: "Mod+Alt+F", ...needsPages }),
@@ -227,26 +263,73 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
     ] },
     { id: "format", label: "Format", entries: [
       { id: "format.text", label: "Text", children: [
-        command("format.text.bold", "Bold", SetInlineFormatBoldCommand, { shortcut: "Mod+B" }),
-        command("format.text.italic", "Italic", SetInlineFormatItalicCommand, { shortcut: "Mod+I" }),
-        command("format.text.underline", "Underline", SetInlineFormatUnderlineCommand, { shortcut: "Mod+U" }),
-        command("format.text.strikethrough", "Strikethrough", SetInlineFormatStrikethroughCommand, { shortcut: "Mod+Shift+X" }),
-        command("format.text.superscript", "Superscript", SetInlineFormatSuperscriptCommand, { shortcut: "Mod+." }),
-        command("format.text.subscript", "Subscript", SetInlineFormatSubscriptCommand, { shortcut: "Mod+," }),
-      ] },
-      { id: "format.styles", label: "Paragraph styles", children: styles.map(({ value, label }) =>
-        command(`format.styles.${value}`, label, SetParagraphNamedStyleCommand, { params: { value: Number(value) } })) },
-      { id: "format.align", label: "Align & indent", children: [
-        command("format.align.left", "Left", AlignLeftCommand, { shortcut: "Mod+Shift+L" }),
-        command("format.align.center", "Center", AlignCenterCommand, { shortcut: "Mod+Shift+E" }),
-        command("format.align.right", "Right", AlignRightCommand, { shortcut: "Mod+Shift+R" }),
-        command("format.align.justify", "Justified", AlignJustifyCommand, { shortcut: "Mod+Shift+J" }),
+        command("format.text.bold", "Bold", SetInlineFormatBoldCommand, { shortcut: "Mod+B", checked: ({ format }) => Boolean(format.bold) }),
+        command("format.text.italic", "Italic", SetInlineFormatItalicCommand, { shortcut: "Mod+I", checked: ({ format }) => Boolean(format.italic) }),
+        command("format.text.underline", "Underline", SetInlineFormatUnderlineCommand, { shortcut: "Mod+U", checked: ({ format }) => Boolean(format.underline) }),
+        command("format.text.strikethrough", "Strikethrough", SetInlineFormatStrikethroughCommand, { shortcut: "Mod+Shift+X", checked: ({ format }) => Boolean(format.strikethrough) }),
+        command("format.text.superscript", "Superscript", SetInlineFormatSuperscriptCommand, { shortcut: "Mod+.", checked: ({ format }) => Boolean(format.superscript) }),
+        command("format.text.subscript", "Subscript", SetInlineFormatSubscriptCommand, { shortcut: "Mod+,", checked: ({ format }) => Boolean(format.subscript) }),
         "separator",
-        // The SDK changes the nesting level of list items; plain paragraphs are indented from the paragraph panel.
-        command("format.align.indent", "Increase indent", commands.indent, { shortcut: "Mod+]", params: { type: 1 } }),
-        command("format.align.outdent", "Decrease indent", commands.indent, { shortcut: "Mod+[", params: { type: -1 } }),
+        { id: "format.text.size", label: "Size", children: [
+          {
+            id: "format.text.size.increase", label: "Increase font size", shortcut: "Mod+Shift+.", reason: "plugin",
+            run: session.commands.has(SetInlineFormatFontSizeCommand.id) ? ({ session: current }) => current.stepFontSize(1) : undefined,
+          },
+          {
+            id: "format.text.size.decrease", label: "Decrease font size", shortcut: "Mod+Shift+,", reason: "plugin",
+            run: session.commands.has(SetInlineFormatFontSizeCommand.id) ? ({ session: current }) => current.stepFontSize(-1) : undefined,
+          },
+        ] },
       ] },
-      command("format.spacing", "Line & paragraph spacing", commands.paragraph),
+      { id: "format.styles", label: "Paragraph styles", children: styles.map(({ value, label, shortcut }) =>
+        command(`format.styles.${value}`, label, SetParagraphNamedStyleCommand, {
+          params: { value: Number(value) },
+          ...(shortcut ? { shortcut } : {}),
+          checked: ({ format }) => format.paragraphStyle === Number(value),
+        })) },
+      { id: "format.align", label: "Align & indent", children: [
+        command("format.align.left", "Left", AlignLeftCommand, { shortcut: "Mod+Shift+L", checked: ({ format }) => (format.align ?? "left") === "left" }),
+        command("format.align.center", "Center", AlignCenterCommand, { shortcut: "Mod+Shift+E", checked: ({ format }) => format.align === "center" }),
+        command("format.align.right", "Right", AlignRightCommand, { shortcut: "Mod+Shift+R", checked: ({ format }) => format.align === "right" }),
+        command("format.align.justify", "Justified", AlignJustifyCommand, { shortcut: "Mod+Shift+J", checked: ({ format }) => format.align === "justify" }),
+        "separator",
+        {
+          id: "format.align.indent", label: "Increase indent", shortcut: "Mod+]", reason: "plugin",
+          run: session.commands.has(commands.indent) || session.commands.has(commands.paragraphSetting)
+            ? ({ session: current }) => current.indent(1) : undefined,
+        },
+        {
+          id: "format.align.outdent", label: "Decrease indent", shortcut: "Mod+[", reason: "plugin",
+          run: session.commands.has(commands.indent) || session.commands.has(commands.paragraphSetting)
+            ? ({ session: current }) => current.indent(-1) : undefined,
+        },
+        "separator",
+        command("format.align.options", "Indentation options", commands.paragraph),
+      ] },
+      { id: "format.spacing", label: "Line & paragraph spacing", children: [
+        ...lineSpacings.map((item) => ({
+          id: `format.spacing.${item.id}`, label: item.label, ...("literal" in item ? { literal: true } : {}), reason: "plugin" as const,
+          checked: ({ format }: Context) => sameSpacing(format.lineSpacing, item.value),
+          run: session.commands.has(commands.paragraphSetting) ? ({ session: current }: Context) => current.setLineSpacing(item.value) : undefined,
+        })),
+        "separator",
+        {
+          id: "format.spacing.before", label: "Add space before paragraph", reason: "plugin",
+          labelFor: ({ format }) => (format.spaceAbove ?? 0) > 0
+            ? { key: "remove", label: "Remove space before paragraph" }
+            : { key: "add", label: "Add space before paragraph" },
+          run: session.commands.has(commands.paragraphSetting) ? ({ session: current }) => current.toggleParagraphSpace("above") : undefined,
+        },
+        {
+          id: "format.spacing.after", label: "Add space after paragraph", reason: "plugin",
+          labelFor: ({ format }) => (format.spaceBelow ?? 0) > 0
+            ? { key: "remove", label: "Remove space after paragraph" }
+            : { key: "add", label: "Add space after paragraph" },
+          run: session.commands.has(commands.paragraphSetting) ? ({ session: current }) => current.toggleParagraphSpace("below") : undefined,
+        },
+        "separator",
+        command("format.spacing.custom", "Custom spacing", commands.paragraph),
+      ] },
       { id: "format.columns", label: "Columns", children: [
         command("format.columns.2", "Two columns", commands.columns, { params: { columnCount: 2 }, ...needsPageless }),
         command("format.columns.3", "Three columns", commands.columns, { params: { columnCount: 3 }, ...needsPageless }),
@@ -254,13 +337,40 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
         command("format.columns.more", "More options", commands.section, needsPages),
       ] },
       { id: "format.lists", label: "Bullets & numbering", children: [
-        command("format.lists.ordered", "Numbered list", OrderListCommand, { shortcut: "Mod+Shift+7" }),
-        command("format.lists.bullet", "Bulleted list", BulletListCommand, { shortcut: "Mod+Shift+8" }),
-        command("format.lists.check", "Checklist", CheckListCommand, { shortcut: "Mod+Shift+9" }),
+        {
+          id: "format.lists.ordered", label: "Numbered list", shortcut: "Mod+Shift+7", layout: "grid",
+          run: session.commands.has(OrderListCommand.id) ? execute(OrderListCommand) : undefined,
+          children: numberings.map(({ value, label, preview }) => ({
+            ...command(`format.lists.ordered.${value}`, label, OrderListCommand, {
+              params: { value },
+              checked: ({ format }) => format.listType === value,
+            }),
+            literal: true,
+            preview,
+          })),
+        },
+        {
+          id: "format.lists.bullet", label: "Bulleted list", shortcut: "Mod+Shift+8", layout: "grid",
+          run: session.commands.has(BulletListCommand.id) ? execute(BulletListCommand) : undefined,
+          children: bullets.map(({ value, label, preview }) => ({
+            ...command(`format.lists.bullet.${value}`, label, BulletListCommand, {
+              params: { value },
+              checked: ({ format }) => format.listType === value,
+            }),
+            preview,
+          })),
+        },
+        command("format.lists.check", "Checklist", CheckListCommand, {
+          shortcut: "Mod+Shift+9",
+          checked: ({ format }) => Boolean(format.listType?.startsWith("CHECK_LIST")),
+        }),
       ] },
       "separator",
       command("format.headers", "Headers & footers", commands.headerFooter, { params: { editArea: DocumentEditArea.HEADER }, ...needsPages }),
-      { ...unavailable<Context>("format.page-numbers", "Page numbers", "unsupported"), ...needsPages },
+      {
+        id: "format.page-numbers", label: "Page numbers", reason: "plugin", ...needsPages,
+        run: session.commands.has(commands.headerFooterField) ? ({ session: current }) => current.insertPageNumber() : undefined,
+      },
       command("format.orientation", "Page orientation", commands.pageSetup, needsPages),
       "separator",
       { id: "format.table", label: "Table", children: [
@@ -321,9 +431,10 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
 // Strikethrough in the Format menu only. Spelling and grammar check is not there: the SDK has none.
 export function toolbar(session: DocSession): ToolEntry<Context>[] {
   const run = (target: CommandRef, params?: object) => commandRun(session, target, params);
+  const canSpace = session.commands.has(commands.paragraphSetting);
   return [
     ...historyTools<DocSession>(),
-    { type: "button", id: "tool.print", label: "Print", icon: Printer, run: run(commands.print) },
+    { type: "button", id: "tool.print", label: "Print", icon: Printer, shortcut: "Mod+P", run: run(commands.print) },
     { type: "button", id: "tool.paint-format", label: "Paint format", icon: PaintRoller, run: run(commands.paintFormat) },
     zoomTool<DocSession>(),
     "separator",
@@ -338,34 +449,76 @@ export function toolbar(session: DocSession): ToolEntry<Context>[] {
     { type: "stepper", id: "tool.size", label: "Font size", decrease: "Decrease font size", increase: "Increase font size", min: 1, max: 400,
       value: ({ format }) => format.size, run: (context, value) => execute(SetInlineFormatFontSizeCommand, { value })(context) },
     "separator",
-    { type: "button", id: "tool.bold", label: "Bold", icon: Bold, active: ({ format }) => Boolean(format.bold), run: execute(SetInlineFormatBoldCommand) },
-    { type: "button", id: "tool.italic", label: "Italic", icon: Italic, active: ({ format }) => Boolean(format.italic), run: execute(SetInlineFormatItalicCommand) },
-    { type: "button", id: "tool.underline", label: "Underline", icon: Underline, active: ({ format }) => Boolean(format.underline), run: execute(SetInlineFormatUnderlineCommand) },
+    { type: "button", id: "tool.bold", label: "Bold", icon: Bold, shortcut: "Mod+B", active: ({ format }) => Boolean(format.bold), run: execute(SetInlineFormatBoldCommand) },
+    { type: "button", id: "tool.italic", label: "Italic", icon: Italic, shortcut: "Mod+I", active: ({ format }) => Boolean(format.italic), run: execute(SetInlineFormatItalicCommand) },
+    { type: "button", id: "tool.underline", label: "Underline", icon: Underline, shortcut: "Mod+U", active: ({ format }) => Boolean(format.underline), run: execute(SetInlineFormatUnderlineCommand) },
     { type: "color", id: "tool.color", label: "Text color", icon: Baseline,
+      value: ({ format }) => format.textColor,
       run: (context, value) => execute(SetInlineFormatTextColorCommand, { value })(context),
       reset: { label: "Reset", run: execute(ResetInlineFormatTextColorCommand) } },
     { type: "color", id: "tool.highlight", label: "Highlight color", icon: Highlighter,
+      value: ({ format }) => format.highlightColor,
       run: (context, value) => execute(SetInlineFormatTextBackgroundColorCommand, { value })(context),
       reset: { label: "None", run: execute(ResetInlineFormatTextBackgroundColorCommand) } },
     "separator",
-    { type: "button", id: "tool.link", label: "Insert link", icon: Link, run: run(commands.link) },
-    { type: "button", id: "tool.comment", label: "Insert comment", icon: MessageSquarePlus, run: run(commands.comment) },
+    { type: "button", id: "tool.link", label: "Insert link", icon: Link, shortcut: "Mod+K", run: run(commands.link) },
+    { type: "button", id: "tool.comment", label: "Insert comment", icon: MessageSquarePlus, shortcut: "Mod+Alt+M", run: run(commands.comment) },
     { type: "button", id: "tool.image", label: "Insert image", icon: ImagePlus, run: run(commands.image) },
     "separator",
-    { type: "menu", id: "tool.align", label: "Align", icon: AlignLeft, arrow: true, entries: [
-      { id: "tool.align.left", label: "Left", icon: AlignLeft, run: execute(AlignLeftCommand) },
-      { id: "tool.align.center", label: "Center", icon: AlignCenter, run: execute(AlignCenterCommand) },
-      { id: "tool.align.right", label: "Right", icon: AlignRight, run: execute(AlignRightCommand) },
-      { id: "tool.align.justify", label: "Justified", icon: AlignJustify, run: execute(AlignJustifyCommand) },
+    { type: "menu", id: "tool.align", label: "Align", icon: AlignLeft, iconFor: ({ format }) => alignIcons[format.align ?? "left"], arrow: true, layout: "row", entries: [
+      { id: "tool.align.left", label: "Left", shortcut: "Mod+Shift+L", icon: AlignLeft, checked: ({ format }) => (format.align ?? "left") === "left", run: execute(AlignLeftCommand) },
+      { id: "tool.align.center", label: "Center", shortcut: "Mod+Shift+E", icon: AlignCenter, checked: ({ format }) => format.align === "center", run: execute(AlignCenterCommand) },
+      { id: "tool.align.right", label: "Right", shortcut: "Mod+Shift+R", icon: AlignRight, checked: ({ format }) => format.align === "right", run: execute(AlignRightCommand) },
+      { id: "tool.align.justify", label: "Justified", shortcut: "Mod+Shift+J", icon: AlignJustify, checked: ({ format }) => format.align === "justify", run: execute(AlignJustifyCommand) },
     ] },
-    { type: "button", id: "tool.spacing", label: "Line & paragraph spacing", icon: UnfoldVertical, run: run(commands.paragraph) },
-    { type: "button", id: "tool.list.check", label: "Checklist", icon: ListChecks, run: execute(CheckListCommand) },
-    { type: "menu", id: "tool.list.bullet", label: "Bulleted list", icon: List, primary: execute(BulletListCommand),
-      entries: bullets.map(([value, label]) => ({ id: `tool.list.bullet.${value}`, label, run: execute(BulletListCommand, { value }) })) },
-    { type: "menu", id: "tool.list.ordered", label: "Numbered list", icon: ListOrdered, primary: execute(OrderListCommand),
-      entries: numberings.map(([value, label]) => ({ id: `tool.list.ordered.${value}`, label, literal: true, run: execute(OrderListCommand, { value }) })) },
-    { type: "button", id: "tool.outdent", label: "Decrease indent", icon: IndentDecrease, run: run(commands.indent, { type: -1 }) },
-    { type: "button", id: "tool.indent", label: "Increase indent", icon: IndentIncrease, run: run(commands.indent, { type: 1 }) },
-    { type: "button", id: "tool.clear", label: "Clear formatting", icon: RemoveFormatting, run: run(commands.clearFormatting) },
+    { type: "menu", id: "tool.spacing", label: "Line & paragraph spacing", icon: UnfoldVertical, entries: [
+      ...(canSpace ? [
+        ...lineSpacings.map((item) => ({
+          id: `tool.spacing.${item.id}`, label: item.label, ...("literal" in item ? { literal: true } : {}),
+          checked: ({ format }: Context) => sameSpacing(format.lineSpacing, item.value),
+          run: ({ session: current }: Context) => current.setLineSpacing(item.value),
+        })),
+        "separator" as const,
+        {
+          id: "tool.spacing.before", label: "Add space before paragraph",
+          labelFor: ({ format }: Context) => (format.spaceAbove ?? 0) > 0
+            ? { key: "remove", label: "Remove space before paragraph" }
+            : { key: "add", label: "Add space before paragraph" },
+          run: ({ session: current }: Context) => current.toggleParagraphSpace("above"),
+        },
+        {
+          id: "tool.spacing.after", label: "Add space after paragraph",
+          labelFor: ({ format }: Context) => (format.spaceBelow ?? 0) > 0
+            ? { key: "remove", label: "Remove space after paragraph" }
+            : { key: "add", label: "Add space after paragraph" },
+          run: ({ session: current }: Context) => current.toggleParagraphSpace("below"),
+        },
+        "separator" as const,
+      ] : []),
+      { id: "tool.spacing.custom", label: "Custom spacing", run: ({ session: current }) => current.commands.execute(commands.paragraph) },
+    ] },
+    { type: "button", id: "tool.list.check", label: "Checklist", icon: ListChecks, shortcut: "Mod+Shift+9",
+      active: ({ format }) => Boolean(format.listType?.startsWith("CHECK_LIST")), run: execute(CheckListCommand) },
+    { type: "menu", id: "tool.list.bullet", label: "Bulleted list", icon: List, shortcut: "Mod+Shift+8", layout: "grid",
+      active: ({ format }) => Boolean(format.listType?.startsWith("BULLET_LIST")),
+      primary: execute(BulletListCommand),
+      entries: bullets.map(({ value, label, preview }) => ({
+        id: `tool.list.bullet.${value}`, label, preview,
+        checked: ({ format }) => format.listType === value,
+        run: execute(BulletListCommand, { value }),
+      })) },
+    { type: "menu", id: "tool.list.ordered", label: "Numbered list", icon: ListOrdered, shortcut: "Mod+Shift+7", layout: "grid",
+      active: ({ format }) => Boolean(format.listType?.startsWith("ORDER_LIST")),
+      primary: execute(OrderListCommand),
+      entries: numberings.map(({ value, label, preview }) => ({
+        id: `tool.list.ordered.${value}`, label, literal: true, preview,
+        checked: ({ format }) => format.listType === value,
+        run: execute(OrderListCommand, { value }),
+      })) },
+    { type: "button", id: "tool.outdent", label: "Decrease indent", icon: IndentDecrease, shortcut: "Mod+[",
+      run: session.commands.has(commands.indent) || canSpace ? ({ session: current }) => current.indent(-1) : undefined },
+    { type: "button", id: "tool.indent", label: "Increase indent", icon: IndentIncrease, shortcut: "Mod+]",
+      run: session.commands.has(commands.indent) || canSpace ? ({ session: current }) => current.indent(1) : undefined },
+    { type: "button", id: "tool.clear", label: "Clear formatting", icon: RemoveFormatting, shortcut: "Mod+\\", run: run(commands.clearFormatting) },
   ];
 }

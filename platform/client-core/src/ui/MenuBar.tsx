@@ -9,20 +9,47 @@ import { menuIcon } from "./menuIcons";
 
 type Run = (action: () => unknown) => void;
 
+/** Miniature 3-level stair-stepped list preview rendered in Google Docs bullet and numbering preset grids. */
+export function PresetPreview({ markers }: { markers: readonly [string, string, string] }) {
+  return <span className="ow-preset-preview" aria-hidden="true">
+    {markers.map((marker, level) => <span key={level} className="ow-preset-row">
+      <span className="ow-preset-marker">{marker}</span>
+      <span className="ow-preset-line"/>
+    </span>)}
+  </span>;
+}
+
 /** The entries of one menu or submenu. Base UI supplies the roles, the keyboard and the submenu timing. */
 function Entries<C>({ entries, context, run, locale, messages }: { entries: MenuEntry<C>[]; context: C; run: Run; locale: Locale; messages: string }) {
   return entries.map((entry, index) => {
     if (entry === "separator") return <Menu.Separator key={`separator-${index}`} className="ow-menu-separator"/>;
     const available = isAvailable(entry, context);
     const checked = entry.checked?.(context);
+    const label = entryLabel(messages, entry, locale, context);
     const Icon = entry.icon ?? menuIcon(entry.id);
+    if (entry.preview) {
+      const tileProps = {
+        className: "ow-preset-tile", "data-entry": entry.id, disabled: !available,
+        "aria-label": label,
+        "data-tooltip": available ? label : undefined,
+        title: available ? undefined : reasonText(entry, locale, context),
+      };
+      const act = () => run(() => entry.run!(context));
+      return entry.checked
+        ? <Menu.CheckboxItem key={entry.id} {...tileProps} checked={Boolean(checked)} closeOnClick onCheckedChange={act}>
+          <PresetPreview markers={entry.preview}/>
+        </Menu.CheckboxItem>
+        : <Menu.Item key={entry.id} {...tileProps} onClick={act}>
+          <PresetPreview markers={entry.preview}/>
+        </Menu.Item>;
+    }
     const shared = {
       className: "ow-menu-item", "data-entry": entry.id, disabled: !available,
       title: available ? undefined : reasonText(entry, locale, context),
     };
     const content = <>
       <span className="ow-menu-mark">{checked ? <Check size={18}/> : Icon ? <Icon size={18}/> : null}</span>
-      <span className="ow-menu-label">{entryLabel(messages, entry, locale, context)}</span>
+      <span className="ow-menu-label">{label}</span>
       {entry.shortcut && <kbd aria-hidden>{shortcutText(entry.shortcut)}</kbd>}
       {entry.children && <ArrowRight size={20} className="ow-menu-arrow" aria-hidden/>}
     </>;
@@ -30,7 +57,9 @@ function Entries<C>({ entries, context, run, locale, messages }: { entries: Menu
       <Menu.SubmenuTrigger {...shared}>{content}</Menu.SubmenuTrigger>
       <Menu.Portal>
         <Menu.Positioner className="ow-layer" sideOffset={0} alignOffset={-6}>
-          <Menu.Popup className="ow-menu nested"><Entries entries={entry.children} context={context} run={run} locale={locale} messages={messages}/></Menu.Popup>
+          <Menu.Popup className={entry.layout === "grid" ? "ow-menu nested ow-preset-grid" : "ow-menu nested"}>
+            <Entries entries={entry.children} context={context} run={run} locale={locale} messages={messages}/>
+          </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.SubmenuRoot>;

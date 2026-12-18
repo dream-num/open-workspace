@@ -23,13 +23,25 @@ export interface SelectionFormat {
   italic?: boolean;
   underline?: boolean;
   strikethrough?: boolean;
+  superscript?: boolean;
+  subscript?: boolean;
   font?: string;
   size?: number;
+  textColor?: string;
+  highlightColor?: string;
   /** The named style of the paragraph at the cursor of a document, as the SDK numbers them. */
   paragraphStyle?: number;
-  align?: "left" | "center" | "right";
+  align?: "left" | "center" | "right" | "justify";
   valign?: "top" | "middle" | "bottom";
   wrap?: boolean;
+  /** The list preset type of the active paragraph, such as `BULLET_LIST` or `ORDER_LIST_2`. */
+  listType?: string;
+  /** Line spacing multiplier of the active paragraph (e.g. 1, 1.15, 1.5, 2). */
+  lineSpacing?: number;
+  /** Space before the active paragraph, in points. */
+  spaceAbove?: number;
+  /** Space after the active paragraph, in points. */
+  spaceBelow?: number;
 }
 
 /** What the editor tells the shell about, between `watch` and the call of the function it returns. */

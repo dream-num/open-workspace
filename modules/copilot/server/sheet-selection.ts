@@ -4,21 +4,27 @@ import type { ResolvedContext, SheetAction } from "@open-workspace/copilot-contr
 
 const column = (letters: string) => [...letters.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
 
+// A coordinate is not a target. Only bind the active sheet if the remaining
+// words describe a direct read. Unknown names and qualifiers need normal selection.
+function activeReference(text: string) {
+  if (/\b(?:in|on|from)\s+(?!(?:the\s+)?(?:this|active|current|cell|range|row|column)\b)\p{L}/iu.test(text)) return false;
+  const rest = text
+    .replace(/\b(?:this|active|current)\s+(?:worksheet|sheet|spreadsheet|tab|table)\b/giu, " ")
+    .replace(/\b(?:do not guess|use only data you read)\b/giu, "")
+    .replace(/\b(?:please|read|show|display|get|give|tell|me|what|is|the|a|that|its|in|on|of|from|and|then|return|answer|only|exact|value|contents?|cell|label|first|last|rows?|column|entire|selected|range)\b/giu, "")
+    .replace(/(?:\u5f53\u524d|\u8fd9\u5f20)(?:\u7535\u5b50|\u5de5\u4f5c)?\u8868\u683c?/gu, "")
+    .replace(/\u8bf7|\u8bfb\u53d6?|\u663e\u793a|\u544a\u8bc9\u6211|\u5355\u5143\u683c|\u4e2d|\u7684|\u6570?\u503c|\u662f|\u4ec0\u4e48|\u591a\u5c11|\u53ea|\u56de\u7b54|\u8fd4\u56de|\u6570\u5b57/gu, "");
+  return /^[\s.,?\u3002\uff0c\uff1f]*$/u.test(rest);
+}
+
 /** Restrict source-only answers to direct lookups on the active worksheet. */
 export function sheetLookup(prompt: string) {
   if (/\b(?:summari[sz]e|explain|format|multiply|divide|sum|average|count|analy[sz]e|calculate|compare|write|update|create|export|send|edit|change|formula|translate)\b|\u6c42\u548c|\u8ba1\u7b97|\u5206\u6790|\u4fee\u6539|\u5199\u5165|\u516c\u5f0f/iu.test(prompt)) return;
 
-  // An address alone cannot establish which workbook or tab the person
-  // named. Leave qualified requests to normal tool selection.
-  const unqualified = prompt
-    .replace(/\b(?:(?:this|current|active)\s+(?:worksheet|spreadsheet|sheet|table|tab)|the sheet(?=[.!?]|$))\b(?!\s+(?:named|called|titled)\b)/giu, "")
-    .replace(/(?:\u5f53\u524d|\u8fd9\u5f20)(?:\u7535\u5b50|\u5de5\u4f5c)?\u8868\u683c?/gu, "");
-  if (/[!\uff01]\s*\$?[a-z]{1,3}\$?\d|\b(?:worksheet|workbook|spreadsheet|sheet|file|tab)\b|\u8868|\u6587\u4ef6|\u5de5\u4f5c\u7c3f/iu.test(unqualified)) return;
-  if (/\b(?:in|on|from)\s+(?!(?:the\s+)?(?:cell|range|row|column)\b|\$?[a-z]{1,3}\$?\d+\b)[\p{L}"'\[]/iu.test(unqualified)) return;
-
   const bare = prompt.replace(/\$?[A-Z]+\$?\d+\s*:\s*\$?[A-Z]+\$?\d+/gi, "");
   const cells = [...bare.matchAll(/(?<![\w])\$?([a-z]{1,3})\$?([1-9]\d*)(?![\w])/gi)];
   if (cells.length && /\b(?:value|cell|label|contents?|read|show)\b|\u5355\u5143\u683c|\u8bfb|\u503c/iu.test(prompt)) {
+    if (!activeReference(bare.replace(/\$?[a-z]{1,3}\$?[1-9]\d*/gi, " "))) return;
     const keys = new Set(cells.map(([, col, row]) => col.toUpperCase() + row));
     if (keys.size !== 1) return;
     const [, col, row] = cells[0];
@@ -27,6 +33,7 @@ export function sheetLookup(prompt: string) {
 
   const coordinates = /\u7b2c([1-9]\d*|[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341])\u884c\u7b2c([1-9]\d*|[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341])\u5217/u.exec(prompt);
   if (coordinates && /\u6570\u503c|\u7684\u503c/u.test(prompt) && prompt.split("\u7b2c").length === 3) {
+    if (!activeReference(prompt.replace(coordinates[0], " "))) return;
     const ordinal = (part: string) => Number(part) || "\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341".indexOf(part) + 1;
     return { row: ordinal(coordinates[1]), column: ordinal(coordinates[2]) };
   }

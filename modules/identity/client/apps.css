@@ -47,7 +47,7 @@
 .id-auth-card { padding: 20px 24px; margin-bottom: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
 .id-auth-card h2 { margin: 0 0 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .id-auth-card .ad-lead { margin-bottom: 16px; }
-.id-auth-card .id-note { max-width: 78ch; }
+.id-auth-card .id-note { max-width: 78ch; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .id-copy { grid-template-columns: 1fr; }
   .id-field-pair { grid-template-columns: 1fr; }

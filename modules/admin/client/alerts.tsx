@@ -243,7 +243,7 @@ export default function AlertCenter() {
           <dt>{t("admin.alerts.firstSeen")}</dt><dd>{formatDateTime(selected.firstSeenAt)}</dd>
           <dt>{t("admin.alerts.lastSeen")}</dt><dd>{formatDateTime(selected.lastSeenAt)}</dd>
         </dl>
-        <form className="al-form" onSubmit={(event) => void saveTriage(event)}>
+        <form className="ad-edit" onSubmit={(event) => void saveTriage(event)}>
           <label className="ad-field">
             {t("admin.alerts.triageStatus")}
             <SelectControl className="ad-input" aria-label={t("admin.alerts.triageStatus")} value={triageStatus} onChange={(event) => setTriageStatus(event.target.value as SecurityAlertStatus)}>

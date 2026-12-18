@@ -278,20 +278,20 @@ export default function Regions() {
 
     {regions && <section className="ad-section" aria-labelledby="rg-regions">
       <h2 id="rg-regions">{t("admin.regions.all")}</h2>
-      <table className="ad-table" aria-labelledby="rg-regions">
+      <div className="ad-scroll"><table className="ad-table ad-records" aria-labelledby="rg-regions">
         <thead><tr><th>{t("admin.regions.region")}</th><th>{t("admin.regions.where")}</th><th>{t("admin.regions.keeps")}</th><th>{t("admin.regions.computes")}</th>
           <th>{t("admin.regions.organizations")}</th><th><span className="ad-hidden">{t("admin.tasks.actions")}</span></th></tr></thead>
         <tbody>{regions.map((region) => <tr key={region.id}>
           <td>{region.name} <code className="ad-code">{region.id}</code>{region.home && <span className="ad-status">{t("admin.regions.thisDeployment")}</span>}</td>
-          <td>{region.place ?? ""}</td>
-          <td>{region.storage.join(", ")}</td>
-          <td>{region.processing.join(", ")}</td>
-          <td>{region.organizations}</td>
+          <td data-label={t("admin.regions.where")}>{region.place ?? ""}</td>
+          <td data-label={t("admin.regions.keeps")}>{region.storage.join(", ")}</td>
+          <td data-label={t("admin.regions.computes")}>{region.processing.join(", ")}</td>
+          <td data-label={t("admin.regions.organizations")}>{region.organizations}</td>
           <td className="ad-row-actions">{deployment && region.registered && !region.home && region.organizations === 0
             && <button type="button" className="ad-button" disabled={busy} aria-label={t("admin.regions.removeNamed", { region: region.name })}
               onClick={() => void act(() => capability("region.region.remove", { id: region.id, expectedVersion: region.version }))}>{t("admin.regions.remove")}</button>}</td>
         </tr>)}</tbody>
-      </table>
+      </table></div>
       {deployment ? <form className="rg-form" aria-label={t("admin.regions.register")} onSubmit={register}>
         <h3>{t("admin.regions.register")}</h3>
         <p className="ad-hint">{t("admin.regions.registerHint")}</p>
@@ -326,14 +326,14 @@ export default function Regions() {
         {move.error && <p className="ad-error" role="status">{move.error.message}</p>}
         {move.oldCopies && <p className="ad-hint">{move.oldCopies.state === "kept"
           ? t("admin.regions.oldKept", { region: move.source, when: when(move.oldCopies.until) }) : t("admin.regions.oldRemoved", { region: move.source })}</p>}
-        <table className="ad-table" aria-label={t("admin.regions.checks")}>
+        <div className="ad-scroll"><table className="ad-table" aria-label={t("admin.regions.checks")}>
           <thead><tr><th>{t("admin.regions.check")}</th><th>{t("admin.regions.result")}</th><th>{t("admin.regions.found")}</th></tr></thead>
           <tbody>{move.findings.map((finding, index) => <tr key={`${finding.check}:${index}`}>
             <td>{translateText(`admin.regions.check.${finding.check}`, finding.check)}</td>
             <td><span className={`ad-status rg-${finding.state}`}>{t(`admin.regions.finding.${finding.state}`)}</span></td>
             <td>{finding.message}</td>
           </tr>)}</tbody>
-        </table>
+        </table></div>
         {move.inventory.length > 0 && <p className="ad-hint">{t("admin.regions.inventory", {
           items: move.inventory.map((entry) => `${move.copied?.[entry.kind] ?? 0}/${entry.items} ${entry.kind}`).join(", "),
         })}</p>}

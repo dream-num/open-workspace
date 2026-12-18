@@ -397,7 +397,7 @@ function RuleDialog({ initial, workspace, onClose, onSaved }: { initial?: Retent
   }
 
   return <Dialog title={initial ? t("admin.retention.editRuleTitle") : t("admin.retention.addRuleTitle")} onClose={() => { if (!busy) onClose(); }}>
-    <div className="ret-form">
+    <div className="ad-edit">
       <label className="ad-field">
         {t("admin.retention.col.name")}
         <input type="text" className="ad-input" value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />
@@ -478,7 +478,7 @@ function HoldDialog({ workspace, onClose, onCreated }: { workspace?: string; onC
   }
 
   return <Dialog title={t("admin.retention.createHoldTitle")} onClose={() => { if (!busy) onClose(); }}>
-    <div className="ret-form">
+    <div className="ad-edit">
       <label className="ad-field">
         {t("admin.retention.col.name")}
         <input type="text" className="ad-input" value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />
@@ -536,7 +536,7 @@ function ReleaseHoldDialog({ hold, workspace, onClose, onReleased }: { hold: Leg
   }
 
   return <Dialog title={t("admin.retention.releaseHoldTitle")} onClose={() => { if (!busy) onClose(); }}>
-    <div className="ret-form">
+    <div className="ad-edit">
       <p>{t("admin.retention.releaseHoldLead", { name: hold.name })}</p>
       <label className="ad-field">
         {t("admin.retention.releaseReason")}

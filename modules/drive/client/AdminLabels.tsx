@@ -221,7 +221,7 @@ export default function AdminLabels() {
           <span>{t("drive.labels.admin.showArchived")}</span>
         </label>
       </div>
-      {labels.length === 0 ? <p className="ad-message">{t("drive.labels.admin.empty")}</p> : <table className="ad-table" aria-label={t("drive.labels.admin.title")}>
+      {labels.length === 0 ? <p className="ad-message">{t("drive.labels.admin.empty")}</p> : <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("drive.labels.admin.title")}>
         <thead>
           <tr>
             <th>{t("drive.labels.admin.name")}</th>
@@ -232,14 +232,14 @@ export default function AdminLabels() {
         </thead>
         <tbody>
           {labels.map((def) => <tr key={def.id}>
-            <td>
+            <td className="ad-record-title">
               <span className={`dl-badge dl-badge-${def.color ?? "gray"}`}><UserText>{def.name}</UserText></span>
               {def.rules?.noExternalSharing && <span className="dl-badge dl-badge-gray">{t("drive.labels.admin.ruleNoExternalSharing")}</span>}
               {def.rules?.noDownload && <span className="dl-badge dl-badge-gray">{t("drive.labels.admin.ruleNoDownload")}</span>}
               {def.description && <div className="dl-muted"><UserText>{def.description}</UserText></div>}
             </td>
-            <td>{def.fields.length ? def.fields.map((f) => `${f.name} (${t(`drive.labels.fieldType.${f.type}`)}${f.required ? "*" : ""})`).join(", ") : "—"}</td>
-            <td>{t(`drive.labels.state.${def.state}`)}</td>
+            <td data-label={t("drive.labels.admin.fields")}>{def.fields.length ? def.fields.map((f) => `${f.name} (${t(`drive.labels.fieldType.${f.type}`)}${f.required ? "*" : ""})`).join(", ") : "—"}</td>
+            <td className="ad-record-status">{t(`drive.labels.state.${def.state}`)}</td>
             <td>
               <div className="dl-actions">
                 <button type="button" className="ad-button" disabled={busy} onClick={() => startEdit(def)}>{t("drive.labels.admin.edit")}</button>
@@ -248,7 +248,7 @@ export default function AdminLabels() {
             </td>
           </tr>)}
         </tbody>
-      </table>}
+      </table></div>}
     </section>
   </>;
 }

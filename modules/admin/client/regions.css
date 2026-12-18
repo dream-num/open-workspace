@@ -22,7 +22,7 @@
 .rg-fields .ad-input { max-width: none; }
 .rg-move { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .rg-move h3 .ad-status { margin-inline-start: 8px; }
-.rg-move .ad-table { margin-top: 4px; }
+.rg-move .ad-scroll { margin-top: 4px; }
 .rg-trail { margin: 4px 0 0; padding-inline-start: 20px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-20); }
 .rg-trail span { color: var(--ow-color-on-surface-muted); }
 .rg-policy { margin: 0 0 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
@@ -39,7 +39,7 @@
 .ad-status.rg-ok { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
 .rg-compliance-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block-end: 12px; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
 
-@media (max-width: 600px) {
+@container admin-content (max-width: 600px) {
   .ad-table.rg-facts,
   .ad-table.rg-facts tbody,
   .ad-table.rg-facts tr,
@@ -54,7 +54,6 @@
   .rg-facts td .ad-code { overflow-wrap: anywhere; word-break: break-word; }
   .rg-form { padding: 16px; }
   .rg-fields { grid-template-columns: minmax(0, 1fr); }
-  .ad-section > .ad-table:not(.rg-facts) { display: block; overflow-x: auto; }
 }
 :root[data-form-factor="mobile"] .ad-shell .ad-table.rg-facts th,
 :root[data-form-factor="mobile"] .ad-shell .ad-table.rg-facts th[scope="row"],

@@ -75,9 +75,16 @@ test("STG-AT-03: an administrator manages pooled 5 TB storage, expands the pool,
     await drivesTable.locator("tbody tr", { hasText: "Team Media" }).getByRole("button", { name: "Set limit" }).click();
     const driveDialog = hedy.getByRole("dialog", { name: "Set storage limit for Team Media" });
     await expect(driveDialog).toBeVisible();
+    const saveLimit = driveDialog.getByRole("button", { name: "Save limit" });
+    await expect(saveLimit).toContainClass("ad-button primary");
+    const note = (await driveDialog.getByLabel("Note (optional)").boundingBox())!;
+    const button = (await saveLimit.boundingBox())!;
+    const gap = button.y - (note.y + note.height);
+    expect(gap).toBeGreaterThan(0);
+    expect(gap).toBeLessThan(note.height);
     await driveDialog.getByLabel("Storage limit").fill("10");
     await driveDialog.getByLabel("Limit unit").selectOption("MB");
-    await driveDialog.getByRole("button", { name: "Save limit" }).click();
+    await saveLimit.click();
     await expect(driveDialog).toBeHidden();
     await expect(drivesTable).toContainText("10 MB");
 

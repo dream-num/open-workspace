@@ -30,9 +30,9 @@
   align-items: start;
 }
 
-@media (max-width: 960px) {
+@container admin-content (max-width: 700px) {
   .ad-fb-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

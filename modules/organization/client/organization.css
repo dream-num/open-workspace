@@ -164,7 +164,8 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-dept-badge.archived { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .og-dept-checklist { max-height: 220px; overflow-y: auto; display: grid; gap: 6px; padding: 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
 .og-dept-checklist .og-check { margin-bottom: 0; }
-.og-dept-fieldset { border: 0; margin: 0 0 16px; padding: 0; }
+.og-dept-checklist .og-check > span { display: block; overflow-wrap: anywhere; }
+.og-dept-fieldset { min-width: 0; border: 0; margin: 0 0 16px; padding: 0; }
 .og-dept-fieldset legend { margin-bottom: 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
 .og-dept-empty { margin-top: 20px; display: grid; gap: 12px; }
 .og-dept-empty .ad-message { margin: 0; }

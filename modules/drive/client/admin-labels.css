@@ -20,10 +20,10 @@
 .dl-badge-red { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .dl-badge-purple { background: var(--ow-color-tertiary-container); color: var(--ow-color-tertiary); }
 .dl-muted { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
-@media (max-width: 960px) {
+@container admin-content (max-width: 760px) {
   .dl-meta-grid { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 720px) {
+@container admin-content (max-width: 640px) {
   .dl-field-grid { grid-template-columns: minmax(0, 1fr) auto; }
   .dl-field-grid > input.ad-input, .dl-field-grid > select.ad-input { grid-column: 1 / -1; }
   .dl-field-grid > button.ad-button { justify-self: end; }

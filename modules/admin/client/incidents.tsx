@@ -522,7 +522,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
     {activatingStop && (
       <Dialog title={t("admin.aiops.emergencyStop.dialogTitle")} onClose={() => setActivatingStop(false)}>
         <p className="al-summary">{t("admin.aiops.emergencyStop.dialogLead")}</p>
-        <form className="al-form" onSubmit={(event) => void submitActivateStop(event)}>
+        <form className="ad-edit" onSubmit={(event) => void submitActivateStop(event)}>
           <label className="ad-field">
             {t("admin.aiops.emergencyStop.reasonLabel")}
             <textarea

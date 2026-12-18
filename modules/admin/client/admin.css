@@ -133,6 +133,10 @@
 .ad-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
 .ad-button:disabled { opacity: .45; cursor: default; }
 .ad-edit { display: flex; flex-direction: column; gap: 8px; }
+/* The filter row's field width would become a height in a column. */
+.ad-edit > .ad-field { flex: 0 0 auto; max-width: none; }
+.app-dialog > .ad-edit { margin-block-start: 16px; gap: 12px; }
+.app-dialog .ad-edit textarea { min-height: 76px; padding: 8px 12px; font-family: inherit; resize: vertical; }
 .ad-input { box-sizing: border-box; height: var(--ow-control-height-default); max-width: 360px; padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 select.ad-input { min-height: var(--ow-control-height-default); height: auto; padding-block: 6px; padding-inline-end: 36px; }
 @supports (appearance: base-select) {
@@ -361,7 +365,7 @@ select.ad-input { min-height: var(--ow-control-height-default); height: auto; pa
 .ad-relay-group { display: grid; gap: 4px; min-width: 0; }
 .ad-relay-form .ad-field { flex: 0 0 auto; max-width: none; }
 .ad-relay-form textarea.ad-input { height: auto; min-height: 112px; padding: 8px 12px; max-width: none; resize: vertical; }
-@media (max-width: 860px) {
+@container admin-content (max-width: 600px) {
   .ad-relay-grid { grid-template-columns: minmax(0, 1fr); }
 }
 

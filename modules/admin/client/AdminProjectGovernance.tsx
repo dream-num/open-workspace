@@ -488,7 +488,7 @@ export default function AdminProjectGovernance() {
         ) : filtered.length === 0 ? (
           <p className="da-muted">{t("admin.decisions.emptyTypes")}</p>
         ) : (
-          <table className="da-table" data-testid="decision-types-table">
+          <div className="ad-scroll"><table className="da-table ad-records" data-testid="decision-types-table">
             <thead>
               <tr>
                 <th>{t("admin.decisions.col.name")}</th>
@@ -514,10 +514,10 @@ export default function AdminProjectGovernance() {
                       {!row.enabled && <span className="da-chip da-chip--muted">{t("admin.decisions.badge.disabled")}</span>}
                     </div>
                   </td>
-                  <td>{row.rationaleRequired ? t("admin.decisions.required") : t("admin.projects.optional")}</td>
-                  <td>{row.reviewPeriodDays !== undefined ? t("admin.decisions.daysValue", { days: row.reviewPeriodDays }) : "—"}</td>
-                  <td>{t(`admin.decisions.execKind.${row.executionTargetKind}`)}</td>
-                  <td>{row.outcomeSteps.length}</td>
+                  <td data-label={t("admin.decisions.col.rationale")}>{row.rationaleRequired ? t("admin.decisions.required") : t("admin.projects.optional")}</td>
+                  <td data-label={t("admin.decisions.col.reviewDays")}>{row.reviewPeriodDays !== undefined ? t("admin.decisions.daysValue", { days: row.reviewPeriodDays }) : "—"}</td>
+                  <td data-label={t("admin.decisions.col.execution")}>{t(`admin.decisions.execKind.${row.executionTargetKind}`)}</td>
+                  <td data-label={t("admin.decisions.col.steps")}>{row.outcomeSteps.length}</td>
                   <td>
                     <div className="da-actions">
                       <button
@@ -542,7 +542,7 @@ export default function AdminProjectGovernance() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </section>
 
@@ -588,7 +588,7 @@ export default function AdminProjectGovernance() {
         {holds.length === 0 ? (
           <p className="da-muted" style={{ marginTop: 12 }}>{t("admin.decisions.holdsEmpty")}</p>
         ) : (
-          <table className="da-table" style={{ marginTop: 14 }}>
+          <div className="ad-scroll"><table className="da-table ad-records">
             <thead>
               <tr>
                 <th>{t("admin.decisions.hold.colTarget")}</th>
@@ -601,14 +601,14 @@ export default function AdminProjectGovernance() {
             <tbody>
               {holds.map((h) => (
                 <tr key={h.id}>
-                  <td>
+                  <td className="ad-record-title">
                     {h.projectId
                       ? t("admin.decisions.hold.targetProject", { id: h.projectId })
                       : t("admin.decisions.hold.targetDecision", { id: h.decisionId ?? "" })}
                   </td>
-                  <td>{h.reason}</td>
-                  <td>{t("admin.decisions.hold.pinnedCount", { count: h.pinnedMaterialVersions.length })}</td>
-                  <td>
+                  <td data-label={t("admin.decisions.hold.colReason")}>{h.reason}</td>
+                  <td data-label={t("admin.decisions.hold.colPinned")}>{t("admin.decisions.hold.pinnedCount", { count: h.pinnedMaterialVersions.length })}</td>
+                  <td className="ad-record-status">
                     <span className={`da-chip ${h.active ? "da-chip--active" : "da-chip--muted"}`}>
                       {h.active ? t("admin.decisions.hold.active") : t("admin.decisions.hold.released")}
                     </span>
@@ -623,7 +623,7 @@ export default function AdminProjectGovernance() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </section>
     </div>

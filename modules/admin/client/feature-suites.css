@@ -12,6 +12,7 @@
 
 .fs-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -20,6 +21,10 @@
   background: var(--ow-color-surface-container-low);
   border: 1px solid var(--ow-color-outline-variant);
   font-size: 13px;
+}
+
+.fs-banner > span {
+  flex: 1 1 280px;
 }
 
 .fs-group {
@@ -73,6 +78,8 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .fs-card-title {

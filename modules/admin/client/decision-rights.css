@@ -189,6 +189,16 @@
   align-items: center;
 }
 
+@media (max-width: 600px) {
+  .dr-subject-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dr-subject-row .ad-button {
+    justify-self: end;
+  }
+}
+
 .dr-guardrail {
   padding: 12px 14px;
   border-radius: var(--ow-radius-12);

@@ -135,10 +135,12 @@ test("an administrator evaluates and triages security alerts in Alert center and
   await alertRow.getByRole("button", { name: "Triage", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Organization data export requested" });
   await expect(dialog).toBeVisible();
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeInViewport({ ratio: 1 });
   await dialog.getByLabel("Triage status", { exact: true }).selectOption("acknowledged");
   await dialog.getByLabel("Assignee", { exact: true }).fill("local-user");
   await dialog.getByLabel("Resolution note", { exact: true }).fill("Verified scheduled quarterly backup export.");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await save.click();
   await expect(dialog).toBeHidden();
   await expect(alertRow.getByText("Acknowledged", { exact: true })).toBeVisible();
   await expect(alertRow.getByText("Assigned to local-user", { exact: true })).toBeVisible();

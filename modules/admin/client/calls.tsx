@@ -66,15 +66,15 @@ export default function Calls() {
 
       <section className="ad-section" aria-labelledby="calls-checks">
         <h2 id="calls-checks">{t("admin.calls.checks")}</h2>
-        <table className="ad-table" aria-labelledby="calls-checks">
+        <div className="ad-scroll"><table className="ad-table ad-records" aria-labelledby="calls-checks">
           <thead><tr><th>{t("admin.operations.check")}</th><th>{t("admin.operations.state")}</th><th>{t("admin.operations.affects")}</th><th>{t("admin.operations.says")}</th></tr></thead>
           <tbody>{report.checks.map((check) => <tr key={check.id}>
             <td><CheckName id={check.id}/></td>
-            <td><span className={`ad-status rg-${check.state}`}>{t(`admin.operations.state.${check.state}`)}</span></td>
-            <td>{t(`admin.operations.affects.${check.affects}`)}</td>
-            <td>{check.message}</td>
+            <td data-label={t("admin.operations.state")}><span className={`ad-status rg-${check.state}`}>{t(`admin.operations.state.${check.state}`)}</span></td>
+            <td data-label={t("admin.operations.affects")}>{t(`admin.operations.affects.${check.affects}`)}</td>
+            <td data-label={t("admin.operations.says")}>{check.message}</td>
           </tr>)}</tbody>
-        </table>
+        </table></div>
         <p><button type="button" className="ad-button" disabled={busy} onClick={() => void load()}>{t("admin.calls.again")}</button></p>
       </section>
     </>}

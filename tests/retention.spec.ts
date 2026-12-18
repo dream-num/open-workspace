@@ -31,11 +31,13 @@ test("an administrator configures retention rules, places and releases a legal h
     await hedy.getByRole("button", { name: "Add retention rule" }).click();
     const ruleDialog = hedy.getByRole("dialog", { name: "Add retention rule" });
     await expect(ruleDialog).toBeVisible();
+    const saveRule = ruleDialog.getByRole("button", { name: "Save rule" });
+    await expect(saveRule).toBeInViewport({ ratio: 1 });
     await ruleDialog.getByLabel("Name").fill("Chat 30-day expiry");
     await ruleDialog.getByLabel("App").selectOption("chat");
     await ruleDialog.getByLabel("Action").selectOption("expire");
     await ruleDialog.getByLabel("Retention days").fill("30");
-    await ruleDialog.getByRole("button", { name: "Save rule" }).click();
+    await saveRule.click();
     await expect(ruleDialog).toBeHidden();
 
     const rulesTable = hedy.getByRole("table", { name: "Retention rules" });
@@ -56,10 +58,12 @@ test("an administrator configures retention rules, places and releases a legal h
     await hedy.getByRole("button", { name: "Create legal hold" }).click();
     const holdDialog = hedy.getByRole("dialog", { name: "Create legal hold" });
     await expect(holdDialog).toBeVisible();
+    const placeHold = holdDialog.getByRole("button", { name: "Place hold" });
+    await expect(placeHold).toBeInViewport({ ratio: 1 });
     await holdDialog.getByLabel("Name").fill("Litigation Hold 2026");
     await holdDialog.getByLabel("App").selectOption("chat");
     await holdDialog.getByLabel("Reason").fill("Preserve Chat messages for legal review");
-    await holdDialog.getByRole("button", { name: "Place hold" }).click();
+    await placeHold.click();
     await expect(holdDialog).toBeHidden();
 
     const holdsTable = hedy.getByRole("table", { name: "Legal holds" });

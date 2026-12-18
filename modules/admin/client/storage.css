@@ -227,12 +227,6 @@
   font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display);
 }
 
-.stg-dialog-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .stg-dialog-actions {
   display: flex;
   flex-wrap: wrap;

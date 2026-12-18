@@ -3,9 +3,6 @@
 .ret-scroll .ad-table { margin-top: 8px; }
 .ret-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ret-meta { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); margin-top: 2px; }
-.ret-form { display: flex; flex-direction: column; gap: 12px; }
-.ret-form .ad-field { max-width: none; }
-.ret-form textarea { min-height: 76px; padding: 8px 12px; font-family: inherit; resize: vertical; }
 .ret-check-card { padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
 .ret-check-card > .ad-hint { margin-bottom: 12px; }
 .ret-discovery-notice { max-width: 78ch; }

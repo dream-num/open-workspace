@@ -17,8 +17,6 @@
 .al-detail-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 12px 0 16px; font-size: 13px; }
 .al-detail-list dt { color: var(--ow-color-on-surface-variant); font-weight: 500; }
 .al-detail-list dd { margin: 0; color: var(--ow-color-on-surface); word-break: break-word; }
-.al-form { display: flex; flex-direction: column; gap: 12px; }
-.al-form textarea { min-height: 76px; padding: 8px 12px; font-family: inherit; resize: vertical; }
 .al-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 
 :root[data-form-factor="mobile"] .al-toolbar-end { margin-inline-start: 0; }

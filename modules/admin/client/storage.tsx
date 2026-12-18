@@ -494,7 +494,7 @@ export default function Storage() {
           : t("admin.storage.editDriveLimitTitle", { name: editingDrive!.name })}
         onClose={() => { setEditingUser(undefined); setEditingDrive(undefined); setDialogFailure(""); }}
       >
-        <form className="stg-dialog-form" onSubmit={(event) => void saveOverride(event)}>
+        <form className="ad-edit" onSubmit={(event) => void saveOverride(event)}>
           {dialogFailure && <p className="ad-message" role="alert">{dialogFailure}</p>}
           <div className="ad-field">
             <label htmlFor="stg-override-val">{t("admin.storage.overrideLimitLabel")}</label>
@@ -526,7 +526,7 @@ export default function Storage() {
           </div>
           <div className="stg-dialog-actions">
             <button type="button" className="ad-button" onClick={() => { setEditingUser(undefined); setEditingDrive(undefined); setDialogFailure(""); }}>{t("admin.storage.cancel")}</button>
-            <button type="submit" className="ad-primary" disabled={busy}>{t("admin.storage.saveLimit")}</button>
+            <button type="submit" className="ad-button primary" disabled={busy}>{t("admin.storage.saveLimit")}</button>
           </div>
         </form>
       </Dialog>

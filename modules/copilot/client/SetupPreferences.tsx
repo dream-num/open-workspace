@@ -3,11 +3,12 @@ import { useModelsConfigured, useSession } from "@open-workspace/client-core/acc
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { AtSign, Lock, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
+import { Lock, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
 import type { EffectiveSetting } from "@open-workspace/core/configuration";
 import { administers } from "@open-workspace/core/organization";
 import { PERSONAL_SKILLS_SETTING, skillCapabilities as skills, type SkillTemplate, type SkillView } from "@open-workspace/core/skills";
 import { PROACTIVE_RULE, type AgentRule } from "@open-workspace/copilot-contracts";
+import { SkillIcon } from "./SkillChip";
 import { loadSkills } from "./skill-store";
 
 const SkillPickerModal = lazy(() => import("./SkillPickerModal"));
@@ -174,7 +175,7 @@ export function SetupPreferences({ agentId }: { agentId: string }) {
           {!personalSkills && <p className="cp-pref-meta">{t("copilot.setup.preferences.skillsOff")}</p>}
           {activeSkills.length > 0 ? <ul className="cp-skill-chips" aria-label={t("copilot.setup.preferences.activeSkills")}>
             {visibleChips.map((skill) => <li key={skill.id} className="cp-skill-chip" data-scope={skill.scope}>
-              <AtSign size={14} aria-hidden="true"/>
+              <SkillIcon size={14}/>
               <span className="cp-skill-chip-name">{skill.name}</span>
               {skill.scope === "organization" && <span className="cp-skill-chip-org">{t("copilot.skillPicker.badge.org")}</span>}
               <button

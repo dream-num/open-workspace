@@ -1,13 +1,14 @@
+import type { SkillToken } from "./PromptDraft";
 import type { conversationStore } from "./store";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { appById, appName } from "@open-workspace/client-core/apps";
+import { appById, appName, apps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { CONTEXT_MAX_RESOURCES } from "@open-workspace/core/surface";
 import { meetingPreviewSourceChanges, secretarySourceChanges, type RunSourceSelection } from "@open-workspace/copilot-contracts";
 
-export interface SourceOption { selection: RunSourceSelection; name: string; detail: string }
+export interface SourceOption { selection: RunSourceSelection; name: string; detail: string; app?: string }
 export const sourceKey = (item: RunSourceSelection) => JSON.stringify(item.kind === "workspace" ? [item.kind, item.type] : [item.kind, item.connector, item.connection]);
 export const sourceName = (option: SourceOption) => [option.name, option.detail].filter(Boolean).join(" · ");
 const sourceChanges = ["authorization.access.changed", "knowledge.indexing.changed", "automation.connector.changed", "automation.connection.connected", "automation.connection.disconnected", "automation.connection.changed"];
@@ -56,9 +57,9 @@ async function options(t: ReturnType<typeof useT>) {
   const found = new Map<string, SourceOption>();
   const add = (option: SourceOption) => found.set(sourceKey(option.selection), option);
   if (workspace.status === "fulfilled") for (const { type, module } of workspace.value.sources) {
-    const app = appById(module);
+    const app = appById(module) ?? apps().find(item => item.service === module);
     const label = workspaceLabels[module]?.[type.slice(module.length + 1)];
-    add({ selection: { kind: "workspace", type }, name: label ? t(label) : app ? appName(app) : type, detail: "" });
+    add({ selection: { kind: "workspace", type }, name: label ? t(label) : app ? appName(app) : type, detail: "", app: app?.id });
   }
   if (operations.status === "fulfilled") {
     const connectors = new Map(outside.status === "fulfilled" ? outside.value.connectors.map(c => [c.id, c] as const) : []);
@@ -146,7 +147,7 @@ export function useTurnSources(identity: string | undefined, requested: boolean)
 }
 
 const draftKey = "ows.privateSecretary.sourceAuthorization";
-interface PendingDraft { scope: string; session?: string; text: string; dictated: boolean; selected: RunSourceSelection[] }
+interface PendingDraft { scope: string; session?: string; text: string; tokens?: SkillToken[]; dictated: boolean; selected: RunSourceSelection[] }
 
 /** Kept in this tab only, for a sign-in that leaves the workspace. Never restore another person's or an earlier secretary's conversation. */
 export function saveSourceDraft(draft: PendingDraft) { sessionStorage.setItem(draftKey, JSON.stringify(draft)); }
@@ -159,6 +160,9 @@ export function takeSourceDraft(scope: string): PendingDraft | undefined {
     sessionStorage.removeItem(draftKey);
     if ((draft.session !== undefined && typeof draft.session !== "string") || typeof draft.text !== "string" || typeof draft.dictated !== "boolean" ||
         !Array.isArray(draft.selected) || draft.selected.length > CONTEXT_MAX_RESOURCES) return;
+    if (!Array.isArray(draft.tokens) || !draft.tokens.every((token, i, tokens) => token && Number.isInteger(token.start) &&
+      Number.isInteger(token.end) && token.start >= (tokens[i - 1]?.end ?? 0) && token.end > token.start + 2 &&
+      (draft.text[token.start] === "@" || draft.text.startsWith(" @", token.start)) && draft.text[token.end - 1] === " ")) delete draft.tokens;
     if (draft.selected.every(s => s && ((s.kind === "workspace" && typeof s.type === "string") ||
       (s.kind === "connection" && typeof s.connection === "string" && typeof s.connector === "string" && (s.authorization === undefined || typeof s.authorization === "string"))))) return draft;
   } catch { /* The browser may have discarded its tab storage. */ }

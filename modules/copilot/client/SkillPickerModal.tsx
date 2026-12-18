@@ -4,7 +4,7 @@ import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { AtSign, Building, FileUp, Import, Search, X } from "@open-workspace/client-core/ui/icons";
+import { Building, FileUp, Import, Search, X } from "@open-workspace/client-core/ui/icons";
 import {
   readSkillMarkdown,
   SKILL_LIMITS,
@@ -18,6 +18,7 @@ import {
   type SkillText,
   type SkillView,
 } from "@open-workspace/core/skills";
+import { SkillIcon } from "./SkillChip";
 import { loadSkills, localizedSkillTemplate, matchesTemplateId } from "./skill-store";
 
 /*
@@ -606,7 +607,7 @@ export default function SkillPickerModal({
           <section className="cp-picker-block">
             <h4>{t("copilot.skillPicker.howToUse")}</h4>
             <p className="cp-picker-example">
-              <AtSign size={14} aria-hidden="true"/>
+              <SkillIcon size={14}/>
               <code>{selected.examplePrompt.replace(/^@/, "")}</code>
             </p>
             <p className="cp-picker-security">{t("copilot.skillPicker.neverWidens")}</p>

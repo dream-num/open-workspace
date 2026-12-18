@@ -60,6 +60,8 @@ export interface AgentTask {
   officeFiles?: ReadonlyMap<string, string | null>;
   /** Initial schemas for a large interactive catalog. The rest stay available to the run by lookup. */
   initialTools?: string[];
+  /** Refresh an explicitly named, previously reviewed target through the normal tool gates. */
+  initialRead?: { name: string; input: Record<string, unknown> };
   contextSources?: ContextSources;
   /** Optional inline raster images attached to this turn for vision-capable chat models. */
   images?: { type: "image"; data: string; mimeType: string }[];

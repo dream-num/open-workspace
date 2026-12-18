@@ -397,6 +397,12 @@ export interface MailPolicyQuery {
 export interface MailPolicyUpdate extends MailPolicyQuery, MailPolicyValues {
   version: string;
   expectedAddress?: string;
+  /** Reject a save if the reviewed policy sources or member permissions changed. */
+  expectedReview?: string;
+  /** Intentionally create or change an address's own outbound rule in an assistant conversation. */
+  overrideOutbound?: true;
+  /** Intentionally create the address rule paused, for later activation. */
+  stageOnly?: true;
   /** Explicitly remove the address's outbound override in an assistant conversation. */
   inheritOutbound?: true;
   options?: GroupMailOptions;
@@ -426,6 +432,7 @@ export interface MailPolicyView {
   groupId?: string;
   matchedGroup?: { name: string; by: "exactEmail" | "id"; sameNameCount: number };
   review?: GroupMailReview;
+  reviewHash?: string;
   targets?: { scope: MailPolicyTarget; id: string; name: string }[];
   identities?: GroupMailIdentity[];
 }

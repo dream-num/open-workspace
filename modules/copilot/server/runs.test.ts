@@ -32,7 +32,7 @@ import type { Profiles } from "./profile.ts";
 import { createAgents } from "./workspace-agent.ts";
 import { createPolicy, policySettings } from "./policy.ts";
 import { createRuns, talksWithItsPerson } from "./runs.ts";
-import { addressReview } from "./mail-review.ts";
+import { addressReview, cancelMailPreview } from "./mail-review.ts";
 import type { StoredRun } from "./repository.ts";
 import { situation } from "./prompt.ts";
 import { ADMIN_CONTEXT_PROVIDER } from "@open-workspace/core/surface";
@@ -1113,6 +1113,101 @@ test("BP25: planned saves and reads retain each reviewed version across a clarif
   assert.ok(!Object.hasOwn(partial.record(read, read.capability, view("east", "1")) as object, "reviewConflict"));
 });
 
+test("BP25: bind confirmations to the reviewed members and preserve inherited outbound", () => {
+  const read = (): StoredRun["steps"][number] => ({
+    call: "read", capability: "mail.external.get", effect: "none", outcome: "done", at: 1, target: false, title: "Review",
+  });
+  const view = { groupId: "help", address: "help@example.test", version: "1", own: {}, effective: { outbound: true },
+    review: { complete: true }, reviewHash: "a".repeat(64) };
+  const input = { scope: "address", id: view.groupId, version: view.version, expectedAddress: view.address, options: { active: true } };
+  const preview = addressReview([]);
+  const step = read();
+  const material = preview.record(step, step.capability, view) as object;
+  assert.ok(!Object.hasOwn(material, "reviewHash"));
+  const follow = addressReview([{ state: "done", steps: [step] }]);
+  assert.equal(follow.previousAddress("Confirm HELP@example.test."), view.address);
+  assert.equal(follow.previousAddress("Use helps@example.test"), undefined);
+  assert.equal(follow.previousAddress("Compare help@example.test with help2@example.test"), undefined);
+  assert.equal(follow.previousAddress("Apply it to the same address"), undefined);
+  assert.equal(preview.previousAddress("Confirm help@example.test"), undefined);
+  follow.record(read(), step.capability, view);
+  assert.deepEqual(follow.check(input), { ...input, expectedReview: view.reviewHash });
+  assert.throws(() => follow.check({ ...input, expectedReview: "c".repeat(64) }), { code: "conflict" });
+  assert.throws(() => follow.check({ ...input, outbound: true }), { code: "invalid_input" });
+  assert.doesNotThrow(() => follow.check({ ...input, outbound: true, overrideOutbound: true }));
+  assert.throws(() => follow.check({ ...input, outbound: false }), { code: "invalid_input" });
+  assert.doesNotThrow(() => follow.check({ ...input, outbound: false, overrideOutbound: true }));
+  const repeat = follow.record(read(), step.capability, view) as object;
+  assert.ok(Object.hasOwn(repeat, "unchanged"));
+  const changed = follow.record(read(), step.capability, { ...view, reviewHash: "b".repeat(64) }) as object;
+  assert.ok(Object.hasOwn(changed, "reviewConflict"));
+  assert.throws(() => follow.check(input), { code: "conflict" });
+  follow.record(read(), step.capability, view);
+  assert.throws(() => follow.check(input), { code: "conflict" });
+});
+
+test("BP25: reject a mistyped version without reporting an edit when both address reviews match", () => {
+  const read = (): StoredRun["steps"][number] => ({
+    call: "read", capability: "mail.external.get", effect: "none", outcome: "done", at: 1, target: false, title: "Review",
+  });
+  const view = { groupId: "help", address: "help@example.test", version: "0", reviewHash: "a".repeat(64) };
+  const target = { scope: "address", id: view.groupId, expectedAddress: view.address, version: "0" };
+  const wrong = { ...target, version: "1", options: { active: true } };
+  const preview = addressReview([]);
+  const step = read();
+  preview.record(step, step.capability, view);
+  assert.throws(() => preview.check(wrong), { code: "conflict" });
+  const confirm = addressReview([{ state: "done", steps: [step] }]);
+  const result = confirm.record(read(), step.capability, view) as { writeTarget: object };
+  assert.deepEqual(result.writeTarget, target);
+  assert.throws(() => confirm.check(wrong), { code: "invalid_input", message: /Copy version "0"/ });
+  const corrected = { ...wrong, version: "0" };
+  assert.deepEqual(confirm.check(corrected), { ...corrected, expectedReview: view.reviewHash });
+  confirm.record(read(), step.capability, { ...view, version: "1", reviewHash: "b".repeat(64) });
+  assert.throws(() => confirm.check(corrected), { code: "conflict" });
+  assert.throws(() => confirm.check(wrong), { code: "conflict" });
+});
+
+test("BP25: withdraw only a read-only proposal and distinguish staging from enabling delivery", () => {
+  const step: StoredRun["steps"][number] = {
+    call: "read", capability: "mail.external.get", effect: "none", outcome: "done", at: 1, target: false, title: "Review",
+  };
+  const review = addressReview([]);
+  const address = "help@example.test";
+  const result = review.record(step, step.capability, { groupId: "help", address, version: "0", options: { active: false } });
+  assert.match(JSON.stringify(result), /active=true/);
+  const prior = { state: "done" as const, prompt: "Configure this group mailbox. Show the plan first.", steps: [step] };
+  assert.ok(cancelMailPreview("Discard the proposal. Do not apply.", prior));
+  assert.ok(cancelMailPreview("撤销刚才的方案，不要执行，也别发信。", prior));
+  assert.ok(!cancelMailPreview("撤销刚才的方案，改为只收内部邮件。", prior));
+  assert.ok(!cancelMailPreview("Cancel the plan", { ...prior, state: "waiting" }));
+  assert.ok(!cancelMailPreview("Cancel the plan", { ...prior, steps: [{ ...step, effect: "write" }] }));
+  assert.ok(!cancelMailPreview("Cancel the plan", { ...prior, steps: [] }));
+  const change = { scope: "address", id: "help", expectedAddress: address, version: "0", options: { active: false } };
+  assert.throws(() => review.check(change), /stageOnly/);
+  assert.doesNotThrow(() => review.check({ ...change, stageOnly: true }));
+  assert.throws(() => review.check({ ...change, stageOnly: true, options: { active: true } }), /stageOnly/);
+  assert.doesNotThrow(() => review.check({ ...change, options: { active: true } }));
+});
+
+test("BP25: changing send-as roles preserves a local outbound block before approval", () => {
+  const review = addressReview([]);
+  const step: StoredRun["steps"][number] = {
+    call: "read", capability: "mail.external.get", effect: "none", outcome: "done", at: 1, target: false, title: "Review",
+  };
+  const view = { groupId: "desk", address: "desk@example.test", version: "1", own: { outbound: false },
+    effective: { outbound: false }, reviewHash: "a".repeat(64) };
+  const result = review.record(step, step.capability, view) as { outboundRestriction?: string };
+  assert.match(result.outboundRestriction ?? "", /External delivery is blocked/);
+  const proposal = { scope: "address", id: view.groupId, version: view.version, expectedAddress: view.address,
+    inbound: "domains", domains: ["partner.test"], options: { active: true, sendAs: "managers", reply: "group" } };
+  assert.throws(() => review.check({ ...proposal, outbound: true }), /Keep outbound: false/);
+  assert.throws(() => review.check({ ...proposal, outbound: false, overrideOutbound: true }), { code: "invalid_input" });
+  const kept = { ...proposal, outbound: false };
+  assert.deepEqual(review.check(kept), { ...kept, expectedReview: view.reviewHash });
+  assert.doesNotThrow(() => review.check({ ...proposal, outbound: true, overrideOutbound: true }));
+});
+
 test("BP25: a concurrent address edit stops the current turn before approval, then permits a freshly confirmed proposal", async t => {
   const repository = memoryCopilot();
   const entries = [catalogTool("mail.external.get", "mail"), catalogTool("mail.external.set", "mail", "command")];
@@ -1126,8 +1221,10 @@ test("BP25: a concurrent address edit stops the current turn before approval, th
     if (id === "mail.external.set") { writes++; version = "2"; }
     return { groupId: "help", address, version, own: version === "0" ? {} : { outbound: false } };
   };
+  // The memory store breaks equal start times by ID. Give each simulated turn a distinct time.
+  let clock = 1_000;
   const runs = createRuns({
-    repository, registry: capabilities, contexts, profiles, settings,
+    repository, registry: capabilities, contexts, profiles, settings, now: () => ++clock,
     provider: {
       ...scripted(async () => ({ answer: "", state: "done" })),
       start(task, tools, hooks) {

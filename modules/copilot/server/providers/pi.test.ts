@@ -532,6 +532,26 @@ test("what the person says during a run reaches the model at the next turn", asy
   assert.deepEqual(asked[1].messages.slice(-1), [{ role: "user", content: "Use column C instead." }]);
 });
 
+test("a selected refresh uses the normal read gate before generation and cannot invoke a write", async () => {
+  const write: AgentTool = { ...sheetRead, name: "office_sheet_write", capability: "office.sheet.write", effect: "write" };
+  const { models, asked } = scriptedModels([{ text: "Ready." }, { text: "Refused." }]);
+  const provider = piProvider(models);
+  const task = {
+    system: "S", history: [{ prompt: "Read it", answer: "Already read." }], prompt: "Apply", use: "copilot.chat",
+    maxTurns: 3, context, initialTools: [sheetRead.name, write.name], initialRead: { name: sheetRead.name, input: { id: "budget" } },
+  };
+  const { hooks, after } = recorder();
+  await provider.start(task, [sheetRead, write], hooks).done;
+  assert.deepEqual(after, ["office.sheet.read:ok"]);
+  assert.equal(asked.length, 1);
+  assert.match(JSON.stringify(asked[0].messages.at(-1)), /budget/);
+  const blocked = recorder(() => ({ allow: false, outcome: "refused", reason: "Access refused." }));
+  await provider.start(task, [sheetRead, write], blocked.hooks).done;
+  assert.match(JSON.stringify(asked[1].messages.at(-1)), /Access refused/);
+  assert.throws(() => provider.start({ ...task, initialRead: { name: write.name, input: {} } }, [write], hooks), /read-only/);
+  assert.throws(() => provider.start(task, [], hooks), /read-only/);
+});
+
 test("a lookup discloses matching schemas on the next call only and keeps the execution gate", async () => {
   const { models, asked } = scriptedModels([
     { toolCalls: [{ id: "find", name: "find_workspace_tools", input: { query: "office.sheet.read" } }] },

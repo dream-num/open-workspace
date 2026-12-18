@@ -47,7 +47,7 @@ export interface StoredRun {
   endedAt?: number;
   error?: string;
   /** Private step metadata is never exposed in the public run view. */
-  steps: (RunStep & { pendingRequest?: string; addressReviews?: { groupId: string; addressHash: string; version: string }[] })[];
+  steps: (RunStep & { pendingRequest?: string; addressReviews?: { groupId: string; addressHash: string; version: string; reviewHash?: string }[] })[];
   /** What the run made: the files a call answered with. */
   artifacts: ResourceRef[];
   /** The skills it was given (WA6). */

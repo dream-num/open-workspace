@@ -43,7 +43,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await ok("organization.group.member.add", { id, kind: "user", member, role: member === "ada" ? "manager" : "member" });
     }
     type View = {
-      groupId?: string; address?: string;
+      groupId?: string; address?: string; reviewHash?: string;
       review?: { distributionEnabled: boolean; selfJoin: boolean; total: number; members: {
         name: string; role: string; hasMailbox: boolean; subscribed: boolean; personalOutbound: boolean; sendAs: string;
       }[] };
@@ -147,7 +147,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const department = await ok<{ id: string }>("organization.department.create", { name: "Operations" });
     const child = await ok<{ id: string }>("organization.department.create", { name: "East", parentId: department.id });
     await ok("organization.member.departments.set", { userId: "ada", primaryDepartmentId: child.id });
+    const reviewed = await tool("mail_external_get", { scope: "address", id: list });
+    assert.match(reviewed.reviewHash, /^[a-f0-9]{64}$/);
     await set("department", department.id, { inbound: "internal", outbound: false });
+    // A department change affects a manager's ability to send without editing the address.
+    const latest = await get("address", id);
+    assert.equal(latest.version, reviewed.version);
+    assert.notEqual(latest.reviewHash, reviewed.reviewHash);
+    const staleReview = { ...write, version: reviewed.version, expectedReview: reviewed.reviewHash, inbound: "internal" };
+    assert.equal((await srv.capability("mail.external.set", staleReview, hedy)).status, 409);
+    assert.deepEqual(await get("address", id), latest);
     const inherited = await get("user", "ada");
     assert.equal(inherited.effective.inbound, "internal");
     assert.equal(inherited.sources.inbound.layer, "department");

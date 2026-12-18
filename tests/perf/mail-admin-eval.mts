@@ -29,7 +29,7 @@ type Request = Action & { state: string; mayDecide: boolean; plan?: { acts: Acti
 type Fixture = NonNullable<Awaited<ReturnType<typeof nativeMailServer>>>;
 type View = {
   version: string; own: Record<string, unknown>; effective: Record<string, unknown>; sources: Record<string, { layer: string }>;
-  options?: object; groupId?: string; identities?: { id: string; outbound: boolean }[]; targets?: object[];
+  options?: object; groupId?: string; reviewHash?: string; identities?: { id: string; outbound: boolean }[]; targets?: object[];
 };
 type Turn = { stage: string; prompt: string; answer: string; state: string; steps: Step[]; calls: ModelCall[]; error?: string };
 export type Report = {
@@ -160,7 +160,9 @@ async function exercise(t: TestContext, report: Report, save: () => void) {
   facts.actions = acts;
   const own = { ...baseline.address.own, inbound: "domains", domains: [domain] };
   const options = { active: true, sendAs: "managers", reply: "group" };
-  const expected = { scope: "address", id, version: baseline.address.version, expectedAddress: list, ...own, options };
+  assert.match(baseline.address.reviewHash ?? "", /^[a-f0-9]{64}$/);
+  const expected = { scope: "address", id, version: baseline.address.version, expectedAddress: list,
+    expectedReview: baseline.address.reviewHash, ...own, options };
   facts.expected = expected;
   stage("parameters");
   assert.equal(acts[0]?.capability, "mail.external.set");
@@ -229,7 +231,10 @@ await test("BP25 live administrator tasks", { concurrency: Math.min(models.lengt
   const jobs = scenarios.flatMap((scenario, index) => models.map((model, m) => ({ scenario, model, name: String(index + 1).padStart(2, "0") + "-" + (m + 1) })));
   const subset = process.env.EVAL_CASES?.split(",");
   const selected = jobs.filter(job => !subset || subset.includes(job.scenario));
+  assert.equal(new Set(models).size, models.length, "Each model has one first attempt per scenario.");
+  assert.ok(!subset || subset.every(name => scenarios.includes(name)), "Unknown evaluation case.");
   assert.ok(selected.length && selected.every(job => !existsSync(join(root, job.name + ".json"))), "Select cases with unused report paths.");
+  writeFileSync(join(root, "manifest.json"), JSON.stringify(selected, null, 2) + "\n", { flag: "wx" });
   await Promise.all(selected.map(({ scenario, model, name }) => suite.test(name + " " + scenario + " " + model, async t => {
     const start = Date.now();
     const result: Report = { scenario, model, calls: [], turns: [], passed: [], stage: "setup", observations: {}, elapsed: 0 };

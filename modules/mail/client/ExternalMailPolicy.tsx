@@ -158,7 +158,7 @@ function RuleEditor({ query, view, saved, reload, busy, setBusy }: {
     notify(false);
     try {
       const written = await mailApi.updateExternalRules({
-        ...query, version: view.version, options, expectedAddress: view.address,
+        ...query, version: view.version, options, expectedAddress: view.address, expectedReview: view.reviewHash,
         inbound: (inbound || undefined) as ExternalMailMode | undefined,
         outbound: outbound ? outbound === "allow" : undefined,
         domains: inbound === "domains" ? list : inbound === original.inbound ? view.own.domains : undefined,

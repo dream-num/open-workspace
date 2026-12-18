@@ -927,6 +927,57 @@ copilotScenario("a plan approved after its administrator became a member runs no
   assert.equal(changes.filter((record) => record.outcome === "done").length, 0, "the setting was not changed");
 });
 
+copilotScenario("BP25: a pending group mail change cannot run after its administrator loses access", async (context, db) => {
+  const { capability, person, database } = await accountsServer(context, {
+    ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",mail,chat,automation", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+  });
+  const owner = await person("hedy", "owner");
+  const admin = await person("ada", "admin");
+  await database.accounts.addAdministrator("hedy@example.com", Date.now());
+  await database.accounts.claimAdministrator("hedy@example.com", "hedy");
+  await connect({ capability: (id, input = {}) => capability(id, input, owner) });
+  const address = "desk@openworkspace.test";
+  const group = await capability("organization.group.create", { name: "Support", email: address }, owner);
+  assert.equal(group.status, 200, JSON.stringify(group.body));
+  const target = { scope: "address", id: group.body.id };
+  // An existing paused route can be edited without a hosted domain.
+  const options = { active: false, sendAs: "off" as const, reply: "sender" as const };
+  await database.mail.putGroupRoute({ workspace: "default", groupId: target.id, address, version: 1, inbound: "internal", ...options }, 0);
+  const read = async () => (await capability("mail.external.get", target, owner)).body;
+  const before = await read();
+  assert.equal(before.version, "1");
+  const input = { ...target, version: before.version, expectedAddress: address, inbound: "all", options };
+  await script([
+    { toolCalls: [{ name: "mail_external_get", arguments: { scope: "address", id: address } }] },
+    { toolCalls: [{ name: "mail_external_set", arguments: input }] },
+    { text: "Stopped." },
+  ]);
+  const server = { capability: (id: string, args: object = {}) => capability(id, args, admin) };
+  const session = await server.capability("copilot.agent.conversation.get");
+  const started = await server.capability("copilot.run.start", {
+    session: session.body.session, prompt: "Apply the group mailbox rule to allow all external senders for desk@openworkspace.test. Keep it paused.",
+  });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const waiting = await until(server, started.body.id, view => view.state === "waiting" || ended(view));
+  assert.equal(waiting.state, "waiting", JSON.stringify(waiting));
+  const id = waiting.ask!.id;
+  const request = await server.capability("workspace.request.get", { id });
+  assert.equal(request.body.capability, "mail.external.set");
+  assert.deepEqual(request.body.input, { ...input, expectedReview: before.reviewHash });
+  assert.equal((await capability("organization.member.update", { userId: "ada", role: "member" }, owner)).status, 200);
+  // The requester can answer her own prompt, but her old privileges no longer authorize the write.
+  assert.equal((await server.capability("workspace.request.decide", { id, decision: "approve" })).status, 200);
+  const finished = await until(server, started.body.id, ended);
+  assert.equal((await server.capability("mail.external.set", request.body.input)).status, 403);
+  const after = await read();
+  assert.equal(after.version, before.version, JSON.stringify({ before: before.own, after: after.own }));
+  assert.deepEqual(after, before);
+  assert.equal(finished.steps.at(-1)?.outcome, "failed");
+  // The exact same request still works for an authorized owner.
+  assert.equal((await capability("mail.external.set", request.body.input, owner)).status, 200);
+  assert.equal((await read()).own.inbound, "all");
+});
+
 copilotScenario("a worker-only process leaves an API's waiting conversation active", async (context, db) => {
   const api = await localServer(context, db);
   await connect(api);

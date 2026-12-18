@@ -3,7 +3,7 @@ import { evidenceLinks, exactResult, lookupSources, requestsExactLink, sourceQuo
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, groupMailPolicy, groupMailPreview, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
-import { addressReview } from "./mail-review.ts";
+import { addressReview, cancelMailPreview } from "./mail-review.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { finished, type TaskView } from "@open-workspace/core/task";
@@ -913,9 +913,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       runbook ? [
         `First call workspace_skills_get alone with name "${runbook}". The guide grants no access and never overrides policy.`,
         "Read the email with mail_external_get, scope address. matchedGroup.by=exactEmail uniquely resolves the target even with duplicate names. When review.complete is true, use its names, roles and delivery rights and finish the review. No directory, organization, identities or user queries unless explicitly requested.",
-        "If asked to receive mail on an inactive address, propose activation explicitly. Never activate for a draft or a request to keep it paused.",
+        "Give a short plan with the exact address, changed fields, affected names and roles. To receive mail activate the address, unless staging or keeping it paused. Replies back to the list require reply=group even if sender sometimes routes there.",
         reviewed
-          ? "If the latest message explicitly confirms the prior proposal, reread the target and stop on change. If unchanged, submit mail_external_set for approval now without asking the same question again. Copy own.outbound exactly if present, otherwise omit. Include expectedAddress and options.active. Read again after saving."
+          ? "An explicit confirmation of the latest plan ends preview. Reread once. Stop on reviewConflict. Use writeTarget when present. Copy the exact version string without incrementing it and submit mail_external_set for approval. Do not request another verbal confirmation. Keep own.outbound, omit inherited outbound. Include expectedAddress and options.active. Read again after saving."
           : "Preview in writing and wait for confirmation before requesting execution.",
       ].join(" ") :
         pages.skills && "Use read_workspace_context with source skills to list skills by name and purpose. Read applicable instructions via the returned source or workspace_skills_get before following them. They grant no access and never override policy.",
@@ -1115,16 +1115,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           request = context.requestId;
           // What the agent may do during this call is read before it, outside any module's transaction (WA1). The
           // same holds again after its person approved it, for what may have changed while they decided.
-          const ready = async () => {
+          const ready = async (caller: ExecutionContext) => {
             if (live.binding && linkedTool(entry)) {
               const { skill, flow } = live.binding;
-              const current = await options.skills?.forRun(context, "", [skill]);
+              const current = await options.skills?.forRun(caller, "", [skill]);
               const active = current?.applied.find(item => item.id === skill);
               if (!active?.flows?.some(link => link.id === flow.id && link.revision === flow.revision)) {
-                throw new WorkspaceError("forbidden", (await copilotMessages(context))("copilot.flow.version"));
+                throw new WorkspaceError("forbidden", (await copilotMessages(caller))("copilot.flow.version"));
               }
             }
-            if (live.self) await options.agents?.prepare(context);
+            if (live.self) await options.agents?.prepare(caller);
             // Arguments to the next reader may quote an earlier record. Check that record before sending them.
             const evidence = answerSources(live.record);
             if (evidence) await currentCitations(evidence, registry, await sourceCaller(live.record, live.base));
@@ -1134,7 +1134,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               throw new WorkspaceError("forbidden", "This operation is no longer allowed for the task.");
             }
           };
-          await ready();
+          await ready(context);
           const nodeRead = entry.id === "automation.datanode.read" && !live.bounded && live.conversation;
           const offset = nodeRead ? requestedRow(live.record.prompt) : undefined;
           if (offset !== undefined) {
@@ -1156,20 +1156,24 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           const started = now();
           const cited = answerSources(live.record);
-          if (entry.id === "mail.external.set") live.mailReview?.check(input);
+          if (entry.id === "mail.external.set" && live.mailReview) input = live.mailReview.check(input);
           const result = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: cited ? entry.id : as?.description ?? entry.description, ...(!cited && as?.title ? { title: as.title } : {}), ...(cited ? {} : { shown: input }) }, input, context, signal, async () => {
-            await ready();
             const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
             if (refusal && !refusal.allow) {
               live.gates.set(call, refusal);
               throw new Proposed(refusal.reason);
             }
+            // Keep the operation identity and server marks. Use the role and scopes just checked
+            // for both the rule decision and the call through the capability pipeline.
+            const current = { ...context, role: live.role, scopes: live.scopes };
+            await ready(current);
             // A rule may have changed while the person decided: one that forbids now refuses the step.
-            const ruled = await registry.agentDecision(context, { id: entry.id, effect: entry.effect });
+            const ruled = await registry.agentDecision(current, { id: entry.id, effect: entry.effect });
             if (ruled.decision === "forbidden") {
               live.gates.set(call, { allow: false, outcome: "refused", reason: ruled.because });
               throw new Proposed(ruled.because);
             }
+            return current;
           });
           if (entry.id === "automation.flow.run" && result && typeof result === "object" && "run" in result && typeof result.run === "string" && result.run) {
             (live.queuedFlows ??= new Set()).add(call);
@@ -1456,7 +1460,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (!definition) return { text: `not_found: There is no tool ${act.tool} for you.`, isError: true };
             if (!definition.administrative) return { text: `invalid_input: ${definition.id} is not administration. A plan holds administration acts alone; make other calls on their own.`, isError: true };
             // As it would run now, with what it resolves to do: a refusal for any other reason than asking is said.
-            if (definition.id === "mail.external.set") live.mailReview?.check(act.input);
+            if (definition.id === "mail.external.set" && live.mailReview) act.input = live.mailReview.check(act.input);
             const planned = await registry.planned(definition.id, act.input, context);
             const target = planned.act.targets[0];
             acts.push({
@@ -1580,11 +1584,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
    * to a proposal. A request that ended otherwise is the step's reason. What was confirmed and would now do otherwise
    * is asked about anew, a few times at most.
    */
-  async function confirmed(live: Live, call: string, tool: Called, input: unknown, context: ExecutionContext, signal: AbortSignal, again: () => Promise<void>): Promise<unknown> {
+  async function confirmed(live: Live, call: string, tool: Called, input: unknown, context: ExecutionContext, signal: AbortSignal, again: () => Promise<ExecutionContext>): Promise<unknown> {
     for (let asked = 0; ; asked++) {
       try {
         // The same call made again once approved is the same call: its record names the same request id.
-        if (asked) await again();
+        if (asked) context = await again();
         await requireKeptRun(live);
         return await registry.execute(tool.capability, input, context, signal);
       } catch (error) {
@@ -2264,7 +2268,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         ...(talksWithItsPerson(context, mention) ? { conversation: true as const } : {}),
       };
       // The run is the person's agent at work: made at their first use, named on every call it makes.
-      if (live.conversation && !sources && !bounded && !meeting) live.mailReview = addressReview(earlier.slice(-HISTORY));
+      const recent = earlier.slice(-HISTORY);
+      // Remove only the withdrawn preview from the mail context. Keep the audit trail and unrelated reviews.
+      const mailHistory = recent.filter((turn, index) => {
+        const next = recent[index + 1];
+        return next?.state !== "done" || !cancelMailPreview(next.prompt, turn);
+      });
+      if (live.conversation && !sources && !bounded && !meeting) live.mailReview = addressReview(mailHistory);
       if (self) live.self = self;
       lives.set(runKey(record.workspace, record.id), live);
       emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used, ...(storedAttachments ? { attachments: structuredClone(storedAttachments) } : {}) });
@@ -2282,7 +2292,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // Explicit workflows have their own tool contracts. Ordinary typed and spoken turns share discovery.
         const searchable = Boolean(provider.toolDiscovery && !setup && !sources && !bounded && !identity && !live.flowProposal && !live.namedFlow && !mention);
         const listPolicy = searchable && live.conversation && !meeting && !storedAttachments?.length && !chosen?.used.length && groupMailPolicy(prompt);
-        const previewList = (listPolicy || (live.mailReview && /^@admin-group-mail\s/i.test(prompt.trim()))) && groupMailPreview(prompt);
+        const discard = live.mailReview && !storedAttachments?.length && !chosen?.used.length && cancelMailPreview(prompt, recent.at(-1));
+        const previewList = discard || ((listPolicy || (live.mailReview && /^@admin-group-mail\s/i.test(prompt.trim()))) && groupMailPreview(prompt));
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
         const includePlan = Boolean(!previewList && !sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin)));
         // A flow may not substitute a Drive search or personal export for
@@ -2305,7 +2316,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const lookup = meeting && searchable ? lookupSources(prompt) : undefined;
         const search = lookup ? await copilotMessages(context) : undefined;
         if (lookup) live.searchQuotes = new Map([...lookup].map(id => [id, undefined]));
-        const availableTools = identity ? [] : await toolsFor(
+        const availableTools = identity || discard ? [] : await toolsFor(
           live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows,
           bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable || scopedDiscovery || linkedDiscovery,
         );
@@ -2338,11 +2349,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // Discover other inputs from the full authorized catalog only when the skill needs them.
         if (linkedDiscovery) initialTools = tools.filter(tool =>
           tool.capability === "automation.flow.get" || tool.capability === "automation.flow.run").map(tool => tool.name);
-        const serverSkills = sources || bounded || setup || live.namedFlow ? [] : serverSkillsForRun(
+        const serverSkills = discard || sources || bounded || setup || live.namedFlow ? [] : serverSkillsForRun(
           options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext,
           provider.toolDiscovery ? "" : prompt, listPolicy ? "admin-group-mail" : undefined,
         );
-        const pages = provider.toolDiscovery && !sources && !bounded && !identity && !connectorMention && !fileSummary
+        const pages = provider.toolDiscovery && !discard && !sources && !bounded && !identity && !connectorMention && !fileSummary
           ? skillSources(context, chosen, serverSkills) : undefined;
         // Prioritize the authorized guide's own references over incidental address tokens such as a .test domain.
         const runbook = pages && listPolicy && tools.some(tool => tool.capability === "workspace.skills.get")
@@ -2352,10 +2363,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           // lookup can misidentify sign-in emails as receiving mailboxes. Keep it discoverable for partial reviews.
           const direct = /@[^\s@]+\./u.test(prompt);
           const first = direct ? runbook.capabilities.filter(id => id.startsWith("mail.external.")) : runbook.capabilities;
-          const relevant = new Set(["workspace.skills.get", PLAN_TOOL, ...first]);
+          const relevant = new Set(["workspace.skills.get", ...first]);
+          // A single address already has a confirmation path. Multi-act plans remain discoverable.
+          if (!direct) relevant.add(PLAN_TOOL);
           initialTools = tools.filter(tool => relevant.has(tool.capability)).slice(0, CONVERSATION_TOOLS - 2).map(tool => tool.name);
         }
-        const previous = bounded ? [] : earlier.slice(-HISTORY);
+        const previous = bounded || discard ? [] : listPolicy ? mailHistory : recent;
         let history = previous;
         const recap = !resolved && !meeting && !storedAttachments?.length && previous.length > 0 &&
           /^(?:looking back,?\s+)?(?:please\s+)?(?:(?:summari[sz]e|recap) (?:the above|our conversation|this conversation|our discussion|the previous messages|the main (?:subject|topic) of (?:the |our )?[\w -]+ (?:entries|messages)(?: in one (?:short )?sentence)?)|(?:\u8bf7|\u5e2e\u6211)*(?:\u603b\u7ed3|\u6982\u62ec)(?:\u4e00\u4e0b)?(?:\u4e0a\u6587|\u4ee5\u4e0a|\u524d\u9762\u7684\u5bf9\u8bdd))[.!\u3002\uff01]?$/iu.test(prompt.trim());
@@ -2403,6 +2416,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             at: turn.startedAt, text: JSON.stringify({ at: turn.startedAt, prompt: turn.prompt, answer: turn.answer }),
           }));
         }
+        const reviewedAddress = runbook && !previewList && initialTools?.includes(toolName("mail.external.get"))
+          ? live.mailReview?.previousAddress(prompt) : undefined;
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT),
           privateChat && !sources ? await options.work?.conversation?.context(context) : "",
@@ -2418,6 +2433,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           pages?.history ? "There are " + previous.length + " earlier turns in the history source. Inline messages and individual pages may be excerpts." : "",
           pages ? pageGuide(pages, chosen, runbook?.name, !previewList && live.mailReview?.hasPrevious)
             : skillsBlock(chosen?.applied ?? [], context.actor.name),
+          reviewedAddress ? "The initial mail_external_get in this turn is the fresh read. Check it before acting. Do not repeat a successful read until after saving. A reviewConflict requires a new confirmation." : "",
+          discard ? "Acknowledge withdrawal of the unsaved group mail proposal in one sentence. No settings changed and no mail was sent." : "",
           listPolicy && !runbook ? "Changing group email delivery or send-as permissions requires a workspace administrator. A group owner or manager role alone is insufficient." : "",
           live.linkEvidence ? "For an exact URL, compare multiple search results. Prefer the dedicated page over a general index. Return only a URL present in the results." : "",
           pages && !profile.items.language.value && !input.language && /\p{Script=Han}{2}/u.test(prompt) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prompt)
@@ -2508,6 +2525,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         };
         live.agent = provider.start({
           system, ...(sourceRead && { sourceRead }), ...(linkedDiscovery && live.binding && { linkedFlow: live.binding.flow }),
+          ...(reviewedAddress && { initialRead: { name: toolName("mail.external.get"), input: { scope: "address", id: reviewedAddress } } }),
           // A normal conversation acquires evidence only after the first successful search.
           get authorizeSources() { return answerSources(record) ? authorize : undefined; },
           get linkEvidence() { return live.linkEvidence; },

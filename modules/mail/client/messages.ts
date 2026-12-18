@@ -795,7 +795,7 @@ export default {
   "mail.routing.replySender": "Reply to sender",
   "mail.routing.addressError": "Use a verified organization domain and an address not already used by a mailbox or alias.",
   "mail.routing.denied": "This action is restricted. Check membership rules and sending permissions.",
-  "mail.routing.conflict": "The policy changed. Reload it before saving again.",
+  "mail.routing.conflict": "The policy changed. Reload and check the address, rules and member permissions before saving.",
   "mail.routing.reset": "Reset",
   "mail.routing.groupHint": "Applies to each member’s personal mailbox. To manage the list itself, choose Group address.",
   "mail.routing.addressSaved": "Group email is active",

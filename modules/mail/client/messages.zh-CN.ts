@@ -798,7 +798,7 @@ export default {
   "mail.routing.replySender": "回复发件人",
   "mail.routing.addressError": "请使用已验证的组织域名，并确保地址未被其他邮箱或别名占用。",
   "mail.routing.denied": "操作受限，请核对入群规则和发信权限。",
-  "mail.routing.conflict": "策略已更新，请重新加载后再保存。",
+  "mail.routing.conflict": "地址、规则或成员权限已变更。请重新加载并核对最新设置后再保存。",
   "mail.routing.reset": "还原",
   "mail.routing.groupHint": "这会影响组内成员的个人邮箱。管理群组自身的收发规则，请选择“群组邮箱”。",
   "mail.routing.addressSaved": "群组邮箱已启用",

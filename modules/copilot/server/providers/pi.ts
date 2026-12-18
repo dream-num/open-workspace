@@ -143,7 +143,8 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources" | "searchReadback" | "linkedFlow">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources" | "searchReadback" | "linkedFlow" | "initialRead">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
+  let refresh = task.initialRead;
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
@@ -256,7 +257,12 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         // One part is answered directly. A longer thread reserves its last available call for the combined answer.
         const material = conversationSummary ? source.summarizeConversation!(Math.max(1, budget - 1)) : undefined;
         let answer: GenerateResult;
-        if (source && (documents || attached) && (needsSource || needsAttachments)) {
+        const selectedRead = refresh;
+        refresh = undefined;
+        if (selectedRead && !source && tools.some(tool => tool.name === selectedRead.name)) {
+          // The runtime issues a read only. Pi still checks the arguments and the person's current access.
+          answer = { text: "", toolCalls: [{ id: randomUUID(), name: selectedRead.name, input: selectedRead.input }], finish: "tool-calls", usage: {} };
+        } else if (source && (documents || attached) && (needsSource || needsAttachments)) {
           await source.authorize(checkedReads);
           if (needsSource) requestedSource = true;
           else requestedAttachments = true;
@@ -472,6 +478,9 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       const sources = task.contextSources;
       if (sources) tools = tools.filter(tool => tool.name !== READ_CONTEXT);
       const byName = new Map(tools.map((tool) => [tool.name, tool]));
+      if (task.initialRead && byName.get(task.initialRead.name)?.effect !== "none") {
+        throw new Error("The initial read must be an available read-only tool.");
+      }
       const model = descriptor(task.use);
       const history: AgentMessage[] = task.history.flatMap(({ prompt, answer }, index): AgentMessage[] => [
         { role: "user", content: prompt, timestamp: index },

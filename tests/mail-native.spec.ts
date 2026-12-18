@@ -488,6 +488,17 @@ test("BP25 group mail rules, effective access and reply recipients", async ({ br
     await expect(panel.getByRole("row").filter({ hasText: "Grace Hopper" })).toContainText("Unavailable");
     await panel.evaluate(element => element.scrollIntoView({ block: "center" }));
     await shot(admin, "mail-policy");
+    // A personal restriction can change the review without bumping the group address version.
+    const person = { scope: "user", id: adaId };
+    const personal = await call<{ version: string; own: object }>(admin, "mail.external.get", person);
+    const denied = await call<{ version: string }>(admin, "mail.external.set", { ...person, version: personal.version, ...personal.own, outbound: false });
+    await incoming.selectOption("all");
+    await save.click();
+    await expect(panel.getByRole("alert")).toContainText("member permissions");
+    await expect(save).toBeDisabled();
+    await call(admin, "mail.external.set", { ...person, version: denied.version, ...personal.own });
+    await panel.getByRole("button", { name: "Reload saved rules" }).click();
+    await expect(incoming).toHaveValue("replies");
     // Another administrator changed the rule while this editor was open.
     const current = await call<{ version: string; options: object }>(admin, "mail.external.get", { scope: "address", id });
     await call(admin, "mail.external.set", { scope: "address", id, version: current.version, options: current.options, inbound: "replies" });

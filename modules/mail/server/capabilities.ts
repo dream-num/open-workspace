@@ -244,7 +244,7 @@ const policyView: JsonSchema = {
     version: { type: "string" }, own: { type: "object" }, effective: { type: "object" }, sources: { type: "object" },
     targets: { type: "array", items: { type: "object" } }, identities: { type: "array", items: { type: "object" } },
     address: { type: "string" }, groupId: { type: "string" }, matchedGroup: { type: "object" },
-    options: { type: "object" }, review: { type: "object" },
+    options: { type: "object" }, review: { type: "object" }, reviewHash: { type: "string" },
   },
 };
 
@@ -1141,6 +1141,9 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         properties: {
           ...policyTarget, version: { type: "string", maxLength: 128 },
           expectedAddress: { type: "string", minLength: 1, maxLength: 254, description: "For address, repeat the reviewed email to detect a rename. Use groupId as id." },
+          expectedReview: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Address review hash. The private assistant supplies this automatically." },
+          overrideOutbound: { type: "boolean", enum: [true], description: "Address only. Set with outbound only when explicitly asked to create or change a local outbound rule. A sendAs role never implies this." },
+          stageOnly: { type: "boolean", enum: [true], description: "Only for a new address explicitly requested to stay paused after saving. A preview is not staging." },
           inbound: { type: "string", enum: [...externalMailModes] },
           outbound: { type: "boolean", description: "To preserve outbound, copy own.outbound exactly (true OR false). Omit only if absent from own. Never copy effective.outbound." },
           inheritOutbound: { type: "boolean", enum: [true], description: "Address only. Use instead of outbound only when asked to remove an existing outbound override." },

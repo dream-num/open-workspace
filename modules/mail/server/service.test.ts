@@ -67,12 +67,13 @@ test("BP25: a private assistant resolves targets once without repeating the dire
   assert.deepEqual(await mail.external.inspect(assistant, target), policy);
 });
 
-test("BP25: an assistant cannot silently clear a group outbound override or activate a paused address", async () => {
+test("BP25: an assistant cannot silently clear a group outbound override or activate a paused address", async t => {
   const id = "help";
-  const address = "help@example.test";
+  const address = "help@openworkspace.test";
   const settings = policySettings();
+  const hosted = mailSettingsOf(reader({ "mail.native.mode": "test", "mail.native.url": await launch(t) }, SECRET));
   const mail = createMail({
-    ...settings,
+    ...settings, settings: hosted, provider: nativeProvider(workspace => hosted.nativeConnection(workspace)),
     memberships: {
       of: async () => [],
       listGroupsForReview: async () => [{ id, name: "Help", kind: "standard", email: address, directUserIds: [], directChildGroupIds: [] }],
@@ -82,25 +83,149 @@ test("BP25: an assistant cannot silently clear a group outbound override or acti
   const admin = context();
   const assistant = inOwnConversation({ ...admin, actor: { ...admin.actor, agent: { id: "assistant", name: "Assistant" } } });
   const options = { active: false, sendAs: "off", reply: "sender" } as const;
+  const proposed = { scope: "address" as const, id, expectedAddress: address, version: "0", options };
+  await assert.rejects(mail.external.change(assistant, proposed), /Confirm staging/);
+  await assert.rejects(mail.external.change(assistant, { ...proposed, options: { ...options, active: true }, stageOnly: true }), /Only stage/);
   await settings.repository.putGroupRoute({ workspace: admin.workspace, groupId: id, address, version: 1, outbound: true, ...options }, 0);
   const input = { scope: "address" as const, id, expectedAddress: address, version: "1", options };
+  await assert.rejects(mail.external.change(assistant, { ...input, outbound: true, stageOnly: true }), /Only stage/);
   await assert.rejects(mail.external.change(assistant, input), { code: "invalid_input" });
   await assert.rejects(mail.external.change(assistant, { ...input, outbound: true, expectedAddress: undefined }), { code: "invalid_input" });
   await assert.rejects(mail.external.change(assistant, { ...input, outbound: true, options: { ...options, active: undefined } }), { code: "invalid_input" });
   await assert.rejects(mail.external.change(assistant, { ...input, outbound: true, inheritOutbound: true }), { code: "invalid_input" });
   assert.equal((await mail.external.inspect(admin, input)).version, "1");
-  const denied = await mail.external.change(assistant, { ...input, outbound: false });
+  await assert.rejects(mail.external.change(assistant, { ...input, outbound: false }), { code: "invalid_input" });
+  await assert.rejects(mail.external.change(assistant, { ...input, outbound: true, overrideOutbound: true }), { code: "invalid_input" });
+  const denied = await mail.external.change(assistant, { ...input, outbound: false, overrideOutbound: true });
   assert.equal(denied.own.outbound, false);
-  await assert.rejects(mail.external.change(assistant, { ...input, version: denied.version }), { code: "invalid_input" });
-  const cleared = await mail.external.change(assistant, { ...input, version: denied.version, inheritOutbound: true });
+  const roles = { ...input, version: denied.version, options: { ...options, active: true, sendAs: "managers" as const } };
+  await assert.rejects(mail.external.change(assistant, { ...roles, outbound: true }), /Preserve own.outbound/);
+  const limited = await mail.external.change(assistant, { ...roles, outbound: false });
+  assert.equal(limited.options?.active, true);
+  assert.equal(limited.options?.sendAs, "managers");
+  assert.equal(limited.effective.outbound, false);
+  const allowed = await mail.external.change(assistant, { ...roles, version: limited.version, outbound: true, overrideOutbound: true });
+  assert.equal(allowed.own.outbound, true);
+  await assert.rejects(mail.external.change(assistant, { ...input, version: allowed.version }), { code: "invalid_input" });
+  const cleared = await mail.external.change(assistant, { ...input, version: allowed.version, inheritOutbound: true });
   assert.equal(cleared.own.outbound, undefined);
   assert.equal(cleared.options?.active, false);
   const kept = await mail.external.change(assistant, { ...input, version: cleared.version });
   assert.equal(kept.sources.outbound.layer, "default");
+  const pin = { ...input, version: kept.version, outbound: kept.effective.outbound };
+  await assert.rejects(mail.external.change(assistant, pin), { code: "invalid_input" });
+  await assert.rejects(mail.external.change(assistant, { ...pin, outbound: !pin.outbound }), { code: "invalid_input" });
+  const pinned = await mail.external.change(assistant, { ...pin, overrideOutbound: true });
+  assert.equal(pinned.sources.outbound.layer, "address");
   // Existing clients retain replacement semantics.
-  const custom = await mail.external.change(admin, { ...input, version: kept.version, outbound: true });
+  const custom = await mail.external.change(admin, { ...input, version: pinned.version, outbound: true });
   const restored = await mail.external.change(admin, { ...input, expectedAddress: undefined, version: custom.version });
   assert.equal(restored.own.outbound, undefined);
+});
+
+test("BP25: approval rechecks member identity, role, visibility and personal outbound without a route edit", async () => {
+  const settings = policySettings();
+  const admin = context();
+  const assistant = inOwnConversation({ ...admin, actor: { ...admin.actor, agent: { id: "assistant", name: "Assistant" } } });
+  const id = "help";
+  const address = "help@example.test";
+  let visible = true;
+  const member = { name: "Same", userId: "ada", role: "manager" as "manager" | "member" };
+  const mail = createMail({
+    ...settings,
+    memberships: {
+      of: async () => [], canSeeGroupMembers: async () => visible,
+      listMembersForReview: async () => assert.fail("An address review does not need the whole directory"),
+      listDepartments: async () => assert.fail("An address review does not need departments"),
+      listGroupsForReview: async () => [{ id, name: "Help", kind: "standard", email: address, directUserIds: [], directChildGroupIds: [] }],
+      mailGroup: async () => ({ name: "Help", email: address, manager: false, member: false, managers: [], recipients: [],
+        distributionEnabled: true, members: [member], moderationPolicy: "none" }),
+    },
+  });
+  const options = { active: false, sendAs: "off", reply: "sender" } as const;
+  await settings.repository.putGroupRoute({ workspace: admin.workspace, groupId: id, address, version: 1, ...options }, 0);
+  const read = () => mail.external.inspect(assistant, { scope: "address", id });
+  const first = await mail.external.inspect(assistant, { scope: "address", id: address });
+  assert.ok(first.reviewHash);
+  assert.equal((await read()).reviewHash, first.reviewHash);
+  const input = { scope: "address" as const, id, version: first.version, expectedAddress: address, expectedReview: first.reviewHash, options };
+  await assert.rejects(mail.external.change(assistant, { ...input, id: address }), { code: "invalid_input" });
+  const stale = () => assert.rejects(mail.external.change(assistant, input), { code: "conflict" });
+  member.userId = "grace";
+  await stale();
+  member.userId = "ada";
+  member.role = "member";
+  await stale();
+  member.role = "manager";
+  visible = false;
+  await stale();
+  visible = true;
+  await settings.configuration.change("mail.external.outbound", "user", { organization: admin.workspace, user: "ada" },
+    { value: false, expectedVersion: 0, actor: admin.actor.id });
+  await stale();
+  const latest = await read();
+  assert.equal(latest.version, first.version);
+  assert.equal(latest.review?.members[0].personalOutbound, false);
+  assert.equal((await mail.external.change(assistant, { ...input, expectedReview: latest.reviewHash })).version, "2");
+});
+
+test("BP25: large group reviews bound personal policy lookups and still detect role changes outside the preview", async () => {
+  const settings = policySettings();
+  const id = "support";
+  const address = "support@example.test";
+  const admin = context();
+  const members = Array.from({ length: 1_000 }, (_, i) => ({
+    userId: "user-" + i, name: "Person " + i, role: "member" as "member" | "manager",
+  }));
+  let size = 10;
+  const lookups: string[] = [];
+  const mail = createMail({
+    ...settings,
+    configuration: {
+      ...settings.configuration,
+      snapshot(at, keys) {
+        if (at.user) {
+          assert.deepEqual(keys, ["mail.external.outbound"]);
+          lookups.push(at.user);
+        }
+        return settings.configuration.snapshot(at, keys);
+      },
+    },
+    memberships: {
+      of: async () => [], canSeeGroupMembers: async () => true,
+      listGroupsForReview: async () => [{ id, name: "Support", kind: "standard", email: address, directUserIds: [], directChildGroupIds: [] }],
+      mailGroup: async () => ({ name: "Support", email: address, manager: false, member: false, managers: [], recipients: [],
+        distributionEnabled: true, members: members.slice(0, size), moderationPolicy: "none" }),
+    },
+  });
+  await settings.configuration.change("mail.external.outbound", "user", { organization: admin.workspace, user: members[9].userId },
+    { value: false, expectedVersion: 0, actor: admin.actor.id });
+  const read = async () => {
+    lookups.length = 0;
+    const view = await mail.external.inspect(admin, { scope: "address", id });
+    assert.deepEqual(lookups, members.slice(0, 10).map(person => person.userId));
+    assert.equal(view.review?.total, size);
+    assert.equal(view.review?.complete, size === 10);
+    assert.equal(view.review?.members.length, 10);
+    assert.equal(view.review?.members[9].personalOutbound, false);
+    return view;
+  };
+  await read();
+  size = 11;
+  const partial = await read();
+  size = members.length;
+  const large = await read();
+  assert.deepEqual(large.review?.members, partial.review?.members);
+  assert.notEqual(large.reviewHash, partial.reviewHash);
+  assert.ok(!JSON.stringify(large).includes(members[size - 1].name));
+  members[size - 1].role = "manager";
+  const changed = await read();
+  assert.deepEqual(changed.review, large.review);
+  assert.notEqual(changed.reviewHash, large.reviewHash);
+  await assert.rejects(mail.external.change(admin, {
+    scope: "address", id, version: large.version, expectedAddress: address, expectedReview: large.reviewHash,
+    options: { active: true, sendAs: "managers", reply: "group" },
+  }), { code: "conflict" });
 });
 
 test("BP25: exact address review honors membership visibility and reports partial coverage", async () => {
@@ -136,6 +261,12 @@ test("BP25: exact address review honors membership visibility and reports partia
   assert.equal(review?.distributionEnabled, false);
   assert.equal(review?.moderationPolicy, "all_messages");
   assert.ok(review?.members.every(m => !m.hasMailbox && !m.subscribed && m.sendAs === "off"));
+  const initial = await mail.external.inspect(admin, query);
+  members[11].userId = "replacement";
+  const replaced = await mail.external.inspect(admin, query);
+  assert.deepEqual(replaced.review, initial.review);
+  assert.notEqual(replaced.reviewHash, initial.reviewHash);
+  assert.ok(!JSON.stringify(replaced).includes("replacement"));
   groups[0].email = query.id;
   await assert.rejects(mail.external.inspect(admin, query), { code: "invalid_input" });
 });

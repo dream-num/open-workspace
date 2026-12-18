@@ -10,6 +10,10 @@ For response summaries, each question keeps its own scrubbed answers. The servic
 - `modules/forms/server`: Fastify routes (including unauthenticated public form routes with trusted-proxy rate limiting and local challenge verification), 23 capabilities, repository interface + memory implementation + dual-DB contract suite, AI model uses (`forms.draft`, `forms.suggest`, `forms.summarize`), notifications, authorization resolver, and `forms.policy.manage` administrative privilege.
 - `modules/forms/client`: GM3 Forms workspace app (`#/forms`, Drive kind `form`), unauthenticated public form runner (`#/public-forms/:token`), template gallery, form builder, branching respondent runner, responses summary/individual viewer, quiz grading panel, and publish dialog.
 
+## Starter artwork (FRM-BP-003)
+
+The server copies the localized starter into a new form. The theme stores an optional `headerArtwork` key taken from the starter IDs in `forms.templates.list`. The client resolves that key against its packaged WebP files, so the form contains no image bytes or deployment-specific asset path. A custom `headerImageUrl` takes priority. Setting `headerArtwork` to `null` clears the illustration through the existing partial theme update. Existing forms without this key keep their previous appearance.
+
 ## 1:1 Smart Table Binding & Security Model
 
 1. **Form editors** are authorized strictly by `edit` permission on the bound smart table (`baseFileId`).

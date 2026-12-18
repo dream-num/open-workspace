@@ -21,6 +21,7 @@ import {
 } from "@open-workspace/forms-contracts";
 import { FormText } from "./FormText";
 import { showSection, typography } from "./FormTypography";
+import { FormArtwork } from "./TemplateGallery";
 import { Attachments, Picture, FormMedia, sectionItems } from "./FormMedia";
 import { formsApi, type FormDepartmentOption, type SubmitResult } from "./api";
 import "./forms.css";
@@ -238,6 +239,7 @@ export function FormRunner({
     return (
       <div className="fm-shell" style={style}>
         <div className="fm-canvas">
+          <FormArtwork theme={form.theme} />
           <div className="fm-card fm-card-header fm-col">
             <h1 style={{ margin: 0, fontSize: 24 }}><FormText text={form.title} format={form.theme.header?.titleFormat} /></h1>
             <div className="fm-banner fm-banner-success" role="status">
@@ -314,6 +316,7 @@ export function FormRunner({
   return (
     <div className={`fm-shell${fontClass}`} style={style}>
       <div className="fm-canvas">
+        <FormArtwork theme={form.theme} />
         <div className="fm-card fm-card-header fm-col">
           {form.theme.headerImageUrl && isSafeHttpUrl(form.theme.headerImageUrl) && (
             <img className="fm-header-img" src={form.theme.headerImageUrl} alt="" />

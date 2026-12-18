@@ -61,6 +61,7 @@ import { OptionSuggestions, QuestionSuggestions } from "./FormAssistant";
 import { ImportDialog, MediaDialog, useQuestionTypeLabel } from "./BuilderDialogs";
 import { TableFieldsDialog } from "./TableFieldsDialog";
 import { showSection } from "./FormTypography";
+import { FormArtwork } from "./TemplateGallery";
 import { TextField } from "./FormText";
 import { AttachButton, FileField, ImageButton } from "./FieldMedia";
 import { Attachments, FormMedia, Picture, sectionItems } from "./FormMedia";
@@ -540,6 +541,7 @@ export function FormBuilder({
         <GripVertical size={20} /><span>{dragging?.label}</span>
       </div>
       <div ref={column} className="fm-builder-col">
+        <FormArtwork theme={liveTheme} />
         {/* Form header card (borderless Google Forms typography) */}
         <div className="fm-card fm-card-header fm-col">
           {liveTheme.headerImageUrl && isSafeHttpUrl(liveTheme.headerImageUrl) && (

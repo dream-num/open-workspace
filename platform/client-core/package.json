@@ -20,6 +20,7 @@
     "./FileDetails": "./src/FileDetails.tsx",
     "./files/DriveLinkCards": "./src/files/DriveLinkCards.tsx",
     "./files/FilePicker": "./src/files/FilePicker.tsx",
+    "./files/draft": "./src/files/draft.ts",
     "./files/FileAccessDialog": "./src/files/FileAccessDialog.tsx",
     "./files/FileNotificationDialog": "./src/files/FileNotificationDialog.tsx",
     "./Miniature": "./src/Miniature.tsx",

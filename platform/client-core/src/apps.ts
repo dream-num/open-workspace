@@ -277,6 +277,8 @@ export interface AppManifest {
   }>;
   /** Place a private suggestion in this person's local, unsent Chat composer. Returns its route if saved. */
   prepareChatDraft?(input: { workspace: string; user: string; conversation: string; thread?: string; text: string; revision: string }): Promise<string | undefined>;
+  /** Let another surface choose a destination using the installed conversation picker. */
+  conversationPicker?: ComponentType<{ onClose(): void; onFound(conversation: string): void }>;
   /** Draws a supplied agent identity with the workspace's avatar engine. */
   AgentFace?: ComponentType<{ face: AgentFace; seed: string; label: string; size: number; state?: FaceState; still?: boolean }>;
   /** The identity editor owns presentation only. Each host authorizes and saves its own changes. */

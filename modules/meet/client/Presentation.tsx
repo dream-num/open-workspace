@@ -9,7 +9,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { ChevronLeft, ChevronRight, Clock3, ExternalLink, Eye, FileSpreadsheet, FileText, Lock, Maximize, Moon, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { ChevronLeft, ChevronRight, Clock3, ExternalLink, Eye, FileSpreadsheet, FileText, Lock, Maximize, Minimize, Moon, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import {
   applyPresentationOperation, isPresentableKind, orderedPresentationOperations, PRESENTATION_DEFAULTS,
@@ -793,7 +793,8 @@ export function PresentationStage({ appearance, call, presenting, isPresenter, h
           {!showBar && themeButton}
           {document.fullscreenEnabled && <button type="button" className="mc-file-btn"
             onClick={() => void toggleFull()} data-testid="presentation-fullscreen">
-            <Maximize size={16}/>{t(full ? "meet.present.exitFullscreen" : "meet.present.fullscreen")}
+            {full ? <Minimize size={16}/> : <Maximize size={16}/>}
+            {t(full ? "meet.present.exitFullscreen" : "meet.present.fullscreen")}
           </button>}
         </div>}
       </div>

@@ -1,5 +1,6 @@
 import { deviceVoices, voiceFixture } from "./support/device-voices";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { fullscreenIcon } from "./support/fullscreen";
 import { synthesizedMicrophone } from "./support/microphone";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
@@ -93,7 +94,9 @@ test("Full Copilot keeps the draft and returns to the original side panel after 
   const original = page.url();
   const draft = "Review the next milestone";
   await composer(page).fill(draft);
-  await side.getByRole("button", { name: "Open full page" }).click();
+  const open = side.getByRole("button", { name: "Open full page" });
+  const enterIcon = await fullscreenIcon(open);
+  await open.click();
   const main = page.locator(".cp-main");
   await expect(main.getByRole("textbox", { name: /^Ask / })).toHaveValue(draft);
   await test.info().attach("copilot-desktop", { body: await page.screenshot(), contentType: "image/png" });
@@ -112,6 +115,7 @@ test("Full Copilot keeps the draft and returns to the original side panel after 
   await expect(main.getByRole("tab", { name: "Research" })).toHaveAttribute("aria-selected", "true");
   const dock = main.getByRole("button", { name: "Return to side panel" });
   await expect(dock).toBeInViewport();
+  expect(await fullscreenIcon(dock)).not.toBe(enterIcon);
   await dock.click();
   await expect(page).toHaveURL(original);
   await expect(composer(page)).toHaveValue(draft);
@@ -143,6 +147,9 @@ test("On a phone the navigation opens settings and the return control stays visi
   await settings.getByRole("button", { name: "Close", exact: true }).click();
   const dock = main.getByRole("button", { name: "Return to side panel" });
   await expect(dock).toBeInViewport();
+  await fullscreenIcon(dock);
+  const target = await dock.boundingBox();
+  expect(target?.width).toBe(target?.height);
   await dock.click();
   await expect(panel(page)).toBeVisible();
   await expect(main).toHaveCount(0);
@@ -1366,9 +1373,11 @@ test("Option A side panel: calm header Tools menu, resize/expand with Escape col
   await expect(resizer).toBeVisible();
   await expect(resizer).toHaveAttribute("role", "separator");
   await toolsButton.click();
-  await toolsMenu.getByRole("menuitem", { name: "Expand panel in place" }).click();
+  const expand = toolsMenu.getByRole("menuitem", { name: "Expand panel in place" });
+  const enterIcon = await fullscreenIcon(expand);
+  await expand.click();
   await expect(side).toHaveAttribute("data-panel-expanded", "true");
-  await expect(side.getByRole("button", { name: "Dock to side" })).toBeVisible();
+  expect(await fullscreenIcon(side.getByRole("button", { name: "Dock to side" }))).not.toBe(enterIcon);
   await expect(resizer).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(side).toBeVisible();

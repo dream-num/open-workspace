@@ -7,7 +7,7 @@ import { UnifiedSearch } from "@open-workspace/client-core/knowledge";
 import { Modal } from "@open-workspace/client-core/shell";
 import { Tabs } from "@open-workspace/client-core/ui/Tabs";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { ArrowLeft, ChevronRight, Fit, ListChecks, Menu, MessageSquarePlus, Search, Settings, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, ChevronRight, ListChecks, Menu, MessageSquarePlus, Minimize, Search, Settings, X } from "@open-workspace/client-core/ui/icons";
 import { WorkSummary } from "./BackgroundWork";
 import { BriefingPanel } from "./BriefingPanel";
 import { ConnectionsOverview } from "./ConnectionsOverview";
@@ -120,7 +120,7 @@ export default function Page({ app, route, files }: AppPageProps) {
         </>}
         {showTools && <WorkspaceAppsCard/>}
         <button type="button" className="cp-dock-button" aria-label={t("copilot.nav.dock")} title={t("copilot.nav.dock")} onClick={dockToSide}>
-          <Fit size={18} aria-hidden/><span>{t("copilot.nav.dock")}</span>
+          <Minimize size={20} aria-hidden/><span>{t("copilot.nav.dock")}</span>
         </button>
       </div>
       {tasks ? <div key={section} className="ag-main">

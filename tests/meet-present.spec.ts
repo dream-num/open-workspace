@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { callVoiceStandIn } from "../apps/api/src/call-voice.testing.ts";
 import { mediaStandIn } from "../apps/api/src/rtc-media.testing.ts";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { fullscreenIcon } from "./support/fullscreen";
 import { turnOnWithDefaults } from "./support/features";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
@@ -143,6 +144,15 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     const surface = '[data-u-comp="slide-presentation-view"]';
     await expect(hedyStage.locator(surface)).toBeVisible();
     await expect(adaStage.locator(surface)).toBeVisible({ timeout: 15_000 });
+    if (await hedy.evaluate(() => document.fullscreenEnabled)) {
+      const fullscreen = hedy.getByTestId("presentation-fullscreen");
+      const enterIcon = await fullscreenIcon(fullscreen);
+      await fullscreen.click();
+      await expect(fullscreen).toHaveAccessibleName("Exit full screen");
+      expect(await fullscreenIcon(fullscreen)).not.toBe(enterIcon);
+      await fullscreen.click();
+      await expect(fullscreen).toHaveAccessibleName("Full screen");
+    }
     await hedy.getByTestId("presentation-console").click();
     await expect(hedy.getByTestId("presentation-preview").locator("canvas").first()).toBeVisible();
     await expect(hedy.getByTestId("presentation-notes")).toContainText("Budget notes only Hedy sees");

@@ -13,8 +13,8 @@ import { searchAddressBook } from "@open-workspace/client-core/people/directory"
 import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
 import {
-  AlignCenter, AlignLeft, AlignRight, Baseline, Bold, ChevronsDownUp, CircleAlert, HardDrive, Image,
-  IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, Mail, Maximize, Minus, Paperclip,
+  AlignCenter, AlignLeft, AlignRight, Baseline, Bold, CircleAlert, HardDrive, Image,
+  IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, Mail, Maximize, Minimize, Minus, Paperclip,
   Redo2, RemoveFormatting, Smile, Strikethrough, Trash2, Underline, Undo2, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import { Button } from "@open-workspace/client-core/ui/Button";
@@ -731,7 +731,7 @@ export function Composer({
       <header className="ml-composer-bar">
         <h2 onClick={small ? () => setSmall(false) : undefined}>{title}</h2>
         <IconButton size="sm" icon={Minus} label={t(small ? "mail.compose.restore" : "mail.compose.minimize")} onClick={() => { setSmall(!small); if (!small) setExpanded(false); }}/>
-        <IconButton size="sm" icon={expanded && !small ? ChevronsDownUp : Maximize} aria-pressed={expanded && !small} label={t(expanded && !small ? "mail.compose.collapse" : "mail.compose.expand")} onClick={() => { setExpanded((was) => !was); setSmall(false); }}/>
+        <IconButton size="sm" icon={expanded && !small ? Minimize : Maximize} aria-pressed={expanded && !small} label={t(expanded && !small ? "mail.compose.collapse" : "mail.compose.expand")} onClick={() => { setExpanded((was) => !was); setSmall(false); }}/>
         <IconButton size="sm" icon={X} label={t("mail.compose.saveClose")} onClick={() => void finish(true)}/>
       </header>
       {!small && <div className="ml-compose-fields">

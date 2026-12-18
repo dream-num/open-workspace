@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
+import { fullscreenIcon } from "./support/fullscreen";
 import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
@@ -183,10 +184,14 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     const defaultBox = (await composer.boundingBox())!;
     expect(defaultBox.height).toBeGreaterThanOrEqual(520);
     expect(defaultBox.y + defaultBox.height).toBeLessThan(900);
-    await composer.getByRole("button", { name: "Full screen" }).click();
+    const fullscreen = composer.getByRole("button", { name: "Full screen" });
+    const enterIcon = await fullscreenIcon(fullscreen);
+    await fullscreen.click();
     const expandedBox = (await composer.boundingBox())!;
     expect(expandedBox.width).toBeGreaterThan(defaultBox.width + 200);
-    await composer.getByRole("button", { name: "Exit full screen" }).click();
+    const restore = composer.getByRole("button", { name: "Exit full screen" });
+    expect(await fullscreenIcon(restore)).not.toBe(enterIcon);
+    await restore.click();
     await expect.poll(async () => (await composer.boundingBox())!.width).toBeLessThanOrEqual(610);
 
     // Cc and Bcc open independently.

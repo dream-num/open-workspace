@@ -413,12 +413,14 @@
 
 .ow-slack-root .wb-main { --wb-radius: 10px; }
 .ow-slack-root .wb-board .wb-distribution {
-  color: var(--ow-color-on-chrome); background: radial-gradient(ellipse at bottom left, var(--ow-palette-primary-500), transparent 68%), linear-gradient(120deg, var(--ow-color-chrome), var(--ow-palette-primary-600));
-  border: 0; --wb-panel: var(--ow-color-chrome-hover); --wb-muted: var(--ow-color-on-chrome-container);
+  color: var(--ow-color-on-chrome);
+  background: radial-gradient(ellipse at bottom left, color-mix(in srgb, var(--ow-color-chrome) 80%, var(--ow-palette-primary-500)), transparent 68%),
+    linear-gradient(120deg, var(--ow-color-chrome), color-mix(in srgb, var(--ow-color-chrome) 80%, var(--ow-palette-primary-600)));
+  border: 0; --wb-panel: var(--ow-color-chrome-hover); --wb-muted: var(--ow-color-on-chrome);
 }
-.ow-slack-root .wb-state-done { --wb-state: color-mix(in srgb, var(--ow-color-file-icon-sheet) 40%, var(--ow-color-paper)); }
-.ow-slack-root .wb-state-pending { --wb-state: color-mix(in srgb, var(--ow-color-rich-text-yellow) 65%, var(--ow-color-paper)); }
-.ow-slack-root .wb-state-overdue { --wb-state: color-mix(in srgb, var(--ow-color-rich-text-red) 50%, var(--ow-color-paper)); }
+.ow-slack-root .wb-state-done { --wb-state: color-mix(in srgb, var(--ow-color-file-icon-sheet) 40%, var(--ow-color-on-chrome)); }
+.ow-slack-root .wb-state-pending { --wb-state: color-mix(in srgb, var(--ow-color-rich-text-yellow) 65%, var(--ow-color-on-chrome)); }
+.ow-slack-root .wb-state-overdue { --wb-state: color-mix(in srgb, var(--ow-color-rich-text-red) 50%, var(--ow-color-on-chrome)); }
 .ow-slack-root .wb-board .wb-next { background-color: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ow-slack-root .wb-next > div a { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .ow-slack-root .wb-board .wb-week button { padding-block: 6px; gap: 3px; background: var(--wb-panel); }

@@ -75,6 +75,25 @@ test("a busy agenda and project list can be explored beyond the first screen", a
   }
 });
 
+test("Slack keeps task dates and empty states readable on light and dark navigation palettes", async ({ page }) => {
+  await page.route("**/capabilities/todos.item.list", route => route.fulfill({ json: { items: [] } }));
+  await page.goto("/?pack=slack#/workbench");
+  const card = page.getByRole("region", { name: "Task status" });
+  await expect(card.getByRole("button", { name: "Add a task with a due date" })).toBeVisible();
+  for (const theme of ["light", "dark"]) {
+    for (const palette of ["emerald", "slate", "plum"]) {
+      const ink = await card.evaluate((element, { theme, palette }) => {
+        const root = document.documentElement;
+        root.dataset.theme = theme;
+        root.dataset.palette = palette;
+        return getComputedStyle(element).color;
+      }, { theme, palette });
+      await expect(card.locator("small")).toHaveCSS("color", ink);
+      await expect(card.locator("p")).toHaveCSS("color", ink);
+    }
+  }
+});
+
 test("a due task moves between status lists while completion history survives reopening", async ({ page, request }) => {
   const name = "Due for review " + Date.now();
   // Resetting Drive does not discard tasks left by other scenarios in this workspace.

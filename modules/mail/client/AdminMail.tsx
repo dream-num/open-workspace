@@ -10,7 +10,7 @@ import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace
 import { importImapProviders } from "@open-workspace/core/mail-import";
 import { mailApi } from "./api";
 import { DeliverabilityAdmin } from "./AdminDeliverability";
-import { ExternalMailPolicy } from "./ExternalMailPolicy";
+import { ExternalMailPolicy, MailRuleExamples } from "./ExternalMailPolicy";
 import { AccessPolicyAdmin, AliasesAdmin, GatewayAdmin, OrgRulesAdmin, SecurityPolicyAdmin } from "./AdminMailPolicies";
 import { MailImports } from "./MailImports";
 import { MailImportWizard } from "./MailImportWizard";
@@ -364,9 +364,9 @@ function DeliverySearch() {
   </>;
 }
 
-function Row({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) {
+function Row({ id, title, hint, help, children }: { id: string; title: string; hint: string; help?: ReactNode; children: ReactNode }) {
   return <section className="ad-setting" aria-labelledby={`mail-admin-${id}`}>
-    <div className="ad-setting-head"><h3 id={`mail-admin-${id}`}>{title}</h3><p>{hint}</p></div>
+    <div className="ad-setting-head"><h3 id={`mail-admin-${id}`}>{title}</h3><p>{hint}</p>{help}</div>
     <div className="ad-setting-body">{children}</div>
   </section>;
 }
@@ -468,7 +468,7 @@ export default function AdminMail() {
           <Row id="aliases" title={t("mail.admin.aliases.title")} hint={t("mail.admin.aliases.hint")}>
             <AliasesAdmin overview={overview}/>
           </Row>
-          <Row id="routing" title={t("mail.routing.title")} hint={t("mail.routing.hint")}>
+          <Row id="routing" title={t("mail.routing.title")} hint={t("mail.routing.hint")} help={<MailRuleExamples/>}>
             <ExternalMailPolicy/>
           </Row>
           <Row id="access" title={t("mail.admin.access.title")} hint={t("mail.admin.access.hint")}>

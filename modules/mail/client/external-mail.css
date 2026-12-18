@@ -23,5 +23,29 @@
 }
 
 .ml-routing-guide summary { cursor: pointer; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.ml-routing-examples { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18); }
+.ml-routing-examples dl { margin: 0; }
+.ml-routing-examples strong, .ml-routing-examples dt { font-weight: var(--ow-font-weight-medium); }
+.ml-routing-examples strong { color: var(--ow-color-primary); }
+.ml-routing-examples dt { margin-top: 14px; }
+.ml-routing-examples dd { margin: 4px 0 0; color: var(--ow-color-on-surface-variant); }
 .ml-routing-guide p { margin: 8px 0 0; line-height: 1.5; }
 .ml-routing-request { padding: 12px; border-radius: 8px; background: var(--ow-color-surface-container-low); overflow-wrap: anywhere; user-select: text; }
+.ml-routing-fields > .ad-hint { line-height: var(--ow-font-line-18); }
+.ml-routing-changes, .ml-routing-members { font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18); overflow-wrap: anywhere; }
+.ml-routing-changes { display: grid; gap: 8px; padding-inline-start: 12px; border-inline-start: 3px solid var(--ow-color-primary); }
+.ml-routing-changes > div { display: grid; grid-template-columns: 1.1fr 1fr auto 1fr; gap: 10px; align-items: baseline; }
+.ml-routing-changes > div span:nth-child(2) { color: var(--ow-color-on-surface-variant); }
+.ml-routing-changes b, .ml-routing-changes strong, .ml-routing-members th { font-weight: var(--ow-font-weight-medium); }
+.ml-routing-members { border-top: 1px solid var(--ow-color-outline-variant); padding-top: 10px; min-width: 0; }
+.ml-routing-members summary { cursor: pointer; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.ml-routing-members p { margin-top: 8px; }
+.ml-routing-members table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 8px; }
+.ml-routing-members th, .ml-routing-members td { text-align: start; padding-block: 8px; padding-inline-end: 8px; }
+.ml-routing-members tbody tr { border-top: 1px solid var(--ow-color-outline-variant); }
+.ml-routing-members th small { display: block; font-weight: normal; text-align: start; }
+@media (max-width: 580px) {
+  .ml-routing-changes > div { grid-template-columns: 1fr auto 1fr; gap: 4px 8px; }
+  .ml-routing-changes > div span:first-child { grid-column: 1 / -1; }
+  .ml-routing-members th, .ml-routing-members td { padding-inline-end: 4px; font-size: var(--ow-font-size-12); }
+}

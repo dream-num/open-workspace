@@ -10,6 +10,8 @@ Google Groups shows an address and membership subscription in My groups. The Mai
 
 The source table and the administrator assistant are specific to Open Workspace. At 1440 × 900 in Chrome both packs use a 16 CSS px gap between form sections and a 12 CSS px inset for the selected-scope request. Opening the help text shows a read-only prompt with the exact target. Copying it never executes an action. The address can be paused while keeping internal discussions.
 
+BP25 review, 2026-12-18. In the default pack at 1440 × 900, examples sit below the description in the left column. The saved rules, member review and pending changes share the right column. The preview has a 3 px start border and 12 px inset. At 390 × 844 the setting stacks, the rule source sits under its value and the four member columns fit within the permissions panel. The browser scenario in `tests/mail-native.spec.ts` checks English and Simplified Chinese, including invalid domains and reloading after a concurrent edit.
+
 ## The inbox
 
 In the workspace header at 1280px a long account name left 192–214px for search. The options panel needs space for a 120px label and a date field. Above 960px it uses at least 416px. At narrower widths it leaves 8px on either side of the screen. Escape closes an open folder picker first, then returns focus to the options button. New and renamed labels use the workspace dialog with a 480px maximum width, 24px padding and 16px minimum side margins.

@@ -1790,6 +1790,37 @@ test("postgres: reads a repository names as ones that may be late go to the repl
   assert.deepEqual((await postgresAudit(alone).list({ workspace: "default", limit: 10 })).map((entry) => entry.id), ["a-1"]);
 });
 
+test("postgres: one transaction serializes joined reads and drains pending writes on rollback", { timeout: LIMIT }, async context => {
+  const { database } = await fresh({ max: 1 });
+  const { tally } = await tallies(database);
+  const client = await database.pool.connect();
+  const send = client.query.bind(client);
+  let active = 0;
+  let peak = 0;
+  const observed = context.mock.method(client, "query", async (text: string, values?: unknown[]) => {
+    peak = Math.max(peak, ++active);
+    try {
+      return await send(text, values);
+    } finally {
+      active--;
+    }
+  });
+  client.release();
+  await tally.atomically(async store => {
+    await store.set("a", 5);
+    const reads = await tally.withTransactionReads!(() =>
+      Promise.all([store.value("a"), tally.value("a"), store.total()]));
+    assert.deepEqual(reads, [5, 5, 5]);
+  });
+  await assert.rejects(tally.atomically(async store => {
+    await Promise.all([store.set("a", 7), store.set("b", 8), Promise.reject(new Error("cancel change"))]);
+  }), /cancel change/);
+  assert.equal(active, 0);
+  assert.equal(peak, 1);
+  observed.mock.restore();
+  assert.equal(await tally.total(), 5);
+});
+
 test("postgres: concurrent organization and config transactions that cross-read each other do not deadlock", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const organization = postgresOrganization(database);

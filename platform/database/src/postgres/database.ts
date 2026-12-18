@@ -320,6 +320,23 @@ const reading = new AsyncLocalStorage<{ transaction: Transaction; open: boolean 
 const refusal = () => new Error("Inside `atomically`, use the repository it hands over.");
 const ended = () => new Error("This repository belongs to a transaction that has ended.");
 
+/** Joined stores share one checked-out connection. Only that connection must run one
+ * statement at a time. Even when Promise.all rejects early, drain admitted queries
+ * before rollback or release, and refuse new work from escaped callbacks. */
+function transactionQueries(connection: pg.PoolClient) {
+  let tail = Promise.resolve();
+  let open = true;
+  const client = {
+    query(text: string, values?: unknown[]) {
+      if (!open) return Promise.reject(ended());
+      const result = tail.then(() => connection.query(text, values));
+      tail = result.then(ignore, ignore);
+      return result;
+    },
+  } as Queryable;
+  return { client, drain() { open = false; return tail; } };
+}
+
 /** A part's lock as `held` keeps it: `!` exclusive, `?` shared. Parts are never empty, so a whole store's never meets one. */
 const partKey = (store: string, part: string, exclusive: boolean) => `${store}\u0000${part}${exclusive ? "!" : "?"}`;
 /** The whole lock of a store with parts, exclusive: every part of it. */
@@ -766,13 +783,14 @@ export function repositoryOf<R extends Atomic>(database: PostgresDatabase, state
     const resources = typeof options.resources === "function" ? options.resources() : options.resources;
     const locks = plan({ store, resources, readOnly: options.readOnly, reads: options.reads ?? [], parted: Boolean(partOf), parts, readParts: options.readParts ?? [] });
     const client = await begin(database, locks, options.bounded);
-    const state: Transaction = { database, store, open: true, client, held: locks.held, naming: locks.naming };
+    const queries = transactionQueries(client);
+    const state: Transaction = { database, store, open: true, client: queries.client, held: locks.held, naming: locks.naming };
     const during = () => { if (!state.open) throw ended(); };
     const inside: R = {
       ...Object.fromEntries(names.map((name) => [name, async (...input: unknown[]) => {
         during();
         if (partOf) await reach(state, store, name, partOf(name, input), !resources);
-        return run(name, client, input);
+        return run(name, state.client, input);
       }])),
       atomically: async (...input: unknown[]) => {
         during();
@@ -785,6 +803,7 @@ export function repositoryOf<R extends Atomic>(database: PostgresDatabase, state
     let lost: unknown;
     try {
       const result = await transacting.run(state, () => change(inside));
+      await queries.drain();
       try {
         const result = await client.query("COMMIT");
         // PostgreSQL can answer COMMIT with ROLLBACK after a caught statement error.
@@ -796,6 +815,7 @@ export function repositoryOf<R extends Atomic>(database: PostgresDatabase, state
       }
       return result;
     } catch (error) {
+      await queries.drain();
       if (lostPrimary(error)) lost = error;
       state.outcome?.finish(lost ? undefined : false);
       if (!lost) await client.query("ROLLBACK").catch(() => {});

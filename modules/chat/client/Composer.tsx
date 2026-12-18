@@ -31,6 +31,9 @@ import { CaptureButton, RecordingOptions, RecordingPanel, type CaptureOffer } fr
 import { useHomePane } from "./home-pane";
 import { sameRecordingPlace, screenRecording } from "./capture-recording";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
+import { takeFileDraft } from "@open-workspace/client-core/files/draft";
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { conversationRoute } from "@open-workspace/core/navigation";
 import { ConversationFileAccess } from "./Dialogs";
 import { EmojiPicker } from "@open-workspace/client-core/ui/EmojiPicker";
 import { AttachmentButton } from "./AttachmentPreview";
@@ -491,6 +494,31 @@ export function Composer({ workspace, activeSurface, appPicker, meetingPicker, t
   const canAttachFiles = !isEphemeral && !editing && shareFiles.allowed;
   const shareFilesReason = shareFiles.allowed ? undefined : t(`chat.why.${shareFiles.why}`);
   const postPermission = conversation.may.post ?? { allowed: true as const };
+  function addDriveFiles(files: WorkspaceFile[]) {
+    setAttached(current => [
+      ...current,
+      ...files.filter(file => !current.some(entry => entry.id === file.id)).map((file): QueuedAttachment => ({
+        key: `drive-${file.id}`, drive: file, id: file.id, name: file.name, state: "ready",
+        preview: file.preview?.startsWith("data:image/") ? file.preview : undefined,
+      })),
+    ]);
+  }
+  useEffect(() => {
+    if (!activeSurface || thread) return;
+    function accept() {
+      const file = takeFileDraft(conversationRoute(conversation.id));
+      if (!file) return;
+      if (!canAttachFiles || !postPermission.allowed || busy || attached.length >= 20) {
+        setError(shareFilesReason ?? t("chat.attachment.unavailable"));
+        return;
+      }
+      addDriveFiles([file]);
+      requestAnimationFrame(focusEditor);
+    }
+    accept();
+    window.addEventListener("hashchange", accept);
+    return () => window.removeEventListener("hashchange", accept);
+  }, [conversation.id, activeSurface, thread, canAttachFiles, postPermission.allowed, shareFilesReason, busy, attached.length, t]);
   function addMeeting() {
     setMeeting({ title: t("chat.meeting") });
     requestAnimationFrame(focusEditor);
@@ -1203,19 +1231,7 @@ export function Composer({ workspace, activeSurface, appPicker, meetingPicker, t
       already={attached.flatMap((entry) => entry.id ? [entry.id] : [])} {...(shareFiles.allowed ? { uploadFolder: resolveUploadFolder } : {})}
       onClose={() => setPicking(false)} onPick={({ files }) => {
       setPicking(false);
-      setAttached((current) => [
-        ...current,
-        ...files
-          .filter((file) => !current.some((entry) => entry.id === file.id))
-          .map((file): QueuedAttachment => ({
-            key: `drive-${crypto.randomUUID()}`,
-            drive: file,
-            id: file.id,
-            name: file.name,
-            state: "ready",
-            preview: file.preview?.startsWith("data:image/") ? file.preview : undefined,
-          })),
-      ]);
+      addDriveFiles(files);
     }}/>}
     {videoChecking && <ConversationFileAccess conversation={conversation} files={videoChecking.files ?? []} onClose={() => setVideoChecking(undefined)}
       onSend={async () => { const draft = videoChecking; setVideoChecking(undefined); await sendVideoDraft(draft); }}/>}

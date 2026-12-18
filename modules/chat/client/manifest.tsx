@@ -111,6 +111,7 @@ export const chat: AppManifest = {
   voiceRecorder: lazy(() => import("./VoiceRecorder")),
   companyHome: lazy(() => import("./CompanyAgents")),
   prepareChatDraft: async input => (await import("./local")).prepareChatDraft(input),
+  conversationPicker: lazy(async () => ({ default: (await import("./Dialogs")).FindChatDialog })),
   title: (route, _files, t) => {
     const view = route.split("?")[0].split("/")[2];
     return view === "apps" ? t("chat.apps") : view === "agent" ? t("chat.privateAgent") : view === "mentions" ? t("chat.mentions") : view === "starred" ? t("chat.starred") : view === "search" ? t("chat.searchResults")

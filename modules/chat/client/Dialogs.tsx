@@ -18,6 +18,7 @@ import { ConversationCoverEditor } from "./ConversationCoverEditor";
 import { Avatar, External, personCardOf } from "./Message";
 import { SpaceAgentMember } from "./SpaceAgent";
 import { chatExternalPolicy, chatSuggestions, type ChatPickerEntry } from "./people";
+import "./chat.css";
 
 /* The dialogs of Chat, in the arrangement of Google Chat's: a title, the fields, and text buttons on the right. */
 
@@ -175,18 +176,26 @@ export function NewConversationDialog({ me, onClose, onMade }: { me: string; onC
 export function FindChatDialog({ onClose, onFound }: { onClose: () => void; onFound: (conversation: string) => void }) {
   const t = useT();
   const [error, setError] = useState("");
+  // Opening a direct conversation may finish after cancellation or a more recent selection.
+  const selection = useRef(0);
+  useEffect(() => () => { selection.current++; }, []);
+  function cancel() {
+    selection.current++;
+    onClose();
+  }
   async function go(recipient: Recipient) {
+    const request = ++selection.current;
     try {
       const id = await openRecipient(recipient);
-      if (id) onFound(id);
+      if (id && request === selection.current) onFound(id);
     } catch (failure) {
-      setError(errorText(failure));
+      if (request === selection.current) setError(errorText(failure));
     }
   }
-  return <Dialog title={t("chat.find.title")} onClose={onClose} className="ch-find">
+  return <Dialog title={t("chat.find.title")} onClose={cancel} className="ch-find">
     <RecipientPicker label={t("chat.find.label")} placeholder={t("chat.find.label")} kinds={["me", "member", "conversation"]} onPick={(recipient) => void go(recipient)} autoFocus/>
     {error && <p className="ch-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button></div>
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={cancel}>{t("chat.cancel")}</button></div>
   </Dialog>;
 }
 

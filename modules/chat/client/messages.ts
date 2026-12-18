@@ -1129,6 +1129,7 @@ export default {
   "chat.upload.failed": "Upload failed",
   "chat.upload.retryAttachment": "Retry uploading {name}",
   "chat.upload.waitBeforeSend": "Wait for uploads to finish or remove failed attachments before sending.",
+  "chat.attachment.unavailable": "This conversation can’t accept another attachment right now.",
   "chat.media.preview": "Preview {name}",
   "chat.media.edit": "Edit",
   "chat.media.noPreview": "No preview available for this file.",

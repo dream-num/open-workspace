@@ -1132,6 +1132,7 @@ export default {
   "chat.upload.failed": "上传失败",
   "chat.upload.retryAttachment": "重试上传 {name}",
   "chat.upload.waitBeforeSend": "请等待上传完成或移除失败的附件后再发送。",
+  "chat.attachment.unavailable": "当前会话暂时无法再添加附件。",
   "chat.media.preview": "预览 {name}",
   "chat.media.edit": "编辑",
   "chat.media.noPreview": "暂时无法预览此文件。",

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { actions } from "@open-workspace/core/access";
 import { accessReviewViaKinds, publicationActions } from "@open-workspace/core/access-review";
+import {
+  groupArchiveVisibilities, groupJoinPolicies, groupModerationPolicies, groupModerationStates, groupPostPolicies,
+  groupRoles, groupSubscriptions, groupTopicStatuses,
+} from "@open-workspace/core/groups";
 import { argumentsOf, compareCatalogs } from "@open-workspace/intl/messages";
 import { reviewResources } from "./reviewResources.ts";
 import english from "./messages.ts";
@@ -14,6 +18,30 @@ test("The organization pages' Chinese catalog has every message, with its Englis
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
     assert.match(id, /^organization\.(admin\.|app\.groups\.(name|description)$)/);
     assert.equal((await argumentsOf(text)).size, 0, id);
+  }
+});
+
+test("Groups views, permissions, inbox filters and membership labels exist in both languages", () => {
+  const views = ["my_groups", "recent", "all", "favorite", "stars"];
+  const categories = {
+    "app.filter": [...views, "managed"],
+    emptyView: views,
+    guide: ["collaboration", "departments", "policy"],
+    kind: ["user", "group"],
+    role: groupRoles,
+    subscription: groupSubscriptions,
+    status: [...groupTopicStatuses, "mine", "unassigned"],
+    moderation: groupModerationStates,
+    joinPolicy: groupJoinPolicies,
+    postPolicy: groupPostPolicies,
+    archiveVisibility: groupArchiveVisibilities,
+    moderationPolicy: groupModerationPolicies,
+  };
+  for (const [category, values] of Object.entries(categories)) {
+    for (const value of values) {
+      const id = "organization.groups." + category + "." + value;
+      assert.ok(id in english && id in chinese, id);
+    }
   }
 });
 

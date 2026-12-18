@@ -771,7 +771,21 @@ const directControls = `
   CREATE INDEX chat_blocked_peer ON chat_members (workspace_id, blocked_peer) WHERE blocked_peer IS NOT NULL;
 `;
 
+// Existing spaces keep an active internal manager. A former creator must not regain access.
+const conversationOwners = `
+  ALTER TABLE chat_conversations ADD COLUMN owner_id TEXT;
+  UPDATE chat_conversations AS c SET owner_id = (
+    SELECT m.user_id FROM chat_members m
+    JOIN memberships a ON a.workspace_id = m.workspace_id AND a.user_id = m.user_id
+    JOIN chat_conversations r ON r.workspace_id = m.workspace_id AND r.id = m.conversation_id
+    WHERE m.workspace_id = c.workspace_id AND m.conversation_id = c.id AND m.state = 'active'
+      AND a.state = 'active' AND a.role <> 'guest' AND (r.kind = 'group' OR m.role = 'manager')
+    ORDER BY CASE WHEN m.user_id = r.created_by THEN 0 ELSE 1 END, m.added_at, m.user_id LIMIT 1
+  ) WHERE c.kind IN ('space', 'group') AND c.deleted_at IS NULL;
+`;
+
 export const chatMigrations: Migration[] = [
+  { id: 868, name: "chat: separate room ownership from creation", sqlite: conversationOwners, postgres: conversationOwners },
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
   { id: 112, name: "chat: index visible broadcasts for unread counts", sqlite: broadcastIndex, postgres: broadcastIndex },
@@ -840,6 +854,7 @@ export const conversationRow = (row: Row): StoredConversation => ({
   ...(row.ephemeral_ended_at !== undefined && row.ephemeral_ended_at !== null ? { ephemeralEndedAt: Number(row.ephemeral_ended_at) } : {}),
   ...(row.ephemeral_ended_by !== undefined && row.ephemeral_ended_by !== null ? { ephemeralEndedBy: String(row.ephemeral_ended_by) } : {}),
   allowsGuests: Boolean(Number(row.allows_guests)), discoverable: Boolean(Number(row.discoverable)), settings: JSON.parse(String(row.settings)) as SpaceSettings,
+  ...(row.owner_id ? { ownerId: String(row.owner_id) } : {}),
   ...(row.direct_key !== null ? { directKey: String(row.direct_key) } : {}), createdBy: String(row.created_by), createdAt: Number(row.created_at),
   changedAt: Number(row.changed_at), lastPosition: Number(row.last_position), lastActivityAt: Number(row.last_activity_at),
   ...(row.deleted_at !== null ? { deletedAt: Number(row.deleted_at) } : {}), version: Number(row.version),
@@ -1812,8 +1827,8 @@ export const chatStatements: ChatStatements = {
   },
   *putConversation(entry) {
     yield q(`INSERT INTO chat_conversations (workspace_id, id, kind, name, description, avatar_key, room_id, allows_guests, discoverable, settings, direct_key, created_by, created_at,
-        changed_at, last_position, last_activity_at, deleted_at, version, encrypted, history_enabled, ephemeral_config, ephemeral_ended_at, ephemeral_ended_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        changed_at, last_position, last_activity_at, deleted_at, version, encrypted, history_enabled, ephemeral_config, ephemeral_ended_at, ephemeral_ended_by, owner_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, name = excluded.name, description = excluded.description, avatar_key = excluded.avatar_key, room_id = excluded.room_id,
         allows_guests = excluded.allows_guests, discoverable = excluded.discoverable, settings = excluded.settings, direct_key = excluded.direct_key,
         changed_at = excluded.changed_at, last_position = excluded.last_position, last_activity_at = excluded.last_activity_at, deleted_at = excluded.deleted_at,
@@ -1821,10 +1836,13 @@ export const chatStatements: ChatStatements = {
         ephemeral_config = excluded.ephemeral_config, ephemeral_ended_at = excluded.ephemeral_ended_at, ephemeral_ended_by = excluded.ephemeral_ended_by`,
     entry.workspace, entry.id, entry.kind, entry.name, entry.description, entry.avatarKey, entry.room, entry.allowsGuests, entry.discoverable, JSON.stringify(entry.settings),
     entry.directKey, entry.createdBy, entry.createdAt, entry.changedAt, entry.lastPosition, entry.lastActivityAt, entry.deletedAt, entry.version, entry.encrypted,
-    entry.historyEnabled ?? true, json(entry.ephemeralConfig), entry.ephemeralEndedAt, entry.ephemeralEndedBy);
+    entry.historyEnabled ?? true, json(entry.ephemeralConfig), entry.ephemeralEndedAt, entry.ephemeralEndedBy, entry.ownerId);
   },
   *setHuddle(workspace, id, call) {
     yield q("UPDATE chat_conversations SET active_huddle = ? WHERE workspace_id = ? AND id = ?", call, workspace, id);
+  },
+  *setOwner(workspace, id, ownerId) {
+    yield q("UPDATE chat_conversations SET owner_id = ?, version = version + 1 WHERE workspace_id = ? AND id = ?", ownerId, workspace, id);
   },
   *setDepartment(workspace, id, department) {
     yield q("UPDATE chat_conversations SET department_id = ? WHERE workspace_id = ? AND id = ?", department, workspace, id);

@@ -114,6 +114,6 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
     async forgetParts(on, workspace, type, ids) {
       await on.query("DELETE FROM resource_parts WHERE workspace_id = $1 AND part_type = $2 AND id = ANY($3)", [workspace, type, ids]);
     },
-  }, { lock: "access", readJoins: ["readerRules", "grants", "settings", "protections", "parts", "partsUnder"] });
+  }, { lock: "access", joinMethods: ["grantsOf", "removeGrant"], readJoins: ["readerRules", "grants", "settings", "protections", "parts", "partsUnder"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

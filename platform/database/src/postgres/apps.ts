@@ -130,10 +130,10 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       await on.query("INSERT INTO oauth_clients (id, name, redirect_uris, uri, created_at) VALUES ($1, $2, '[]', NULL, $3)", [entry.id, entry.name, entry.createdAt]);
       await on.query(`INSERT INTO oauth_grants (${grantColumns}) VALUES ($1, $2, $3, $3, $4, $5, NULL, NULL)`,
         [entry.grantId, entry.workspace, entry.id, entry.scopes.join(" "), entry.createdAt]);
-      await on.query(`INSERT INTO service_accounts (id, workspace_id, name, purpose, responsible, scopes, grant_id, state, version, created_by, created_at, agent_profile)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      await on.query(`INSERT INTO service_accounts (id, workspace_id, name, purpose, responsible, scopes, grant_id, state, version, created_by, created_at, agent_profile, department_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
       [entry.id, entry.workspace, entry.name, entry.purpose, entry.responsible, entry.scopes.join(" "), entry.grantId, entry.state, entry.version, entry.createdBy, entry.createdAt,
-        entry.agentProfile ? JSON.stringify(entry.agentProfile) : null]);
+        entry.agentProfile ? JSON.stringify(entry.agentProfile) : null, entry.departmentId ?? null]);
     },
     async updateServiceAccount(on, entry, expectedVersion) {
       const changed = await on.query(`UPDATE service_accounts SET name = $1, purpose = $2, responsible = $3, scopes = $4, state = $5, agent_profile = $6, version = version + 1
@@ -238,5 +238,5 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       await on.query("DELETE FROM service_account_assertions WHERE expires_at <= $1", [now]);
       await on.query(pruneUnusedClientsQuery("$1"), [now - 24 * 60 * 60 * 1000]);
     },
-  }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
+  }, { lock: "identity", reads: ["access"], joinMethods: [...platformAppMethods, "endTrustsIn", "serviceAccountsIn", "updateServiceAccount", "createServiceAccount", "revokeTokensOf"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
 }

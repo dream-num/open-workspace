@@ -9,7 +9,7 @@ import type {
 import type {
   OrganizationRole, OrganizationRoleAttributes, OrganizationRoleConflict, OrganizationRoleHolder, OrganizationRoleScope,
 } from "@open-workspace/core/org-roles";
-import type { Group, GroupKind, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
+import type { Group, GroupKind, Invitation, InvitationDestination, JoinPolicy, Member, MemberResponsibilities, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import type { Migration } from "./migration.ts";
 
@@ -509,7 +509,12 @@ const groupPreferences = (time: "INTEGER" | "BIGINT") => `
 
 const groupAvatar = "ALTER TABLE workspace_groups ADD COLUMN avatar_png TEXT;";
 
+const businessHeads = "ALTER TABLE memberships ADD COLUMN business_head_order INTEGER;";
+
 export const organizationMigrations: Migration[] = [{
+  id: 867, name: "organization business heads independent of administrative access",
+  sqlite: businessHeads, postgres: businessHeads,
+}, {
   id: 866, name: "optional group avatar thumbnail",
   sqlite: groupAvatar, postgres: groupAvatar,
 }, {
@@ -903,6 +908,23 @@ export const targetAudienceRow = (row: TargetAudienceRow): TargetAudience => ({
   isDefault: Number(row.is_default) === 1,
   createdBy: row.created_by, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
 });
+
+export type GroupResponsibilityRow = Omit<MemberResponsibilities["groups"][number], "lastOwner"> & { lastOwner: boolean | number };
+
+/** A handover preview and its checks must see the same active co-owners. */
+export const groupResponsibilitiesSql = (engine: "sqlite" | "postgres") => `
+  SELECT g.id, g.name, a.role, (a.role = 'owner' AND NOT EXISTS (
+    SELECT 1 FROM workspace_group_members b
+    JOIN memberships m ON m.workspace_id = b.workspace_id AND m.user_id = b.member_id
+    WHERE b.workspace_id = a.workspace_id AND b.group_id = a.group_id
+      AND b.member_kind = 'user' AND b.role = 'owner' AND b.member_id <> a.member_id
+      AND m.state = 'active' AND m.role <> 'guest'
+  )) AS "lastOwner"
+  FROM workspace_group_members a JOIN workspace_groups g ON g.workspace_id = a.workspace_id AND g.id = a.group_id
+  WHERE a.workspace_id = ${engine === "postgres" ? "$1" : "?"} AND a.member_id = ${engine === "postgres" ? "$2" : "?"}
+    AND a.member_kind = 'user' AND a.role IN ('owner', 'manager')
+    AND a.group_id = COALESCE(${engine === "postgres" ? "$3" : "?"}, a.group_id)
+  ORDER BY g.name, g.id`;
 
 export const groupMemberRoleOf = (role: string | null | undefined): GroupRole | undefined =>
   role === "owner" || role === "manager" ? role : undefined;

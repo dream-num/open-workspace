@@ -166,11 +166,13 @@ export const grantsOfEntry = (row: GrantsOfRow) => ({ grant: grantOf(row), clien
 /* ---- service accounts (K6): the same statements on both databases but for the placeholders ---- */
 
 export interface ServiceAccountRow {
+  department_id: string | null;
   agent_profile: string | null;
   id: string; workspace_id: string; name: string; purpose: string; responsible: string; scopes: string; grant_id: string; state: string; version: number;
   created_by: string; created_at: number; workspace_name: string | null; responsible_name: string | null; used_at: number | null;
 }
 export const serviceAccountOf = (row: ServiceAccountRow): ServiceAccountEntry => ({
+  ...(row.department_id && { departmentId: row.department_id }),
   ...(row.agent_profile && { agentProfile: JSON.parse(row.agent_profile) as StoredServiceAccount["agentProfile"] }),
   id: row.id, workspace: row.workspace_id, name: row.name, purpose: row.purpose, responsible: row.responsible, scopes: row.scopes.split(" ").filter(Boolean),
   grantId: row.grant_id, state: row.state as StoredServiceAccount["state"], version: Number(row.version), createdBy: row.created_by, createdAt: Number(row.created_at),
@@ -295,8 +297,8 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const nameServiceUser = database.prepare("UPDATE users SET name = ? WHERE id = ?");
   const nameClient = database.prepare("UPDATE oauth_clients SET name = ? WHERE id = ?");
   const scopeGrant = database.prepare("UPDATE oauth_grants SET scopes = ? WHERE id = ?");
-  const putServiceAccount = database.prepare(`INSERT INTO service_accounts (id, workspace_id, name, purpose, responsible, scopes, grant_id, state, version, created_by, created_at, agent_profile)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const putServiceAccount = database.prepare(`INSERT INTO service_accounts (id, workspace_id, name, purpose, responsible, scopes, grant_id, state, version, created_by, created_at, agent_profile, department_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const updateServiceAccount = database.prepare("UPDATE service_accounts SET name = ?, purpose = ?, responsible = ?, scopes = ?, state = ?, agent_profile = ?, version = version + 1 WHERE id = ? AND version = ?");
   const serviceAccount = database.prepare(serviceAccountQuery("service_accounts.id = ?"));
   const serviceAccountsIn = database.prepare(serviceAccountQuery("service_accounts.workspace_id = ?"));
@@ -419,7 +421,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       putClient.run(entry.id, entry.name, "[]", null, entry.createdAt);
       putGrant.run(entry.grantId, entry.workspace, entry.id, entry.id, entry.scopes.join(" "), entry.createdAt, null, null);
       putServiceAccount.run(entry.id, entry.workspace, entry.name, entry.purpose, entry.responsible, entry.scopes.join(" "), entry.grantId, entry.state, entry.version,
-        entry.createdBy, entry.createdAt, entry.agentProfile ? JSON.stringify(entry.agentProfile) : null);
+        entry.createdBy, entry.createdAt, entry.agentProfile ? JSON.stringify(entry.agentProfile) : null, entry.departmentId ?? null);
     },
     updateServiceAccount(entry, expectedVersion) {
       if (!updateServiceAccount.run(entry.name, entry.purpose, entry.responsible, entry.scopes.join(" "), entry.state, entry.agentProfile ? JSON.stringify(entry.agentProfile) : null, entry.id, expectedVersion).changes) return false;
@@ -501,5 +503,5 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       oldAssertions.run(now);
       pruneUnusedClientsStmt.run(now - 24 * 60 * 60 * 1000);
     },
-  }, { joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
+  }, { joinMethods: [...platformAppMethods, "endTrustsIn", "serviceAccountsIn", "updateServiceAccount", "createServiceAccount", "revokeTokensOf"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
 }

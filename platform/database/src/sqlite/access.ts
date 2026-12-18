@@ -104,6 +104,6 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
     forgetParts: (workspace, type, ids) => {
       if (ids.length) sql(`DELETE FROM resource_parts WHERE workspace_id = ? AND part_type = ? AND id IN (${marks(ids.length)})`).run(workspace, type, ...ids);
     },
-  }, { readJoins: ["grants", "settings", "protections", "parts", "partsUnder"] });
+  }, { joinMethods: ["grantsOf", "removeGrant"], readJoins: ["grants", "settings", "protections", "parts", "partsUnder"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

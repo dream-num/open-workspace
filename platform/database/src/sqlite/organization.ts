@@ -9,7 +9,7 @@ import {
   activeOrgRoleIdsSql, directoryCandidateSql, directoryColumns, reportIdsSql, adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   dynamicGroupRuleRow, type DynamicGroupRuleRow, encodeInvitationMeta,
-  groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
+  groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupResponsibilitiesSql, type GroupResponsibilityRow, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
   invitationRow, memberCustomAttributeRow, type MemberCustomAttributeRow, memberRow, memberSnapshotRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
   organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
@@ -227,6 +227,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   `);
   const setGroupMemberRole = sql("UPDATE workspace_group_members SET role = ? WHERE workspace_id = ? AND group_id = ? AND member_kind = 'user' AND member_id = ?");
   const groupMemberRole = sql("SELECT role FROM workspace_group_members WHERE workspace_id = ? AND group_id = ? AND member_kind = 'user' AND member_id = ?");
+  const groupResponsibilities = sql(groupResponsibilitiesSql("sqlite"));
   const removeGroupMember = sql("DELETE FROM workspace_group_members WHERE workspace_id = ? AND group_id = ? AND member_kind = ? AND member_id = ?");
   const preferences = sql("SELECT user_id, preferences FROM workspace_group_preferences WHERE workspace_id = ? AND group_id = ?");
   const updatePreference = sql(`INSERT INTO workspace_group_preferences (workspace_id, group_id, user_id, preferences) VALUES (?, ?, ?, ?)
@@ -361,6 +362,9 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     UPDATE workspace_departments SET path = ?, updated_at = ?, version = version + 1
     WHERE workspace_id = ? AND id = ?
   `);
+  const organizationHeads = sql("SELECT user_id FROM memberships WHERE workspace_id = ? AND state = 'active' AND role <> 'guest' AND business_head_order IS NOT NULL ORDER BY business_head_order");
+  const clearOrganizationHeads = sql("UPDATE memberships SET business_head_order = NULL WHERE workspace_id = ? AND business_head_order IS NOT NULL");
+  const setOrganizationHead = sql("UPDATE memberships SET business_head_order = ? WHERE workspace_id = ? AND user_id = ?");
   const allDepartmentHeads = sql(`
     SELECT h.department_id, h.member_id, h.sort_order, u.name, u.email, u.picture
     FROM workspace_department_heads AS h JOIN users AS u ON u.id = h.member_id
@@ -543,7 +547,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     },
     reportIds: (workspace, manager) => (reportIds.all(manager, workspace, manager) as { id: string }[]).map(row => row.id),
     activeRoles: (workspace, userIds) => activeRoles.all(workspace, JSON.stringify(userIds)) as ActiveMemberRole[],
-    putMember: (workspace, userId, role: WorkspaceRole, state, source, now, destination) => void putMember.run(workspace, userId, role, state, source, now, destination ? JSON.stringify(destination) : null),
+    putMember: (workspace, userId, role: WorkspaceRole, state, source, now, destination) => {
+      putMember.run(workspace, userId, role, state, source, now, destination ? JSON.stringify(destination) : null);
+      if (state !== "active" || role === "guest") setOrganizationHead.run(null, workspace, userId);
+    },
     acceptedDestination,
     arrival: (workspace, userId) => publicDestination(acceptedDestination(workspace, userId)),
     removeMember: (workspace, userId) => {
@@ -572,6 +579,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       removeMemberFromAllGroups.run(workspace, userId);
       clearMemberDepartments.run(workspace, userId);
       clearMemberDepartmentHeadsSql.run(workspace, userId);
+      setOrganizationHead.run(null, workspace, userId);
       clearMemberOrgRoleHoldersSql.run(workspace, userId);
       return true;
     },
@@ -678,6 +686,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       else addGroupMember.run(workspace, id, kind, memberId, "member", Date.now());
     },
     setGroupMemberRole: (workspace, id, userId, role: GroupRole) => setGroupMemberRole.run(role, workspace, id, userId).changes > 0,
+    groupResponsibilities: (workspace, userId, groupId) =>
+      (groupResponsibilities.all(workspace, userId, groupId ?? null) as GroupResponsibilityRow[]).map(row => ({ ...row, lastOwner: Boolean(row.lastOwner) })),
     groupMemberRole: (workspace, id, userId) => {
       const row = groupMemberRole.get(workspace, id, userId) as { role: string } | undefined;
       return row ? (row.role as GroupRole) : undefined;
@@ -767,6 +777,11 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
         else updateMovedDescendant.run(rewritten, now, workspace, row.id);
       }
       return rows.map((row) => row.id);
+    },
+    organizationHeads: workspace => (organizationHeads.all(workspace) as { user_id: string }[]).map(row => row.user_id),
+    setOrganizationHeads: (workspace, memberIds) => {
+      clearOrganizationHeads.run(workspace);
+      memberIds.forEach((id, index) => setOrganizationHead.run(index, workspace, id));
     },
     departmentHeads: (workspace, departmentId) => ((departmentId === undefined ? allDepartmentHeads.all(workspace) : singleDepartmentHeads.all(workspace, departmentId)) as DepartmentHeadRow[]).map(departmentHeadRow),
     setDepartmentHeads: (workspace, departmentId, memberIds) => {
@@ -1031,6 +1046,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       JSON.stringify(entry.components), JSON.stringify(entry.resources),
       entry.appliedBy, entry.appliedAt, entry.removedAt ?? null,
     ),
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupAvatars", "groupByEmail", "groupMemberRole", "groupPreferences", "groupJoinedAt", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupAvatars", "groupByEmail", "groupMemberRole", "groupResponsibilities", "groupPreferences", "groupJoinedAt", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

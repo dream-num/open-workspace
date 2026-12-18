@@ -133,12 +133,21 @@ test("MW2 applies PDF editing and printing changes while the phone viewer stays 
   }
 });
 
+async function chooseLayout(page: Page, name: "Desktop version" | "Mobile version") {
+  // Compact Slack puts the account menu in the workspace drawer, which can stay open after the switch.
+  const navigation = page.getByRole("button", { name: "Workspace navigation", exact: true });
+  if (await navigation.isVisible()) await navigation.tap();
+  await page.getByRole("button", { name: /^Account:/ }).tap();
+  await page.getByRole("button", { name, exact: true }).tap();
+  const drawer = page.getByTestId("slack-phone-drawer");
+  if (await drawer.isVisible()) await drawer.getByRole("button", { name: "Close", exact: true }).first().tap();
+}
+
 test("a person can ask for the desktop arrangement on a phone", async ({ page }) => {
   // As Google's phone pages do, the account menu offers the desktop version; it is kept, and offered back.
   await page.goto("/#/sheet");
   await expect(page.getByRole("button", { name: "Create new spreadsheet" })).toBeVisible();
-  await page.getByRole("button", { name: /^Account:/ }).click();
-  await page.getByRole("button", { name: "Desktop version" }).click();
+  await chooseLayout(page, "Desktop version");
   await page.locator(".ph-template").first().click();
   await expect(page.locator(".editor-shell.editor-desktop")).toBeVisible();
   await saved(page, 60_000);
@@ -147,8 +156,7 @@ test("a person can ask for the desktop arrangement on a phone", async ({ page })
   await expect(page.getByRole("menubar")).toBeVisible();
   await page.goto("/#/sheet");
   await expect(page.locator(".ph-template").first()).toBeVisible();
-  await page.getByRole("button", { name: /^Account:/ }).click();
-  await page.getByRole("button", { name: "Mobile version" }).tap();
+  await chooseLayout(page, "Mobile version");
   await expect.poll(() => page.evaluate(() => localStorage.getItem("open-workspace:form-factor"))).toBeNull();
 });
 
@@ -248,16 +256,14 @@ test("MW1 keeps a phone's layout choice across rotation and apart from the deskt
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(page.locator("html")).toHaveAttribute("data-form-factor", "mobile");
   await expect(page.locator(".ph-card").first()).toBeVisible();
-  await page.goto("/");
+  await page.goto("/#/files");
   await expect(page.getByRole("radio", { name: "Grid layout" })).toBeChecked();
   await page.getByRole("radio", { name: "List layout" }).tap();
-  await page.getByRole("button", { name: /^Account:/ }).tap();
-  await page.getByRole("button", { name: "Desktop version" }).tap();
+  await chooseLayout(page, "Desktop version");
   await expect(page.getByRole("radio", { name: "Grid layout" })).toBeChecked();
   await page.goto("/#/sheet");
   await expect(page.locator(".ph-card").first()).toBeVisible();
-  await page.getByRole("button", { name: /^Account:/ }).tap();
-  await page.getByRole("button", { name: "Mobile version" }).tap();
+  await chooseLayout(page, "Mobile version");
   await expect(page.locator(".ph-list-row").first()).toBeVisible();
 });
 

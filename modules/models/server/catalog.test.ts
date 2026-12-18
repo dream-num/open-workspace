@@ -42,6 +42,8 @@ test("the catalog knows the families it keeps, through a relay's prefix, and tak
   assert.deepEqual(of("gemini-2.5-flash"), ["chat", "tools", "structured-output", "images-in"]);
   assert.deepEqual(of("deepseek-reasoner"), ["chat", "tools", "structured-output", "reasoning"]);
   assert.deepEqual(of("deepseek-chat"), ["chat", "tools", "structured-output"]);
+  assert.deepEqual(of("qwen3.7-plus"), ["chat", "tools", "structured-output", "images-in"]);
+  assert.deepEqual(capabilitiesOf({ id: "qwen3.7-plus", capabilities: ["chat"] }), ["chat"]);
   assert.deepEqual(of("qwen2.5-vl-72b-instruct"), ["chat", "images-in"]);
   assert.deepEqual(of("qwen2.5-0.5b-instruct"), ["chat", "tools", "structured-output"]);
   assert.deepEqual(of("qwen2.5:7b"), ["chat", "tools", "structured-output"]);

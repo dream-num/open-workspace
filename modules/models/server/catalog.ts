@@ -35,6 +35,7 @@ const families: [RegExp, ModelCapability[]][] = [
   [/^gemini/i, capable],
   [/^deepseek-reasoner|^deepseek-r1/i, ["chat", "tools", "structured-output", "reasoning"]],
   [/^deepseek/i, ["chat", "tools", "structured-output"]],
+  [/^qwen3\.7-plus$/i, capable],
   [/^qwen.*-vl|^qvq/i, ["chat", "images-in"]],
   [/^qwq/i, ["chat", "reasoning"]],
   [/^qwen/i, ["chat", "tools", "structured-output"]],

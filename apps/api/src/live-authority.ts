@@ -114,13 +114,14 @@ export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }
     refresh: new Agent({ keepAlive: true, maxSockets: 3 }),
   };
   let closed = false;
-  async function ask(lane: Lane, input: object, count: number, agent = agents[lane]) {
-    const started = performance.now();
+  async function ask(lane: Lane, input: object, count: number, agent = agents[lane], started = performance.now()) {
     let ok = false;
     try {
       if (closed) throw new Error("Live checks stopped.");
+      const remaining = 3000 - Math.floor(performance.now() - started);
+      if (remaining <= 0) throw new Error("Live check expired.");
       const response = await callNode(link.identity, link.primary.address, "/cluster/live/checks", { lane, ...input },
-        { node: link.primary.node, agent, signal: AbortSignal.timeout(3000) });
+        { node: link.primary.node, agent, signal: AbortSignal.timeout(remaining) });
       if (response.status !== 200) throw new Error("Live authority unavailable.");
       ok = Array.isArray(response.body) && (!("audiences" in input) || response.body.every(Array.isArray));
       return response.body;
@@ -156,16 +157,23 @@ export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }
   function pageCollector(agent: Agent) {
     let pages: Page[] = [];
     let size = 0;
+    let started = 0;
+    let active = 0;
+    let waiting = false;
     let timer: NodeJS.Timeout | undefined;
     async function flushPages() {
       clearTimeout(timer);
       timer = undefined;
+      waiting = false;
       const batch = pages;
       const count = size;
       pages = [];
       size = 0;
       const audiences = batch.map(({ resource, readers }) => ({ resource, readers }));
-      const results = await ask("delivery", { audiences }, count, agent).catch(() => undefined);
+      active++;
+      const results = await ask("delivery", { audiences }, count, agent, started).catch(() => undefined);
+      active--;
+      if (waiting && active < agent.maxSockets) void flushPages();
       for (const [index, page] of batch.entries()) {
         const rows = Array.isArray(results) && results.length === batch.length ? results[index] : undefined;
         if (Array.isArray(rows) && rows.length === page.readers.length && rows.every(v => typeof v === "boolean")) {
@@ -176,10 +184,18 @@ export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }
     return (resource: ResourceRef, readers: string[]) => {
       if (size + readers.length > MAX_READERS) void flushPages();
       return new Promise<boolean[] | undefined>(resolve => {
+        if (!size) started = performance.now();
         pages.push({ resource, readers, resolve });
         size += readers.length;
         if (size === MAX_READERS || pages.length >= MAX_AUDIENCES) void flushPages();
-        else timer ??= setTimeout(() => void flushPages(), 2);
+        else timer ??= setTimeout(() => {
+          // A serialized request in the HTTPS agent can no longer collect
+          // more rooms. Keep one partial batch open while every socket is
+          // busy. Its oldest page still owns the original deadline.
+          if (active < agent.maxSockets) return void flushPages();
+          waiting = true;
+          timer = setTimeout(() => void flushPages(), Math.max(0, 3000 - (performance.now() - started)));
+        }, 2);
       });
     };
   }

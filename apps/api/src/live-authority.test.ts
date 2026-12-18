@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { channel } from "node:diagnostics_channel";
 import type { IncomingMessage } from "node:http";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Principal } from "@open-workspace/core/api";
 import { callNode, type NodeIdentity } from "@open-workspace/server-core/cluster/control";
 import { issueCertificate, makeAuthority, makeNodeKeys } from "@open-workspace/server-core/cluster/x509";
@@ -68,6 +70,30 @@ test("Live checks pin the shard, retain the lane and recheck each audience in or
     assert.deepEqual(await point, [false]);
     holding = false;
     assert.deepEqual(await bulk, Array(128).fill(false));
+    // Hold both point connections across collection turns. The first
+    // free connection should get a single ordered batch, with the policy
+    // evaluated on the primary after the wait.
+    holding = true;
+    const first = remote.read({ ...resource, id: "large" }, [one]);
+    await t.waitFor(() => assert.equal(large, 2));
+    const second = remote.read({ ...resource, id: "large" }, [two]);
+    await t.waitFor(() => assert.equal(large, 3));
+    const counts: number[] = [];
+    const metrics = channel("open-workspace.live.authority");
+    const record = (value: unknown) => counts.push((value as { count: number }).count);
+    metrics.subscribe(record);
+    try {
+      const queued = remote.read(resource, [one]);
+      await delay(12);
+      const next = remote.read(resource, [two, one]);
+      await delay(12);
+      allow = true;
+      holding = false;
+      assert.deepEqual(await Promise.all([first, second, queued, next]), [[false], [false], [true], [false, true]]);
+      assert.deepEqual(counts.sort(), [1, 1, 3]);
+    } finally {
+      metrics.unsubscribe(record);
+    }
     assert.equal(local, 0);
     assert.equal(await remote.read(resource, [person("one")]), undefined);
     assert.equal((await callNode(node("other"), address, "/cluster/live/checks", {}, { node: primary.node })).status, 403);

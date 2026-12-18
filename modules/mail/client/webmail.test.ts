@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressList, draftHtml, draftsOf, draftText, reopenDraftBody, type Draft } from "./drafts.ts";
+import { addDraftAttachments, addressList, draftHtml, draftsOf, draftText, reopenDraftBody, type Draft } from "./drafts.ts";
 import { mailboxAnswers } from "./scope.ts";
 import { asksSomething, parseSearch, searchText } from "./search.ts";
 
@@ -71,6 +71,22 @@ test("a draft keeps the mailbox it was started from, and each mailbox shows only
   draftsOf(full, "ada").put(mixed);
   assert.deepEqual(drafts.get(draft.from)?.attachments, [remote]);
   assert.deepEqual(addressList("bob@openworkspace.test, <carol@example.com>; dave@example.com"), ["bob@openworkspace.test", "carol@example.com", "dave@example.com"]);
+});
+
+test("MAIL-051: a local file and a Drive copy share the draft limit in either completion order", () => {
+  const card = { file: "prices", name: "prices.xlsx" };
+  const other = { file: "notes", name: "Notes" };
+  const draft = { attachments: [], cards: [card, other] };
+  const local = { name: "brief.pdf", type: "application/pdf", size: 4 };
+  const copy = { name: card.name, type: "application/octet-stream", size: 7 };
+
+  const localFirst = addDraftAttachments(draft, [local], 10)!;
+  assert.equal(addDraftAttachments(localFirst, [copy], 10, card), undefined);
+  assert.deepEqual(localFirst, { attachments: [local], cards: [card, other] });
+  const copyFirst = addDraftAttachments(draft, [copy], 10, card)!;
+  assert.equal(addDraftAttachments(copyFirst, [local], 10), undefined);
+  assert.deepEqual(copyFirst, { attachments: [copy], cards: [other] });
+  assert.deepEqual(addDraftAttachments(localFirst, [copy], 11, card), { attachments: [local, copy], cards: [other] });
 });
 
 test("provider drafts keep editable Drive cards and preserve ordinary message text", () => {

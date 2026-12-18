@@ -27,7 +27,7 @@ import {
 } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
 import { cardAccessOf, cardIcon } from "./cards";
-import { attachmentSize, draftHtml, draftText, type Draft, type DraftCard } from "./drafts";
+import { addDraftAttachments, attachmentBytes, attachmentSize, draftHtml, draftText, type Draft, type DraftCard, type DraftFile } from "./drafts";
 import { MailAttachmentName } from "./Reading";
 import {
   COMPOSER_EMOJIS, escapeHtml, hasRichFormatting, HIGHLIGHT_COLORS, htmlToPlainText, inlineImageHtml,
@@ -571,11 +571,17 @@ export function Composer({
 
   const tooLarge = () => setProblem(t("mail.compose.tooLarge", { megabytes: Math.round(effectiveLimit / 1024 / 1024) }));
 
+  function addAttachments(files: DraftFile[], copy?: DraftCard) {
+    const change = addDraftAttachments(latest.current, files, effectiveLimit, copy);
+    if (!change) return tooLarge();
+    set(change);
+  }
+
   async function insertPhotos(files: FileList | null) {
     if (!files?.length) return;
     const inlineFiles: File[] = [];
     const attachedFiles: File[] = [];
-    let total = weight;
+    let total = attachmentBytes(latest.current.attachments);
     for (const file of Array.from(files)) {
       if (!RASTER_IMAGE_TYPE.test(file.type)) {
         setProblem(t("mail.compose.photoInvalid"));
@@ -604,7 +610,7 @@ export function Composer({
     }
     if (attachedFiles.length) {
       const added = await Promise.all(attachedFiles.map(file => attachmentOf(file.name, file)));
-      set({ attachments: [...latest.current.attachments, ...added] });
+      addAttachments(added);
     }
   }
 
@@ -652,7 +658,6 @@ export function Composer({
   }
   useImperativeHandle(ref, () => ({ saveAndClose: () => finish(true) }));
   const title = draft.subject.trim() || t(`mail.compose.title.${draft.mode}`);
-  const weight = draft.attachments.reduce((sum, file) => sum + file.size, 0);
 
   async function attachCopy(card: DraftCard) {
     if (copying || sending || finishing.current || done.current) return;
@@ -663,13 +668,12 @@ export function Composer({
       // Recheck the current file before reading bytes. The download itself enforces Drive access.
       const file = await fileAsNow(card.file);
       if (!file || !canAttachCopy(file)) return failed();
-      if (file.size !== undefined && weight + file.size > effectiveLimit) return tooLarge();
+      if (file.size !== undefined && attachmentBytes(latest.current.attachments) + file.size > effectiveLimit) return tooLarge();
       const blob = await readUpload(file.id);
       if (!blob) return failed();
-      if (weight + blob.size > effectiveLimit) return tooLarge();
+      if (attachmentBytes(latest.current.attachments) + blob.size > effectiveLimit) return tooLarge();
       const attachment = await attachmentOf(file.name, blob, file.mediaType);
-      const current = latest.current;
-      set({ cards: current.cards?.filter(other => other.file !== card.file), attachments: [...current.attachments, attachment] });
+      addAttachments([attachment], card);
     } catch {
       failed();
     } finally {
@@ -680,13 +684,13 @@ export function Composer({
   async function attach(files: FileList | null) {
     if (!files?.length) return;
     const added = [];
-    let total = weight;
+    let total = attachmentBytes(latest.current.attachments);
     for (const file of Array.from(files)) {
       total += file.size;
       if (total > effectiveLimit) { tooLarge(); break; }
       added.push(await attachmentOf(file.name, file));
     }
-    set({ attachments: [...latest.current.attachments, ...added] });
+    if (added.length) addAttachments(added);
   }
 
   function importMergeCsv() {

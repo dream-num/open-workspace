@@ -44,6 +44,16 @@ export interface Draft {
   cards?: DraftCard[];
 }
 
+export const attachmentBytes = (files: DraftFile[]) => files.reduce((sum, file) => sum + file.size, 0);
+
+/** A different file may have finished reading while this batch was in flight. Replace a Drive link only if the copy fits. */
+export function addDraftAttachments(draft: Pick<Draft, "attachments" | "cards">, added: DraftFile[], limit: number, copy?: DraftCard) {
+  const attachments = [...draft.attachments, ...added];
+  if (attachmentBytes(attachments) > limit) return undefined;
+  const cards = copy ? draft.cards?.filter(card => card.file !== copy.file) : draft.cards;
+  return { attachments, cards };
+}
+
 /** Keep Drive cards in the provider's plain-text draft in the same form recipients receive. */
 export function draftText(draft: Pick<Draft, "text" | "cards">, origin: string): string {
   if (!draft.cards?.length) return draft.text;

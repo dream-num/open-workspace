@@ -735,6 +735,10 @@
   .cal-view-menu { transform-origin: top right; }
 }
 @media (max-width: 600px) {
+  /* Reserve the drawer and logo first. Only the active project title can shrink. */
+  .cal-page > .ph-bar:has(.ow-goal-indicator) { grid-template-columns: auto minmax(0, 1fr); }
+  .cal-page .ow-goal-indicator { min-width: 0; }
+  .cal-page .ow-goal-indicator .popover-trigger { max-width: 100%; }
   /* Leave a pixel on either side when seven fractional tracks fill the clipped header. */
   .cal-date { max-width: calc(100% - 2px); font-size: var(--ow-font-size-20); }
   .cal-nav { gap: 1px; }
@@ -777,6 +781,10 @@
 /* Leave room for the full period, including weeks spanning two years. */
 @media (max-width: 460px) {
   .cal-page > .ph-bar:has(.cal-app-switch) { grid-template-rows: 48px auto; height: auto; flex: none; }
+  .cal-page > .ph-bar:has(.ow-goal-indicator) { grid-template-rows: auto auto; height: auto; flex: none; }
+  .cal-page > .ph-bar:has(.ow-goal-indicator) .ph-bar-start { align-self: end; }
+  .cal-page .ph-bar-end:has(.ow-goal-indicator) { flex-wrap: wrap; }
+  .cal-page .ow-goal-indicator { flex: 1 0 100%; display: flex; justify-content: flex-end; }
   .cal-page .ph-bar-navigation:has(.cal-app-switch) { height: auto; }
   .cal-nav:has(.cal-app-switch) { display: grid; grid-template-columns: repeat(3, auto) minmax(0, 1fr) auto; grid-template-rows: minmax(40px, auto) auto; row-gap: 6px; }
   .cal-nav .cal-search-button { grid-area: 1 / 1; justify-self: start; }

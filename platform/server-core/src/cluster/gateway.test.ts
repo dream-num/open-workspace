@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createServer, request, type Server } from "node:http";
 import { connect } from "node:net";
+import { Duplex } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { balancerConfig, haproxyConfig, nginxConfig } from "./balancers.ts";
 import { gatewayAdmission } from "./gateway-admission.ts";
+import { liveEgress } from "./live-egress.ts";
 import { collaborationOf, hashRing, startGateway, stickyKey, type GatewayAnswer } from "./gateway.ts";
 import type { Endpoint, Routes } from "./service.ts";
 
@@ -555,4 +557,77 @@ test("nginx and HAProxy are given the same routes: round robin, the unit hashed 
   // Where api and collab share their processes, collaboration goes to the api processes; with none, nothing is up.
   assert.match(balancerConfig("nginx", { api: routes.api, collab: [] }, { at }), /hash \$workspace_unit consistent;\n {4}server 10\.0\.0\.1:3010/);
   assert.match(balancerConfig("nginx", { api: [], collab: [] }, { at }), /server 127\.0\.0\.1:9 down;/);
+});
+
+test("RT1: a busy route can queue recent throughput without taking the read reserve", async t => {
+  let now = 0;
+  const gate = gatewayAdmission(() => now);
+  gate.observe("a", 2);
+  const socket = createServer();
+  t.after(() => { socket.emit("close"); });
+  const acquire = () => gate.acquire("a", "send", 1, socket);
+  const first = await acquire();
+  assert.ok(first);
+  for (let i = 0; i < 4; i++) {
+    const turn = await acquire();
+    assert.ok(turn);
+    turn(true);
+  }
+  const second = await acquire();
+  assert.ok(second);
+  const waiting = Array.from({ length: 4 }, acquire);
+  assert.equal(await acquire(), false);
+  const reader = await gate.acquire("a", "read", 1, socket);
+  assert.ok(reader);
+  reader();
+  first(true);
+  const oldest = await waiting[0];
+  assert.ok(oldest);
+  now = 1000;
+  assert.equal(await acquire(), false);
+  socket.emit("close");
+  assert.deepEqual(await Promise.all(waiting.slice(1)), [false, false, false]);
+  oldest();
+  second();
+});
+
+test("RT1: a shared Live destination spreads bursts and releases control and closing streams", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  const attach = liveEgress(() => now);
+  function stream() {
+    return Duplex.from(async function* (chunks) { yield* chunks; });
+  }
+  function link(ip: string) {
+    const upstream = stream(), socket = stream();
+    attach(ip, upstream, socket);
+    return { upstream, socket };
+  }
+  const links = Array.from({ length: 512 }, () => link("shared"));
+  const other = link("other");
+  t.after(() => {
+    for (const { upstream, socket } of [...links, other]) {
+      upstream.destroy();
+      socket.destroy();
+    }
+  });
+  const frame = Buffer.alloc(512);
+  for (const { upstream } of links) upstream.emit("data", frame);
+  other.upstream.emit("data", frame);
+  assert.equal(other.socket.writableCorked, 0);
+  assert.equal(links[0].socket.writableCorked, 0);
+  const last = links.at(-1)!;
+  last.upstream.emit("data", frame);
+  assert.equal(last.socket.writableCorked, 1);
+  last.upstream.emit("data", Buffer.alloc(32));
+  assert.equal(last.socket.writableCorked, 0);
+  links[500].upstream.emit("end");
+  assert.equal(links[500].socket.writableCorked, 0);
+  now = 2;
+  t.mock.timers.tick(2);
+  assert.equal(links[65].socket.writableCorked, 0);
+  assert.equal(links[400].socket.writableCorked, 1);
+  now = 501;
+  t.mock.timers.tick(2);
+  assert.ok(links.every(({ socket }) => !socket.writableCorked));
 });

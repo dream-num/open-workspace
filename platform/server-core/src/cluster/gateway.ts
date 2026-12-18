@@ -6,6 +6,7 @@ import type { Duplex } from "node:stream";
 import { API } from "@open-workspace/core/api";
 import { LIVE_ROUTE } from "@open-workspace/core/live";
 import { gatewayAdmission } from "./gateway-admission.ts";
+import { liveEgress } from "./live-egress.ts";
 import type { Endpoint, Routes } from "./service.ts";
 
 /*
@@ -172,6 +173,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   // keep their own sockets, including when a process drains.
   const upstreamPool = new Agent({ keepAlive: true, timeout: 5_000 });
   const admission = gatewayAdmission();
+  const paceLive = liveEgress();
   const passOverMs = options.passOverMs ?? PASS_OVER_MS;
   let routes: Routes = { api: [], collab: [] };
   let ring = hashRing([]);
@@ -338,7 +340,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       tally.attempts += 1;
       const outcome = await send(endpoint, request, response, headers, body, replayable ? undefined : request, last, limited)
-        .finally(() => release?.());
+        .finally(() => release?.(response.headersSent && response.statusCode >= 200 && response.statusCode < 300));
       if (outcome === "done") return;
       passOver(endpoint);
       if (!replayable) return;
@@ -420,6 +422,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           socket.write(`${lines.join("\r\n")}\r\n\r\n`);
           if (upstreamHead.length) socket.write(upstreamHead);
           if (head.length) upstreamSocket.write(head);
+          if (release && request.socket.remoteAddress) paceLive(request.socket.remoteAddress, upstreamSocket, socket);
           upstreamSocket.pipe(socket).pipe(upstreamSocket);
           upstreamSocket.on("error", () => socket.destroy());
           upstreamSocket.on("close", () => socket.destroy());

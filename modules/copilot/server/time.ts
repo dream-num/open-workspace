@@ -355,6 +355,10 @@ function lonelyClocks(text: string, from: number, to: number, frame: TimeFrame, 
     const clock = clockAt(text, at);
     if (!clock || clock.end > to || !/[:\p{L}\u70b9\u9ede\u65f6]/u.test(clock.said)) continue;
     const start = at + text.slice(at).indexOf(clock.said);
+    // Bare "one point" after a word is usually a degree or an aspect. Require a
+    // scheduling cue there. An explicit day or part of day is already unambiguous.
+    if (/^\u4e00[\u70b9\u9ede]$/.test(clock.said) && start && /\p{Script=Han}/u.test(text[start - 1]) &&
+      !/[\u5728\u5230\u4ece\u5f9e\u4e8e\u65bc\u81f3\u7ea6\u7d04\u5b9a\u662f\u4e3a\u70ba]/.test(text[start - 1])) continue;
     const today = onDay(frame, time, date(frame.today, `today, ${longDate(frame.today)}`), clock.time);
     const tomorrow = onDay(frame, time, date(addDays(frame.today, 1), `tomorrow, ${longDate(addDays(frame.today, 1))}`), clock.time);
     const first = today[0].value;

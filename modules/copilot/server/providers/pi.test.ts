@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { productLocalization } from "@open-workspace/server-core/localization";
 import { requestCost } from "@open-workspace/server-core/models";
 import type { GenerateInput, GenerateResult, ModelService } from "@open-workspace/server-core/models";
 import type { AgentHooks, AgentTool, GateAnswer, ProviderEvent } from "../agent.ts";
@@ -76,7 +77,8 @@ test("a selected worksheet binds identifiers before checks and never accepts a d
     const gated: unknown[] = [];
     const { hooks } = recorder((_, args) => { gated.push(args); return { allow: true }; });
     const result = await piProvider(models).start({
-      system: "S", history: [], prompt: "Read C5", use: "copilot.chat", maxTurns: 2, context, requireReadback: true, selectedSheet,
+      system: "S", history: [], prompt: "Read C5", use: "copilot.chat", maxTurns: 2, requireReadback: true, selectedSheet,
+      context: typeof input === "string" ? { ...context, localization: { ...productLocalization, uiLocale: "zh-CN" } } : context,
     }, [tool], hooks).done;
     assert.deepEqual(Object.keys(asked[0].tools![0].input.properties!), ["range", "includeSheets"]);
     if (typeof input === "object" && input.range) {
@@ -85,8 +87,29 @@ test("a selected worksheet binds identifiers before checks and never accepts a d
     } else {
       assert.deepEqual(gated, []);
       assert.equal(result.state, "failed");
+      assert.equal(result.error, typeof input === "string" ? "无法核实指定的工作表。" : "The requested worksheet could not be verified.");
     }
   }
+});
+
+test("a cell read binds the native worksheet id without adding a display name", async () => {
+  const tool: AgentTool = {
+    ...sheetRead, name: "office_sheet_cell_get", capability: "office.sheet.cell.get",
+    input: { type: "object", required: ["id", "sheetId", "cell"], additionalProperties: false, properties: {
+      id: { type: "string" }, sheetId: { type: "string" }, cell: { type: "string" },
+    } },
+    execute: async () => ({ text: "value", readback: "checked", isError: false }),
+  };
+  const { models, asked } = scriptedModels([{ toolCalls: [{ id: "read", name: tool.name, input: { cell: "B2" } }] }]);
+  const gated: unknown[] = [];
+  const { hooks } = recorder((_, args) => { gated.push(args); return { allow: true }; });
+  const result = await piProvider(models).start({
+    system: "S", history: [], prompt: "Read B2", use: "copilot.chat", maxTurns: 2, requireReadback: true, context,
+    selectedSheet: { id: "book", sheet: "Sales", sheetId: "native" },
+  }, [tool], hooks).done;
+  assert.deepEqual(Object.keys(asked[0].tools![0].input.properties!), ["cell"]);
+  assert.deepEqual(gated, [{ id: "book", sheetId: "native", cell: "B2" }]);
+  assert.equal(result.answer, "checked");
 });
 
 test("a direct lookup without a successful read cannot publish a guessed answer, even while streaming", async () => {

@@ -8,6 +8,14 @@ const column = (letters: string) => [...letters.toUpperCase()].reduce((n, c) => 
 export function sheetLookup(prompt: string) {
   if (/\b(?:summari[sz]e|explain|format|multiply|divide|sum|average|count|analy[sz]e|calculate|compare|write|update|create|export|send|edit|change|formula|translate)\b|\u6c42\u548c|\u8ba1\u7b97|\u5206\u6790|\u4fee\u6539|\u5199\u5165|\u516c\u5f0f/iu.test(prompt)) return;
 
+  // An address alone cannot establish which workbook or tab the person
+  // named. Leave qualified requests to normal tool selection.
+  const unqualified = prompt
+    .replace(/\b(?:(?:this|current|active)\s+(?:worksheet|spreadsheet|sheet|table|tab)|the sheet(?=[.!?]|$))\b(?!\s+(?:named|called|titled)\b)/giu, "")
+    .replace(/(?:\u5f53\u524d|\u8fd9\u5f20)(?:\u7535\u5b50|\u5de5\u4f5c)?\u8868\u683c?/gu, "");
+  if (/[!\uff01]\s*\$?[a-z]{1,3}\$?\d|\b(?:worksheet|workbook|spreadsheet|sheet|file|tab)\b|\u8868|\u6587\u4ef6|\u5de5\u4f5c\u7c3f/iu.test(unqualified)) return;
+  if (/\b(?:in|on|from)\s+(?!(?:the\s+)?(?:cell|range|row|column)\b|\$?[a-z]{1,3}\$?\d+\b)[\p{L}"'\[]/iu.test(unqualified)) return;
+
   const bare = prompt.replace(/\$?[A-Z]+\$?\d+\s*:\s*\$?[A-Z]+\$?\d+/gi, "");
   const cells = [...bare.matchAll(/(?<![\w])\$?([a-z]{1,3})\$?([1-9]\d*)(?![\w])/gi)];
   if (cells.length && /\b(?:value|cell|label|contents?|read|show)\b|\u5355\u5143\u683c|\u8bfb|\u503c/iu.test(prompt)) {

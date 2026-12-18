@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { selectedSheetResult, sheetReadback } from "./sheet-selection.ts";
 
+test("a qualified reference cannot publish a value from the active sheet", () => {
+  const read = { range: "A22", sheet: "Sales", values: [["active value"]] };
+  for (const prompt of [
+    "Read cell Budget!A22", "Read cell 'Budget report'!$A$22", "Read cell A22 from the Budget worksheet.",
+    "Read cell A22 in Budget", "Read cell A22 on the sheet named Budget", "读取预算表里的A22的值",
+  ]) assert.equal(sheetReadback(prompt, read, 100), undefined, prompt);
+  assert.equal(sheetReadback("Read the rows in this sheet. Give the exact last row label from A22.", read, 100), "active value");
+});
+
 test("readback addresses the authorized range with its row and column offsets", () => {
   const read = { range: "Z20:AA21", values: [[0, false], ["tail", "verified"]] };
   assert.equal(sheetReadback("Tell me the value of AA21.", read, 100), "verified");

@@ -468,9 +468,9 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           let args = toolArguments(call.name, call.input);
           const selected = task.selectedSheet;
           if (selected && (call.name === "office_sheet_read" || call.name === "office_sheet_cell_get")) {
-            if (!call.input || typeof call.input !== "object" || Array.isArray(call.input)) throw new Error("Invalid worksheet arguments.");
             const { id, sheet, sheetId } = selected;
-            if (("id" in args && args.id !== id) || ("sheet" in args && args.sheet !== sheet) || ("sheetId" in args && args.sheetId !== sheetId)) {
+            if (!call.input || typeof call.input !== "object" || Array.isArray(call.input)
+              || ("id" in args && args.id !== id) || ("sheet" in args && args.sheet !== sheet) || ("sheetId" in args && args.sheetId !== sheetId)) {
               throw new Error((await copilotMessages(task.context))("copilot.lookup.worksheet"));
             }
             args = { ...args, id, ...(call.name === "office_sheet_read" && { sheet }), ...(sheetId && { sheetId }) };

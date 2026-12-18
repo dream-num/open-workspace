@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { api, call, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
-import { turnOnWithDefaults } from "./support/features";
+import { turnOff, turnOnWithDefaults } from "./support/features";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SERVER } from "./support/workspace";
 
@@ -19,7 +19,7 @@ const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const A3 = { x: 76, y: 81 };
 interface Listed { key: string; own?: { version: number } }
-interface Worktree { id: string; state: string; written: { by: { kind: string; name: string } } }
+interface Worktree { id: string; state: string; written: { by: { kind: string; name: string } }; pendingChangeId?: string }
 
 let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
@@ -268,7 +268,7 @@ test("a browser agent's page asks for its session with the app's token: what it 
 /* Copilot, the person's own Workspace Agent, on the server without accounts. */
 
 async function local(request: APIRequestContext, id: string, input: object = {}) {
-  const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+  const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input, timeout: 45_000 });
   expect(response.ok(), `${id}: ${await response.text()}`).toBe(true);
   return response.json();
 }
@@ -286,7 +286,6 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
     await local(request, "models.default.set", { kind: "chat", model: { connection: made.id, model: "gpt-4.1" } });
     await turnOnWithDefaults((id, input) => local(request, id, input), ["copilot.assistant"]);
     await offering((id, input) => local(request, id, input), async () => {
-      await local(request, "office.review.update", { id: quote, expectedVersion: 0, enabled: true });
       const sheet = { schemaVersion: 1, contextId: `quote-${Date.now()}`, workspaceId: "default", moduleId: "office", surfaceId: `sheet:${quote}`, capturedAt: Date.now(),
         providerId: "office.sheet", resources: [{ workspace: "default", type: "drive.file", id: quote }] };
       const ran = async (prompt: string) => {
@@ -298,6 +297,29 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
         }, { timeout: 60_000 }).toMatch(/^(done|failed|cancelled)$/);
         return run!;
       };
+      // Direct edits are compared at the attributed pair even after someone else edits the file.
+      await script([
+        { toolCalls: [{ name: "office_sheet_write", arguments: { id: quote, cell: "B2", rows: [[125]] } }] },
+        { text: "Updated the price." },
+      ]);
+      expect((await ran("Update the desk price to 125.")).state).toBe("done");
+      await page.goto("/#/agent");
+      const edit = page.locator("[data-direct-edit-id]").filter({ hasText: "Quote " }).first();
+      const compare = edit.getByRole("button", { name: "Compare changes" });
+      await expect(compare).toBeVisible({ timeout: 20000 });
+      await local(request, "office.sheet.write", { id: quote, cell: "B2", rows: [[130]] });
+      await compare.click();
+      const direct = page.getByRole("dialog", { name: "Compare versions" });
+      await expect(direct.getByTestId("readonly-workbook-view")).toHaveCount(2, { timeout: 30000 });
+      await expect(direct.getByRole("combobox", { name: "Compare with" })).toHaveCount(0);
+      await expect(direct.getByRole("button", { name: /Confirm merge|Reject|Ask for changes/ })).toHaveCount(0);
+      await direct.getByRole("button", { name: /^B2\b/ }).click();
+      await expect(direct.getByTestId("base-workbook-diff-fx-text")).toHaveText("100");
+      await expect(direct.getByTestId("target-workbook-diff-fx-text")).toHaveText("125");
+      await direct.getByRole("button", { name: "Close", exact: true }).click();
+      expect(await values()).toContain("130");
+
+      await local(request, "office.review.update", { id: quote, expectedVersion: 0, enabled: true });
       await script([
         { toolCalls: [{ name: "office_sheet_write", arguments: { id: quote, cell: "A3", rows: [["Lamp", 40]] } }] },
         { text: "Added, for your review." },
@@ -313,6 +335,17 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
       expect((await ran("Submit it, then merge it.")).steps.map((step) => [step.capability, step.outcome]))
         .toEqual([["office.worktree.submit", "done"], ["office.worktree.merge", "failed"]]);
 
+      // A stale edited confirmation must not rewrite the submitted draft before refusing the merge.
+      const preview = async () => (await local(request, "copilot.pendingchange.get", {
+        id: worktree.pendingChangeId, includePreview: true,
+      })).preview;
+      const before = await preview();
+      const stale = await request.post(`${SERVER}/workspace-api/capabilities/copilot.pendingchange.confirm`, {
+        data: { id: worktree.pendingChangeId, editedSnapshot: before.beforeSnapshot, expectedRevision: before.revision + 1 },
+      });
+      expect(stale.status()).toBe(409);
+      expect((await preview()).afterSnapshot).toEqual(before.afterSnapshot);
+
       await page.setViewportSize(DESKTOP);
       await page.goto(`/#/file/${quote}`);
       const list = await openReview(page);
@@ -320,11 +353,59 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
       const review = page.getByRole("dialog", { name: "Review agent changes" });
       await expect(review.getByText(/These changes fit the document/)).toBeVisible({ timeout: 30_000 });
       await expect(review.getByRole("table", { name: "What merging changes" }).getByRole("row", { name: /A3/ })).toContainText("Lamp");
-      await review.getByRole("button", { name: "Merge", exact: true }).click();
+      await review.getByRole("button", { name: /Reject change at .*B3/ }).click();
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await review.getByRole("button", { name: "Compare versions" }).click();
+      const comparison = page.getByRole("dialog", { name: "Compare versions" });
+      await expect(comparison.getByTestId("readonly-workbook-view")).toHaveCount(2, { timeout: 30000 });
+      await expect(comparison.getByRole("button", { name: /Value.*40/ })).toHaveCount(0);
+      await expect(comparison.getByText("Excluded changes · 1")).toBeVisible();
+      await comparison.getByRole("button", { name: /Value.*Lamp/ }).click();
+      await expect(comparison.getByTestId("target-workbook-diff-fx-text")).toHaveText("Lamp");
+      await comparison.getByRole("button", { name: "Reject", exact: true }).click();
+      await expect(comparison.getByRole("button", { name: "Discard", exact: true })).toBeVisible();
+      await comparison.getByRole("button", { name: "Cancel" }).click();
+      await comparison.getByRole("button", { name: "Ask for changes" }).click();
+      await expect(comparison.getByRole("button", { name: "Send feedback" })).toBeDisabled();
+      await comparison.getByRole("textbox", { name: "Revision instructions" }).fill("Recheck the price");
+      await expect(comparison.getByRole("button", { name: "Send feedback" })).toBeEnabled();
+      await comparison.getByRole("button", { name: "Cancel" }).click();
+      expect(await values()).not.toContain("Lamp");
+      await comparison.getByRole("button", { name: "Confirm merge" }).click();
       await expect(page.getByRole("dialog", { name: "Agent changes" }).getByRole("row", { name: /^Merged\b/ })).toBeVisible();
       expect(await values()).toContain("Lamp");
+      expect(await values()).not.toContain("40");
+
+      // Returning a later draft for revision and discarding it must leave the merged file alone.
+      await page.goto("about:blank");
+      await script([
+        { toolCalls: [{ name: "office_sheet_write", arguments: { id: quote, cell: "B3", rows: [[55]] } }] },
+        { text: "Proposed a price." },
+      ]);
+      expect((await ran("Propose a lamp price of 55.")).state).toBe("done");
+      await page.goto(`/#/file/${quote}`);
+      await openReview(page);
+      const submit = async () => {
+        await list.getByRole("button", { name: "Submit for review" }).click();
+        await list.getByRole("button", { name: "Review changes", exact: true }).click();
+        await review.getByRole("button", { name: "Compare versions" }).click();
+        await expect(comparison.getByRole("button", { name: /Value.*55/ })).toBeVisible({ timeout: 30000 });
+      };
+      await submit();
+      await comparison.getByRole("button", { name: "Ask for changes" }).click();
+      await comparison.getByRole("textbox", { name: "Revision instructions" }).fill("Look up the catalog price.");
+      await comparison.getByRole("button", { name: "Send feedback" }).click();
+      await expect(list.getByText("Being written")).toBeVisible();
+      await submit();
+      await comparison.getByRole("button", { name: "Reject", exact: true }).click();
+      await comparison.getByRole("button", { name: "Discard", exact: true }).click();
+      await expect(list.getByText("Discarded", { exact: true })).toBeVisible();
+      expect(await values()).not.toContain("55");
+      expect(errors).toEqual([]);
     });
   } finally {
+    await turnOff((id, input) => local(request, id, input), ["copilot.assistant"]);
     await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: made.id } });
     await stub.close();
   }

@@ -45,6 +45,8 @@ In the employee's private Chat, **Chat highlights** lets them opt into direct me
 
 ## Owns
 
+In **Pending changes**, **Compare changes** opens the exact revisions before and after a recent direct secretary edit. Later edits by someone else stay out of this comparison. Closing it has no effect on Undo.
+
 - `ContextEnvelope`, `ContextProvider`, `AgentProfile`, `AgentProvider`
 - Sessions, runs, background tasks and their records
 - The side panel in applications and the full page opened from its header

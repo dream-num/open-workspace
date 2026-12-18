@@ -224,6 +224,8 @@ Proves: HAT-08, and AGH-011 and AGH-012 for a run (`server/shared-place.test.ts`
 
 ## Every step
 
+- [x] PND-BP-AT-01. Inspect a direct edit, then inspect an unmerged change from the same secretary. [Browser coverage](../../tests/agent-review.spec.ts) verifies attribution after another edit.
+
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.

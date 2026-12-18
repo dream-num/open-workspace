@@ -1,5 +1,6 @@
 import { attentionDefaultText } from "@open-workspace/client-core/attention";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { kindById, type FileRevisions } from "@open-workspace/client-core/apps";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { callCapability, capabilityLabel, capabilityText } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -240,6 +241,7 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
             <strong><UserText>{edit.fileName ?? edit.fileId}</UserText></strong>
             <span className="ag-detail">{t("copilot.pending.byYourSecretary", { capability: capabilityLabel(t, edit.capability) })}</span>
           </div>
+          <CompareEdit edit={edit}/>
           <Button variant="outlined" disabled={busyId === edit.id} onClick={() => void undoDirect(edit)}>
             {t("copilot.pending.undo")}
           </Button>
@@ -256,4 +258,31 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
       </ul>
     </div>}
   </section>;
+}
+
+function CompareEdit({ edit }: { edit: DirectSecretaryEditView }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [provider, setProvider] = useState<FileRevisions>();
+  const revisions = kindById(edit.fileKind)?.revisions;
+  useEffect(() => {
+    if (!revisions) return;
+    let active = true;
+    void revisions().then(result => { if (active) setProvider(result); }).catch(() => {
+      // A file provider is optional. Undo remains available without it.
+    });
+    return () => { active = false; };
+  }, [revisions]);
+  const Comparison = provider?.Comparison;
+  if (!Comparison || edit.beforeRevision < 1 || edit.afterRevision <= edit.beforeRevision) return null;
+  return <>
+    <Button variant="outlined" onClick={() => setOpen(true)}>{t("copilot.pending.compareEdit")}</Button>
+    {open && <Suspense fallback={<span role="status">{t("copilot.loading")}</span>}>
+      <Comparison fileId={edit.fileId} kind={edit.fileKind} left={edit.beforeRevision} right={edit.afterRevision}
+        fixedLabels={{
+          left: t("copilot.pending.beforeEdit", { revision: String(edit.beforeRevision) }),
+          right: t("copilot.pending.afterEdit", { revision: String(edit.afterRevision) }),
+        }} onClose={() => setOpen(false)}/>
+    </Suspense>}
+  </>;
 }

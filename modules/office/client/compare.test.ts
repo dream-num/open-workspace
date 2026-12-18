@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildSelectiveSnapshot, columnName, comparisonOf } from "./compare.ts";
+import { buildSelectiveSnapshot, canSelectDraftChanges, columnName, comparisonOf } from "./compare.ts";
 
 /* A draft kept on a conflict is compared with the file before the person chooses what to keep (EN1, ENT-001). */
 const book = (cells: Record<number, Record<number, object>>, name = "Sheet1") => ({ sheetOrder: ["s1"], sheets: { s1: { id: "s1", name, cellData: cells } } });
@@ -31,6 +31,22 @@ test("a document's draft differs from the file by paragraph", () => {
     { place: "¶ 3", theirs: "", mine: "Three" },
   ]);
   assert.equal(comparisonOf("slide"), undefined);
+});
+
+test("a partial review cannot promise edits that would be truncated or mapped to another sheet", () => {
+  const blank = book({});
+  assert.ok(canSelectDraftChanges("sheet", blank, book({ 4999: { 199: { v: 1 } } })));
+  for (const draft of [
+    { sheets: {} }, book({}, "New name"), book({ 5000: { 0: { v: 1 } } }), book({ 0: { 200: { v: 1 } } }),
+    book({ 0: { 0: { p: { body: { dataStream: "Rich" } } } } }), book({ 0: { 0: { v: 8, s: "bold" } } }),
+  ]) {
+    assert.equal(canSelectDraftChanges("sheet", blank, draft), false);
+    assert.equal(canSelectDraftChanges("sheet", draft, blank), false);
+  }
+  const plain = { body: { dataStream: "Plan\r\n" } };
+  assert.ok(canSelectDraftChanges("doc", plain, plain));
+  assert.equal(canSelectDraftChanges("doc", plain, { body: { ...plain.body, sectionBreaks: [{}, {}] } }), false);
+  assert.equal(canSelectDraftChanges("smartdoc", plain, { body: { ...plain.body, tables: [{}] } }), false);
 });
 
 test("buildSelectiveSnapshot keeps accepted changes and reverts rejected cells and paragraphs", () => {

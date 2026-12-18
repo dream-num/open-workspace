@@ -1700,8 +1700,12 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       if (input.editedSnapshot && record.worktreeId) {
         const worktrees = options.worktrees?.();
         if (!worktrees) throw new WorkspaceError("not_configured", "Office worktrees are not configured on this server.");
-        const pre = await worktrees.previewWorktree(context, record.worktreeId, true).catch(() => undefined);
-        draftBeforeHumanEdit = pre?.afterSnapshot;
+        // An edited confirm writes the draft before the final merge guard. Reject a stale view before either write.
+        const pre = await worktrees.previewWorktree(context, record.worktreeId, true);
+        if (pre.status !== "fits" || (input.expectedRevision !== undefined && pre.revision !== input.expectedRevision)) {
+          throw new WorkspaceError("conflict", "The document changed. Review the proposed merge again.");
+        }
+        draftBeforeHumanEdit = pre.afterSnapshot;
         const applied = await worktrees.applyDraftEdit(context, record.worktreeId, input.editedSnapshot);
         finalEditedSnapshot = applied.afterSnapshot;
         const prevShown = JSON.parse(record.shownSnapshotJson) as PendingChangeShownSnapshot;

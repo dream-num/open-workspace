@@ -8,7 +8,7 @@ import type { OfficeKind } from "./kinds";
  * so the comparison costs no editor and works on a draft read back from the server.
  */
 
-interface Cell { v?: unknown; f?: string; si?: string; p?: { body?: { dataStream?: string } } }
+interface Cell { v?: unknown; f?: string; si?: string; s?: unknown; p?: { body?: { dataStream?: string } } }
 interface Sheet { name?: string; cellData?: Record<string, Record<string, Cell | null> | null> }
 interface Workbook { sheets?: Record<string, Sheet>; sheetOrder?: string[] }
 interface TextRun { st: number; ed: number; ts?: Record<string, unknown>; [key: string]: unknown }
@@ -113,6 +113,42 @@ export function comparisonOf(kind: OfficeKind): ((theirs: unknown, mine: unknown
   if (kind === "sheet") return (theirs, mine, limit) => compareSheets(isObject(theirs) ? theirs as Workbook : {}, isObject(mine) ? mine as Workbook : {}, limit);
   if (kind === "doc" || kind === "smartdoc") return (theirs, mine, limit) => compareDocuments(isObject(theirs) ? theirs as Document : {}, isObject(mine) ? mine as Document : {}, limit);
   return undefined;
+}
+
+/** Only offer partial rejection when the value writer in server/tools/restore.ts can reproduce the edit. */
+export function canSelectDraftChanges(kind: OfficeKind, theirs: unknown, mine: unknown): boolean {
+  if (!isObject(theirs) || !isObject(mine)) return false;
+  if (kind === "doc" || kind === "smartdoc") {
+    // The paragraph writer rebases text runs, but cannot reposition other embedded ranges or sections.
+    return [theirs, mine].every(snapshot => {
+      const body = (snapshot as Document).body;
+      if (!body?.dataStream || (body.sectionBreaks?.length ?? 0) > 1) return false;
+      return Object.entries(body).every(([key, value]) =>
+        ["dataStream", "paragraphs", "sectionBreaks", "textRuns"].includes(key) || !Array.isArray(value) || !value.length);
+    });
+  }
+  if (kind !== "sheet") return false;
+  const left = (theirs as Workbook).sheets ?? {};
+  const right = (mine as Workbook).sheets ?? {};
+  const ids = Object.keys(left);
+  if (!ids.length || ids.length !== Object.keys(right).length) return false;
+  return ids.every(id => {
+    if (!right[id] || left[id].name !== right[id].name) return false;
+    for (const sheet of [left[id], right[id]]) {
+      for (const [row, cells] of Object.entries(sheet.cellData ?? {})) {
+        if (Number(row) >= 5000) return false;
+        for (const [column, cell] of Object.entries(cells ?? {})) {
+          if (Number(column) >= 200 || cell?.p || cell?.si) return false;
+          if (typeof cell?.v === "string" && cell.v.startsWith("=")) return false;
+          // setValues cannot restore a rejected style alongside a value.
+          const before = left[id].cellData?.[row]?.[column];
+          const after = right[id].cellData?.[row]?.[column];
+          if ((before?.s ?? null) !== (after?.s ?? null) && shown(before) !== shown(after)) return false;
+        }
+      }
+    }
+    return true;
+  });
 }
 
 function columnIndex(letters: string): number {

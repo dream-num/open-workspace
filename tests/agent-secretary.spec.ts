@@ -111,17 +111,19 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
   const model = await startModelStub();
   try {
     const call = await prepareSecretary(page, server, model);
-    const prompt = "Compare the two batches and prepare a review.";
+    const prompt = "Compare the two batches and prepare a review for tomorrow at 9 am, 11 am and 3 pm.";
     const view = (data: object) => ["```workspace-view", JSON.stringify(data), "```"].join("\n");
     const text = [
       "## Batch review", "![Batch sample](#attachment-1)", "![Unknown image](#attachment-3)", "Costs are $5 to $9 each. The ratio is $x^2$.",
       view({ kind: "metrics", title: "Delivery", items: [{ label: "Ready", text: "8 of 10", progress: 80 }] }),
       view({ kind: "line", title: "Units", labels: ["Mon", "Tue"], series: [{ name: "Plan", values: [3, 5] }, { name: "Actual", values: [2, 8] }] }),
       view({ kind: "tabs", title: "Batches", items: [{ label: "First", text: "In review" }, { label: "Second", text: "Awaiting delivery" }] }),
-      "```mermaid\nflowchart TD\nA[Collect] --> B[Review]\n```",
+      "```mermaid\nflowchart TD\nA[Collect] -- ready --> B[Review]\nstyle B fill:#00776a\n```",
+      view({ kind: "timeline", title: "Dates", items: [{ date: "March 7", text: "Check quantities" }] }),
       view({ kind: "form", title: "Review", fields: [{ label: "Topic", type: "text" }, { label: "Day", type: "select", options: ["Mon", "Tue"] }] }),
-      "```workspace-html\n<h1>Batch plan</h1><details><summary>Owners</summary>Marketing</details><script>bad()</script><img src='https://example.invalid/pixel'>\n```",
+      "```workspace-html\n<style>main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));padding:32px}</style><main><h1>Batch plan</h1></main><details><summary>Owners</summary>Marketing</details><script>bad()</script><img src='https://example.invalid/pixel'>\n```",
       "```html\n<h2>Source only</h2>\n```",
+      "```workspace-html\n<h2>Unfinished preview",
     ].join("\n\n");
     await page.request.post(`http://127.0.0.1:${model.port}/stub/script`, { data: { model: "gpt-4.1", responses: [{ promptIncludes: prompt, text }] } });
     await page.goto(server.origin + "/#/chat/agent");
@@ -134,16 +136,26 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
     await composer.press("Enter");
     const turn = page.locator(".cp-turn[data-state]");
     await expect(turn).toHaveAttribute("data-state", "done", { timeout: 30_000 });
+    const times = turn.locator(".cp-time");
+    await expect(times.locator("li").first()).toBeHidden();
+    await times.locator("summary").click();
+    await expect(times.locator("li").first()).toBeVisible();
     await expect(turn.locator(".cp-illustration img")).toHaveCount(1);
     await expect(turn).toContainText("Unknown image");
     await expect(turn).toContainText("$5 to $9");
     await expect(turn.locator("math")).toHaveCount(1);
     await expect(turn.locator("progress")).toHaveAttribute("value", "80");
     await expect(turn.locator(".cp-node")).toHaveText(["Collect", "Review"]);
+    await expect(turn.locator(".cp-items-timeline")).toContainText("March 7");
+    await expect(turn.locator(".cp-plot polyline")).toHaveCount(2);
+    await expect(turn.locator(".cp-readout bdi")).toHaveText(["5", "8"]);
+    const scale = turn.locator(".cp-scale");
+    await expect(scale).toContainText("8");
     await turn.getByRole("combobox", { name: "Data series" }).selectOption({ label: "Actual" });
     await expect(turn.locator(".cp-readout")).toContainText("8");
     await turn.getByRole("slider").press("Home");
-    await expect(turn.locator(".cp-readout")).toContainText("2");
+    await expect(turn.locator(".cp-readout bdi")).toHaveText(["3", "2"]);
+    await expect(turn.getByRole("slider")).toHaveAttribute("aria-valuetext", /Mon.*Plan 3.*Actual 2/);
     await turn.getByText("View data table").click();
     await expect(turn.getByRole("table")).toContainText("Actual");
     await turn.getByRole("button", { name: "Second" }).click();
@@ -158,8 +170,15 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
     await expect(turn).toHaveCount(1);
     await expect(turn.locator("iframe")).toHaveCount(1);
     await expect(turn.locator("iframe")).toHaveAttribute("sandbox", "");
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await turn.frameLocator("iframe").locator("body").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await expect(turn.frameLocator("iframe").locator("script, img")).toHaveCount(0);
     await expect(turn.locator(".cp-code").filter({ hasText: "Source only" })).toBeVisible();
+    const unfinished = turn.locator(".cp-code").filter({ hasText: "Unfinished preview" });
+    await expect(unfinished).toBeHidden();
+    await turn.getByText("Preview unavailable · View source").click();
+    await expect(unfinished).toBeVisible();
     await turn.getByRole("button", { name: "Expand", exact: true }).click();
     const dialog = page.locator(".cp-preview-dialog");
     await dialog.frameLocator("iframe").getByText("Owners").click();
@@ -199,8 +218,10 @@ test("private answers keep edits local and fit the conversation on a phone (COP-
       "```workspace-choices", "Expand the pilot", "Wait for feedback", "```", "",
       "```workspace-choices", "One", "x".repeat(81), "```", "",
       "| Region | Product | Owner | Phase | Budget |", "| --- | --- | --- | --- | --- |",
-      "| West | Atlas | Lee | Pilot | 100 |", "", "```ts", "const id = '" + "a".repeat(150) + "';", "```",
-      "", "Preview only.", payload, "", "```workspace-approve", payload, "```",
+      "| West | Atlas | Lee | Pilot | 100 |", "",
+      "| Region | Product | Owner | Phase | Budget | Review |", "| --- | --- | --- | --- | --- | --- |",
+      "| West | Atlas | Lee | Pilot | 100 | Friday |", "", "```ts", "const id = '" + "a".repeat(150) + "';", "```",
+      "", "Preview only.", payload, "", "```workspace-approve", payload, "```", "", "```workspace-draft", payload, "```",
       "", "![Remote image](https://example.invalid/image) [Unsafe](javascript:alert(1))",
       "", "```workspace-approve", "Send mail", "```", "", "```workspace-draft", "Incomplete",
     ].join("\n");
@@ -233,11 +254,11 @@ test("private answers keep edits local and fit the conversation on a phone (COP-
       Object.defineProperty(navigator, "clipboard", { value: { writeText: async (value: string) => { document.body.dataset.copied = value; } } });
     });
     const code = turn.locator(".cp-code");
-    await expect(code).toHaveCount(3);
+    await expect(code).toHaveCount(4);
     const keyword = code.first().locator('[data-token~="keyword"]');
     await expect(keyword).toHaveText("const");
     expect(await keyword.evaluate(el => getComputedStyle(el).color !== getComputedStyle(el.closest("code")!).color)).toBe(true);
-    for (const block of [code.nth(1), code.nth(2)]) {
+    for (const block of [code.nth(1), code.nth(2), code.nth(3)]) {
       await expect(block.locator(".cp-code-bar")).toContainText("JSON");
       await expect(block.locator('[data-token~="property"]')).toHaveCount(3);
       await expect(block.locator("code")).toHaveText(JSON.stringify(JSON.parse(payload), null, 2));
@@ -256,7 +277,7 @@ test("private answers keep edits local and fit the conversation on a phone (COP-
     await page.reload();
     await expect(turn.getByRole("textbox", { name: "可编辑草稿" })).toHaveValue("Hello team, how is the pilot going?");
     await expect(item).not.toBeChecked();
-    await expect(turn.getByRole("table")).toBeVisible();
+    await expect(turn.getByRole("table")).toHaveCount(2);
     await expect(code.nth(1).locator('[data-token~="boolean"]')).toHaveText("false");
     const fixedWidth = await code.first().locator("code").evaluate(element => {
       const context = document.createElement("canvas").getContext("2d")!;
@@ -272,7 +293,8 @@ test("private answers keep edits local and fit the conversation on a phone (COP-
       });
       expect(Math.min(...gaps)).toBeGreaterThanOrEqual(16);
     }
-    expect(await turn.locator(".cp-answer-table").evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    // Five compact columns fit. Wider tables keep scrolling local to the table.
+    expect(await turn.locator(".cp-answer-table").evaluateAll(tables => tables.map(el => el.scrollWidth > el.clientWidth))).toEqual([false, true]);
     expect(await turn.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     await info.attach("private-answer-mobile", { body: await page.screenshot(), contentType: "image/png" });
   } finally {

@@ -1,4 +1,4 @@
-import type { AiCellProvenanceRecord, DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, OrgTemplateRecord, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
+import type { AiCellProvenanceRecord, DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, LibraryTypeRecord, OfficeRepository, OrgTemplateRecord, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
 
 /** The Office repository in memory, for tests of what is built on it. */
 export function memoryOffice(): OfficeRepository {
@@ -8,6 +8,8 @@ export function memoryOffice(): OfficeRepository {
   const worktrees = new Map<string, WorktreeRecord>();
   const spoken = new Map<string, SpokenDocumentRecord>();
   const provenance = new Map<string, AiCellProvenanceRecord>();
+  const types = new Map<string, LibraryTypeRecord>();
+  const shared = (entry: OrgTemplateRecord) => entry.typeId && types.get(entry.typeId)?.scope === "deployment";
   const templates = new Map<string, OrgTemplateRecord>();
   const key = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const copy = <T>(value: T): T => structuredClone(value);
@@ -99,16 +101,32 @@ export function memoryOffice(): OfficeRepository {
         .slice(0, limit)
         .map(copy);
     },
+    async templateTypes(workspace) {
+      return [...types.values()].filter(type => type.workspace === workspace || type.scope === "deployment").map(copy);
+    },
+    async createTemplateType(record) {
+      if (types.has(record.id)) throw new Error("A template type with this id already exists.");
+      types.set(record.id, copy(record));
+    },
+    async updateTemplateType(record, expectedVersion) {
+      const kept = types.get(record.id);
+      if (!kept || kept.workspace !== record.workspace || kept.version !== expectedVersion) return false;
+      types.set(record.id, { ...kept, name: record.name, position: record.position, archived: record.archived, version: record.version });
+      return true;
+    },
     async orgTemplates(workspace, filter = {}) {
       return [...templates.values()]
-        .filter((entry) => entry.workspace === workspace
+        .filter((entry) => (entry.workspace === workspace || (filter.includeDeployment && shared(entry)))
           && (!filter.kind || entry.kind === filter.kind)
           && (filter.includeArchived || entry.status === "published"))
         .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id))
         .map(({ snapshot: _snapshot, ...entry }) => copy(entry));
     },
-    async orgTemplate(workspace, id) {
-      const found = templates.get(key(workspace, id));
+    async orgTemplate(workspace, id, includeDeployment) {
+      const local = templates.get(key(workspace, id));
+      if (local) return copy(local);
+      if (!includeDeployment) return undefined;
+      const found = [...templates.values()].find(entry => entry.id === id && shared(entry));
       return found && copy(found);
     },
     async createOrgTemplate(record) {
@@ -123,8 +141,9 @@ export function memoryOffice(): OfficeRepository {
       templates.set(at, copy(record));
       return true;
     },
-    async deleteOrgTemplate(workspace, id) {
-      return templates.delete(key(workspace, id));
+    async deleteOrgTemplate(workspace, id, expectedVersion) {
+      const at = key(workspace, id);
+      return templates.get(at)?.version === expectedVersion && templates.delete(at);
     },
     atomically: (change) => change(repository),
   };

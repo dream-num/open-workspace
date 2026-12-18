@@ -383,7 +383,7 @@ export function orgTemplateCapabilities(options: {
         }
         const current = await repository.orgTemplate(context.workspace, id);
         if (!current) return { id, deleted: false };
-        const deleted = await repository.deleteOrgTemplate(context.workspace, id);
+        const deleted = await repository.deleteOrgTemplate(context.workspace, id, current.version);
         if (deleted) {
           await events?.publish(context, officeTemplateEvents.changed.type, { id, kind: current.kind, action: "deleted", version: current.version }, { subject: id });
         }

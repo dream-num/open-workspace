@@ -1,6 +1,6 @@
 import { Ajv, type ValidateFunction } from "ajv";
 import { administrationLeftOut, type CapabilityAct, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
-import { adminScopeTargetSchema, delegatableAdminPrivileges, type AdminScopeTarget } from "./departments.ts";
+import { adminScopeTargetSchema, departmentAdminPrivileges, type AdminScopeTarget } from "./departments.ts";
 import type { EventDefinition } from "./event.ts";
 
 export { adminPrivilegeIds, SUPER_ADMIN_ROLE_ID, type AdminPrivilegeId } from "./admin-privileges.ts";
@@ -227,7 +227,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
     id: "prebuilt:department_admin",
     name: "Department administrator",
     description: "Delegated department administration covering BP51's nine department-scopable privileges and department-scoped decision rights.",
-    privileges: [...delegatableAdminPrivileges, "authorization.decisionRights.manage"],
+    privileges: [...departmentAdminPrivileges, "authorization.decisionRights.manage"],
     departmentScopable: true,
   },
 ];

@@ -245,6 +245,7 @@ const resourceKindFlags = {
   "identity.ssoapp": true, // A relying party registered to use the workspace for sign-in.
   "identity.ssoprovider": true, // An external OIDC or SAML 2.0 identity provider configured for an organization.
   "identity.scim.token": true, // An organization-scoped inbound SCIM 2.0 bearer token.
+  "identity.sharedagent": true, // A shared agent's profile and explicit maintenance assignments.
   "identity.serviceaccount": true, // A service account with its own identity and credentials.
   "identity.signingkey": true, // A key used by the workspace to sign identity tokens.
   "identity.grant": true, // A person's delegation to a specific app in an organization.

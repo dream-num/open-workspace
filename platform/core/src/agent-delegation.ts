@@ -87,6 +87,11 @@ export interface AgentDelegation extends DelegationLists {
   endedBy?: string;
 }
 
+/** A shared Chat appointment follows the space and the service grant, never the appointing manager's personal authority. */
+export function sharedSpaceAppointment(delegation: Pick<AgentDelegation, "agent" | "place" | "role">) {
+  return delegation.place.type === "chat.conversation" && delegation.role === "spaceAgent" && delegation.agent.kind !== "personal";
+}
+
 /** Whether a delegation holds at `now`: started, not ended, not past its end where it has one. */
 export const delegationInForce = (delegation: Pick<AgentDelegation, "startsAt" | "expiresAt" | "endedAt">, now: number) =>
   delegation.endedAt === undefined && delegation.startsAt <= now && (delegation.expiresAt === undefined || now < delegation.expiresAt);

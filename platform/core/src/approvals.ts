@@ -188,6 +188,7 @@ export type ApprovalTargetSpec =
   | { kind: "group"; groupId: string }
   | { kind: "manager"; level?: number }
   | { kind: "manager_chain"; stopRule: ApprovalChainStopRule }
+  | { kind: "organization_head" }
   | { kind: "department_head"; departmentId?: string; walkToDepth?: number }
   | { kind: "role"; roleId: string; roleName?: string; walkUntilLimit?: boolean; stopRule?: ApprovalChainStopRule }
   | { kind: "template_admins" };

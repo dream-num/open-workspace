@@ -118,7 +118,13 @@ export interface ResourceResolver {
 }
 
 /** One resource as a caller may reach it: their role and what they may do. */
-export interface Reach { role: Role; owner: boolean; capabilities: FileCapabilities }
+export interface Reach {
+  role: Role;
+  owner: boolean;
+  capabilities: FileCapabilities;
+  /** Present only when requested and list_access was allowed on this specific resource. */
+  directSubjects?: Subject[];
+}
 
 /** Who has access to a resource, and its settings, as the Share dialog shows them. */
 export interface AccessList {
@@ -176,7 +182,7 @@ export interface Authorization {
    * The reach of many resources of one type at once, for a list (AUTH-09): only those the caller has a role on are
    * in the answer. `placements` is what the caller resolved already, to spare a second read.
    */
-  reach(context: ExecutionContext, type: string, placements: Map<string, Placement>): Promise<Map<string, Reach>>;
+  reach(context: ExecutionContext, type: string, placements: Map<string, Placement>, options?: { listDirectSubjects: boolean }): Promise<Map<string, Reach>>;
   explain(context: ExecutionContext, resource: ResourceRef): Promise<AccessExplanation>;
   /** Who has access and the settings in effect. Needs `list_access`; the caller's own part is in `explain`. */
   access(context: ExecutionContext, resource: ResourceRef): Promise<AccessList>;
@@ -195,6 +201,9 @@ export interface Authorization {
   checkPublication?(context: ExecutionContext, source: ResourceRef, audiences: ResourceRef[]): Promise<void>;
   /** An opaque revision of the audience and the subjects whose access lists the caller is allowed to see. */
   publicationAudience?(context: ExecutionContext, audiences: ResourceRef[]): Promise<{ revision: string; subjects: Subject[]; inherited: boolean }>;
+  /** For membership lifecycle providers only. Includes direct assignments, never inherited access. */
+  directAssignments?(workspace: string, type: string, userId: string): Promise<string[]>;
+  withdrawAssignments?(context: ExecutionContext, type: string, userId: string, resourceId?: string): Promise<void>;
   /** Gives a subject a role: `share`, and no higher than the giver's own. A subject that has a role there already gets this one. */
   grant(context: ExecutionContext, resource: ResourceRef, subject: Subject, role: Role): Promise<AccessList>;
   /** Removes a subject's direct role: `manage_access`, or one's own. */

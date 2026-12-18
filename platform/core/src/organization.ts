@@ -50,10 +50,29 @@ export interface Organization {
   createdAt: number;
   /** Who sees a group's members (PE2). The stores always answer it; absent when made, which means `organization`. */
   groupMembers?: GroupMembersVisibility;
+  /** Ordered business signatories, returned only to administrators who can maintain them. */
+  headIds?: string[];
+}
+
+/** Roles to review before a person leaves. */
+export interface MemberResponsibility {
+  type: string;
+  id: string;
+  name: string;
+  role: "responsible" | "maintainer";
+}
+
+export interface MemberResponsibilities {
+  assets?: MemberResponsibility[];
+  organizationHead: boolean;
+  departments: { id: string; name: string }[];
+  groups: { id: string; name: string; role: "owner" | "manager"; lastOwner: boolean }[];
 }
 
 /** A person in an organization, as its administrators see them. */
 export interface Member {
+  /** Included only when an unrestricted administrator explicitly requests a handover preview. */
+  responsibilities?: MemberResponsibilities;
   userId: string;
   name: string;
   email?: string;
@@ -265,7 +284,7 @@ export interface GroupMember {
   id: string;
   name: string;
   email?: string;
-  /** Business role within this group (`owner`, `manager`, `member`), present on user members. */
+  /** A user without an explicit role is an ordinary member. Nested groups have no role. */
   role?: "owner" | "manager" | "member";
 }
 

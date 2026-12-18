@@ -29,7 +29,7 @@ export const directoryVisibilities = ["everyone", "own_and_descendants", "select
 export type DirectoryVisibility = (typeof directoryVisibilities)[number];
 
 /** Privileges that may be delegated to a department administrator over their department scope (BP51, 7.6; BP52, 4.1). */
-export const delegatableAdminPrivileges = [
+export const departmentAdminPrivileges = [
   "people.manage",
   "departments.manage",
   "departments.membership",
@@ -39,6 +39,13 @@ export const delegatableAdminPrivileges = [
   "adminscopes.manage",
   "departments.connections",
   "departments.nodeGrants",
+] as const;
+// Optional applications must not expand an existing department administrator's grants.
+export const delegatableAdminPrivileges = [
+  ...departmentAdminPrivileges,
+  "approvals.templates.manage",
+  "projects.policies.draft",
+  "identity.sharedagents.manage",
 ] as const;
 export type DelegatableAdminPrivilege = (typeof delegatableAdminPrivileges)[number];
 
@@ -935,8 +942,11 @@ export const departmentCapabilities = {
       type: "object", additionalProperties: false, required: ["id", "enabled"],
       properties: {
         id: { type: "string", minLength: 1, description: "Active department id." },
+        ownerId: { type: "string", minLength: 1, description: "Choose an eligible department member. Required for a new nonempty space with automatic acceptance. Otherwise appoint the owner after they join." },
+        managerIds: { type: "array", uniqueItems: true, items: { type: "string", minLength: 1 }, description: "Appoint these department members as space managers." },
+        appointHeads: { type: "boolean", description: "Also appoint current department heads who are active space members as managers on this sync only." },
         enabled: { type: "boolean", description: "True to enable or re-sync the department Chat space; false to unlink automatic sync." },
-        includeDescendants: { type: "boolean", description: "When enabled, track members of this department and all sub-departments (defaults to true) or direct members only (false)." },
+        includeDescendants: { type: "boolean", description: "Include subdepartments. Defaults to the current link or, for a new link, true for organization admins and false for delegates." },
         name: { type: "string", minLength: 1, maxLength: DEPARTMENT_NAME_MAX, description: "Optional custom space name when creating the Chat space; defaults to the department name." },
       },
     },
@@ -980,7 +990,7 @@ export const adminScopeCapabilities = {
     acts: [{ act: "change_role", resource: ADMIN_SCOPE_RESOURCE, reaches: ["people"] }],
     description: "Assigns or updates a delegated department administrator scope over one or more department subtrees with explicit delegatable privileges. Department administrators may only assign inside their own scope and never with privileges they lack.",
     input: {
-      type: "object", additionalProperties: false, required: ["principalKind", "principalId", "scopes"],
+      type: "object", additionalProperties: false, required: ["principalKind", "principalId", "scopes", "privileges"],
       properties: {
         id: { type: "string", minLength: 1, description: "Optional existing scope id to update." },
         principalKind: { enum: ["user", "group"], description: "Whether the delegated administrator is a user or a group." },
@@ -992,11 +1002,11 @@ export const adminScopeCapabilities = {
             type: "object", additionalProperties: false, required: ["departmentId"],
             properties: {
               departmentId: { type: "string", minLength: 1, description: "Target department id." },
-              includeDescendants: { type: "boolean", description: "Include descendant departments (defaults to true)." },
+              includeDescendants: { type: "boolean", description: "Include descendant departments (defaults to false)." },
             },
           },
         },
-        privileges: { type: "array", minItems: 1, items: { enum: [...delegatableAdminPrivileges] }, description: "Scoped privileges to grant; defaults to all delegatable department privileges." },
+        privileges: { type: "array", minItems: 1, items: { enum: [...delegatableAdminPrivileges] }, description: "Explicit department privileges to grant." },
         expectedVersion: { type: "integer", minimum: 1, description: "Optional expected version when updating an existing scope." },
       },
     },

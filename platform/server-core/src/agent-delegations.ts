@@ -1,5 +1,5 @@
 import {
-  appointmentBindingKey, appointmentOf, delegationInForce, delegationRules, offerProblems, roleActRuling,
+  sharedSpaceAppointment, appointmentBindingKey, appointmentOf, delegationInForce, delegationRules, offerProblems, roleActRuling,
   type AgentDelegation, type AppointmentBinding, type DelegatedAct, type DelegationEnd, type DelegationLists, type DelegationPlace, type DelegationPlaceType, type DelegationRole, type ListedRuling,
 } from "@open-workspace/core/agent-delegation";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
@@ -364,7 +364,7 @@ export async function delegationRuling(reads: DelegationReads, context: Executio
   // A binding is taken only for the delegation's own agent: another agent's run by that id is not the appointment's.
   if (mark === undefined && (!delegation || agent === undefined || delegation.agent.id !== agent)) return otherwise;
   if (!delegation || agent === undefined || delegation.agent.id !== agent || delegation.workspace !== context.workspace) return unappointed();
-  if (delegation.agent.kind === "space" && (context.actor.kind !== "service" || context.actor.id !== delegation.agent.id)) return unappointed();
+  if (sharedSpaceAppointment(delegation) && (context.actor.kind !== "service" || context.actor.id !== delegation.agent.id)) return unappointed();
   // A personal agent delegation is bound to its appointer: another person's actor never acts under it (AGH-002).
   if (delegation.agent.kind === "personal" && context.actor.id !== delegation.appointedBy) return unappointed();
   // An approved act runs under the appointment it was asked under, and under no other.
@@ -383,7 +383,7 @@ export async function delegationRuling(reads: DelegationReads, context: Executio
   if (listed === "outside") return unappointed();
   // While a host has taken over (held), the agent performs no host acts until resumed (AGH-175).
   if (await reads.held?.(delegation).catch(() => false)) return { ruling: "never", delegation, because: "held" };
-  const subject = delegation.agent.kind === "space" ? delegation.agent.id : delegation.appointedBy;
+  const subject = sharedSpaceAppointment(delegation) ? delegation.agent.id : delegation.appointedBy;
   const held = await reads.policy?.()?.most(delegation.workspace, subject, delegation.role, definition.id);
   if (listed === "never") return { ruling: "never", delegation, because: "list", ...(held?.ruling === "never" && { policy: held.rule }) };
   let guard: ListedRuling | undefined;

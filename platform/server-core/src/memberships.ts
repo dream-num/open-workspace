@@ -23,7 +23,14 @@ export interface MemberDisplayInfo {
   departmentPath?: string;
 }
 
+/** Modules contribute their own duties to the same preview and membership transaction. */
+export interface MemberDuties {
+  preview(workspace: string, userId: string): Promise<import("@open-workspace/core/organization").MemberResponsibility[]>;
+  release(context: ExecutionContext, userId: string, reason: "suspended" | "leaving"): Promise<void>;
+}
+
 export interface Memberships {
+  registerDuties?(provider: MemberDuties): void;
   /** Reads membership inside the database transaction that is already active. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
   /** The organizations a person is an active member of, in the order they joined. */
@@ -95,6 +102,8 @@ export interface Memberships {
   listDepartments?(workspace: string): Promise<{ id: string; parentId: string | null; name: string; displayPath: string }[]>;
   /** Returns the active manager's user id for `userId` in `workspace`, or undefined when none is assigned or active (BP51/BP55). */
   managerOf?(workspace: string, userId: string): Promise<string | undefined>;
+  /** Active signatories at the organization root, independent of the organization's administrators. */
+  organizationHeadsOf?(workspace: string): Promise<string[]>;
   /** Returns the ordered active department head user ids for `departmentId` in `workspace` (BP51/BP55). */
   departmentHeadsOf?(workspace: string, departmentId: string): Promise<string[]>;
   /**

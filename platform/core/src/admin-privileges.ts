@@ -47,6 +47,7 @@ export const adminPrivilegeIds = {
   identityActivationsManage: "identity.activations.manage",
   identityAppsManage: "identity.apps.manage",
   identityScimManage: "identity.scim.manage",
+  identitySharedAgentsManage: "identity.sharedagents.manage",
   identityServiceAccountsManage: "identity.serviceaccounts.manage",
   identitySessionsManage: "identity.sessions.manage",
   identitySsoManage: "identity.sso.manage",

@@ -111,6 +111,7 @@ export interface DepartmentChatSpaces {
       description?: string;
       existingSpaceId?: string;
       memberIds: string[];
+      ownerId?: string;
       managerIds?: string[];
     },
   ): Promise<{ spaceId: string; added: string[]; removed: string[]; invited: string[] }>;
@@ -121,6 +122,7 @@ export interface DepartmentChatSpaces {
       spaceId: string;
       name?: string;
       memberIds: string[];
+      ownerId?: string;
       managerIds?: string[];
     },
   ): Promise<{ added: string[]; removed: string[]; invited: string[] }>;

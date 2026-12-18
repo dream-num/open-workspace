@@ -46,6 +46,7 @@ export interface IssuedCredential extends ServiceCredential {
 }
 
 export interface ServiceAccount {
+  departmentId?: string;
   agentProfile?: OrganizationAgentProfile;
   /** Its id, which is also the `client_id` it signs in with and the subject a grant names it by (`{ kind: "user", id }`). */
   id: string;
@@ -103,7 +104,7 @@ const account: JsonSchema = {
   type: "object", additionalProperties: false,
   required: ["id", "name", "purpose", "responsible", "scopes", "administers", "state", "version", "createdAt", "credentials"],
   properties: {
-    id, name: { type: "string" }, purpose: { type: "string" }, agentProfile: organizationAgentProfileSchema,
+    id, departmentId: id, name: { type: "string" }, purpose: { type: "string" }, agentProfile: organizationAgentProfileSchema,
     responsible: { type: "object", required: ["id", "name"], additionalProperties: false, properties: { id, name: { type: "string" } } },
     scopes: { type: "array", items: { type: "string", enum: [...serviceScopes] } }, administers: { type: "boolean" },
     state: { enum: ["active", "disabled"] }, version: { type: "integer" }, createdAt: { type: "number" }, usedAt: { type: "number" },
@@ -119,6 +120,88 @@ const issue: JsonSchema = {
 };
 
 const common = { version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut } as const;
+
+/** A service's business configuration. Credentials, caller privileges and personal agents are separate. */
+export const SHARED_AGENT = "identity.sharedagent";
+export interface SharedAgent {
+  id: string;
+  name: string;
+  purpose: string;
+  state: ServiceAccount["state"];
+  version: number;
+  departmentId?: string;
+  departmentName?: string;
+  responsible: { id: string; name: string; active: boolean };
+  maintainers?: { id: string; name: string }[];
+  agentProfile?: OrganizationAgentProfile;
+  canManage: boolean;
+  canDisable: boolean;
+  usedAt?: number;
+}
+export interface SharedAgents {
+  organization: boolean;
+  departments: { id: string; name: string }[];
+  accounts: SharedAgent[];
+}
+export interface SharedAgentUpdate {
+  id: string;
+  expectedVersion: number;
+  name?: string;
+  purpose?: string;
+  agentProfile?: OrganizationAgentProfile;
+  responsible?: string;
+  state?: ServiceAccount["state"];
+  addMaintainer?: string;
+  removeMaintainer?: string;
+}
+const named: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["id", "name"], properties: { id, name: { type: "string" } },
+};
+const sharedAccount: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["id", "name", "purpose", "state", "version", "responsible", "canManage", "canDisable"],
+  properties: {
+    id, name: { type: "string" }, purpose: { type: "string" }, state: { enum: ["active", "disabled"] },
+    version: { type: "integer" }, departmentId: id, departmentName: { type: "string" }, usedAt: { type: "number" },
+    responsible: { type: "object", additionalProperties: false, required: ["id", "name", "active"],
+      properties: { id, name: { type: "string" }, active: { type: "boolean" } } },
+    maintainers: { type: "array", items: named }, agentProfile: organizationAgentProfileSchema,
+    canManage: { type: "boolean" }, canDisable: { type: "boolean" },
+  },
+};
+const shared = {
+  version: 1, module: "identity", execution: "inline", openWorld: false, channels: ["http", "mcp", "cli"],
+  leftOut: { automation: "Only a signed-in person can maintain a shared agent. A flow cannot act as its maintainer." },
+} as const;
+const profile = { name: text("Display name.", 100), purpose: text("What it is for.", 500), agentProfile: organizationAgentProfileSchema };
+export const sharedAgentCapabilities = {
+  list: {
+    ...shared, id: "identity.sharedagent.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: SHARED_AGENT }],
+    description: "Lists only the organization and department agents this person maintains and the units in which they can create one. Never returns credentials.",
+    input: { type: "object", additionalProperties: false, properties: {} },
+    output: { type: "object", additionalProperties: false, required: ["accounts", "organization", "departments"],
+      properties: { accounts: { type: "array", items: sharedAccount }, organization: { type: "boolean" }, departments: { type: "array", items: named } } },
+  },
+  create: {
+    ...shared, id: "identity.sharedagent.create", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "create", resource: SHARED_AGENT }],
+    description: "Creates a shared agent and its service identity in an authorized department or the organization. Issues no credentials and grants no resource access.",
+    input: { type: "object", additionalProperties: false, required: ["name", "purpose", "responsible"],
+      properties: { ...profile, responsible: id, departmentId: id } },
+    output: named,
+  },
+  update: {
+    ...shared, id: "identity.sharedagent.update", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: SHARED_AGENT, target: "id" }],
+    description: "Saves a shared profile or performs one maintainer, handover or state change. No credentials, personal settings or service privileges are accepted.",
+    input: { type: "object", additionalProperties: false, required: ["id", "expectedVersion"], properties: {
+      ...profile, id, expectedVersion: { type: "integer", minimum: 1 }, responsible: id, addMaintainer: id, removeMaintainer: id,
+      state: { enum: ["active", "disabled"] },
+    } },
+    output: named,
+  },
+} satisfies Record<string, CapabilityDefinition>;
 
 export const serviceAccountCapabilities = {
   list: {

@@ -846,6 +846,8 @@ export interface ChatRepository {
    * The caller must still check membership, the history floor and expiry before reading the body. */
   conversationMembership(workspace: string, conversation: string, user: string, message?: string): Promise<{
     conversation: StoredConversation; member: StoredMember; message?: StoredMessage;
+    /** Only set when the id is unused across this workspace, including other rooms. */
+    messageMissing?: true;
   } | undefined>;
   /** Active shared rooms only, ordered by descending activity and ascending id. */
   commonConversations(workspace: string, user: string, other: string, guest: boolean, after: { lastActivityAt: number; id: string } | undefined, limit: number): Promise<Pick<StoredConversation, "id" | "name" | "avatarKey" | "lastActivityAt">[]>;

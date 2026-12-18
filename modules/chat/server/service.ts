@@ -551,7 +551,7 @@ export function createChat(deps: ChatDeps) {
     if (!entry || entry.conversation.deletedAt || entry.member.state !== "active") throw notFound();
     const { conversation, member } = entry;
     if (role === "guest" && !admitsGuests(conversation)) throw notFound();
-    return { conversation, member, role, ...(entry.message && { prefetched: entry.message }) };
+    return { conversation, member, role, messageMissing: entry.messageMissing, ...(entry.message && { prefetched: entry.message }) };
   }
   function must(permission: Permission) {
     if (!permission.allowed) throw new WorkspaceError("forbidden", permission.reason);
@@ -3533,7 +3533,8 @@ export function createChat(deps: ChatDeps) {
       const measuring = sendTimings.hasSubscribers;
       const started = measuring ? performance.now() : 0;
       // Every active member admitted by within() may post unless organization policy blocks external messaging.
-      const { conversation, member } = await within(context, input.conversation);
+      const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
+      const { conversation, member, prefetched, messageMissing } = await within(context, input.conversation, id);
       const admitted = measuring ? performance.now() : 0;
       await emojiService.check(context.workspace, input.text, input.mentions, input.everyone);
       if (conversation.kind === "ephemeral") {
@@ -3572,14 +3573,15 @@ export function createChat(deps: ChatDeps) {
         }
       }
       await checkPostPermission(context, conversation);
-      const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
       if (id.startsWith("daily-report-")) throw new WorkspaceError("invalid_input", "That message id is reserved for a confirmed personal report.");
       if (id.startsWith("announcement-")) throw new WorkspaceError("invalid_input", "That message id is reserved for reviewed organization announcements.");
       if (id.startsWith("bridge-")) throw new WorkspaceError("invalid_input", "That message id is reserved for incoming private channels.");
       if (id.startsWith("rule-flow-") && (!context.flowStep || !authorize)) throw new WorkspaceError("invalid_input", "That message id is reserved for a customized forwarding rule.");
       if (id.startsWith("fwd-") && !forwardedAudience) throw new WorkspaceError("invalid_input", "That message id is reserved for forwarding.");
-      const existing = await repository.message(context.workspace, id);
+      // The primary can check the workspace-wide id in the membership
+      // snapshot. Ambiguous misses (including other rooms) still look it up.
+      const existing = messageMissing ? undefined : prefetched ?? await repository.message(context.workspace, id);
       if (existing) {
         if (existing.app || existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
         if (existing.removedAt !== undefined || isMessageExpired(existing, now())) {

@@ -129,10 +129,20 @@ export function usePromptDraft(onEdit: (text: string) => void) {
     }
     const input = field.current;
     if (!input || input.selectionStart !== input.selectionEnd) return false;
-    const token = draft.tokens.find(slot => event.key === "Backspace" ? slot.end === input.selectionStart : event.key === "Delete" && slot.start === input.selectionStart);
+    const arrow = event.key === "ArrowLeft" || event.key === "ArrowRight";
+    if (arrow && (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return false;
+    if (!arrow && event.key !== "Backspace" && event.key !== "Delete") return false;
+    const back = event.key === "Backspace" || event.key === "ArrowLeft";
+    const token = draft.tokens.find(slot => (back ? slot.end : slot.start) === input.selectionStart);
     if (!token) return false;
     event.preventDefault();
-    replace(token.start, token.end, "");
+    // Firefox can leave the caret stuck after a non-editable chip at the start of the field.
+    if (arrow) {
+      const at = back ? token.start : token.end;
+      input.setSelectionRange(at, at);
+      setCaret(at);
+      if (editor.current) place(editor.current, at);
+    } else replace(token.start, token.end, "");
     return true;
   }
   function typed(input: HTMLTextAreaElement) {

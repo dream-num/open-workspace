@@ -130,3 +130,11 @@ export const knowledgeTargetsMigration: Migration = {
   id: 837, name: "independent keyword index checkpoints and resource access revisions",
   sqlite: searchTargets, postgres: searchTargets,
 };
+
+// The GIN index covers known terms. Sources without a vocabulary still need a live check.
+export const knowledgeUnknownTermsMigration: Migration = {
+  id: 867, name: "index knowledge sources awaiting a vocabulary",
+  sqlite: "SELECT 1;",
+  postgres: `CREATE INDEX knowledge_unknown_terms ON knowledge_resources(workspace_id,module)
+    WHERE module IS NOT NULL AND term_counts IS NULL;`,
+};

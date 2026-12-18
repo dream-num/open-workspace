@@ -166,28 +166,40 @@ export async function proofreadDocument(text: string, review: (part: string) => 
   const budget = 2800;
   const parts = textParts(text, budget);
   const checked = new Map<string, ReturnType<typeof parsedProofread>>();
-  const unchecked = new Map<string, string[]>();
+  const originals = new Map<string, string[]>();
   for (const part of new Set(parts)) {
-    const result = parsedProofread(await review(part), part);
-    checked.set(part, result);
-    if (parts.length === 1 || result.changed) continue;
     const sample = proofreadingSample(part);
-    const originals = unchecked.get(sample) ?? [];
-    originals.push(part);
-    unchecked.set(sample, originals);
+    const passages = originals.get(sample) ?? [];
+    passages.push(part);
+    originals.set(sample, passages);
   }
 
-  // An empty or rejected result can hide a miss. Give untouched passages one
-  // independent look in a different grouping, retaining their source boundaries.
-  // modelBatches charges a separator per record. join only inserts one between records.
-  for (const group of modelBatches([...unchecked.keys()].reverse(), budget + 1, sample => sample)) {
-    const answer = await review(group.join("\n"));
-    for (const sample of group) {
-      const { suggestions } = parsedProofread(answer, sample);
-      // A short phrase shared by multiple passages cannot identify which one to change.
-      const local = suggestions.filter(edit => !group.some(other => other !== sample && other.includes(edit.original)));
-      for (const part of unchecked.get(sample)!) checked.set(part, parsedProofread({ suggestions: local }, part));
+  async function check(samples: string[]) {
+    // Pack what the model actually sees. The last record needs no separator.
+    for (const group of modelBatches(samples, budget + 1, sample => sample)) {
+      const answer = await review(group.join("\n"));
+      for (const sample of group) {
+        let { suggestions } = parsedProofread(answer, sample);
+        // If a phrase occurs in two passages, ask about this passage alone.
+        // Never guess which context the model meant, or discard other local edits.
+        if (suggestions.some(edit => group.some(other => other !== sample && other.includes(edit.original)))) {
+          const local = suggestions.filter(edit => !group.some(other => other !== sample && other.includes(edit.original)));
+          const separate = parsedProofread(await review(sample), sample);
+          suggestions = [...local, ...separate.suggestions.filter(edit => !local.some(item => item.original === edit.original))];
+        }
+        for (const part of originals.get(sample)!) {
+          if (!checked.get(part)?.changed) checked.set(part, parsedProofread({ suggestions }, part));
+        }
+      }
     }
+  }
+
+  const samples = [...originals.keys()];
+  await check(samples);
+  // An empty or rejected response can hide a miss. Reverse the order for an
+  // independent look and revalidate against each untouched, uncompressed passage.
+  if (parts.length > 1) {
+    await check(samples.reverse().filter(sample => originals.get(sample)!.some(part => !checked.get(part)!.changed)));
   }
 
   const suggestions: ProofreadSuggestion[] = [];

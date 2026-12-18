@@ -1,3 +1,4 @@
+import { remoteLiveChecks, startLiveAuthority, type LiveAuthority } from "./live-authority.ts";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -36,17 +37,27 @@ const pathOf = (url = "") => url.split("?")[0];
 /** A transport waits for the subscription reservation before completing the handshake. */
 export type AttachLive = (request: IncomingMessage, peer: LivePeer, accept: () => void, closed: AbortSignal) => Promise<LiveConnection | undefined>;
 
-export function serveLive(context: ServerContext, options: {
+export async function serveLive(context: ServerContext, options: {
+  checks?: LiveAuthority;
   events: Events;
   transport?(attach: AttachLive): void;
   localBinding?: Parameters<typeof createLiveHub>[0]["localBinding"];
   authorization(): Authorization | undefined;
   modulesOff(workspace: string): Promise<ReadonlySet<string>>;
-}): { hub: LiveHub; close(): Promise<void> } {
-  const { app, http, config, identify, allow } = context;
+}): Promise<{ hub: LiveHub; close(): Promise<void> }> {
+  const { app, http, config, allow } = context;
+  const checks = options.checks;
+  const listener = checks?.role === "primary" ? await startLiveAuthority(checks, context.identify, options.authorization) : undefined;
+  const remote = checks?.role === "client" ? remoteLiveChecks(checks, context.identify) : undefined;
+  const identify = remote?.identify ?? context.identify;
+  const credentialPages = config.roles.includes("live") && config.database === "postgres"
+    ? Math.max(1, Math.floor(config.databasePool / 2)) : 1;
   const hub = createLiveHub({
+    remoteReads: remote?.read,
+    gatewayPacing: true,
     source: options.events, history: options.events, definitions: () => options.events.definitions(), authorization: options.authorization,
     modulesOff: options.modulesOff, router: config.liveRouter, localBinding: options.localBinding,
+    credentialPages,
     record: config.testing, log: (error) => app.log.error(error),
   });
   const page = config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined;
@@ -101,6 +112,8 @@ export function serveLive(context: ServerContext, options: {
     const connection = bind(request, {
       send: (text, broadcast) => { websocket.send(text, broadcast); },
       buffered: () => websocket.buffered,
+      writable: () => websocket.writable(LIVE_PING_SECONDS * 1000),
+      batch: write => websocket.batch(write),
       close: (code, reason) => websocket.close(code, reason),
     }, ready);
     if (!connection) return;
@@ -133,9 +146,13 @@ export function serveLive(context: ServerContext, options: {
   let rechecking = false;
   const rechecks = setInterval(() => {
     if (rechecking || !hub.size()) return;
+    if (credentialPages > 1) {
+      void hub.recheck("due").catch((error: unknown) => app.log.error(error));
+      return;
+    }
     rechecking = true;
     hub.recheck().catch((error: unknown) => app.log.error(error)).finally(() => { rechecking = false; });
-  }, RECHECK_MS);
+  }, credentialPages > 1 ? 125 : RECHECK_MS);
   rechecks.unref();
 
   // A plain GET is told what the address is for, and the description of the interface lists it.
@@ -158,6 +175,8 @@ export function serveLive(context: ServerContext, options: {
     async close() {
       clearInterval(rechecks);
       hub.close();
+      remote?.close();
+      await listener?.close();
       // Clients are told the server goes away; those that do not answer at once are cut off.
       const until = Date.now() + CLOSING_MS;
       while (sockets.size && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20));

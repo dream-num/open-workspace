@@ -894,6 +894,31 @@ test("postgres: the last group's lower bound can settle a full lexical page with
   assert.equal(queries.mock.calls.filter(call => String(call.arguments[0]).includes("FROM knowledge_lexical_groups CROSS JOIN")).length, 1);
 });
 
+test("postgres: upgrading keeps unknown vocabularies eligible until replaced and excludes unpublished sources", async t => {
+  const server = await startTestPostgres();
+  const url = await server.database();
+  const before = await openPostgres(url, workspaceMigrations.filter(step => step.id < 867));
+  try {
+    const repository = postgresKnowledge(before);
+    await publish(repository, index(file, "first", "ledger"));
+    await before.pool.query("UPDATE knowledge_resources SET term_counts=NULL WHERE workspace_id='default'");
+    await repository.begin({ ...file, id: "unpublished" });
+  } finally { await before.close(); }
+
+  const db = await openPostgres(url, workspaceMigrations);
+  t.after(async () => { try { await db.close(); } finally { await server.stop(); } });
+  const repository = postgresKnowledge(db);
+  const candidates = async (module?: string) => (await repository.lexicalResources!({
+    workspace: "default", words: ["absent"], module, limit: 10,
+  })).map(hit => hit.resource.id);
+  assert.deepEqual(await candidates(), ["f"]);
+  assert.deepEqual(await candidates("drive"), ["f"]);
+  assert.deepEqual(await candidates("chat"), []);
+  await publish(repository, index(file, "second", "ledger"));
+  assert.deepEqual(await candidates(), []);
+  assert.deepEqual((await repository.lexicalResources!({ workspace: "default", words: ["ledger"], limit: 10 })).map(hit => hit.resource.id), ["f"]);
+});
+
 test("postgres: locale-independent lexical indexing matches Chinese terms, special tokens and backfills pre-440 rows", async t => {
   const pg = await startTestPostgres();
   const url = await pg.database();

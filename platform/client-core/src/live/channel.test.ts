@@ -20,6 +20,7 @@ function browser(context: TestContext) {
     readyState = TestSocket.OPEN;
     closing = false;
     onopen?: () => void;
+    onerror?: () => void;
     onmessage?: (frame: { data: string }) => void;
     onclose?: (event?: { code: number }) => void;
     constructor() { sockets.push(this); }
@@ -46,6 +47,37 @@ function browser(context: TestContext) {
 
 const options = { url: "wss://workspace.example/workspace-api/live", workspace: "one", backoff: { first: 100, longest: 400 } };
 const types = ["files.file.*"];
+
+test("RT1: a silent open socket resumes from the last event and ignores stale callbacks", t => {
+  const sockets = browser(t);
+  const channel = connectLive(options);
+  const seen: string[] = [];
+  channel.listen(types, event => seen.push(event.id));
+  const stale = sockets[0];
+  stale.onopen!();
+  stale.frame({ type: "event", event: fileChanged("a") });
+  t.mock.timers.tick(5000);
+  assert.deepEqual(stale.sent.at(-1), { type: "ping", sequence: 1 });
+  stale.frame({ type: "pong", sequence: 0 });
+  t.mock.timers.tick(4000);
+  assert.ok(stale.closing);
+  t.mock.timers.tick(50);
+  const replacement = sockets[1];
+  replacement.onopen!();
+  assert.deepEqual(replacement.sent[0], { type: "subscribe", types, after: "a" });
+  stale.frame({ type: "event", event: fileChanged("late") });
+  stale.onclose!();
+  replacement.frame({ type: "event", event: fileChanged("b") });
+  t.mock.timers.tick(5000);
+  replacement.frame({ type: "pong", sequence: 1 });
+  t.mock.timers.tick(4000);
+  assert.equal(replacement.closing, false);
+  assert.deepEqual(seen, ["a", "b"]);
+  replacement.onerror!();
+  t.mock.timers.tick(50);
+  assert.equal(sockets.length, 3);
+  channel.close();
+});
 
 test("RT1: focus follows reconnect, ignores late cleanup and clears when the view closes", t => {
   const sockets = browser(t);

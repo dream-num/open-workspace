@@ -36,6 +36,22 @@ async function storeSheet(storage: CollaborationStorage, unitID: string) {
   return block;
 }
 
+test("RT1: an API and a live process can open an empty collaboration schema together", async () => {
+  const server = await startTestPostgres();
+  const url = await server.database();
+  const api = await openWorkspaceDatabase("postgres", { directory: "", url, pool: 2 });
+  const live = await openWorkspaceDatabase("postgres", { directory: "", url, pool: 1 });
+  try {
+    const [writer, reader] = await Promise.all([api.collaboration(), live.collaboration()]);
+    const block = await storeSheet(writer, "startup");
+    const stored = await reader.database.getSheetBlock({ userID: "ada", customData: {}, request: {} }, "startup", block.id);
+    assert.deepEqual(stored?.data, block.data);
+  } finally {
+    await Promise.all([api.close(), live.close()]);
+    await server.stop();
+  }
+});
+
 test("N1: adding an object store to a PostgreSQL core v1 deployment upgrades metadata and preserves sheet blocks", async () => {
   const server = await startTestPostgres();
   const options = { directory: "", url: await server.database() };

@@ -1,6 +1,6 @@
 import type { ErrorCode } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { LIVE_LIMITS, LIVE_PING_SECONDS, LIVE_PROTOCOL, LIVE_ROUTE, LIVE_TYPE_PATTERN, typeMatches, type LiveClientMessage, type LiveFocus, type LiveServerMessage } from "@open-workspace/core/live";
+import { LIVE_IDLE_MS, LIVE_REPLY_MS, LIVE_LIMITS, LIVE_PING_SECONDS, LIVE_PROTOCOL, LIVE_ROUTE, LIVE_TYPE_PATTERN, typeMatches, type LiveClientMessage, type LiveFocus, type LiveServerMessage } from "@open-workspace/core/live";
 
 /*
  * The live channel in the page (K2; platform/core/src/live.ts): one WebSocket to the workspace server, on which the
@@ -56,6 +56,7 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
   const seen = new Set<string>();
   let failures = 0;
   let timer: number | undefined;
+  let watchdog: number | undefined;
   let closed = false;
 
   const send = (message: LiveClientMessage) => {
@@ -100,6 +101,32 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
     let lastReset: number | undefined;
     let reloadTimer: number | undefined;
     const active = () => !closed && socket === current && !retiring;
+    let sequence = 0;
+    let pending: number | undefined;
+    let lastFrame = Date.now();
+    const idle = LIVE_IDLE_MS + Math.floor(Math.random() * 2000);
+    // A browser can still report OPEN long after the other end lost the
+    // connection. A transport ping is invisible here. Probe only a quiet
+    // channel and retire it without waiting for an onclose that may never run.
+    function check() {
+      if (!active()) return;
+      const remaining = lastFrame + idle - Date.now();
+      if (pending === undefined && remaining > 0) {
+        watchdog = window.setTimeout(check, remaining);
+        return;
+      }
+      if (pending !== undefined) return lost();
+      pending = ++sequence;
+      watchdog = window.setTimeout(check, LIVE_REPLY_MS);
+      try { send({ type: "ping", sequence }); }
+      catch { lost(); }
+    }
+    function lost() {
+      if (!active()) return;
+      disconnected();
+      // Late callbacks must not detach the replacement or move its cursor.
+      current.close();
+    }
     const refresh = (affected: Listener[], reason: string) => {
       const notify = () => {
         if (!active()) return;
@@ -133,6 +160,8 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
       if (!active()) return;
       open = true;
       openedAt = Date.now();
+      lastFrame = openedAt;
+      watchdog = window.setTimeout(check, idle);
       subscribed = new Set();
       const resuming = cursor;
       sync(resuming);
@@ -146,6 +175,11 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
       let message: LiveServerMessage;
       try { message = JSON.parse(data); } catch { return; }
       if (!message || typeof message !== "object") return;
+      if (message.type === "pong" && message.sequence !== pending) return;
+      // A real event or reset also proves the inbound path is alive. An
+      // older server can answer a probe with invalid_input during an upgrade.
+      lastFrame = Date.now();
+      pending = undefined;
       if (message.type === "event") {
         const { event } = message;
         if (event?.specversion !== "1.0" || typeof event.id !== "string" || !event.id || typeof event.type !== "string" ||
@@ -171,7 +205,7 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
       }
       // Anything else is a message of a later version, or a mistake of this client: neither stops the channel.
     };
-    current.onclose = (event) => {
+    function disconnected(event?: CloseEvent) {
       if (reloadTimer !== undefined) {
         window.clearTimeout(reloadTimer);
         // A later event may have advanced the cursor across the gap. Force a fresh
@@ -179,6 +213,7 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
         if (socket === current) cursor = undefined;
       }
       if (socket !== current) return;
+      window.clearTimeout(watchdog);
       socket = undefined;
       open = false;
       if (retiring) {
@@ -190,7 +225,9 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
       if (event?.code === 1013) failures = Number.MAX_SAFE_INTEGER;
       else if (!refused && openedAt !== undefined && Date.now() - openedAt >= LIVE_PING_SECONDS * 1000) failures = 0;
       scheduleReconnect();
-    };
+    }
+    current.onclose = disconnected;
+    current.onerror = () => { if (open) lost(); };
   }
 
   // Back online, or back in sight, a channel waiting to reconnect does so at once.
@@ -231,11 +268,13 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
         open = false;
         window.clearTimeout(timer);
         timer = undefined;
+        window.clearTimeout(watchdog);
         if (socket && !retiring) { retiring = true; socket.close(1000); }
       };
     },
     close() {
       closed = true;
+      window.clearTimeout(watchdog);
       listeners.clear();
       window.clearTimeout(timer);
       window.removeEventListener("online", now);

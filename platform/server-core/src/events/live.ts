@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { Principal } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -8,6 +10,7 @@ import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "../authorization.ts";
 import { contextFor } from "../capabilities.ts";
+import { MAX_LIVE_EGRESS_MS } from "../cluster/live-egress.ts";
 import { checkingLiveCredentials } from "../identity.ts";
 import { NO_ORGANIZATION } from "../module.ts";
 import type { LiveView, ReplayAudience } from "./bus.ts";
@@ -59,6 +62,10 @@ export interface LivePeer {
   };
   /** The opaque key is shared only by sends of the same encoded event. */
   send(text: string, broadcast?: object): void;
+  /** A stream under pressure waits before starting the next access check. */
+  writable?(): Promise<void> | undefined;
+  /** Group synchronous writes on this socket without changing frame boundaries. */
+  batch?(write: () => void): void;
   /** Bytes sent and not taken by the client yet. */
   buffered(): number;
   /** Ends the connection once what was sent has gone. */
@@ -88,7 +95,7 @@ export interface LiveHub {
    */
   open(principal: Principal | undefined, peer: LivePeer, how: { channel: ExecutionContext["channel"]; credentials: string; checkedAt?: number; again(): Promise<Principal | undefined> }): LiveConnection | undefined;
   /** Asks again who each connection is, and closes those that may no longer read the organization's events. */
-  recheck(): Promise<void>;
+  recheck(mode?: "due"): Promise<void>;
   /** A person's connections in an organization, with what each was sent. Empty unless the hub records. */
   records(user: string, workspace: string): LiveRecord[];
   /** How many connections are open. */
@@ -102,8 +109,16 @@ const CLOSE = { normal: 1000, goingAway: 1001, refused: 1008, behind: 1013 } as 
 
 /** How many ids of events sent each connection remembers, to send none twice. */
 const REMEMBERED = 1000;
+const delivery = channel("open-workspace.live.delivery");
+
+// The observer joins a random connection id to an envelope id. Never publish
+// credentials, actors, views or message bodies to a diagnostic consumer.
+function observe(step: string, connection: Connection, event?: EventEnvelope, value?: number) {
+  delivery.publish({ step, connection: connection.id, event: event?.id, value, depth: connection.queue.length });
+}
+
 // CHAT-121 bounds how long an earlier identity can authorize delivery, including while a recheck is waiting.
-const MAX_IDENTITY_AGE_MS = 5_000;
+export const MAX_IDENTITY_AGE_MS = 5_000;
 // At 10,000 readers even 64 undelivered events represent 640,000 pending writes.
 const MAX_PENDING_DELIVERIES = 64;
 // One missing reader can cover the recovery headroom of one stalled peer.
@@ -125,6 +140,7 @@ interface Connection {
   id: string;
   identityKey: string;
   checkedAt: number;
+  retryAfter?: number;
   peer: LivePeer;
   principal: Principal;
   context: ExecutionContext;
@@ -152,12 +168,18 @@ type Delivery = ((connection: Connection) => Promise<void>) & { broadcast?: Broa
 
 export function createLiveHub(options: {
   now?: () => number;
+  /** A dedicated PostgreSQL role can overlap bounded pages of primary reads. */
+  credentialPages?: number;
+  /** Reserve the shared gateway's maximum intentional delay before approving a write. */
+  gatewayPacing?: boolean;
   source: LiveSource;
   history: LiveHistory;
   /** The kinds of event the modules declare, to find what each is about. */
   definitions(): EventDefinition[];
   /** Asked where it is: the authorization module provides it after the hub is made. */
   authorization?(): Authorization | undefined;
+  /** A trusted peer can resolve a whole audience using its own recent identities. */
+  remoteReads?(resource: ResourceRef, readers: Principal[]): Promise<boolean[] | undefined>;
   /** The modules an organization turned off: their events go to nobody there (EXT-11). */
   modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
   /** Path to the optional portable subscription index. */
@@ -175,6 +197,10 @@ export function createLiveHub(options: {
   const now = options.now ?? (() => performance.now());
   const maxBuffered = options.maxBuffered ?? 1024 * 1024;
   const maxReplay = options.maxReplay ?? 1000;
+  // A device may be idle for thousands of *other people's* inbox events.
+  // Bound storage work independently from the number of replay candidates.
+  const scanLimit = Math.max(maxReplay + 1, Math.min(16_000, maxReplay * 16));
+  const hintLimit = Math.min(scanLimit, 4096);
   const log = options.log ?? (() => {});
   const connections = new Set<Connection>();
   let borrowed = 0;
@@ -225,48 +251,119 @@ export function createLiveHub(options: {
   let stopListening: (() => void) | undefined;
   type IdentityCheck = { principal: Principal | undefined; checkedAt: number };
   const confirming = new Map<string, Promise<IdentityCheck>>();
-  const waiting = new Set<() => void>();
+  type Lane = "point" | "broadcast" | "refresh";
+  type Start = (lane: Lane) => void;
+  const foreground = new Map<string, Start>();
+  const broadcastsDue = new Map<string, Start>();
+  const refreshes = new Map<string, Start>();
+  const pages = Math.max(1, Math.min(4, Math.floor(options.credentialPages ?? 1)));
+  // The private authority takes two primary batches in one session request.
+  const cohort = options.remoteReads && pages > 1 ? CREDENTIAL_BATCH * 2 : CREDENTIAL_BATCH;
+  const credentialWindow = cohort * pages;
+  const refreshLimit = Math.max(cohort, credentialWindow - cohort);
   let identifying = 0;
+  let refreshing = 0;
+  let broadcasting = 0;
   let refill: NodeJS.Immediate | undefined;
+  let tail: NodeJS.Timeout | undefined;
 
-  // A lookup finishing in its own IO callback used to start another lookup alone. Refill
-  // together on the next turn so the primary can answer the waiting credentials in bulk.
-  function refillCredentials() {
-    refill = undefined;
-    for (const start of waiting) {
-      if (identifying >= CREDENTIAL_BATCH) break;
-      waiting.delete(start);
-      start();
+  // Reserve the last page for point delivery and replay. With three or more
+  // pages a dense broadcast and a revocation sweep can both make progress.
+  function available() {
+    return Math.min(credentialWindow - identifying, refreshLimit - refreshing - broadcasting);
+  }
+
+  function broadcastSlots() {
+    return Math.min(available(), refreshLimit - cohort - broadcasting);
+  }
+
+  function scheduleCredentials() {
+    if (refill || identifying >= credentialWindow) return;
+    const canRefresh = refreshes.size && available() > 0;
+    const canBroadcast = broadcastsDue.size && broadcastSlots() > 0;
+    if (!foreground.size && !canBroadcast && !canRefresh) return;
+    if (!foreground.size && !broadcastsDue.size && refreshes.size >= cohort && available() < cohort && pages > 1) {
+      tail ??= setTimeout(refillCredentials, 4);
+      return;
+    }
+    clearTimeout(tail);
+    tail = undefined;
+    refill = setImmediate(refillCredentials);
+  }
+
+  function admit(queue: Map<string, Start>, lane: Lane, count: number) {
+    for (const [key, start] of queue) {
+      if (count-- <= 0) break;
+      queue.delete(key);
+      start(lane);
     }
   }
 
-  // Delivery and the periodic sweep share the same in-flight identity check and admission limit.
-  function confirm(connection: Connection) {
-    const pending = confirming.get(connection.credentials);
-    if (pending) return pending;
+  function refillCredentials() {
+    refill = undefined;
+    tail = undefined;
+    if (pages > 1) admit(refreshes, "refresh", Math.min(cohort - refreshing, available()));
+    if (pages > 2) admit(broadcastsDue, "broadcast", Math.min(cohort - broadcasting, available()));
+    admit(foreground, "point", credentialWindow - identifying);
+    admit(broadcastsDue, "broadcast", broadcastSlots());
+    admit(refreshes, "refresh", available());
+  }
+
+  function confirm(connection: Connection, lane: Lane = "point") {
+    const key = connection.credentials;
+    if (pages === 1 || (pages === 2 && lane === "broadcast")) lane = "point";
+    const queue = lane === "refresh" ? refreshes : lane === "broadcast" ? broadcastsDue : foreground;
+    const pending = confirming.get(key);
+    if (pending) {
+      // Promote queued work once. An active lookup stays in its original lane.
+      const queued = lane !== "refresh" && (refreshes.get(key) ?? (lane === "point" && broadcastsDue.get(key)));
+      if (queued) {
+        refreshes.delete(key);
+        broadcastsDue.delete(key);
+        queue.set(key, queued);
+        scheduleCredentials();
+      }
+      return pending;
+    }
+    const enqueuedAt = now();
     const check = new Promise<IdentityCheck>((resolve, reject) => {
       const timeout = setTimeout(() => {
-        if (waiting.delete(start)) confirming.delete(connection.credentials);
+        if (foreground.delete(key) || broadcastsDue.delete(key) || refreshes.delete(key)) confirming.delete(key);
         reject(new Error("The live credential check timed out."));
       }, LIVE_PING_SECONDS * 1000);
       timeout.unref();
-      function start() {
+      function start(active: Lane) {
         identifying++;
+        if (active === "refresh") refreshing++;
+        if (active === "broadcast") broadcasting++;
         const checkedAt = now();
-        // Even after a timeout, keep the actual lookup's slot until the provider returns.
-        void checkingLiveCredentials.run(true, async () => connection.again()).then(
+        if (delivery.hasSubscribers) {
+          observe("identify", connection, undefined, foreground.size + broadcastsDue.size + refreshes.size);
+          observe(active === "refresh" ? "refreshWait" : "deliveryWait", connection, undefined, checkedAt - enqueuedAt);
+          if (active !== "refresh") observe(active === "point" ? "pointWait" : "bulkWait", connection, undefined, checkedAt - enqueuedAt);
+        }
+        // A timed-out provider retains its slot until its actual work ends.
+        const priority = pages === 1 ? true : active === "refresh" ? "refresh" : "delivery";
+        void checkingLiveCredentials.run(priority, async () => connection.again()).then(
           principal => resolve({ principal, checkedAt }), reject,
         ).finally(() => {
+          if (delivery.hasSubscribers) observe("identified", connection, undefined, now() - checkedAt);
           clearTimeout(timeout);
-          confirming.delete(connection.credentials);
+          confirming.delete(key);
+          if (active === "refresh") refreshing--;
+          if (active === "broadcast") broadcasting--;
           identifying--;
-          if (waiting.size && !refill) refill = setImmediate(refillCredentials);
+          scheduleCredentials();
         });
       }
-      if (identifying < CREDENTIAL_BATCH && !waiting.size) start();
-      else waiting.add(start);
+      const room = lane === "point" ? credentialWindow - identifying : lane === "broadcast" ? broadcastSlots() : available();
+      if (room > 0 && !foreground.size && !broadcastsDue.size && !refreshes.size) start(lane);
+      else {
+        queue.set(key, start);
+        scheduleCredentials();
+      }
     });
-    confirming.set(connection.credentials, check);
+    confirming.set(key, check);
     return check;
   }
 
@@ -278,6 +375,7 @@ export function createLiveHub(options: {
       close(connection, { type: "reset", reason: "This session works in another organization now. Reload, and connect again." }, CLOSE.normal);
     } else {
       connection.checkedAt = checkedAt;
+      connection.retryAfter = undefined;
       connection.principal = principal!;
       connection.identityKey = principalKey(principal!);
       const context = contextFor(principal!, connection.channel);
@@ -293,21 +391,22 @@ export function createLiveHub(options: {
     }
   }
 
-  const fresh = (connection: Connection) => now() - connection.checkedAt < MAX_IDENTITY_AGE_MS;
+  const approvalAge = MAX_IDENTITY_AGE_MS - (options.gatewayPacing ? MAX_LIVE_EGRESS_MS : 0);
+  const fresh = (connection: Connection) => now() - connection.checkedAt < approvalAge;
   const unconfirmed = (connection: Connection) => close(connection, { type: "reset", reason: "Access could not be confirmed in time. Reconnect and reload." }, CLOSE.behind);
 
-  const usable = (connection: Connection, approval: ReadApproval, at: number) => at - connection.checkedAt < MAX_IDENTITY_AGE_MS
-    && approval.identityKey === connection.identityKey && at - approval.startedAt < MAX_IDENTITY_AGE_MS;
+  const usable = (connection: Connection, approval: ReadApproval, at: number) => at - connection.checkedAt < approvalAge
+    && approval.identityKey === connection.identityKey && at - approval.startedAt < approvalAge;
 
   // Overflow falls back to the ordinary event. A device hint cannot start
   // work without an authorized broadcast or starve unrelated deliveries.
   let preparing = 0;
   const MAX_VIEWS = 32;
   /** A refresh cannot extend an earlier read decision. Write in the same turn that checks both deadlines. */
-  async function deliverReadable(connection: Connection, event: EventEnvelope, read: (connection: Connection) => Promise<boolean>, encode?: () => string) {
+  async function deliverReadable(connection: Connection, event: EventEnvelope, read: (connection: Connection) => Promise<boolean>, encode?: () => string, dense = false) {
     const deadline = now() + LIVE_PING_SECONDS * 1000;
     const queue = connection.peer.queued;
-    const reserve = queue ? Math.min(MAX_IDENTITY_AGE_MS / 2, Math.max(0, queue.transitMs)) : 0;
+    const reserve = queue ? Math.min(approvalAge / 2, Math.max(0, queue.transitMs)) : 0;
     let text: string | undefined;
     let refreshIdentity = false;
     while (!connection.closed && now() < deadline) {
@@ -320,10 +419,10 @@ export function createLiveHub(options: {
           continue;
         }
       }
-      if (refreshIdentity || !fresh(connection) || (queue && now() + reserve >= connection.checkedAt + MAX_IDENTITY_AGE_MS)) {
+      if (refreshIdentity || !fresh(connection) || (queue && now() + reserve >= connection.checkedAt + approvalAge)) {
         refreshIdentity = false;
         try {
-          const { principal, checkedAt } = await confirm(connection);
+          const { principal, checkedAt } = await confirm(connection, dense ? "broadcast" : "point");
           applyIdentity(connection, principal, checkedAt);
         } catch (error) {
           log(error);
@@ -377,16 +476,18 @@ export function createLiveHub(options: {
       if (at + reserve >= deadline) break;
       if (!usable(connection, approval, at + reserve)) continue;
       if (queue) {
-        const expires = Math.min(deadline, connection.checkedAt + MAX_IDENTITY_AGE_MS, approval.startedAt + MAX_IDENTITY_AGE_MS);
+        const expires = Math.min(deadline, connection.checkedAt + approvalAge, approval.startedAt + approvalAge);
         const submitted = queue.sendApproved(personal ?? text!, wall + Math.floor(expires - at));
         if (submitted) {
           // Keep the head of this device's queue until the transport confirms
           // the write. A refused frame must get a new identity and resource
           // check. Never resend an ambiguous write after a broken connection.
+          if (delivery.hasSubscribers) observe("submitted", connection, event);
           const status = await submitted;
           if (connection.closed) return;
           if (status === "closed") return unconfirmed(connection);
           if (status === "expired") {
+            if (delivery.hasSubscribers) observe("expired", connection, event);
             refreshIdentity = true;
             continue;
           }
@@ -395,6 +496,7 @@ export function createLiveHub(options: {
       // One cursor can consume only one private page. Until the device
       // advances it, keep delivering envelopes without rebuilding that page.
       if (personal && connection.focus === focus) connection.focus = undefined;
+      if (queue && delivery.hasSubscribers) observe("confirmed", connection, event);
       remember(connection, event);
       return;
     }
@@ -455,19 +557,91 @@ export function createLiveHub(options: {
     const ref: ResourceRef = { workspace: event.workspace, type: resource, id: event.subject };
     const groups = [...principals.entries()];
     const contexts = groups.map(([, group]) => group[0].connection.context);
-    const batch = authorization.readBatch?.(ref, contexts);
+    const remote = options.remoteReads ? await options.remoteReads(ref, groups.map(([, group]) => group[0].connection.principal)) : undefined;
+    if (remote && remote.length !== groups.length) throw new Error("Incomplete Live decisions.");
+    const batch = remote ?? authorization.readBatch?.(ref, contexts);
     const checks = batch ? await batch : authorization.readChecks?.(ref, contexts);
+    const unfinished: Promise<void>[] = [];
     for (const [index, [key, group]] of groups.entries()) {
       const check = checks ? checks[index] : authorization.check(contexts[index], ref, "read").then(() => true);
       const complete = (allowed: boolean) => {
         for (const { connection, answer } of group) answer(allowed && connection.identityKey === key);
       };
       if (typeof check === "boolean") complete(check);
-      else void check.then(complete, error => {
+      else unfinished.push(check.then(complete, error => {
         for (const request of group) request.answer(false);
         if (!isWorkspaceError(error)) log(error);
-      });
+      }));
     }
+    // Readers complete independently, but a fallback with pending checks
+    // still occupies its broadcast slot.
+    if (unfinished.length) await Promise.all(unfinished);
+  }
+
+  // Independent small rooms reach this shard in different socket callbacks.
+  // Start their decisions in the same turn so the primary can batch config,
+  // membership and grant reads. Never reuse an already started lookup.
+  // A sweep on a dedicated shard competes with audience checks for the
+  // same pool. Let independent rooms share one primary read across a few
+  // socket callbacks. Neither a full broadcast page nor a replay waits here.
+  const collectMs = () => pages > 1 && identifying > 0 ? 36 : 6;
+  let turn: (() => void)[] = [];
+  function startReads() {
+    const ready = turn;
+    turn = [];
+    for (const flush of ready) flush();
+  }
+
+  // Limit in-flight dense audience pages across events, including devices
+  // already draining a queue. Small rooms never wait behind this FIFO.
+  const pendingPages = new Set<() => void>();
+  // The private authority has a dedicated batch connection pool. Do not
+  // serialize its network round trips behind the local SQL pool size.
+  const broadcastPages = options.remoteReads ? 6 : pages - 1;
+  let activePages = 0;
+  let stalledPages = 0;
+  function resumePage() {
+    // Uncancellable requests still count against capacity. At most one
+    // replacement can run while a timed-out provider finishes.
+    if (activePages < broadcastPages + Math.min(1, stalledPages)) pendingPages.values().next().value?.();
+  }
+  function decideBroadcast(event: EventEnvelope, ready: Read[]) {
+    return new Promise<void>((resolve, reject) => {
+      const unanswered = new Set(ready);
+      const requests = ready.map(request => ({
+        connection: request.connection,
+        answer(allowed: boolean) {
+          if (unanswered.delete(request)) request.answer(allowed);
+        },
+      }));
+      let stalled = false;
+      function start() {
+        pendingPages.delete(start);
+        activePages++;
+        void checkingLiveCredentials.run("audience", () => decide(event, requests)).then(resolve, reject).finally(() => {
+          clearTimeout(timer);
+          if (stalled) stalledPages--;
+          activePages--;
+          resumePage();
+        });
+      }
+      const timer = setTimeout(() => {
+        if (!pendingPages.delete(start)) {
+          stalled = true;
+          stalledPages++;
+        }
+        for (const request of unanswered) {
+          if (!request.connection.closed) unconfirmed(request.connection);
+          request.answer(false);
+        }
+        unanswered.clear();
+        resolve();
+        resumePage();
+      }, LIVE_PING_SECONDS * 1000);
+      timer.unref();
+      pendingPages.add(start);
+      resumePage();
+    });
   }
 
   function readsFor(event: EventEnvelope, audience = 0) {
@@ -479,7 +653,12 @@ export function createLiveHub(options: {
       scheduled = false;
       collecting = undefined;
       const ready = pending.splice(0, READ_BATCH);
-      void decide(event, ready).catch(error => {
+      if (delivery.hasSubscribers) delivery.publish({ step: "page", event: event.id, value: ready.length });
+      let decision: Promise<void>;
+      if (pages === 1) decision = decide(event, ready);
+      else if (audience >= READ_BATCH) decision = decideBroadcast(event, ready);
+      else decision = checkingLiveCredentials.run("audience", () => decide(event, ready));
+      void decision.catch(error => {
         for (const request of ready) request.answer(false);
         log(error);
       });
@@ -492,18 +671,27 @@ export function createLiveHub(options: {
       if (audience >= CREDENTIAL_BATCH && pending.length < READ_BATCH && requested < audience) {
         // A transport may acknowledge a room across several pipe reads.
         // Allow a partial shard to regroup without delaying a full cohort.
-        collecting ??= setTimeout(flush, audience >= READ_BATCH ? 100 : 8);
+        collecting ??= setTimeout(flush, Math.max(8, collectMs()));
         return;
       }
       clearTimeout(collecting);
       scheduled = true;
       if (audience >= READ_BATCH) setImmediate(flush);
-      else queueMicrotask(flush);
+      else if (pages > 1 && audience > 0 && audience < CREDENTIAL_BATCH) {
+        turn.push(flush);
+        if (turn.length === 1) setTimeout(startReads, collectMs());
+      } else queueMicrotask(flush);
     }
     return (connection: Connection) => new Promise<boolean>(answer => {
       // A complete final batch cannot gain more readers by waiting for the timer.
       requested++;
-      pending.push({ connection, answer });
+      if (delivery.hasSubscribers) {
+        observe("check", connection, event);
+        pending.push({ connection, answer: allowed => {
+          observe(allowed ? "allowed" : "denied", connection, event);
+          answer(allowed);
+        } });
+      } else pending.push({ connection, answer });
       schedule();
     });
   }
@@ -524,7 +712,8 @@ export function createLiveHub(options: {
 
   function write(connection: Connection, message: LiveServerMessage, encoded?: string, broadcast?: object) {
     connection.peer.send(encoded ?? JSON.stringify(message), broadcast);
-    if (!connection.sent) return;
+    if (message.type === "event" && delivery.hasSubscribers) observe("written", connection, message.event);
+    if (!connection.sent || message.type === "pong") return;
     connection.sent.push(message.type === "event"
       ? { type: "event", event: { id: message.event.id, type: message.event.type, ...(message.event.subject ? { subject: message.event.subject } : {}) } }
       : message.type === "error" ? { type: "error", code: message.code } : { type: "reset", reason: message.reason });
@@ -542,6 +731,7 @@ export function createLiveHub(options: {
   }
 
   function detach(connection: Connection) {
+    if (delivery.hasSubscribers) observe("closed", connection);
     connection.closed = true;
     discard(connection, 0, connection.queue.length);
     indexed(index => index.update(connection, new Set()));
@@ -579,17 +769,21 @@ export function createLiveHub(options: {
     const allowed = await Promise.all(batch.map(item => item.read(connection)));
     // After any wait, validate the actual queue head before each write.
     let consumed = 0;
-    for (const [i, item] of batch.entries()) {
-      if (connection.closed || connection.focus || queue[i]?.broadcast !== item || !typeMatches(connection.types, item.event.type)
-        || !usable(connection, approval, now())) break;
-      if (allowed[i] && !connection.recent.has(item.event.id)) {
-        const encoded = item.encode();
-        if (!canWrite(connection) || !usable(connection, approval, now())) break;
-        write(connection, { type: "event", event: item.event }, encoded, item.encode);
-        remember(connection, item.event);
+    const writeApproved = () => {
+      for (const [i, item] of batch.entries()) {
+        if (connection.closed || connection.focus || queue[i]?.broadcast !== item || !typeMatches(connection.types, item.event.type)
+          || !usable(connection, approval, now())) break;
+        if (allowed[i] && !connection.recent.has(item.event.id)) {
+          const encoded = item.encode();
+          if (!canWrite(connection) || !usable(connection, approval, now())) break;
+          write(connection, { type: "event", event: item.event }, encoded, item.encode);
+          remember(connection, item.event);
+        }
+        consumed++;
       }
-      consumed++;
-    }
+    };
+    if (connection.peer.batch) connection.peer.batch(writeApproved);
+    else writeApproved();
     if (consumed > 1 && queue.length > 1) discard(connection, 1, consumed - 1);
     return consumed > 0;
   }
@@ -598,6 +792,21 @@ export function createLiveHub(options: {
   async function drain(connection: Connection) {
     while (connection.queue.length) {
       const head = connection.queue[0];
+      // Wait on this socket alone and before authorization. A blocked writer
+      // retains the same bounded queue and cannot hold another reader's grant.
+      if (connection.peer.writable) {
+        if (!canWrite(connection)) return;
+        try {
+          const ready = connection.peer.writable();
+          if (ready) {
+            await ready;
+            continue;
+          }
+        } catch {
+          if (!connection.closed) unconfirmed(connection);
+          return;
+        }
+      }
       try {
         const together = head.broadcast && connection.queue.length > 1 && !connection.focus && !connection.peer.queued
           && fresh(connection) && typeMatches(connection.types, head.broadcast.event.type)
@@ -619,7 +828,24 @@ export function createLiveHub(options: {
     for (const connection of ready) void drain(connection);
   }
 
-  function enqueue(connection: Connection, work: Delivery, sharedStall = false) {
+  // A large publication reserves its place in every device FIFO immediately,
+  // but starts only one authorization page per turn. Rotate publications so
+  // another room and point deliveries can run between pages.
+  const broadcasts: { readers: Connection[]; offset: number }[] = [];
+  function startBroadcasts() {
+    // Keep the active page visible if a peer schedules more work inline.
+    const page = broadcasts[0];
+    const end = Math.min(page.readers.length, page.offset + READ_BATCH);
+    while (page.offset < end) void drain(page.readers[page.offset++]);
+    broadcasts.shift();
+    if (page.offset < page.readers.length) broadcasts.push(page);
+    // Space out full pages before starting their decisions. A single busy
+    // room should not release thousands of frames into the socket buffers in
+    // one turn, or make an unrelated point delivery wait for that burst.
+    if (broadcasts.length) setTimeout(startBroadcasts, 8);
+  }
+
+  function enqueue(connection: Connection, work: Delivery, sharedStall = false, bulk?: Connection[]) {
     if (connection.closed) return;
     // Additional space is only for a cohort that can drain together.
     // A socket with a pending write, replay or private view has no reserve.
@@ -638,6 +864,10 @@ export function createLiveHub(options: {
       borrowed++;
     }
     if (connection.queue.push(work) !== 1) return;
+    if (bulk) {
+      bulk.push(connection);
+      return;
+    }
     starting.push(connection);
     if (starting.length === 1) queueMicrotask(startQueues);
   }
@@ -676,17 +906,19 @@ export function createLiveHub(options: {
   function deliver(event: EventEnvelope, liveCandidates?: readonly string[], recipient?: string) {
     if (liveCandidates?.length && liveCandidates.length < connections.size && liveCandidates.length <= READ_BATCH) {
       hints.set(event.id, liveCandidates);
-      if (hints.size > maxReplay) hints.delete(hints.keys().next().value!);
+      if (hints.size > hintLimit) hints.delete(hints.keys().next().value!);
     }
     const candidates = candidatesFor(event, recipient ? [recipient] : liveCandidates);
     if (!candidates.length) return;
     const interested = candidates.filter(connection => connection.workspace === event.workspace && typeMatches(connection.types, event.type));
     if (!interested.length) return;
+    if (delivery.hasSubscribers) delivery.publish({ step: "arrived", event: event.id, value: interested.length });
     const dense = interested.length >= READ_BATCH;
+    const bulk: Connection[] | undefined = dense ? [] : undefined;
     const read = readsFor(event, interested.length);
     let encoded: string | undefined;
     const encode = () => encoded ??= JSON.stringify({ type: "event", event } satisfies LiveServerMessage);
-    const work: Delivery = connection => deliverReadable(connection, event, read, encode);
+    const work: Delivery = connection => deliverReadable(connection, event, read, encode, dense);
     if (event.subject && interested.length >= CREDENTIAL_BATCH) work.broadcast = { event, read, encode };
     // A backlog shared by a whole audience is server overload. Keep writable sockets open
     // and order a reload after the active delivery, as for missed broker history. A lone
@@ -697,13 +929,15 @@ export function createLiveHub(options: {
     // among blocked readers, with the normal allowance reserved for everyone.
     const sharedStall = connections.size < READ_BATCH && behind >= CREDENTIAL_BATCH && behind * 2 >= interested.length;
     for (const connection of interested) {
+      if (delivery.hasSubscribers) observe("queued", connection, event);
       if (overloaded && connection.queue.length > 1) {
         // Resume at a common boundary. Independent resets scatter the next authorization
         // across dozens of different events, each with its own database queries.
         discard(connection, 1, connection.queue.length - 1);
         connection.queue.push(reload);
-      } else enqueue(connection, work, sharedStall);
+      } else enqueue(connection, work, sharedStall, bulk);
     }
+    if (bulk?.length && broadcasts.push({ readers: bulk, offset: 0 }) === 1) setImmediate(startBroadcasts);
   }
 
   // A gap loses the publisher's routing hints. Look up each distinct small
@@ -790,23 +1024,55 @@ export function createLiveHub(options: {
     }
   }
 
+  // Only readers already subscribed before the query starts may share the
+  // head. A later subscriber could otherwise miss a newly committed event
+  // both in the snapshot and on the live channel. Group each older page by
+  // its own cursor, never by an actor or by an authorization decision.
+  const replayPages = new Map<string, Promise<EventEnvelope[]>>();
+  function replayPage(workspace: string, before: string | undefined, limit: number) {
+    const key = JSON.stringify([workspace, before, limit]);
+    const waiting = replayPages.get(key);
+    if (waiting) return waiting;
+    const page = nextTurn().then(() => {
+      replayPages.delete(key);
+      return options.history.list({ workspace, ...(before ? { before } : {}), limit });
+    });
+    replayPages.set(key, page);
+    return page;
+  }
+
   /** What a connection missed after `after`, from the outbox: sent oldest first, or a `reset` when it cannot be. */
   async function resume(connection: Connection, types: string[], after: string) {
     const missed: EventEnvelope[] = [];
     let before: string | undefined;
     let found = false;
-    while (!found && missed.length <= maxReplay) {
-      const page = await options.history.list({ workspace: connection.workspace, ...(before ? { before } : {}), limit: PAGE });
+    let scanned = 0;
+    const actor = connection.context.actor.id;
+    while (!found && missed.length <= maxReplay && scanned < scanLimit) {
+      if (connection.closed || !types.some(type => connection.types.has(type))) return;
+      const limit = Math.min(PAGE, scanLimit - scanned);
+      const page = await replayPage(connection.workspace, before, limit);
       for (const event of page) {
+        scanned++;
+        // A cursor is a position even when the device changed subscriptions.
         if (event.id === after) { found = true; break; }
+        if (!typeMatches(types, event.type)) continue;
+        if (definitionOf(event.type)?.liveRecipient === "subject" && event.subject && event.subject !== actor) continue;
+        const recipients = hints.get(event.id);
+        if (recipients && !recipients.includes(actor)) continue;
         missed.push(event);
+        if (missed.length > maxReplay) break;
       }
-      if (page.length < PAGE) break;
+      if (page.length < limit) break;
       before = page[page.length - 1].id;
     }
-    if (!found || missed.length > maxReplay) {
-      return send(connection, { type: "reset", reason: found ? "Too much happened since the last event this client received. Reload what it shows." : "The workspace no longer keeps what happened since the last event this client received. Reload what it shows." });
+    const overflow = missed.length > maxReplay || (!found && scanned >= scanLimit);
+    if (delivery.hasSubscribers) observe("resume", connection, undefined, scanned);
+    if (!found || overflow) {
+      return send(connection, { type: "reset", reason: overflow ? "Too much happened since the last event this client received. Reload what it shows." : "The workspace no longer keeps what happened since the last event this client received. Reload what it shows." });
     }
+    // Hints only skip irrelevant work. Each remaining event still passes
+    // through the current credential and resource checks in its original order.
     for (const event of missed.reverse()) {
       if (connection.closed) return;
       if (!typeMatches(types, event.type) || !typeMatches(connection.types, event.type)) continue;
@@ -819,6 +1085,13 @@ export function createLiveHub(options: {
     const read = readLiveClientMessage(text);
     if ("problem" in read) return send(connection, { type: "error", code: "invalid_input", message: read.problem });
     const { message } = read;
+    if (message.type === "ping") {
+      // A liveness reply bypasses the event FIFO. It grants no access and
+      // carries no cursor, even while a read decision is outstanding.
+      if (delivery.hasSubscribers) observe("probe", connection, undefined, message.sequence);
+      send(connection, { type: "pong", sequence: message.sequence });
+      return;
+    }
     if (message.type === "focus") {
       connection.focus = message.view ?? undefined;
       return;
@@ -877,22 +1150,48 @@ export function createLiveHub(options: {
         },
       };
     },
-    async recheck() {
+    async recheck(mode) {
+      const due = mode === "due";
+      // Bound both the outstanding work and the new wave. Leave time to
+      // retry before the hard five-second check at the socket.
+      const limit = due ? Math.min(refreshLimit, 2 * refreshLimit - refreshing - refreshes.size) : Infinity;
+      if (limit <= 0) return;
+      const at = now();
+      const before = at - 2_000;
       const groups = new Map<string, Connection[]>();
       for (const connection of connections) {
+        if (due && (connection.checkedAt > before || (connection.retryAfter ?? 0) > at || confirming.has(connection.credentials))) continue;
         const group = groups.get(connection.credentials);
-        if (group) group.push(connection);
-        else groups.set(connection.credentials, [connection]);
+        if (!group) groups.set(connection.credentials, [connection]);
+        else if (connection.checkedAt < group[0].checkedAt) group.unshift(connection);
+        else group.push(connection);
       }
       async function refresh(group: Connection[]) {
         try {
-          const { principal, checkedAt } = await confirm(group[0]);
+          const { principal, checkedAt } = await confirm(group[0], "refresh");
           for (const connection of group) applyIdentity(connection, principal, checkedAt);
         } catch (error) {
+          // A repeatedly failing page must not occupy every tick. A delivery
+          // or explicit recheck ignores this delay and still verifies identity.
+          if (due) {
+            const retryAfter = now() + 1_000;
+            for (const connection of group) connection.retryAfter = retryAfter;
+          }
           log(error);
         }
       }
-      await Promise.all([...groups.values()].map(refresh));
+      const candidates = [...groups.values()];
+      if (due) {
+        candidates.sort((a, b) => a[0].checkedAt - b[0].checkedAt);
+        candidates.length = Math.min(candidates.length, limit);
+        // Apply a revocation to every device sharing the credential, including
+        // a sibling that connected after the due device last authenticated.
+        const selected = new Map(candidates.map(group => [group[0].credentials, group]));
+        for (const connection of connections) {
+          if (connection.checkedAt > before || (connection.retryAfter ?? 0) > at) selected.get(connection.credentials)?.push(connection);
+        }
+      }
+      await Promise.all(candidates.map(refresh));
     },
     records(user, workspace) {
       return [...connections].filter((connection) => connection.sent && connection.principal.user.id === user && connection.workspace === workspace)

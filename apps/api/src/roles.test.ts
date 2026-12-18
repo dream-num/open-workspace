@@ -62,6 +62,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(refused.body.message, /runs api without collab/);
     assert.equal((await api.call("GET", "/workspace-api/session")).status, 200);
 
+    const isolated = await accountsServer(t, { WORKSPACE_DATA: api.data, WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "",
+      WORKSPACE_ROLES: "api", WORKSPACE_LIVE_DEDICATED: "1", ...stores });
+    assert.equal((await isolated.call("GET", "/workspace-api/live?resume=1")).status, 421);
+    assert.equal((await isolated.call("GET", "/workspace-api/session")).status, 200);
+
     const collab = await accountsServer(t, { WORKSPACE_DATA: api.data, WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "", WORKSPACE_ROLES: "collab", ...stores });
     const session = await collab.call("GET", "/workspace-api/session");
     assert.deepEqual([session.status, /runs collab without api/.test(session.body.message)], [421, true]);

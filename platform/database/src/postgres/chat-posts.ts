@@ -1,7 +1,11 @@
+import { channel } from "node:diagnostics_channel";
 import type { ChatRepository, PostScope, PostSnapshot, PreparedPost, PublishPosts, StoredNotification } from "@open-workspace/chat-server/repository";
-import { allocatedPosition, conversationRow, insertNotifications, plainMessageWrites, providerEventRow } from "../schema/chat.ts";
+import { advanceConversation, allocatedPosition, clearNotifications, conversationRow, insertNotifications, providerEventRow, writeMessages, writePlainReads } from "../schema/chat.ts";
 import { outboxInsert, projectionTicket } from "./work.ts";
-import { commitOutcome, keyOf, repositoryOf, scopedBatch, scopedProjection, type PostgresDatabase, type Queryable } from "./database.ts";
+import { commitOutcome, keyOf, repositoryOf, scopedBatch, scopedProjection, type PostgresDatabase, type ProjectionTimings, type Queryable } from "./database.ts";
+
+const postTimings = channel("open-workspace.chat.post-batch");
+const streamTimings = channel("open-workspace.chat.provider-batch");
 
 type Append = NonNullable<ChatRepository["appendWithNotifications"]>;
 type Request = {
@@ -21,6 +25,8 @@ function postStatement(workspace: string, posts: Post[]) {
     ON CONFLICT (workspace_id) DO UPDATE SET value = chat_counters.value + excluded.value RETURNING value
   )`];
   const ids: string[] = [];
+  const readAt = new Map<string, number>();
+  const candidates: { alert: Post["alerts"][number]; index: number }[] = [];
   const rooms = new Map<string, { last: number; latest: number }>();
   const authors = new Map<string, { first: number; last: number }>();
   const authorKeys = posts.map(({ entry }, i) => {
@@ -36,36 +42,45 @@ function postStatement(workspace: string, posts: Post[]) {
       throw new Error("Invalid plain post recipients.");
     }
     const room = rooms.get(entry.conversation)!;
-    const parts = plainMessageWrites({ ...entry, position: allocatedPosition }, at, room.latest);
-    const position = `(SELECT value - ${posts.length - 1 - i} FROM allocated)`;
-    const add = (name: string, statement: typeof parts.message) => {
-      let index = 0;
-      const sql = statement.sql.replace(/\?/g, () => {
-        const value = statement.params[index++];
-        if (value === allocatedPosition) return position;
-        values.push(value);
-        return `$${values.length}`;
-      });
-      writes.push(`${name}${i} AS (${sql})`);
-    };
-    add("posted", parts.message);
-    if (room.last === i) add("advanced", parts.activity);
     const author = authors.get(authorKeys[i])!;
-    if (author.last === i) add("seen", parts.read);
-    if (author.first === i) add("cleared", parts.notifications);
-    if (alerts.length) {
-      const readAt = new Map<string, number>();
-      if (room.last !== i) {
-        const later = posts.slice(i + 1, room.last + 1);
-        for (const alert of alerts) {
-          const reply = later.find(post => post.entry.conversation === entry.conversation
-            && post.entry.thread === entry.thread && post.entry.sender === alert.user);
-          if (reply) readAt.set(alert.id, reply.at);
-        }
-      }
-      add("alerted", insertNotifications(workspace, alerts.map(alert => ({ ...alert, position: allocatedPosition })), readAt.size ? readAt : undefined));
-      ids.push(`SELECT id FROM alerted${i}`);
+    if (room.last === i) add("advanced" + i, advanceConversation(workspace, entry.conversation, allocatedPosition, at, room.latest), [i]);
+    if (author.first === i) add("cleared" + i, clearNotifications(workspace, entry.sender, entry.conversation, entry.thread, allocatedPosition, at), [i]);
+    for (const alert of alerts) {
+      candidates.push({ alert, index: i });
+      if (room.last === i) continue;
+      const reply = posts.find((post, j) => j > i && post.entry.conversation === entry.conversation
+        && post.entry.thread === entry.thread && post.entry.sender === alert.user);
+      if (reply) readAt.set(alert.id, reply.at);
     }
+  }
+
+  // One upsert per relation. A sender may occur several times, but a
+  // multi-row ON CONFLICT can only update a given cursor once.
+  add("posted", writeMessages(posts.map(({ entry }) => ({ ...entry, position: allocatedPosition }))), posts.map((_, i) => i));
+  const last = [...authors.values()].map(author => author.last);
+  add("seen", writePlainReads(last.map(i => {
+    const { entry, at } = posts[i];
+    return { workspace, conversation: entry.conversation, user: entry.sender, thread: entry.thread, position: allocatedPosition, at };
+  })), last);
+  for (let first = 0; first < candidates.length; first += 100) {
+    const batch = candidates.slice(first, first + 100);
+    const alerts = batch.map(({ alert }) => ({ ...alert, position: allocatedPosition as typeof allocatedPosition }));
+    add("alerted" + first, insertNotifications(workspace, alerts, readAt.size ? readAt : undefined), batch.map(row => row.index));
+    ids.push(`SELECT id FROM alerted${first}`);
+  }
+
+  // Each marker in the shared schema belongs to one input row. Bind its
+  // original ordinal even when a cursor was folded or an alert was skipped.
+  function add(name: string, statement: ReturnType<typeof writeMessages>, ordinals: number[]) {
+    let param = 0, row = 0;
+    const sql = statement.sql.replace(/\?/g, () => {
+      const value = statement.params[param++];
+      if (value === allocatedPosition) return `(SELECT value - ${posts.length - 1 - ordinals[row++]} FROM allocated)`;
+      values.push(value);
+      return `$${values.length}`;
+    });
+    if (row !== ordinals.length) throw new Error("Missing post position.");
+    writes.push(`${name} AS (${sql})`);
   }
   const inserted = ids.length ? `ARRAY(${ids.join(" UNION ALL ")})` : "ARRAY[]::text[]";
   return { writes, values, inserted };
@@ -146,7 +161,7 @@ interface Publisher {
 export function orderedPosts(database: PostgresDatabase): NonNullable<ChatRepository["orderedPost"]> {
   type Batch = {
     items: Request[]; resources: Set<string>; publish: PublishPosts; limit: number;
-    result: Promise<Map<Request, Outcome>>;
+    result: Promise<Map<Request, Outcome>>; flush?: () => void;
   };
   const pending = new Map<string, Batch>();
   // Only a hot room should wait for its previous local projection before
@@ -157,16 +172,31 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
   function start(workspace: string, limit: number, publish: PublishPosts, key: string, room: string, lane?: number): Batch {
     const resources = new Set<string>();
     const items: Request[] = [];
+    const started = postTimings.hasSubscribers ? performance.now() : undefined;
     const previous = inFlight.get(room);
-    const ready = previous ? previous.result.catch(() => undefined) : new Promise<void>(resolve => setImmediate(resolve));
+    // During a burst let independent IO callbacks share a transaction.
+    // Never wait for another room to commit or hold a client while gathering.
+    let flush: (() => void) | undefined;
+    const ready = previous ? previous.result.catch(() => undefined) : new Promise<void>(resolve => {
+      if (!inFlight.size) {
+        setImmediate(resolve);
+        return;
+      }
+      const timer = setTimeout(resolve, 6);
+      flush = () => { clearTimeout(timer); resolve(); };
+    });
     const result = ready.then(() => {
       const seal = () => {
         if (pending.get(key)?.items === items) pending.delete(key);
         return [...resources];
       };
       const project = publish.project;
+      const timings: ProjectionTimings | undefined = started === undefined ? undefined : {};
+      const readyAt = timings ? performance.now() : 0;
       if (project) return scopedProjection(database, "chat", workspace, lane, seal, async (on, finish) => {
+        const preparing = timings ? performance.now() : 0;
         const { outcomes, staged } = await preparePosts(on, workspace, items, limit);
+        const prepared = timings ? performance.now() : 0;
         if (!staged.size) return outcomes;
         const posts = [...staged.values()];
         const alerts: (string | null)[] = [];
@@ -202,8 +232,16 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
           return new Set<string>(rows[0].events);
         });
         await project(ticket, publications);
+        if (timings && started !== undefined) {
+          const done = performance.now();
+          postTimings.publish({
+            ...timings, size: posts.length, rooms: new Set(posts.map(post => post.entry.conversation)).size,
+            publications: publications.length, local: readyAt - started, prepare: prepared - preparing,
+            total: done - started,
+          });
+        }
         return outcomes;
-      });
+      }, false, timings);
       const writer = repositoryOf<Publisher>(database, {
         async commit(on) {
           const { outcomes, staged } = await preparePosts(on, workspace, items, limit);
@@ -232,7 +270,7 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
       }
     };
     void result.then(release, release);
-    const batch = { items, resources, publish, limit, result };
+    const batch = { items, resources, publish, limit, result, flush };
     pending.set(key, batch);
     return batch;
   }
@@ -261,6 +299,7 @@ export function orderedPosts(database: PostgresDatabase): NonNullable<ChatReposi
       }
     } };
     batch.items.push(item);
+    if (batch.items.length === 8) batch.flush?.();
     const outcomes = await batch.result;
     if (failure) throw failure.error;
     return outcomes.get(item);
@@ -315,6 +354,7 @@ export function orderedProviderMessages(database: PostgresDatabase, single: (on:
   type Batch = { entries: Map<string, Input>; result: Promise<Map<string, Stored>>; sealed: boolean };
   const tails = new Map<string, Batch>();
   function start(workspace: string, previous?: Batch): Batch {
+    const started = streamTimings.hasSubscribers ? performance.now() : undefined;
     const entries = new Map<string, Input>();
     // A failed commit is reported to its callers. The following batch still
     // looks up its keys in PostgreSQL, including after an uncertain commit.
@@ -327,6 +367,9 @@ export function orderedProviderMessages(database: PostgresDatabase, single: (on:
       const committed = scopedBatch(database, "chat", workspace, "stream", () => statement(workspace, seal()));
       if (committed) return committed.then(rows => new Map(rows.map(row => [String(row.tx_key), providerEventRow(row)])));
       return writer.atomically(workspace, store => store.append(workspace, seal()));
+    }).then(rows => {
+      if (started !== undefined) streamTimings.publish({ size: entries.size, total: performance.now() - started });
+      return rows;
     }).finally(() => {
       if (tails.get(workspace) === batch) tails.delete(workspace);
     });

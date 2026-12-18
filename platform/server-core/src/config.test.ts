@@ -16,6 +16,9 @@ test("RT1: request owners and direct delivery are explicit deployment options", 
   assert.equal(preferred.chatWriters, 1);
   assert.equal(readConfig({ WORKSPACE_CHAT_WRITER_NODE: "near", WORKSPACE_CHAT_WRITERS: "2" }).chatWriters, 2);
   assert.equal(readConfig({}).liveDirect, false);
+  assert.equal(readConfig({}).liveDedicated, false);
+  assert.equal(readConfig({ WORKSPACE_LIVE_DEDICATED: "1" }).liveDedicated, true);
+  assert.throws(() => readConfig({ WORKSPACE_LIVE_DEDICATED: "maybe" }));
   const options = readConfig({ WORKSPACE_CHAT_WRITERS: "2", WORKSPACE_LIVE_DIRECT: "1" });
   assert.equal(options.chatWriters, 2);
   assert.equal(options.liveDirect, true);

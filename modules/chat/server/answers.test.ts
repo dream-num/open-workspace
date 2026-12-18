@@ -155,7 +155,9 @@ test("a resolved thread proposes a person's answer, never the agent's \"I don't 
 });
 
 test("a resolved thread is proposed as a frequent question, accepted, then cited; a wrong answer is disputed until corrected (HAT-78)", async () => {
-  const world = await space({ answers: knowledge({}).port });
+  // A correction and the next dispute can arrive in the same millisecond.
+  let frozen: number | undefined;
+  const world = await space({ answers: knowledge({}).port, now: () => frozen ?? Date.now() });
   await world.call("chat.agent.appoint", { conversation: world.sales.id, duties: ["answering"] }, as("ada"));
   const root = await world.call<ChatMessage>("chat.message.send", { conversation: world.sales.id, text: "What is the refund window?" }, as("grace"));
   await world.call("chat.message.send", { conversation: world.sales.id, thread: root.id, text: "Thirty days from purchase." }, as("bob"));
@@ -178,6 +180,7 @@ test("a resolved thread is proposed as a frequent question, accepted, then cited
   const [cited] = await world.agentReplies(later.id);
   assert.equal(cited.text, `Thirty days from purchase.\n\nFrom this space's frequent questions: #/chat/c/${world.sales.id}/t/${root.id}`);
   // A member marks it wrong: it is disputed for everyone, and the managers are told, until a manager marks it corrected.
+  frozen = Date.now();
   const marked = await world.call<{ disputed?: true; mine?: string }>("chat.agent.feedback", { conversation: world.sales.id, message: cited.id, verdict: "wrong" }, as("bob"));
   assert.deepEqual(marked, { message: cited.id, disputed: true, mine: "wrong" });
   assert.deepEqual((await world.agentReplies(later.id, "grace"))[0].agentAnswer, { disputed: true });

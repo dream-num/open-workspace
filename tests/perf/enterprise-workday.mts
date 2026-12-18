@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createHistogram } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
-import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "../../platform/core/src/live.ts";
+import { LIVE_IDLE_MS, LIVE_REPLY_MS, LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "../../platform/core/src/live.ts";
 import type { KnowledgeSearchPage } from "../../platform/core/src/knowledge.ts";
 import { activities, prepareSuite } from "./enterprise-suite.mts";
 import { queryDifference, type QueryGroups } from "./postgres-calls.mts";
@@ -173,6 +173,29 @@ export function reachableAudience(room: { first: number; size: number }, offline
   return count;
 }
 
+// A resolved handshake cannot report a later error. Detect a silent peer even
+// when the local socket still says OPEN. Keep the strict drill fail-closed.
+export function liveProbe(index: number, opened: number) {
+  const idle = LIVE_IDLE_MS + (index * 157) % 2000;
+  let due = opened + idle;
+  let sequence = 0;
+  let waiting = false;
+  return {
+    frame(message: LiveServerMessage, now: number) {
+      if (message.type === "pong" && (!waiting || message.sequence !== sequence)) return;
+      waiting = false;
+      due = now + idle;
+    },
+    check(now: number) {
+      if (now < due) return;
+      if (waiting) return "timeout";
+      waiting = true;
+      due = now + LIVE_REPLY_MS;
+      return ++sequence;
+    },
+  };
+}
+
 interface Broadcast {
   reachable: number;
   room: ReturnType<typeof workdayRoom>;
@@ -211,6 +234,24 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     console.log(JSON.stringify({ suiteSetupMs: Math.round(performance.now() - setup) }));
   }
   const sockets: WebSocket[] = [];
+  const probes = new Map<number, ReturnType<typeof liveProbe>>();
+  let probeTimeouts = 0, socketErrors = 0;
+  const watchdog = setInterval(() => {
+    const now = performance.now();
+    for (const [i, probe] of probes) {
+      const sequence = probe.check(now);
+      if (sequence === undefined) continue;
+      if (sequence === "timeout") {
+        probeTimeouts++;
+        failures++;
+        probes.delete(i);
+        sockets[i].close();
+        continue;
+      }
+      try { sockets[i].send(JSON.stringify({ type: "ping", sequence })); }
+      catch { socketErrors++; failures++; probes.delete(i); }
+    }
+  }, 250);
   const liveByNode = nodes.map(() => 0);
   const pending = new Map<string, Broadcast>();
   let latest: { id: string; text: string; reader: number; due: number } | undefined;
@@ -224,8 +265,9 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     const ws = new WebSocket((node.live ?? node.address).replace("http:", "ws:") + LIVE_ROUTE, {
       protocols: [LIVE_PROTOCOL], headers: { cookie: sessions[i].cookie, origin: "http://127.0.0.1:4999" },
     });
-    sockets.push(ws);
+    sockets[i] = ws;
     ws.onclose = ({ code }) => {
+      probes.delete(i);
       closed++;
       offline.add(i);
       for (const [id, item] of pending) {
@@ -237,6 +279,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     };
     ws.onmessage = ({ data }) => {
       const frame: LiveServerMessage = JSON.parse(String(data));
+      probes.get(i)?.frame(frame, performance.now());
       if (frame.type === "reset") {
         resets++;
         const reason = resetCategory(frame.reason);
@@ -259,7 +302,12 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     };
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(Error("Live handshake timeout")), 30_000);
-      ws.onopen = () => { clearTimeout(timer); resolve(); };
+      ws.onopen = () => {
+        clearTimeout(timer);
+        ws.onerror = () => { socketErrors++; failures++; probes.delete(i); };
+        probes.set(i, liveProbe(i, performance.now()));
+        resolve();
+      };
       ws.onerror = () => { clearTimeout(timer); reject(Error("Live handshake failed")); };
     });
     liveByNode[shard]++;
@@ -469,7 +517,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     const after = await work.wal?.();
     const report = { name, profile, limits, searchEngine: options.searchEngine ?? "database", searchMode, suiteRate, agentEvery, liveApi: options.liveApi, splitForms: !!options.splitForms, apis: nodes.length, workerPool: options.workerPool ?? 0, primaryWriter: !!options.primaryWriter, writers: options.writers, httpGateway: !!options.httpGateway, duration, base, searches, posts, online, cutoff, skipped, sent, ack, planned, expected, received, read,
       ...(nodes[0].live && { stopWall, stageMs: stop - start }),
-      rejected, unconfirmed: sent - ack - rejected, wrong, duplicate, resets, resetReasons, failures, closed, closeCodes, drainMs, health, queues,
+      rejected, unconfirmed: sent - ack - rejected, wrong, duplicate, resets, resetReasons, failures, socketErrors, probeTimeouts, closed, closeCodes, drainMs, health, queues,
       ...(requests.size && { suiteRequests: Object.fromEntries([...requests].map(([key, times]) => [key, times.summary()])) }),
       ...(before && after && { wal: walDifference(before, after) }),
       calls: drained.reduce((total, node, i) => total + node.calls - first[i].calls, 0),
@@ -539,6 +587,7 @@ export async function runWorkday(options: WorkdayOptions, nodes: Node[], session
     }
     verify();
   } finally {
+    clearInterval(watchdog);
     for (const socket of sockets) socket.close();
   }
 }

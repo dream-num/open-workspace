@@ -588,7 +588,11 @@ export function spaceAnswers(deps: AnswerDeps) {
     if (verdict === "corrected" && (member.role !== "manager" || role === "guest")) throw new WorkspaceError("forbidden", "Only the space's managers mark an answer corrected.");
     const before = Boolean(shown.agentAnswer.disputed);
     await repository.atomically(workspace, async (store) => {
-      await store.putFeedback({ workspace, conversation: conversation.id, message: shown.id, user: context.actor.id, verdict, at: now() });
+      // The last correction is the boundary for the next dispute. Preserve
+      // write order even when successive verdicts share a clock tick.
+      let at = now();
+      for (const entry of await store.feedback(workspace, [shown.id])) at = Math.max(at, entry.at + 1);
+      await store.putFeedback({ workspace, conversation: conversation.id, message: shown.id, user: context.actor.id, verdict, at });
     });
     const after = await chat.message(context, { conversation: conversation.id, message: shown.id });
     const disputed = Boolean(after.agentAnswer?.disputed);

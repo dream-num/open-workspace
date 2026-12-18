@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
 import { accountsServer, type Headers } from "./testing.ts";
 import type { AttachLive } from "./live.ts";
-import { nativeLive } from "./testing-native-live.ts";
+import { nativeCommands, nativeLive } from "./testing-native-live.ts";
 
 /*
  * The live channel through the server as it is put together (K2): a change one person makes reaches another's
@@ -136,6 +137,56 @@ test("a change one person makes reaches another's connection within a second, an
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.deepEqual(live.events().map(named), [`files.file.changed ${shared}`], "Grace is sent the change of the file shared with her, and nothing of the other");
   assert.deepEqual(live.events()[0].data, { id: shared, kind: "doc", fields: ["name"] });
+});
+
+test("RT1: a full room shares pipe capacity and sustained pressure still stops new approvals", async () => {
+  const writes: Buffer[] = [];
+  let resume!: () => void;
+  let ended = false;
+  const commands = nativeCommands({
+    write(chunk, done) { writes.push(chunk); resume = done; },
+    end(done) { ended = true; done(); },
+  });
+  // Hold the first OS write. Ten 1,000-device batches fit, another room must wait.
+  for (let i = 0; i < 10; i++) assert.equal(commands.write(Buffer.alloc(23_000, i)), true);
+  assert.equal(writes.length, 1);
+  assert.equal(commands.write(Buffer.alloc(40_000, 10)), false);
+  assert.equal(commands.writableNeedDrain, true);
+  const drained = once(commands, "drain");
+  resume();
+  assert.equal(writes.length, 2);
+  resume();
+  await drained;
+  const output = Buffer.concat(writes);
+  assert.equal(output.length, 270_000);
+  for (let i = 0; i <= 10; i++) assert.equal(output[i * 23_000], i);
+  assert.equal(commands.writableNeedDrain, false);
+  commands.end();
+  assert.equal(ended, true);
+});
+
+test("RT1: a native probe waits for the hub barrier and never echoes invalid input", {
+  skip: !process.env.CHAT_LOAD_NATIVE, timeout: 30_000,
+}, async context => {
+  const forwarded: number[] = [];
+  const { url, person } = await listening(context, {}, open => async (...args) => {
+    const connection = await open(...args);
+    if (!connection) return;
+    return { ...connection, receive(text) {
+      const message = JSON.parse(text);
+      if (message.type === "ping") forwarded.push(message.sequence);
+      connection.receive(text);
+    } };
+  });
+  const live = await client(context, url, await person("ada", "member"));
+  for (const sequence of [0, 1]) {
+    live.say({ type: "ping", sequence });
+    await live.until(messages => messages.some(message => message.type === "pong" && message.sequence === sequence));
+  }
+  live.say({ type: "ping", sequence: -1 });
+  await live.until(messages => messages.some(message => message.type === "error"));
+  assert.deepEqual(forwarded, [0, -1]);
+  assert.deepEqual(live.received.filter(message => message.type === "pong").map(message => message.sequence), [0, 1]);
 });
 
 test("RT1: a native socket refuses a stale frame before the first byte and accepts a fresh retry", {

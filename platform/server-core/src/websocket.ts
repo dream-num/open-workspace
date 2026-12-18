@@ -54,6 +54,31 @@ export class WebSocketConnection extends EventEmitter<{ message: [text: string];
   /** Bytes written and not sent yet: what a reader that does not keep up lets pile up. */
   get buffered() { return this.#socket.writableLength; }
 
+  /** Keep the original frames separate while allowing a single vectored write. */
+  batch(write: () => void) {
+    this.#socket.cork();
+    try { write(); }
+    finally { this.#socket.uncork(); }
+  }
+
+  writable(timeout: number): Promise<void> | undefined {
+    const socket = this.#socket;
+    if (!socket.writableNeedDrain) return;
+    return new Promise<void>((resolve, reject) => {
+      const clear = () => {
+        clearTimeout(timer);
+        socket.off("drain", ready);
+        socket.off("close", stopped);
+      };
+      const ready = () => { clear(); resolve(); };
+      const stopped = () => { clear(); reject(new Error("The socket did not drain.")); };
+      const timer = setTimeout(stopped, timeout);
+      timer.unref();
+      socket.once("drain", ready);
+      socket.once("close", stopped);
+    });
+  }
+
   /** Sends a text message; false once the connection is closing. */
   send(text: string, broadcast?: object) {
     if (this.#state !== "open" || !this.#socket.writable) return false;

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createServer, request, type Server } from "node:http";
 import { connect } from "node:net";
+import { Duplex } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { balancerConfig, haproxyConfig, nginxConfig } from "./balancers.ts";
 import { gatewayAdmission } from "./gateway-admission.ts";
+import { liveEgress } from "./live-egress.ts";
 import { collaborationOf, hashRing, startGateway, stickyKey, type GatewayAnswer } from "./gateway.ts";
 import type { Endpoint, Routes } from "./service.ts";
 
@@ -53,8 +55,8 @@ function call(port: number, path: string, options: { method?: string; body?: str
   });
 }
 
-async function gatewayFor(t: TestContext, routes: () => Routes | Promise<Routes>) {
-  const gateway = await startGateway({ routes: async () => routes(), reloadMs: 60_000, passOverMs: 60_000 });
+async function gatewayFor(t: TestContext, routes: () => Routes | Promise<Routes>, liveDedicated = false) {
+  const gateway = await startGateway({ liveDedicated, routes: async () => routes(), reloadMs: 60_000, passOverMs: 60_000 });
   const port = await gateway.listen(0);
   t.after(() => gateway.close(1000));
   return { gateway, port };
@@ -497,6 +499,20 @@ test("RT1: live shards balance concurrent upgrades and replace a disconnected pe
   assert.deepEqual((await Promise.all([open(), open()])).map(peer => peer.name), ["first", "first"]);
 });
 
+test("RT1: a dedicated live route never spills over to a ready API", async t => {
+  const api = await backend(t, "api");
+  const live = await backend(t, "live");
+  const routes: Routes = { api: [api.endpoint], collab: [], live: [live.endpoint] };
+  const { gateway, port } = await gatewayFor(t, () => routes, true);
+  assert.equal((await call(port, "/workspace-api/live")).body.name, "live");
+  await live.stop();
+  assert.equal((await call(port, "/workspace-api/live?resume=1")).status, 503);
+  routes.live = [];
+  await gateway.reload();
+  assert.equal((await call(port, "/workspace-api/live")).status, 503);
+  assert.equal((await call(port, "/workspace-api/live/other")).body.name, "api");
+});
+
 test("RT1: only the live channel uses the dedicated pool and falls back to API after a refusal or withdrawal", async t => {
   const api = await backend(t, "api");
   const live = await backend(t, "live");
@@ -541,4 +557,97 @@ test("nginx and HAProxy are given the same routes: round robin, the unit hashed 
   // Where api and collab share their processes, collaboration goes to the api processes; with none, nothing is up.
   assert.match(balancerConfig("nginx", { api: routes.api, collab: [] }, { at }), /hash \$workspace_unit consistent;\n {4}server 10\.0\.0\.1:3010/);
   assert.match(balancerConfig("nginx", { api: [], collab: [] }, { at }), /server 127\.0\.0\.1:9 down;/);
+});
+
+test("RT1: a busy route can queue recent throughput without taking the read reserve", async t => {
+  let now = 0;
+  const gate = gatewayAdmission(() => now);
+  gate.observe("a", 2);
+  const socket = createServer();
+  t.after(() => { socket.emit("close"); });
+  const acquire = () => gate.acquire("a", "send", 1, socket);
+  const first = await acquire();
+  assert.ok(first);
+  for (let i = 0; i < 4; i++) {
+    const turn = await acquire();
+    assert.ok(turn);
+    turn(true);
+  }
+  const second = await acquire();
+  assert.ok(second);
+  const waiting = Array.from({ length: 4 }, acquire);
+  assert.equal(await acquire(), false);
+  const reader = await gate.acquire("a", "read", 1, socket);
+  assert.ok(reader);
+  reader();
+  first(true);
+  const oldest = await waiting[0];
+  assert.ok(oldest);
+  // The next turn moves into the regular window when the head leaves.
+  // It must free overflow even though it has not itself run yet.
+  waiting.push(acquire());
+  second(true);
+  const next = await waiting[1];
+  assert.ok(next);
+  now = 1000;
+  assert.equal(await acquire(), false);
+  oldest();
+  next();
+  const third = await waiting[2], fourth = await waiting[3];
+  assert.ok(third && fourth);
+  third();
+  const replacement = await waiting[4];
+  assert.ok(replacement);
+  fourth();
+  replacement();
+});
+
+test("RT1: a shared Live destination spreads bursts and releases control and closing streams", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  const attach = liveEgress(() => now);
+  function stream() {
+    return Duplex.from(async function* (chunks) { yield* chunks; });
+  }
+  function link(ip: string) {
+    const upstream = stream(), socket = stream();
+    attach(ip, upstream, socket);
+    return { upstream, socket };
+  }
+  const links = Array.from({ length: 512 }, () => link("shared"));
+  const other = link("other");
+  t.after(() => {
+    for (const { upstream, socket } of [...links, other]) {
+      upstream.destroy();
+      socket.destroy();
+    }
+  });
+  const frame = Buffer.alloc(512);
+  for (const { upstream } of links) upstream.emit("data", frame);
+  other.upstream.emit("data", frame);
+  assert.equal(other.socket.writableCorked, 0);
+  assert.equal(links[0].socket.writableCorked, 0);
+  const last = links.at(-1)!;
+  last.upstream.emit("data", frame);
+  assert.equal(last.socket.writableCorked, 1);
+  last.upstream.emit("data", Buffer.alloc(32));
+  assert.equal(last.socket.writableCorked, 0);
+  const probe = links[450];
+  probe.socket.emit("data", Buffer.alloc(6));
+  assert.equal(probe.socket.writableCorked, 1);
+  probe.socket.emit("data", Buffer.alloc(36));
+  assert.equal(probe.socket.writableCorked, 0);
+  probe.upstream.emit("data", frame);
+  assert.equal(probe.socket.writableCorked, 0);
+  probe.upstream.emit("data", frame);
+  assert.equal(probe.socket.writableCorked, 1);
+  links[500].upstream.emit("end");
+  assert.equal(links[500].socket.writableCorked, 0);
+  now = 2;
+  t.mock.timers.tick(2);
+  assert.equal(links[33].socket.writableCorked, 0);
+  assert.equal(links[400].socket.writableCorked, 1);
+  now = 1501;
+  t.mock.timers.tick(2);
+  assert.ok(links.every(({ socket }) => !socket.writableCorked));
 });

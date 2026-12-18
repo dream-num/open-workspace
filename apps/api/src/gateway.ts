@@ -82,6 +82,7 @@ export async function startGatewayProcess(config: Config, log: { error(error: un
   let scraped: Awaited<ReturnType<typeof serveMetrics>> | undefined;
   try {
     gateway = await startGateway({
+      liveDedicated: config.liveDedicated,
       apiAffinity: config.chatWriters ? conversationAffinity : undefined, affinityLimit: config.chatWriters, affinityNode: config.chatWriterNode,
       routes: rosterRoutes(node, () => agent.control()), tls: config.gatewayTls, onError: (error) => log.error(error), onAnswered: measured.answered,
       watch(changed) {

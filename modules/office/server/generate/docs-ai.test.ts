@@ -19,6 +19,30 @@ test("long reviews recheck empty results and apply only local, figure-preserving
   assert.deepEqual(result.suggestions.map(s => [s.id, s.original]), [["s-1", "shiping"], ["s-2", "ordr"]]);
 });
 
+test("compact passages share a bounded first read and still recover a missed edit on review", async () => {
+  const text = ("The shiping fee is 25. " + "Quarterly sales and project progress. ".repeat(900)).slice(0, 32_000);
+  const reads: string[] = [];
+  const result = await proofreadDocument(text, async sample => {
+    reads.push(sample);
+    return { suggestions: [
+      { original: "25", replacement: "35" },
+      ...(reads.length === 2 ? [{ original: "shiping", replacement: "shipping" }] : []),
+    ] };
+  });
+  assert.equal(reads.length, 2);
+  assert.ok(reads.every(part => part.includes("shiping") && part.length < 500));
+  assert.notEqual(reads[0], reads[1]);
+  assert.equal(result.correctedText, text.replace("shiping", "shipping"));
+});
+
+test("shared snippets in a packed response require a separate contextual check", async () => {
+  const text = "She reads Polish well. " + "A complete sentence. ".repeat(800) + "We should Polish the car.";
+  const result = await proofreadDocument(text, async part => ({
+    suggestions: part.includes("the car") ? [{ original: "Polish", replacement: "polish" }] : [],
+  }));
+  assert.equal(result.correctedText, text.replace("should Polish", "should polish"));
+});
+
 test("accepting a second-pass edit targets the reviewed passage even when another batch contains the same word", async () => {
   const text = "She reads Polish well. " + Array.from({ length: 760 }, (_, i) => "Sentence " + i + ". ").join("") + "We should Polish the car.";
   let reads = 0;

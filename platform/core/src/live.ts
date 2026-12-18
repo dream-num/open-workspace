@@ -49,7 +49,10 @@ export interface LiveSubscribe { type: "subscribe"; types: string[]; after?: str
 export interface LiveUnsubscribe { type: "unsubscribe"; types: string[] }
 /** An optional view of one visible resource. This hint never subscribes to events or grants access. */
 export interface LiveFocus { type: string; subject: string; after: number }
-export type LiveClientMessage = LiveSubscribe | LiveUnsubscribe | { type: "focus"; view: LiveFocus | null };
+/** Application-level liveness, independent of the WebSocket control frames hidden by browsers. */
+export interface LivePing { type: "ping"; sequence: number }
+export interface LivePong { type: "pong"; sequence: number }
+export type LiveClientMessage = LiveSubscribe | LiveUnsubscribe | LivePing | { type: "focus"; view: LiveFocus | null };
 
 /** Server to client: an event, in the envelope every subscriber gets (event.ts). */
 export interface LiveEvent { type: "event"; event: EventEnvelope; view?: unknown }
@@ -57,7 +60,11 @@ export interface LiveEvent { type: "event"; event: EventEnvelope; view?: unknown
 export interface LiveReset { type: "reset"; reason: string }
 /** Server to client: a refusal, with one of the standard codes (errors.ts). A refusal of the connection ends it. */
 export interface LiveError { type: "error"; code: ErrorCode; message: string }
-export type LiveServerMessage = LiveEvent | LiveReset | LiveError;
+export type LiveServerMessage = LiveEvent | LiveReset | LiveError | LivePong;
+
+export const LIVE_IDLE_MS = 5_000;
+export const LIVE_REPLY_MS = 4_000;
+const sequence = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const;
 
 /** Whether an event's type is one the patterns name. */
 export const typeMatches = (patterns: Iterable<string>, type: string) => {
@@ -75,6 +82,7 @@ const types = {
 /** The messages a client sends, as JSON Schema. */
 export const liveClientMessageSchema: JsonSchema = {
   oneOf: [
+    { type: "object", required: ["type", "sequence"], additionalProperties: false, properties: { type: { const: "ping" }, sequence } },
     {
       type: "object", required: ["type", "types"], additionalProperties: false,
       properties: { type: { const: "subscribe" }, types, after: { type: "string", minLength: 1, maxLength: 128 } },
@@ -94,6 +102,7 @@ export const liveClientMessageSchema: JsonSchema = {
 /** The messages the server sends, as JSON Schema. A client accepts fields and messages beyond these. */
 export const liveServerMessageSchema: JsonSchema = {
   oneOf: [
+    { type: "object", required: ["type", "sequence"], properties: { type: { const: "pong" }, sequence } },
     {
       type: "object", required: ["type", "event"],
       properties: {
@@ -121,6 +130,13 @@ export function readLiveClientMessage(text: string): { message: LiveClientMessag
   try { value = JSON.parse(text); } catch { return { problem: "A message is a JSON object." }; }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return { problem: "A message is a JSON object." };
   const { type, types: named, after, ...rest } = value as Record<string, unknown>;
+  if (type === "ping") {
+    const sequence = rest.sequence;
+    if (Object.keys(value).length !== 2 || typeof sequence !== "number" || !Number.isSafeInteger(sequence) || sequence < 0) {
+      return { problem: "A ping needs a non-negative integer sequence." };
+    }
+    return { message: { type, sequence } };
+  }
   if (type === "focus") {
     const view = rest.view;
     if (Object.keys(value).length === 2 && Object.hasOwn(rest, "view")) {
@@ -136,7 +152,7 @@ export function readLiveClientMessage(text: string): { message: LiveClientMessag
     }
     return { problem: "Invalid focus." };
   }
-  if (type !== "subscribe" && type !== "unsubscribe") return { problem: "`type` is subscribe, unsubscribe or focus." };
+  if (type !== "subscribe" && type !== "unsubscribe") return { problem: "`type` is subscribe, unsubscribe, focus or ping." };
   const unknown = Object.keys(rest);
   if (unknown.length) return { problem: `A ${type} message has no ${unknown.join(", ")}.` };
   if (!Array.isArray(named) || !named.length || named.length > LIVE_LIMITS.types) return { problem: `\`types\` lists from 1 to ${LIVE_LIMITS.types} types of event.` };

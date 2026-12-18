@@ -86,6 +86,25 @@ function listen(server: Server, address: { host: string; port: number }) {
 
 export type SearchHandler = (input: unknown) => Promise<unknown>;
 
+/** A private link between two dedicated Live roles. An explicit peer
+ * certificate limits the credential-bearing interface to that one member.
+ * It never shares the public HTTP or the general cluster control port. */
+export function serveLiveChecks(identity: NodeIdentity, peer: string, handle: (input: unknown) => Promise<unknown>) {
+  if (!identity.roles.includes("live") || !peer) throw new Error("Live checks need a dedicated peer.");
+  const server = createServer({ key: identity.privateKey, cert: identity.certificate, ca: identity.authority, requestCert: true, rejectUnauthorized: true }, async (request, response) => {
+    if (request.method !== "POST" || request.url !== "/cluster/live/checks"
+      || serialOf(request.socket as TLSSocket) !== peer.toUpperCase()) return send(response, 403, {});
+    try {
+      const result = await handle(await body(request));
+      send(response, 200, result);
+    } catch {
+      // Never echo a malformed request or a provider's error containing a credential.
+      send(response, 503, {});
+    }
+  });
+  return listen(server, split(identity.address));
+}
+
 /** The control listener of a machine that holds the stores. */
 export function serveControl(cluster: Cluster, identity: NodeIdentity, address: { host: string; port: number }, search?: SearchHandler) {
   const server = createServer({ key: identity.privateKey, cert: identity.certificate, ca: identity.authority, requestCert: true, rejectUnauthorized: true }, async (request, response) => {

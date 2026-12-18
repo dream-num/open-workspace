@@ -84,7 +84,20 @@ test.describe("one person", () => {
 });
 
 let accounts: Page[];
+let projectId: string | undefined;
+let sheetId: string | undefined;
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
+// A failed assertion must not leave Ada with a collector identity in
+// the next project scenario. Playwright runs teardown before a retry.
+test.afterEach(async () => {
+  const project = projectId, sheet = sheetId;
+  projectId = sheetId = undefined;
+  try {
+    if (project) await call(accounts[1], "projects.project.archive", { projectId: project });
+  } finally {
+    if (sheet) await remove(accounts[1], sheet);
+  }
+});
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
 test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is shown out within 5 s of losing access (AT-05, AT-08)", async () => {
@@ -95,7 +108,9 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
 
   // The comment menu offers project links only to active collectors.
   const project = await call<{ id: string }>(ada, "projects.project.create", { title: `Release ${stamp}` });
+  projectId = project.id;
   const sheet = await make(ada, "sheet", `Plan ${stamp}`);
+  sheetId = sheet;
   await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: graceId }, role: "viewer" });
   // A first opening in a new browser loads the editor's code, which takes a while.
   await visit(ada, `#/file/${sheet}`);
@@ -154,13 +169,13 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await call(ada, "drive.access.revoke", { id: sheet, subject: { kind: "user", id: graceId } });
   await expect(grace.getByText("You no longer have access to this file", { exact: true })).toBeVisible({ timeout: 5_000 });
   expect((await grace.request.post(api(`files/${sheet}/unit`), { data: {} })).status()).toBe(404);
+  // A fresh visit must not disclose whether this file ever existed.
+  await visit(grace, `#/file/${sheet}`);
+  await expect(grace.getByRole("heading", { name: "File unavailable", exact: true })).toBeVisible();
   // Only Grace is put out: Ada keeps working.
   await typeInto(ada, A2, "Still here");
   await expect.poll(async () => (await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A2" })).values, { timeout: 10_000 })
     .toEqual([["Still here"]]);
-
-  await call(ada, "projects.project.archive", { projectId: project.id });
-  await remove(ada, sheet);
 });
 
 const commentsPanel = (page: Page) => page.locator('[data-u-comp="sidebar"]').getByText("Comments", { exact: true });

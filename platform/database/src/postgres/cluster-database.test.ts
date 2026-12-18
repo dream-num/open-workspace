@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { channel } from "node:diagnostics_channel";
 import { after, before, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import pg from "pg";
@@ -605,7 +606,35 @@ test("RT1: a room burst commits one range with one cursor per author and the lat
   assert.equal(commits, 5, "a queued successor can grow until it borrows the writer");
 });
 
-test("RT1: a single room shares a committed range without losing sender reads, alerts or the newest activity", { timeout: LIMIT }, async () => {
+test("RT1: a notification chunk can end inside a second room without shifting its positions", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const chat = postgresChat(database);
+  const workspace = "default";
+  for (const room of ["a", "b"]) await chat.putConversation(space(workspace, room));
+  let commits = 0;
+  const publish = async () => { commits++; };
+  const post = (conversation: string, count: number) => chat.orderedPost!(workspace,
+    { kind: "post", conversation, message: conversation, event: "$" + conversation }, 500, async () => ({
+      entry: { workspace, conversation, id: conversation, eventId: "$" + conversation, thread: "", sender: "ada",
+        sentAt: 1, mentions: [], everyone: false, files: [] },
+      at: 2,
+      alerts: Array.from({ length: count }, (_, i) => ({
+        workspace, conversation, id: conversation + "-" + i, user: "user-" + i, thread: "", message: conversation,
+        reason: "direct" as const, at: 2,
+      })),
+      publications: () => [],
+    }), publish);
+  const pair = await Promise.all([post("a", 99), post("b", 2)]);
+  assert.equal(commits, 1);
+  assert.deepEqual(pair.map(result => result?.message?.position), [1, 2]);
+  for (const user of ["user-0", "user-1"]) {
+    const alerts = await chat.notifications(workspace, user, { limit: 3 });
+    assert.deepEqual(alerts.map(alert => [alert.message, alert.position]), [["b", 2], ["a", 1]]);
+  }
+  assert.equal((await chat.notifications(workspace, "user-98", { limit: 3 }))[0]?.position, 1);
+});
+
+test("RT1: a single room shares a committed range without losing sender reads, alerts or the newest activity", { timeout: LIMIT }, async t => {
   const { database } = await fresh();
   const workspace = "default", conversation = "burst";
   const chat = postgresChat(database);
@@ -630,7 +659,20 @@ test("RT1: a single room shares a committed range without losing sender reads, a
       };
     }, events.publishOrdered!);
   await send("old", "bob", 1);
+  const measured = channel("open-workspace.chat.post-batch");
+  const samples: Record<string, number>[] = [];
+  const collect = (value: unknown) => { samples.push(value as Record<string, number>); };
+  measured.subscribe(collect);
+  t.after(() => { measured.unsubscribe(collect); });
   const posted = await Promise.all([send("one", "ada", 2), send("two", "bob", 3, 99), send("three", "ada", 4)]);
+  assert.equal(samples.length, 1);
+  const [sample] = samples;
+  assert.equal(sample.size, 3);
+  assert.equal(sample.rooms, 1);
+  assert.equal(sample.publications, 6);
+  for (const field of ["admission", "checkout", "locks", "prepare", "write", "commit", "local", "total"]) {
+    assert.ok(sample[field] >= 0 && sample[field] <= sample.total, field);
+  }
   assert.deepEqual(posted.map(result => result?.message?.position), [2, 3, 4]);
   const rows = await database.pool.query("SELECT count(DISTINCT xmin::text) AS commits FROM chat_messages WHERE conversation_id = $1 AND position > 1", [conversation]);
   assert.equal(Number(rows.rows[0].commits), 1);
@@ -1151,6 +1193,26 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
     await writer.putProviderEvent({ workspace, room, seq: position, eventId: id, type: "message", at: 5, payload: { id } });
   }
   await writer.putRead({ workspace, conversation: room, thread: "", user: "ada", at: 9, position: 1 });
+  await writer.putConversation(space(workspace, "different"));
+  await writer.putMessage({ workspace, conversation: "different", id: "elsewhere", eventId: "elsewhere",
+    position: 3, thread: "", sender: "grace", mentions: [], everyone: false, files: [], sentAt: 5 });
+  const [first, second, absent, outsider, wrongRoom] = await Promise.all([
+    chat.conversationMembership(workspace, room, "ada", "post1"),
+    chat.conversationMembership(workspace, room, "ada", "post2"),
+    chat.conversationMembership(workspace, room, "grace", "missing"),
+    chat.conversationMembership(workspace, room, "outsider", "post1"),
+    chat.conversationMembership(workspace, room, "ada", "elsewhere"),
+  ]);
+  assert.deepEqual(first?.message, await chat.message(workspace, "post1"));
+  assert.deepEqual(second?.message, await chat.message(workspace, "post2"));
+  assert.equal(absent?.member.user, "grace");
+  assert.equal(absent?.message, undefined);
+  assert.equal(outsider, undefined);
+  assert.equal(wrongRoom?.member.user, "ada");
+  assert.equal(wrongRoom?.message, undefined);
+  assert.equal(wrongRoom?.messageMissing, undefined);
+  assert.equal(first?.messageMissing, undefined);
+  assert.equal(absent?.messageMissing, true);
   const snapshot = (user: string, at = 10) => chat.activitySnapshot!(workspace, user, [room], at);
   const compare = async (user: string, at: number) => {
     const actual = await snapshot(user, at);
@@ -1182,6 +1244,7 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
   assert.deepEqual(await preview(), []);
   assert.deepEqual(await fetch(), [page[0]]);
   await writer.clearHistory(workspace, room, "ada", 2, 12);
+  assert.equal((await chat.conversationMembership(workspace, room, "ada", "post2"))?.member.clearedBeforePosition, 2);
   await compare("ada", 13);
   assert.equal((await snapshot("ada", 13)).details.get(room)?.last, undefined);
   await writer.putMessage({ workspace, conversation: room, id: "reply", eventId: "reply", position: 3,

@@ -39,6 +39,9 @@ function peer() {
 }
 
 function workspace({ beforeCheck, readChecks, readBatch, projection, ...options }: {
+  credentialPages?: number;
+  gatewayPacing?: boolean;
+  remoteReads?: Parameters<typeof createLiveHub>[0]["remoteReads"];
   projection?: ReturnType<typeof memoryOutbox>["project"];
   now?(): number;
   maxReplay?: number;
@@ -129,6 +132,33 @@ test("the messages a client sends are read by their schema", () => {
   assert.ok(typeMatches(["files.file.*"], "files.file.changed"));
   assert.ok(!typeMatches(["files.file.*"], "files.folder.changed"));
   assert.ok(!typeMatches(["files.*"], "filesystem.file.changed"));
+});
+
+test("RT1: an application probe bypasses a blocked read without acknowledging an event", async t => {
+  let start!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  const decision = new Promise<void>(resolve => { release = resolve; });
+  const { hub, connect, publish } = workspace({ beforeCheck: () => {
+    start();
+    return decision;
+  } });
+  t.after(() => { release(); hub.close(); });
+  const reader = connect(person("ada"));
+  reader.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.added", "secret", "n1");
+  await started;
+  reader.say({ type: "ping", sequence: 17 });
+  assert.deepEqual(reader.end.messages.at(-1), { type: "pong", sequence: 17 });
+  for (const sequence of [-1, 0.5, "17", Number.MAX_SAFE_INTEGER + 1]) {
+    reader.say({ type: "ping", sequence });
+    assert.equal(reader.end.messages.at(-1)?.type, "error");
+  }
+  reader.say({ type: "ping", sequence: 18, after: "ignored" });
+  assert.equal(reader.end.messages.at(-1)?.type, "error");
+  release();
+  await settle();
+  assert.deepEqual(reader.end.events(), []);
 });
 
 test("RT1: a focus is bounded, private to one device and cannot grant access or survive a revoke", async t => {
@@ -475,6 +505,23 @@ test("unsubscribing cancels replay and live deliveries still waiting for a read 
   }
 });
 
+test("RT1: another inbox cannot exhaust the device replay budget or grant read access", async t => {
+  const { hub, publish, connect, readable } = workspace({ maxReplay: 2 });
+  t.after(() => hub.close());
+  readable.add("ada:n1");
+  const other = connect(person("bea"));
+  other.say({ type: "subscribe", types: ["notes.*"] });
+  const cursor = await publish("ada", "notes.note.added", "seen", "n1");
+  await publish("ada", "notes.note.changed", "first", "n1");
+  for (let i = 0; i < 4; i++) await publish("bea", "notes.inbox.changed", "private", "bea");
+  await publish("ada", "notes.note.changed", "revoked", "n2");
+  const reader = connect(person("ada"));
+  reader.say({ type: "subscribe", types: ["notes.*"], after: cursor.id });
+  await settle();
+  assert.deepEqual(reader.end.events(), ["first"]);
+  assert.equal(reader.end.messages.some(frame => frame.type === "reset"), false);
+});
+
 test("what the outbox no longer keeps, or too much to send, is a reset", async () => {
   const { publish, readable, connect } = workspace({ maxReplay: 2 });
   readable.add("grace:n1");
@@ -586,6 +633,153 @@ test("live rechecks bound concurrent identity work and keep going past a slow cr
     await rechecking;
     hub.close();
   }
+});
+
+test("RT1: a dedicated Live sweep reserves one of four pages and shares duplicate lookups", async t => {
+  const { hub } = workspace({ credentialPages: 12 });
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  t.after(() => { resume(); hub.close(); });
+  let started = 0;
+  for (let i = 0; i < 514; i++) {
+    const credentials = String(i % 513);
+    const principal = person(credentials);
+    hub.open(principal, peer(), { channel: "page", credentials, async again() {
+      started++;
+      await gate;
+      return principal;
+    } });
+  }
+  const round = hub.recheck();
+  await t.waitFor(() => assert.equal(started, 384));
+  resume();
+  await round;
+  assert.equal(started, 513);
+});
+
+function holdChecks() {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  return { held, release };
+}
+
+test("RT1: periodic renewals take the oldest due credentials in bounded waves", async t => {
+  let time = 0;
+  const { hub } = workspace({ credentialPages: 2, now: () => time });
+  t.after(() => hub.close());
+  const order: number[] = [];
+  for (let i = 130; i >= 0; i--) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), { channel: "page", checkedAt: i, credentials: String(i), async again() {
+      order.push(i);
+      return principal;
+    } });
+  }
+  time = 1999;
+  await hub.recheck("due");
+  assert.deepEqual(order, []);
+  time = 2200;
+  await hub.recheck("due");
+  assert.deepEqual(order, Array.from({ length: 128 }, (_, i) => i));
+  await hub.recheck("due");
+  assert.deepEqual(order.slice(128), [128, 129, 130]);
+  await hub.recheck("due");
+  assert.equal(order.length, 131);
+  await hub.recheck();
+  assert.equal(order.length, 262);
+});
+
+test("RT1: a due device revokes a younger sibling and a failing page yields the next tick", async t => {
+  let time = 0;
+  const { hub, connect } = workspace({ credentialPages: 2, now: () => time });
+  t.after(() => hub.close());
+  let failures = 0;
+  for (let i = 0; i < 128; i++) {
+    hub.open(person(String(i)), peer(), { channel: "page", credentials: String(i), async again() {
+      failures++;
+      throw Error("Provider unavailable");
+    } });
+  }
+  const ada = connect(person("ada"));
+  time = 2000;
+  const sibling = connect(person("ada"));
+  ada.now.principal = undefined;
+  await hub.recheck("due");
+  assert.equal(failures, 128);
+  assert.equal(hub.size(), 130);
+  time += 125;
+  await hub.recheck("due");
+  assert.equal(failures, 128);
+  assert.ok(ada.end.state.closed && sibling.end.state.closed);
+  assert.equal(hub.size(), 128);
+  time += 1000;
+  await hub.recheck("due");
+  assert.equal(failures, 256);
+});
+
+test("RT1: a stalled broadcast leaves room for both a private lookup and revocation", async t => {
+  let time = 0;
+  const { hub, publish, readable, connect } = workspace({ credentialPages: 3, now: () => time });
+  const { held, release } = holdChecks();
+  t.after(() => { release(); hub.close(); });
+  let checks = 0;
+  for (let i = 0; i < 1024; i++) {
+    const principal = person(String(i));
+    const reader = hub.open(principal, peer(), { channel: "page", credentials: String(i), async again() {
+      checks++;
+      await held;
+      return principal;
+    } });
+    reader!.receive(JSON.stringify({ type: "subscribe", types: ["notes.note.*"] }));
+  }
+  const owner = connect(person("ada"));
+  owner.say({ type: "subscribe", types: ["notes.inbox.*"] });
+  const revoked = connect(person("grace"));
+  revoked.now.principal = undefined;
+  readable.add("ada:ada");
+  time = 5001;
+  await publish("ada", "notes.note.changed", "large", "large");
+  await t.waitFor(() => assert.ok(checks > 0));
+  await publish("grace", "notes.inbox.changed", "private", "ada");
+  await t.waitFor(() => assert.deepEqual(owner.end.events(), ["private"]));
+  void hub.recheck("due");
+  await t.waitFor(() => assert.ok(revoked.end.state.closed));
+  assert.equal(checks, 128);
+});
+
+test("RT1: a blocked sweep promotes a waiting reader without duplicating its credential", async t => {
+  let time = 0;
+  const { hub, readable, publish } = workspace({ credentialPages: 2, now: () => time });
+  const { held, release } = holdChecks();
+  t.after(() => { release(); hub.close(); });
+  let checked = 0;
+  for (let i = 0; i < 256; i++) {
+    const principal = person(String(i));
+    hub.open(principal, peer(), { channel: "page", credentials: String(i), async again() {
+      checked++;
+      await held;
+      return principal;
+    } });
+  }
+  const end = peer();
+  const principal = person("ada");
+  let reads = 0;
+  const reader = hub.open(principal, end, { channel: "page", credentials: "ada", async again() {
+    reads++;
+    return principal;
+  } });
+  reader!.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
+  readable.add("ada:n1");
+  time = 5_001;
+  const sweep = hub.recheck();
+  assert.equal(checked, 128);
+  await publish("ada", "notes.note.added", "first", "n1");
+  await t.waitFor(() => assert.deepEqual(end.events(), ["first"]));
+  assert.equal(checked, 128);
+  release();
+  await sweep;
+  assert.equal(checked, 256);
+  assert.equal(reads, 1);
 });
 
 test("expired live and replay readers wait and are checked again after a saturated recheck", async () => {
@@ -743,10 +937,10 @@ test("an identity lookup admitted after a delivery deadline cannot start a resou
 
 test("the last clock check follows frame preparation and the peer buffer check", async () => {
   let time = 0;
-  const { hub, publish, readable, questions } = workspace({ now: () => time });
+  const { hub, publish, readable, questions } = workspace({ now: () => time, gatewayPacing: true });
   const reader = peer(), ada = person("ada");
   readable.add("ada:n1");
-  reader.buffered = () => { time = 5_000; readable.delete("ada:n1"); return 0; };
+  reader.buffered = () => { time = 3_500; readable.delete("ada:n1"); return 0; };
   const connection = hub.open(ada, reader, { channel: "page", credentials: "ada", again: async () => ada })!;
   connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
   await publish("ada", "notes.note.changed", "withdrawn", "n1");
@@ -757,7 +951,7 @@ test("the last clock check follows frame preparation and the peer buffer check",
 });
 
 test("RT1: pressure during a read discards the approval and checks revocation on drain", async () => {
-  const { hub, publish, readable, questions } = workspace();
+  const { hub, publish, readable, questions } = workspace({ gatewayPacing: true });
   let release!: () => void, started!: () => void;
   const drained = new Promise<void>(resolve => { release = resolve; });
   const waiting = new Promise<void>(resolve => { started = resolve; });
@@ -771,7 +965,7 @@ test("RT1: pressure during a read discards the approval and checks revocation on
       return drained;
     },
     sendApproved(text: string, expires: number) {
-      assert.ok(expires > Date.now() && expires <= Date.now() + 5_000);
+      assert.ok(expires > Date.now() && expires <= Date.now() + 3_500);
       approvals.push(JSON.parse(text).event.data.name);
     },
   } });
@@ -885,6 +1079,83 @@ test("a stalled reader is reset when its pending application deliveries reach th
   assert.deepEqual(grace.end.events(), []);
 });
 
+test("RT1: a blocked socket waits before authorization without delaying a writable reader", async t => {
+  const { hub, connect, readable, publish, questions } = workspace();
+  const slow = connect(person("ada"));
+  const fast = connect(person("grace"));
+  let blocked = true;
+  let resume!: () => void;
+  const ready = new Promise<void>(resolve => { resume = resolve; });
+  t.after(() => { resume(); hub.close(); });
+  Object.assign(slow.end, { writable: () => blocked ? ready : undefined });
+  for (const reader of [slow, fast]) reader.say({ type: "subscribe", types: ["notes.*"] });
+  readable.add("ada:n1").add("grace:n1");
+  await publish("ada", "notes.note.changed", "first", "n1");
+  await t.waitFor(() => assert.deepEqual(fast.end.events(), ["first"]));
+  assert.equal(questions(), 1);
+  readable.delete("ada:n1");
+  blocked = false;
+  resume();
+  await t.waitFor(() => assert.equal(questions(), 2));
+  assert.deepEqual(slow.end.events(), []);
+});
+
+test("RT1: one stuck broadcast reader cannot hold the only page indefinitely", async t => {
+  let release!: (ok: boolean) => void;
+  const held = new Promise<boolean>(resolve => { release = resolve; });
+  const { hub, publish, connect } = workspace({
+    credentialPages: 2,
+    readChecks(resource, readers) {
+      return readers.map((_, i) => resource.id === "large" && !i ? held : Promise.resolve(true));
+    },
+  });
+  t.after(() => { release(true); hub.close(); });
+  const readers = Array.from({ length: 1024 }, (_, i) => connect(person(String(i))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.changed"] });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await publish("ada", "notes.note.changed", "blocked", "large");
+  await t.waitFor(() => assert.deepEqual(readers[1].end.events(), ["blocked"]));
+  t.mock.timers.tick(31_000);
+  t.mock.timers.reset();
+  assert.ok(readers[0].end.state.closed);
+  const others = Array.from({ length: 1024 }, (_, i) => connect(person("other" + i)));
+  for (const reader of others) reader.say({ type: "subscribe", types: ["notes.note.added"] });
+  await publish("ada", "notes.note.added", "later", "other");
+  await t.waitFor(() => assert.deepEqual(others[0].end.events(), ["later"]));
+  assert.deepEqual(readers[0].end.events(), []);
+});
+
+test("RT1: a private delivery proceeds while a multi-page broadcast awaits its decisions", async t => {
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const sizes: number[] = [];
+  const { hub, publish, connect } = workspace({
+    credentialPages: 2,
+    async readBatch(resource, readers) {
+      if (resource.id === "large") {
+        sizes.push(readers.length);
+        await gate;
+      }
+      return readers.map(() => true);
+    },
+  });
+  t.after(() => { resume(); hub.close(); });
+  const readers = Array.from({ length: 2049 }, (_, id) => connect(person(String(id))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  const owner = connect(person("ada"));
+  owner.say({ type: "subscribe", types: ["notes.inbox.*"] });
+  await publish("ada", "notes.note.changed", "broadcast", "large");
+  await t.waitFor(() => assert.ok(sizes.length));
+  await publish("grace", "notes.inbox.changed", "private", "ada");
+  await t.waitFor(() => assert.deepEqual(owner.end.events(), ["private"]));
+  assert.deepEqual(readers[0].end.events(), []);
+  assert.equal(sizes.length, 1);
+  resume();
+  await t.waitFor(() => assert.ok(readers.every(reader => reader.end.events().length === 1)));
+  assert.equal(sizes.reduce((sum, size) => sum + size, 0), readers.length);
+  assert.ok(sizes.every(size => size <= 1024));
+});
+
 test("RT1: a synchronous burst checks each event, respects denials and stops at the next resource", async t => {
   const queries: string[] = [];
   let resume!: () => void, finish!: () => void;
@@ -900,6 +1171,13 @@ test("RT1: a synchronous burst checks each event, respects denials and stops at 
   });
   t.after(() => { resume(); finish(); hub.close(); });
   const readers = Array.from({ length: 128 }, (_, id) => connect(person(String(id))));
+  const bursts: string[][] = [];
+  const last = readers.at(-1)!.end;
+  Object.assign(last, { batch(write: () => void) {
+    const start = last.events().length;
+    write();
+    bursts.push(last.events().slice(start));
+  } });
   for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.*"] });
   await publish("ada", "notes.note.changed", "head", "n1");
   await t.waitFor(() => assert.equal(queries.length, 1));
@@ -915,6 +1193,7 @@ test("RT1: a synchronous burst checks each event, respects denials and stops at 
   finish();
   await t.waitFor(() => assert.deepEqual(readers.at(-1)!.end.events(), ["head", "a", "c", "other"]));
   assert.deepEqual(readers[0].end.events(), ["head"]);
+  assert.deepEqual(bursts, [["a", "c"]]);
   assert.equal(queries.at(-1), "n2");
 });
 
@@ -1081,4 +1360,48 @@ test("the bus is listened to while a connection is open, and the record shows wh
   assert.equal(listening(), 0);
   assert.deepEqual(hub.records("grace", "acme"), []);
   hub.close();
+});
+
+test("RT1: simultaneous reconnects share a snapshot but still check each reader", async t => {
+  const { hub, publish, connect, readable, events } = workspace();
+  t.after(() => hub.close());
+  readable.add("ada:n1");
+  const cursor = await publish("ada", "notes.note.added", "first", "n1");
+  await publish("ada", "notes.note.changed", "second", "n1");
+  const list = t.mock.method(events, "list");
+  const ada = connect(person("ada"));
+  const grace = connect(person("grace"));
+  const subscribe = { type: "subscribe", types: ["notes.*"], after: cursor.id };
+  ada.say(subscribe);
+  grace.say(subscribe);
+  await t.waitFor(() => assert.deepEqual(ada.end.events(), ["second"]));
+  assert.equal(list.mock.callCount(), 1);
+  assert.deepEqual(grace.end.events(), []);
+  await publish("ada", "notes.note.changed", "third", "n1");
+  const next = connect(person("ada"));
+  next.say(subscribe);
+  await t.waitFor(() => assert.deepEqual(next.end.events(), ["second", "third"]));
+  assert.equal(list.mock.callCount(), 2);
+});
+
+test("RT1: a remote authority overlaps broadcast pages while retaining local read fallback", async t => {
+  let waiting = true;
+  let requests = 0;
+  const { hub, publish, connect, readable } = workspace({
+    credentialPages: 3,
+    async remoteReads() {
+      requests++;
+      await t.waitFor(() => assert.equal(waiting, false));
+      return undefined;
+    },
+  });
+  t.after(() => { waiting = false; hub.close(); });
+  readable.add("0:large");
+  const readers = Array.from({ length: 2049 }, (_, i) => connect(person(String(i))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  await publish("ada", "notes.note.changed", "checked", "large");
+  await t.waitFor(() => assert.equal(requests, 3));
+  waiting = false;
+  await t.waitFor(() => assert.deepEqual(readers[0].end.events(), ["checked"]));
+  assert.ok(readers.slice(1).every(reader => !reader.end.events().length));
 });

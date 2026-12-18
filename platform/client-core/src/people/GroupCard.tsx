@@ -3,7 +3,8 @@ import type { DirectoryCard, GroupCardMember } from "@open-workspace/core/people
 import { useT } from "../i18n";
 import { Copy, ShieldCheck } from "../ui/icons";
 import { Avatar } from "./PeoplePicker";
-import { personActions } from "./actions";
+import { useComponent } from "../ui/useComponent";
+import { conversationAvatar, personActions } from "./actions";
 import { loadSkinPart } from "../interface";
 
 void loadSkinPart("people");
@@ -23,13 +24,40 @@ void loadSkinPart("people");
 /** Where a group is administered: its page in Admin › Directory › Groups. */
 export const groupAdminHref = (id: string) => `#/admin/p/organization.groups/${encodeURIComponent(id)}`;
 
+/** The card has already been filtered for this reader. Never expand membership to build the collage. */
+export function GroupAvatar({ group, size }: {
+  group: Pick<DirectoryCard, "id" | "name" | "picture" | "members">; size: number;
+}) {
+  const Collage = useComponent(group.picture || group.members?.length ? conversationAvatar() : undefined);
+  const people = new Map<string, GroupCardMember>();
+  function collect(members: GroupCardMember[]) {
+    for (const member of members) {
+      if (people.size >= 9) break;
+      if (member.kind === "person") people.set(member.id, member);
+      else if (member.members) collect(member.members);
+    }
+  }
+  if (!group.picture && group.members) collect(group.members);
+  if (Collage && (group.picture || people.size)) return <Collage size={size} conversation={{
+    id: group.id, name: group.name, kind: "group", avatarUrl: group.picture, avatarPeople: [...people.values()],
+  }}/>;
+  // Chat is optional. Keep a small collage in installations without its renderer.
+  if (Collage === null && people.size) {
+    const tile = people.size === 1 ? size : Math.floor(size / 2);
+    return <span aria-hidden style={{ display: "flex", flexWrap: "wrap", alignContent: "center", justifyContent: "center", width: size, height: size }}>
+      {[...people.values()].slice(0, 4).map(person => <Avatar key={person.id} entry={person} size={tile}/>)}
+    </span>;
+  }
+  return <Avatar entry={{ ...group, kind: "group" }} size={size}/>;
+}
+
 /** A list of members, each held group with its own members under it. `name` draws a name that shows its own card. */
 function Members({ members, label, name }: { members: GroupCardMember[]; label: string; name?: (member: GroupCardMember) => ReactNode }) {
   const t = useT();
   return <ul className="gc-members" aria-label={label}>
     {members.map((member) => <li key={`${member.kind}:${member.id}`}>
       <span className="gc-member">
-        <Avatar entry={member} size={24}/>
+        {member.kind === "group" ? <GroupAvatar group={member} size={24}/> : <Avatar entry={member} size={24}/>}
         <span className="gc-name">{name ? name(member) : member.name}</span>
         {member.guest && <span className="pc-mark">{t("workspace.people.guest")}</span>}
         {member.kind === "group" && <span className="gc-count">{t("workspace.people.members", { count: member.memberCount ?? 0 })}</span>}
@@ -65,7 +93,7 @@ export function GroupCard({ card, name }: { card: DirectoryCard; name?: (member:
   const offered = personActions(card);
   return <div className="pc-card gc-card">
     <div className="pc-head">
-      <Avatar entry={card} size={64}/>
+      <GroupAvatar group={card} size={64}/>
       <div className="pc-names">
         <strong className="pc-name">{groupDisplayName(card, t)}</strong>
         {card.email && <span className="pc-line">{card.email}</span>}

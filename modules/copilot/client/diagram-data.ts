@@ -25,22 +25,24 @@ export function diagramData(source: string) {
       stack.push({ depth, id });
       continue;
     }
+    // The interface owns all colors. Discard standalone style declarations without applying any CSS.
+    if (/^\s*style\s+[\w-]+\s+/.test(line)) continue;
     let rest = line.trim();
     let from = "";
     let label = "";
     while (rest) {
-      const node = /^([\w-]+?)(?:\[([^\]]+)\]|\{([^}]+)\}|\(([^)]+)\))?(?=\s*(?:-->|$))/.exec(rest);
+      const node = /^([\w-]+?)(?:\[([^\]]+)\]|\{([^}]+)\}|\(([^)]+)\))?(?=\s*(?:--[>\s]|$))/.exec(rest);
       if (!node) return;
       const to = add(node[1], node[2] ?? node[3] ?? node[4], Boolean(node[3]));
       if (from) edges.push({ from, to, label });
       from = to;
       rest = rest.slice(node[0].length).trim();
       if (!rest) break;
-      const arrow = /^-->\s*(?:\|([^|]{1,24})\|\s*)?/.exec(rest);
+      const arrow = /^(?:-->\s*(?:\|([^|]{1,24})\|\s*)?|--\s+([^|]{1,24}?)\s+-->\s*)/.exec(rest);
       if (!arrow) return;
       rest = rest.slice(arrow[0].length).trim();
       if (!rest) return;
-      label = arrow[1] ?? "";
+      label = arrow[1] ?? arrow[2] ?? "";
     }
   }
   if (nodes.size > 24 || !edges.length || edges.length > 36 || [...nodes.values()].some(n => n.label.length > 64)) return;

@@ -4,8 +4,13 @@ const tags = new Set(("html head title body style main section article aside hea
   "b strong em i small u s sup sub bdi time mark q blockquote br hr code pre ul ol li dl dt dd table thead tbody tfoot tr th td caption " +
   "figure figcaption details summary label input output progress meter").split(" "));
 const attrs = new Set("id class dir lang title style role aria-label aria-hidden open for type checked name value min max step colspan rowspan scope".split(" "));
-const baseStyle = "html{font:14px/1.55 system-ui;overflow-wrap:anywhere}*{box-sizing:border-box}body{margin:0;padding:16px}summary,label{cursor:pointer}table{border-collapse:collapse;max-width:100%}";
+const baseStyle = "html{font:14px/1.55 system-ui;overflow-wrap:anywhere}*{box-sizing:border-box}body{margin:0;padding:16px}summary,label{cursor:pointer}table{border-collapse:collapse;max-width:100%}@media(max-width:360px){body{padding:10px}main>h1{font-size:clamp(1.4rem,8vw,2rem)}}";
 const policy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+
+// A track that fits the viewport can still spill past the panel's padding.
+function responsiveTracks(css: string) {
+  return css.replace(/\bminmax\(\s*(\d+(?:\.\d+)?(?:px|rem|em))\s*,\s*(\d+(?:\.\d+)?fr)\s*\)/gi, "minmax(min(100%, $1), $2)");
+}
 
 /** Parse without a browser or a network. Only a passive document and local controls can cross into the frame or a new Site. */
 export function previewDocument(source: string) {
@@ -21,6 +26,7 @@ export function previewDocument(source: string) {
     for (const node of parent.childNodes) {
       if (++count > 1800) return false;
       if ("value" in node) {
+        if ("tagName" in parent && parent.tagName === "style") node.value = responsiveTracks(node.value);
         if (inBody && node.value.trim()) visible = true;
         children.push(node);
         continue;
@@ -38,6 +44,7 @@ export function previewDocument(source: string) {
           if (attr.name.startsWith("on") || attr.name.startsWith("data-")) filtered = true;
           return false;
         }
+        if (attr.name === "style") attr.value = responsiveTracks(attr.value);
         return true;
       });
       if (tag === "style" && node.childNodes.some(n => "value" in n && /<\/style/i.test(n.value))) return false;

@@ -12,8 +12,8 @@ import { TextArea } from "@open-workspace/client-core/ui/TextArea";
 import { routes } from "@open-workspace/core/api";
 import { documentRoute } from "@open-workspace/core/navigation";
 import { isImageAttachment } from "./AttachmentCards";
-import { answerBlock, answerText, visualText, type RunAttachment, type Visual } from "@open-workspace/copilot-contracts";
-import { answerMarkdown, indentJson, isJsonContainer } from "./answer-code";
+import { answerBlock, answerBody, answerText, visualText, type RunAttachment, type Visual } from "@open-workspace/copilot-contracts";
+import { answerMarkdown, illustrateSections, indentJson, isJsonContainer, recoverControl } from "./answer-code";
 
 export const InsertReply = createContext<((reply: string) => void) | undefined>(undefined);
 
@@ -91,6 +91,14 @@ const Illustrations = createContext<RunAttachment[] | undefined>(undefined);
 const Formula = lazy(() => import("./Formula").catch(() => ({ default: ({ expression }: { expression: string }) => <>{expression}</> })));
 const Diagram = lazy(() => import("./Diagram").catch(() => ({ default: ({ fallback }: { fallback: React.ReactNode }) => <>{fallback}</> })));
 const AnswerVisual = lazy(() => import("./AnswerVisual").catch(() => ({ default: ({ view }: { view: Visual }) => <div className="cp-plain-block">{visualText(view)}</div> })));
+function ViewSource({ language, source, complete }: { language: string; source: string; complete: boolean }) {
+  const t = useT();
+  return <details className="cp-view-source">
+    <summary>{complete ? t("copilot.visual.unavailable") : t("copilot.visual.source")}</summary>
+    <CodeBlock language={language} source={source} complete={complete}/>
+  </details>;
+}
+
 const PagePreview = lazy(() => import("./PagePreview").catch(() => ({ default: ({ html }: { html: string }) => <CodeBlock language="html" source={html} complete/> })));
 
 export function AnswerImage({ src, alt, caption }: { src?: string; alt: string; caption?: boolean }) {
@@ -141,6 +149,7 @@ function inlineMath(expression: string) {
 
 type AnswerProps = {
   text: string;
+  prompt?: string;
   complete: boolean;
   scoped: boolean;
   attachments?: RunAttachment[];
@@ -148,8 +157,11 @@ type AnswerProps = {
 };
 
 /** Keep renderer identities stable across composer edits so local drafts and check marks survive. */
-export const Answer = memo(function Answer({ text, scoped, complete, attachments, onCitation }: AnswerProps) {
-  const markdown = complete ? answerMarkdown(text, Boolean(onCitation)) : text;
+export const Answer = memo(function Answer({ text, prompt, scoped, complete, attachments, onCitation }: AnswerProps) {
+  const images = complete && !scoped && attachments?.every(isImageAttachment) ? attachments.length : 0;
+  const body = answerBody(text);
+  const content = complete && !scoped && prompt ? recoverControl(body, prompt) : body;
+  const markdown = complete ? illustrateSections(answerMarkdown(content, Boolean(onCitation)), images) : content;
   const renderers = useMemo<Components>(() => {
     const cited = (children: React.ReactNode) => Children.map(children, child => {
       if (!onCitation || typeof child !== "string") return child;
@@ -192,8 +204,14 @@ export const Answer = memo(function Answer({ text, scoped, complete, attachments
           if (block?.kind === "visual" && (!scoped || block.view.kind !== "form")) {
             return <Suspense fallback={block.view.title}><AnswerVisual view={block.view}/></Suspense>;
           }
-          if (!scoped && block?.kind === "page") return <Suspense fallback={fallback}><PagePreview html={block.html}/></Suspense>;
-          if (!scoped && block?.kind === "draft") return <EditableDraft initial={block.text}/>;
+          if (!scoped && language === "workspace-html") {
+            const code = <ViewSource language="html" source={source} complete={complete}/>;
+            return block?.kind === "page" ? <Suspense fallback={null}><PagePreview html={block.html}/></Suspense> : code;
+          }
+          if (!block && (language === "workspace-view" || language === "workspace-form")) {
+            return <ViewSource language="json" source={source} complete={complete}/>;
+          }
+          if (!scoped && !data && block?.kind === "draft") return <EditableDraft initial={block.text}/>;
           if (!scoped && block?.kind === "choices") return <ReplyChoices options={block.options}/>;
           if (language === "workspace-html") return <CodeBlock language="html" source={source} complete={complete}/>;
           if (!data) return <div className="cp-plain-block">{source}</div>;

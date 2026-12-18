@@ -34,7 +34,7 @@ export function TimeNote({ run, onChoose }: { run: RunView; onChoose(text: strin
   if (!time?.mentions.length) return null;
   const { frame } = time;
   const working = run.state === "running" || run.state === "waiting";
-  return <div className="cp-time" role="group" aria-label={t("copilot.time.title")}>
+  const readings = <>
     <p className="cp-time-frame"><Clock3 size={16} aria-hidden="true"/>{t("copilot.time.frame", { zone: frame.timeZone, day: weekdayName(frame.week.firstDay, frame.language) })}</p>
     <ul className="cp-time-list">
       {time.mentions.map((mention) => <li key={`${mention.start}-${mention.end}`} data-state={mention.state}>
@@ -50,5 +50,10 @@ export function TimeNote({ run, onChoose }: { run: RunView; onChoose(text: strin
         </>}
       </li>)}
     </ul>
+  </>;
+  return <div className="cp-time" role="group" aria-label={t("copilot.time.title")}>
+    {run.state === "done" && time.mentions.length > 2
+      ? <details><summary>{t("copilot.time.title")} ({time.mentions.length})</summary>{readings}</details>
+      : readings}
   </div>;
 }

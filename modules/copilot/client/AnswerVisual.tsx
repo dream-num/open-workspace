@@ -14,8 +14,10 @@ function ChartView({ chart }: { chart: Chart }) {
   const [focus, highlight] = useState<number>();
   const { labels, kind, series, unit } = chart;
   const { values } = series[selected];
-  const low = Math.min(0, ...values);
-  const high = Math.max(0, ...values);
+  // Switching the highlighted line must not move the scale or hide a crossing.
+  const domain = kind === "line" ? series.flatMap(row => row.values) : values;
+  const low = Math.min(0, ...domain);
+  const high = Math.max(0, ...domain);
   const range = high - low || 1;
   const total = values.reduce((a, b) => a + b, 0);
   const value = (n: number) => {
@@ -35,6 +37,7 @@ function ChartView({ chart }: { chart: Chart }) {
   const y = (n: number) => 118 - tick(n) * 1.1;
   const active = focus ?? (kind === "pie" ? values.indexOf(Math.max(...values)) : values.length - 1);
   const tone = (i: number) => "var(--cp-slice-" + i + ")";
+  const point = (index: number) => labels[index] + " · " + series.map(row => row.name + " " + value(row.values[index])).join(", ");
   let angle = 0;
   const slices = kind === "pie" && values.map((n, i) => {
     const start = angle;
@@ -52,22 +55,29 @@ function ChartView({ chart }: { chart: Chart }) {
         : <small>{series[0].name}</small>}
     </div>
     {kind === "line" && <div className="cp-plot">
-      <div className="cp-readout"><span>{labels[active]}</span><bdi>{value(values[active])}</bdi></div>
+      <div className="cp-readout">
+        <span>{labels[active]}</span>
+        {series.length === 1 ? <bdi>{value(values[active])}</bdi> : series.map((row, i) =>
+          <span key={i} aria-current={selected === i}><i style={{ borderColor: tone(i) }}/>{row.name} <bdi>{value(row.values[active])}</bdi></span>)}
+      </div>
       <div className="cp-plot-area">
         <div className="cp-scale"><bdi>{value(high)}</bdi><bdi>{value(low)}</bdi></div>
         <svg viewBox="0 0 300 126" role="img" aria-label={chart.title} direction="ltr">
         {[8, 35.5, 63, 90.5, 118].map(p => <path key={p} d={"M8 " + p + "h284"} stroke="var(--ow-color-outline-variant)" strokeWidth=".6"/>)}
         <path d={"M8 " + y(0) + "h284"} stroke="var(--ow-color-outline)"/>
-        <polyline fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" points={values.map((n, i) => x(i) + "," + y(n)).join(" ")}/>
-        {values.map((n, i) => <g key={i} onPointerEnter={() => highlight(i)} onClick={() => highlight(i)}>
-          <circle cx={x(i)} cy={y(n)} r={active === i ? 5 : 3} fill="currentColor" stroke="var(--ow-color-surface)" strokeWidth="1.5"/>
-          <rect x={boundary(i)} width={boundary(i + 1) - boundary(i)} height="126" fill="transparent"><title>{labels[i]} · {value(n)}</title></rect>
+        {series.map((row, j) => <g key={j} color={tone(j)}>
+          <polyline fill="none" stroke="currentColor" strokeWidth={j === selected ? 2.5 : 2} strokeLinejoin="round"
+            strokeDasharray={j === selected ? undefined : "5 3"} points={row.values.map((n, i) => x(i) + "," + y(n)).join(" ")}/>
+          {row.values.map((n, i) => <circle key={i} cx={x(i)} cy={y(n)} r={active === i ? 4 : 2.5}
+            fill="currentColor" stroke="var(--ow-color-surface)" strokeWidth="1.25"/>)}
         </g>)}
+        {labels.map((_, i) => <rect key={i} onPointerEnter={() => highlight(i)} onClick={() => highlight(i)}
+          x={boundary(i)} width={boundary(i + 1) - boundary(i)} height="126" fill="transparent"><title>{point(i)}</title></rect>)}
         </svg>
       </div>
       <div className="cp-axis" dir="ltr"><bdi>{labels[0]}</bdi>{labels.length > 1 && <bdi>{labels.at(-1)}</bdi>}</div>
     </div>}
-    {kind === "line" && <input className="cp-scrub" type="range" aria-label={t("copilot.visual.point")} aria-valuetext={labels[active] + " " + value(values[active])}
+    {kind === "line" && <input className="cp-scrub" type="range" aria-label={t("copilot.visual.point")} aria-valuetext={point(active)}
       min={0} max={values.length - 1} value={active} onChange={e => highlight(e.target.valueAsNumber)}/>}
     {kind === "bar" && <div className="cp-bars">
       {values.map((n, i) => <div key={i}>

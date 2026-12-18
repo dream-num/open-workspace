@@ -158,10 +158,15 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
 .cp-notice-card blockquote, .cp-text .cp-plain-block { white-space: pre-wrap; }
 .cp-answer-table, .cp-code { min-width: 0; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); }
 .cp-answer-table, .cp-code pre { overflow: auto; overscroll-behavior-inline: contain; }
+.cp-view-source > summary { padding: 10px 12px; cursor: pointer; color: var(--ow-color-on-surface-variant); }
+.cp-answer-table { container-type: inline-size; }
 .cp-text table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 .cp-text table:has(th:nth-child(6)) { width: max-content; min-width: 100%; }
 .cp-text table:has(th:nth-child(6)) :is(th, td) { max-width: 20em; overflow-wrap: anywhere; }
 .cp-text th, .cp-text td { min-width: 6em; overflow-wrap: normal; text-align: start; padding: 8px 12px; line-height: var(--ow-font-line-20); vertical-align: top; }
+@container (width < 450px) {
+  .cp-answer-table table:not(:has(th:nth-child(6))) :is(th, td) { min-width: 4em; padding-inline: 7px; overflow-wrap: anywhere; }
+}
 .cp-text th { background: var(--ow-color-surface-container-low); font-weight: var(--ow-font-weight-medium); }
 .cp-text td { border-block-start: 1px solid var(--ow-color-outline-variant); }
 /* The localization layer prepends proportional CJK faces to family tokens. Keep ASCII columns aligned. */
@@ -767,6 +772,8 @@ button.cp-skill-flow:hover { background: var(--ow-color-secondary-container); }
 
 /* What a turn read of time (G8): quiet, under the prompt, with the readings to choose from as chips. */
 .cp-time { align-self: stretch; margin: 0; font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-time summary { cursor: pointer; color: var(--ow-color-primary); }
+.cp-time details[open] summary { margin-block-end: 8px; }
 .cp-time-frame { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
 .cp-time-frame svg { flex: none; color: var(--ow-color-primary); }
 .cp-time-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }

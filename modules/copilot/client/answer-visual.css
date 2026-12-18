@@ -58,6 +58,11 @@
 .cp-plot rect { cursor: pointer; }
 .cp-readout { color: var(--ow-color-on-surface); }
 .cp-readout bdi { font-size: var(--ow-font-size-18); color: var(--ow-color-primary); }
+.cp-readout > span:first-child { margin-inline-end: auto; }
+.cp-readout > span[aria-current] { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.cp-readout i { width: 16px; border-block-start: 3px dashed; }
+.cp-readout > span[aria-current=true] i { border-block-start-style: solid; }
+.cp-readout > span bdi { color: inherit; font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-bold); }
 .cp-scrub { margin: 0; width: 100%; accent-color: var(--ow-color-primary); cursor: pointer; }
 .cp-bars { display: flex; flex-direction: column; gap: 12px; }
 .cp-bars > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 5px 12px; font-size: var(--ow-font-size-13); }
@@ -67,6 +72,8 @@
 .cp-track i { position: absolute; top: -2px; height: 13px; border-inline-start: 1px solid var(--ow-color-on-surface-variant); }
 .cp-pie {
   display: flex; align-items: center; gap: 20px; flex-wrap: wrap; justify-content: center;
+}
+.cp-pie, .cp-plot {
   --cp-slice-0: var(--ow-color-primary); --cp-slice-1: var(--ow-color-success); --cp-slice-2: var(--ow-color-warning);
   --cp-slice-3: var(--ow-color-tertiary); --cp-slice-4: var(--ow-color-error); --cp-slice-5: var(--ow-color-secondary);
   --cp-slice-6: var(--ow-color-outline); --cp-slice-7: var(--ow-color-on-surface);

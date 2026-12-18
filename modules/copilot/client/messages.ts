@@ -1475,6 +1475,7 @@ export default {
   "copilot.visual.map": "Mind map",
   "copilot.visual.flow": "Flowchart",
   "copilot.visual.source": "Source code",
+  "copilot.visual.unavailable": "Preview unavailable · View source",
   "copilot.visual.page": "Page preview",
   "copilot.visual.close": "Collapse",
   "copilot.visual.expand": "Expand",

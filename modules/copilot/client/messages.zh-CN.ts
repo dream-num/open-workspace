@@ -1482,6 +1482,7 @@ export default {
   "copilot.visual.map": "思维导图",
   "copilot.visual.flow": "流程图",
   "copilot.visual.source": "源代码",
+  "copilot.visual.unavailable": "暂时无法预览，查看源代码",
   "copilot.visual.page": "页面预览",
   "copilot.visual.close": "收起",
   "copilot.visual.expand": "展开",

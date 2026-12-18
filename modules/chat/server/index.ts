@@ -1003,16 +1003,17 @@ export const chat: ServerModule = {
 
     // Someone who leaves the organization leaves its conversations; a suspended member's sessions end (CHAT-005).
     events?.subscribe({
-      name: "chat.membership", types: ["organization.member.changed"],
+      name: "chat.membership", types: ["organization.member.changed", "organization.member.departed"],
       async handle(event) {
         const data = event.data as { userId: string; removed?: boolean; state?: string; role?: string };
-        if (data.removed) await service.forget(event.workspace, data.userId, "membership");
+        const left = data.removed || event.type === "organization.member.departed";
+        if (left) await service.forget(event.workspace, data.userId, "membership");
         else {
           if (data.role === "guest") await service.forget(event.workspace, data.userId, "guest");
           if (data.state === "suspended") await provider.revoke(event.workspace, data.userId);
         }
         // The agents they appointed to spaces stop acting there (AGH-004).
-        if (data.removed || data.role === "guest" || data.state === "suspended") await spaceAgent.appointerLeft(event.workspace, data.userId, event.id);
+        if (left || data.role === "guest" || data.state === "suspended") await spaceAgent.appointerLeft(event.workspace, data.userId, event.id);
       },
     });
     let retention: NodeJS.Timeout | undefined;

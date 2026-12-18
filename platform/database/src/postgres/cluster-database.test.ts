@@ -1210,6 +1210,9 @@ test("RT1: concurrent activity snapshots and provider reads follow commits from 
   assert.equal(outsider, undefined);
   assert.equal(wrongRoom?.member.user, "ada");
   assert.equal(wrongRoom?.message, undefined);
+  assert.equal(wrongRoom?.messageMissing, undefined);
+  assert.equal(first?.messageMissing, undefined);
+  assert.equal(absent?.messageMissing, true);
   const snapshot = (user: string, at = 10) => chat.activitySnapshot!(workspace, user, [room], at);
   const compare = async (user: string, at: number) => {
     const actual = await snapshot(user, at);

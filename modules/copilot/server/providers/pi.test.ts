@@ -505,6 +505,31 @@ test("a factual edit keeps code, data and local actions outside the model's writ
   assert.doesNotMatch(JSON.stringify(events), /Alex|tomorrow/);
 });
 
+test("an interpretation is independent of predicted effects in chart commentary", async () => {
+  const prompt = "From 8 records 6 are late. Which issue is most frequent?";
+  const chart = '```workspace-view\n{"kind":"bar","title":"Shipments","labels":["Late"],"series":[{"name":"Orders","values":[6]}]}\n```';
+  const text = chart + "\n\nWe can eliminate three quarters of problems permanently by changing suppliers next month.";
+  const revised = "Six of eight were late. There is no measure of improvement yet.";
+  const { models, asked } = scriptedModels([{ text }, { text: JSON.stringify({ texts: { p0: revised } }) }]);
+  const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
+    answerReview: { question: prompt } }, [], recorder().hooks).done;
+  assert.doesNotMatch(JSON.stringify(asked[1].messages), /suppliers|permanently|Shipments/);
+  assert.equal(result.answer, chart + "\n\n" + revised);
+});
+
+test("the editor reconstructs an explanation from quoted data without seeing speculative assertions", async () => {
+  const data = '{"threshold":3,"closed":true}';
+  const prompt = "What is known from " + data + "? Retain the record.";
+  const payload = "```json\n" + data + "\n```";
+  const text = "Three invoices were paid and the account was closed.\n\n" + payload + "\n\nPayment is confirmed.";
+  const revised = "The field `threshold` has value 3. The accounting history is unknown.";
+  const { models, asked } = scriptedModels([{ text }, { text: JSON.stringify({ texts: { p0: revised } }) }]);
+  const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
+    answerReview: { question: prompt } }, [], recorder().hooks).done;
+  assert.doesNotMatch(JSON.stringify(asked[1].messages), /invoices were paid/);
+  assert.equal(result.answer, revised + "\n\n" + payload);
+});
+
 test("an editor cannot change the number of passages, create controls, add links or run a tool", async () => {
   const prompt = "Reply to the inquiry. The permit is pending.";
   const text = "```workspace-draft\nThe permit is pending.\n```";
@@ -556,7 +581,7 @@ test("raw values and a comparison rebuilt from numeric series are never editable
   const prompt = "Compare the 2 records. Keep the data.";
   const text = [
     '{"record":1}',
-    '```workspace-view\n{"kind":"columns","labels":["One","Two"],"series":[{"name":"Quantity","values":[2,3]}]}\n```',
+    '```workspace-view\n{"kind":"columns","title":"Stock","labels":["One","Two"],"series":[{"name":"Quantity","values":[2,3]}]}\n```',
   ].join("\n\n");
   const { models, asked } = scriptedModels([{ text }]);
   const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,

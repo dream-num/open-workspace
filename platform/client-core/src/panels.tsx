@@ -82,7 +82,7 @@ export function AppPanels({ current }: { current: string }) {
   const shown: AppManifest | undefined = offered.find((app) => app.id === open);
   if (!offered.length) return null;
   return <>
-    {offered.map((app) => <button key={app.id} type="button" className={`ow-panel-button ${open === app.id ? "open" : ""}`} aria-label={appName(app)} title={appName(app)}
+    {offered.map((app) => <button key={app.id} type="button" className={`ow-panel-button ${open === app.id ? "open" : ""}`} aria-label={appName(app)} data-tooltip={appName(app)}
         aria-pressed={open === app.id} aria-controls={open === app.id ? `ow-panel-${app.id}` : undefined}
         onClick={() => openPanel(open === app.id ? undefined : app.id, current)}>{products?.panelSymbols?.[app.id]
           ? <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden><use href={`${products.sprite}#${products.panelSymbols[app.id]}`}/></svg>
@@ -90,7 +90,7 @@ export function AppPanels({ current }: { current: string }) {
     {shown?.panel && <aside id={`ow-panel-${shown.id}`} className="ow-panel" aria-label={appName(shown)}>
       <header className="ow-panel-head">
         <h2>{appName(shown)}</h2>
-        <button type="button" className="ow-panel-close" aria-label={t("workspace.close")} title={t("workspace.close")} onClick={() => openPanel(undefined)}><X size={20}/></button>
+        <button type="button" className="ow-panel-close" aria-label={t("workspace.close")} data-tooltip={t("workspace.close")} onClick={() => openPanel(undefined)}><X size={20}/></button>
       </header>
       <div className="ow-panel-body">
         <PanelErrorBoundary key={shown.id} onClose={() => openPanel(undefined)} errorLabel={t("workspace.panelLoadFailed")} retryLabel={t("workspace.tryAgain")} closeLabel={t("workspace.close")}>

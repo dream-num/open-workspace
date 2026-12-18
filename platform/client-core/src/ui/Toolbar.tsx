@@ -4,10 +4,11 @@ import { Popover } from "@base-ui/react/popover";
 import { Select } from "@base-ui/react/select";
 import type { IconComponent } from "./symbol";
 import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, Plus, Search } from "./icons";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { translate, translateText, useLocale, type Locale } from "../i18n";
 import { useEditorFocus } from "./focus";
-import { entryLabel, groupLabel, isAvailable, reasonText, type MenuAction, type MenuGroup, type UnavailableReason } from "./menu";
+import { entryLabel, groupLabel, isAvailable, reasonText, shortcutText, type MenuAction, type MenuGroup, type UnavailableReason } from "./menu";
+import { PresetPreview } from "./MenuBar";
 import { palette } from "./palette";
 import { composing } from "../text";
 
@@ -15,9 +16,26 @@ import { composing } from "../text";
  * The editing toolbar. Behavior comes from Base UI's unstyled parts (list boxes, menus, popovers, the number
  * field): positioning, keyboard handling and focus. The look is ours, measured on the Google editors (ui.css).
  */
+export interface ToolMenuAction<C> {
+  id: string;
+  label: string;
+  literal?: boolean;
+  labelFor?: (context: C) => { key: string; label: string };
+  shortcut?: string;
+  icon?: IconComponent;
+  /** Three-level miniature markers drawn in a 3-column preset grid instead of text. */
+  preview?: readonly [string, string, string];
+  checked?: (context: C) => boolean;
+  run: (context: C) => unknown;
+}
+
+export type ToolMenuEntry<C> = ToolMenuAction<C> | "separator";
+
 export type ToolEntry<C> =
   | {
     type: "button"; id: string; label: string; icon: IconComponent; showLabel?: boolean;
+    /** Display form such as "Mod+B", appended to the tooltip as in Google Docs. */
+    shortcut?: string;
     /** Absent when the tool cannot act in the current product. */
     run?: (context: C) => unknown;
     reason?: UnavailableReason;
@@ -27,7 +45,7 @@ export type ToolEntry<C> =
   | {
     type: "select"; id: string; label: string; placeholder?: string;
     /** `literal` options show their label as it is, as font names and sizes are, rather than a message. */
-    options: readonly { value: string; label: string; literal?: boolean }[];
+    options: readonly { value: string; label: string; literal?: boolean; style?: CSSProperties }[];
     /** Current value at the selection. Unknown values show the placeholder. */
     value?: (context: C) => string | undefined;
     run: (context: C, value: string) => unknown;
@@ -45,6 +63,8 @@ export type ToolEntry<C> =
   | {
     /** A button that opens the color grid of the Google editors. */
     type: "color"; id: string; label: string; icon: IconComponent;
+    /** Current color at the selection, drawn as the indicator bar under the icon and highlighted in the palette. */
+    value?: (context: C) => string | undefined;
     run: (context: C, color: string) => unknown;
     /** The entry above the grid that removes the color, such as "Reset" or "None". */
     reset?: { label: string; run: (context: C) => unknown };
@@ -52,18 +72,23 @@ export type ToolEntry<C> =
   | {
     /** A button that opens a short list of actions, such as the border choices. It shows an icon or, as Google's
      *  "123", a few characters; `arrow` adds the small triangle Google puts on the alignment buttons. */
-    type: "menu"; id: string; label: string; icon?: IconComponent; text?: string; arrow?: boolean;
+    type: "menu"; id: string; label: string; icon?: IconComponent; iconFor?: (context: C) => IconComponent; text?: string; arrow?: boolean;
+    shortcut?: string;
+    /** Reflects whether this tool's format is active at the selection. */
+    active?: (context: C) => boolean;
+    /** Layout of the popup: vertical list (default), 3-column visual preset grid (lists), or compact horizontal icon strip (alignment). */
+    layout?: "list" | "grid" | "row";
     /** With this, the icon is a button of its own and a narrow arrow beside it opens the list, as Google's list
      *  and merge controls: the button does the usual thing, the list offers the variants. */
     primary?: (context: C) => unknown;
-    entries: readonly { id: string; label: string; literal?: boolean; icon?: IconComponent; run: (context: C) => unknown }[];
+    entries: readonly ToolMenuEntry<C>[];
   }
   | "separator";
 
 type Entry<C> = Exclude<ToolEntry<C>, "separator">;
 
 /** Every text a toolbar can show, as message ids with their English, including those of its lists (see `menuTexts`). */
-export function toolTexts<C>(namespace: string, entries: readonly ToolEntry<C>[]): [string, string][] {
+export function toolTexts<C>(namespace: string, entries: readonly ToolEntry<C>[], context?: C): [string, string][] {
   const found: [string, string][] = [];
   const add = (key: string, english: string) => found.push([`${namespace}.menu.${key}`, english]);
   for (const entry of entries) {
@@ -75,7 +100,14 @@ export function toolTexts<C>(namespace: string, entries: readonly ToolEntry<C>[]
     }
     if (entry.type === "stepper") { add(`${entry.id}.decrease`, entry.decrease); add(`${entry.id}.increase`, entry.increase); }
     if (entry.type === "color" && entry.reset) add(`${entry.id}.reset`, entry.reset.label);
-    if (entry.type === "menu") for (const item of entry.entries) if (!item.literal) add(item.id, item.label);
+    if (entry.type === "menu") {
+      for (const item of entry.entries) {
+        if (item === "separator" || item.literal) continue;
+        const variant = context ? item.labelFor?.(context) : undefined;
+        if (variant) add(`${item.id}.${variant.key}`, variant.label);
+        else add(item.id, item.label);
+      }
+    }
   }
   return found;
 }
@@ -130,7 +162,7 @@ export function Toolbar<C>({ entries, menus, context, run, label, messages, mode
     </div>
     <div className="ow-toolbar-side">
       {modes && <><Modes {...shared}/><span className="ow-toolbar-separator" role="separator"/></>}
-      <button type="button" className="ow-tool" aria-label={hide} title={`${hide} (Ctrl+Shift+F)`} aria-pressed={collapsed}
+      <button type="button" className="ow-tool" aria-label={hide} data-tooltip={`${hide} (Ctrl+Shift+F)`} aria-pressed={collapsed}
         onMouseDown={(event) => event.preventDefault()} onClick={() => onCollapse(!collapsed)}>
         {collapsed ? <ChevronDown size={20}/> : <ChevronUp size={20}/>}
       </button>
@@ -147,8 +179,10 @@ function flatten<C>(menus: MenuGroup<C>[], context: C, messages: string, locale:
     for (const entry of entries) {
       if (entry === "separator") continue;
       const label = entryLabel(messages, entry, locale, context);
-      if (entry.children) walk(entry.children, `${path} › ${label}`);
-      else found.push({ action: entry, label, path });
+      if (entry.children) {
+        if (entry.run) found.push({ action: entry, label, path });
+        walk(entry.children, `${path} › ${label}`);
+      } else found.push({ action: entry, label, path });
     }
   };
   for (const group of menus) walk(group.entries, groupLabel(messages, group, locale));
@@ -184,7 +218,7 @@ function MenuSearch<C>({ menus, locale, messages, context, run, t, back }: Share
   return <div className={`ow-search ${focused ? "open" : ""}`}>
     <Search size={18} aria-hidden/>
     <input ref={input} type="text" role="combobox" aria-label={t("workspace.searchTheMenus")} aria-expanded={results.length > 0} aria-controls="ow-search-results"
-      aria-autocomplete="list" placeholder={focused ? t("workspace.searchTheMenus") : t("workspace.menus")} title={`${t("workspace.searchTheMenus")} (Alt+/)`} value={query}
+      aria-autocomplete="list" placeholder={focused ? t("workspace.searchTheMenus") : t("workspace.menus")} data-tooltip={`${t("workspace.searchTheMenus")} (Alt+/)`} value={query}
       onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setQuery(""); }}
       onChange={(event) => { setQuery(event.target.value); setActive(0); }}
       onKeyDown={(event) => {
@@ -220,7 +254,7 @@ function Modes<C>({ t, back }: Shared<C>) {
     { id: "viewing", label: "workspace.mode.viewing", note: "workspace.mode.viewing.note", icon: Eye },
   ];
   return <Menu.Root modal={false}>
-    <Menu.Trigger className="ow-tool ow-mode" aria-label={name} title={name}><Pencil size={18}/>{t("workspace.editing")}<Caret/></Menu.Trigger>
+    <Menu.Trigger className="ow-tool ow-mode" aria-label={name} data-tooltip={name}><Pencil size={18}/>{t("workspace.editing")}<Caret/></Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner className="ow-layer" side="bottom" align="end" sideOffset={2}>
         <Menu.Popup className="ow-popup ow-list" aria-label={name} finalFocus={back}>
@@ -236,11 +270,18 @@ function Modes<C>({ t, back }: Shared<C>) {
   </Menu.Root>;
 }
 
+function withShortcut(name: string, shortcut?: string) {
+  return shortcut ? `${name} (${shortcutText(shortcut)})` : name;
+}
+
 function Button<C>({ entry, context, run, tl, locale }: Shared<C> & { entry: Of<C, "button"> }) {
   const name = tl(entry.id, entry.label);
-  const title = !entry.run && entry.reason ? `${name}: ${reasonText(entry, locale, context)}` : name;
+  const tip = withShortcut(name, entry.shortcut);
+  const disabledReason = !entry.run && entry.reason ? `${name}: ${reasonText(entry, locale, context)}` : undefined;
   // Mouse down must not move focus, or the editor would lose its selection.
-  return <button type="button" className={`ow-tool ${entry.showLabel ? "labeled" : ""}`} title={title} aria-label={name}
+  return <button type="button" className={`ow-tool ${entry.showLabel ? "labeled" : ""}`}
+    data-tooltip={entry.run && (!entry.showLabel || entry.shortcut) ? tip : undefined}
+    title={entry.run ? undefined : (disabledReason ?? name)} aria-label={name}
     aria-pressed={entry.active ? Boolean(entry.active(context)) : undefined} disabled={!entry.run}
     onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.run!(context))}>
     {!entry.showLabel && <entry.icon size={20}/>}{entry.showLabel && name}
@@ -249,11 +290,15 @@ function Button<C>({ entry, context, run, tl, locale }: Shared<C> & { entry: Of<
 
 function Choice<C>({ entry, context, run, tl, back }: Shared<C> & { entry: Of<C, "select"> }) {
   const name = tl(entry.id, entry.label);
-  const items = entry.options.map((option) => ({ value: option.value, label: option.literal ? option.label : tl(`${entry.id}.${option.value}`, option.label) }));
+  const items = entry.options.map((option) => ({
+    value: option.value,
+    label: option.literal ? option.label : tl(`${entry.id}.${option.value}`, option.label),
+    style: option.style,
+  }));
   const current = entry.value?.(context);
   return <Select.Root items={items} modal={false} value={items.some((item) => item.value === current) ? current! : null}
     onValueChange={(value) => { if (value !== null) run(() => entry.run(context, value)); }}>
-    <Select.Trigger className="ow-tool-select" aria-label={name} title={name}>
+    <Select.Trigger className="ow-tool-select" aria-label={name} data-tooltip={name}>
       <span className="ow-tool-value" style={{ width: entry.width }}><Select.Value placeholder={entry.placeholder ? tl(`${entry.id}.placeholder`, entry.placeholder) : name}/></span>
       <Select.Icon className="ow-tool-arrow"><Caret/></Select.Icon>
     </Select.Trigger>
@@ -261,9 +306,9 @@ function Choice<C>({ entry, context, run, tl, back }: Shared<C> & { entry: Of<C,
       <Select.Positioner className="ow-layer" side="bottom" align="start" sideOffset={2} alignItemWithTrigger={false}>
         <Select.Popup className="ow-popup ow-list" aria-label={name} finalFocus={back}>
           <Select.List>
-            {items.map((item) => <Select.Item key={item.value} value={item.value} className="ow-list-item">
+            {items.map((item) => <Select.Item key={item.value} value={item.value} className={item.style ? "ow-list-item ow-style-option" : "ow-list-item"}>
               <span className="ow-list-mark"><Select.ItemIndicator><Check size={18}/></Select.ItemIndicator></span>
-              <Select.ItemText>{item.label}</Select.ItemText>
+              <Select.ItemText style={item.style}>{item.label}</Select.ItemText>
             </Select.Item>)}
           </Select.List>
         </Select.Popup>
@@ -285,8 +330,8 @@ function Stepper<C>({ entry, context, run, tl, back }: Shared<C> & { entry: Of<C
   return <NumberField.Root className="ow-stepper" value={draft} min={entry.min} max={entry.max} disabled={current === null}
     onValueChange={setDraft} onValueCommitted={commit}>
     <NumberField.Group className="ow-stepper-group">
-      <NumberField.Decrement className="ow-step" aria-label={tl(`${entry.id}.decrease`, entry.decrease)} title={tl(`${entry.id}.decrease`, entry.decrease)}><Minus size={16}/></NumberField.Decrement>
-      <NumberField.Input className="ow-step-value" aria-label={tl(entry.id, entry.label)} title={tl(entry.id, entry.label)}
+      <NumberField.Decrement className="ow-step" aria-label={tl(`${entry.id}.decrease`, entry.decrease)} data-tooltip={tl(`${entry.id}.decrease`, entry.decrease)}><Minus size={16}/></NumberField.Decrement>
+      <NumberField.Input className="ow-step-value" aria-label={tl(entry.id, entry.label)} data-tooltip={tl(entry.id, entry.label)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || composing(event)) return;
           // Leaving the field commits the number; focus goes back to the editor.
@@ -294,17 +339,22 @@ function Stepper<C>({ entry, context, run, tl, back }: Shared<C> & { entry: Of<C
           if (target) target.focus();
           else event.currentTarget.blur();
         }}/>
-      <NumberField.Increment className="ow-step" aria-label={tl(`${entry.id}.increase`, entry.increase)} title={tl(`${entry.id}.increase`, entry.increase)}><Plus size={16}/></NumberField.Increment>
+      <NumberField.Increment className="ow-step" aria-label={tl(`${entry.id}.increase`, entry.increase)} data-tooltip={tl(`${entry.id}.increase`, entry.increase)}><Plus size={16}/></NumberField.Increment>
     </NumberField.Group>
   </NumberField.Root>;
 }
 
 function Color<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<C, "color"> }) {
   const name = tl(entry.id, entry.label);
+  const current = entry.value?.(context);
+  const normalized = current?.toLowerCase();
   const [open, setOpen] = useState(false);
   const choose = (action: () => unknown) => { setOpen(false); run(action); };
   return <Popover.Root open={open} onOpenChange={setOpen}>
-    <Popover.Trigger className="ow-tool" aria-label={name} title={name}><entry.icon size={20}/></Popover.Trigger>
+    <Popover.Trigger className={current ? "ow-tool ow-color-button" : "ow-tool"} aria-label={name} data-tooltip={name}>
+      <entry.icon size={20}/>
+      {current && <span className="ow-color-bar" style={{ background: current }} aria-hidden="true"/>}
+    </Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner className="ow-layer" side="bottom" align="start" sideOffset={4}>
         <Popover.Popup className="ow-popup ow-colors" aria-label={name} finalFocus={back}>
@@ -312,7 +362,8 @@ function Color<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<
             {tl(`${entry.id}.reset`, entry.reset.label)}
           </button>}
           <div className="ow-swatches">
-            {palette.flat().map((color) => <button key={color} type="button" className="ow-swatch" title={color} aria-label={color}
+            {palette.flat().map((color) => <button key={color} type="button" className="ow-swatch" data-tooltip={color} aria-label={color}
+              aria-pressed={normalized === color.toLowerCase()}
               style={{ background: color }} onClick={() => choose(() => entry.run(context, color))}/>)}
           </div>
           {/* As in the Google editors, any other color comes from the system picker. It reports once, when the picker closes. */}
@@ -330,23 +381,66 @@ function Color<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<
 
 function Actions<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<C, "menu"> }) {
   const name = tl(entry.id, entry.label);
-  const options = entry.primary ? `${name}: ${t("workspace.moreOptions2")}` : name;
+  const options = entry.primary ? `${name}: ${t("workspace.moreOptions2")}` : withShortcut(name, entry.shortcut);
+  const active = entry.active ? Boolean(entry.active(context)) : undefined;
+  const Icon = entry.iconFor?.(context) ?? entry.icon;
+  const layout = entry.layout ?? "list";
+  const popupClass = layout === "grid" ? "ow-popup ow-preset-grid"
+    : layout === "row" ? "ow-popup ow-tool-row"
+    : "ow-popup ow-list";
+  const itemText = (item: ToolMenuAction<C>) => {
+    const variant = item.labelFor?.(context);
+    if (item.literal) return variant?.label ?? item.label;
+    return variant ? tl(`${item.id}.${variant.key}`, variant.label) : tl(item.id, item.label);
+  };
   return <Menu.Root modal={false}>
-    {entry.primary && <button type="button" className="ow-tool ow-split" title={name} aria-label={name}
+    {entry.primary && <button type="button" className="ow-tool ow-split" data-tooltip={withShortcut(name, entry.shortcut)} aria-label={name}
+      aria-pressed={active}
       onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.primary!(context))}>
-      {entry.icon && <entry.icon size={20}/>}
+      {Icon && <Icon size={20}/>}
     </button>}
     <Menu.Trigger className={entry.primary ? "ow-tool ow-split-arrow" : `ow-tool ${entry.arrow ? "with-arrow" : ""} ${entry.text ? "with-text" : ""}`}
-      aria-label={options} title={options}>
-      {!entry.primary && (entry.text ?? (entry.icon && <entry.icon size={20}/>))}{(entry.arrow || entry.primary) && <Caret/>}
+      aria-label={options} data-tooltip={options} aria-pressed={!entry.primary ? active : undefined}>
+      {!entry.primary && (entry.text ?? (Icon && <Icon size={20}/>))}{(entry.arrow || entry.primary) && <Caret/>}
     </Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner className="ow-layer" side="bottom" align="start" sideOffset={2}>
-        <Menu.Popup className="ow-popup ow-list" aria-label={name} finalFocus={back}>
-          {entry.entries.map((item) => <Menu.Item key={item.id} className="ow-list-item" onClick={() => run(() => item.run(context))}>
-            <span className="ow-list-mark">{item.icon && <item.icon size={18}/>}</span>
-            {item.literal ? item.label : tl(item.id, item.label)}
-          </Menu.Item>)}
+        <Menu.Popup className={popupClass} aria-label={name} finalFocus={back}>
+          {entry.entries.map((item, index) => {
+            if (item === "separator") return <Menu.Separator key={`separator-${index}`} className="ow-menu-separator"/>;
+            const label = itemText(item);
+            const checked = item.checked?.(context);
+            const act = () => run(() => item.run(context));
+            if (layout === "grid" && item.preview) {
+              return item.checked
+                ? <Menu.CheckboxItem key={item.id} className="ow-preset-tile" aria-label={label} data-tooltip={label}
+                  checked={Boolean(checked)} closeOnClick onCheckedChange={act}>
+                  <PresetPreview markers={item.preview}/>
+                </Menu.CheckboxItem>
+                : <Menu.Item key={item.id} className="ow-preset-tile" aria-label={label} data-tooltip={label} onClick={act}>
+                  <PresetPreview markers={item.preview}/>
+                </Menu.Item>;
+            }
+            if (layout === "row" && item.icon) {
+              const tip = withShortcut(label, item.shortcut);
+              return item.checked
+                ? <Menu.CheckboxItem key={item.id} className="ow-row-item" aria-label={label} data-tooltip={tip}
+                  checked={Boolean(checked)} closeOnClick onCheckedChange={act}>
+                  <item.icon size={18}/>
+                </Menu.CheckboxItem>
+                : <Menu.Item key={item.id} className="ow-row-item" aria-label={label} data-tooltip={tip} onClick={act}>
+                  <item.icon size={18}/>
+                </Menu.Item>;
+            }
+            const content = <>
+              <span className="ow-list-mark">{checked ? <Check size={18}/> : item.icon ? <item.icon size={18}/> : null}</span>
+              <span>{label}</span>
+              {item.shortcut && <kbd className="ow-list-shortcut" aria-hidden>{shortcutText(item.shortcut)}</kbd>}
+            </>;
+            return item.checked
+              ? <Menu.CheckboxItem key={item.id} className="ow-list-item" checked={Boolean(checked)} closeOnClick onCheckedChange={act}>{content}</Menu.CheckboxItem>
+              : <Menu.Item key={item.id} className="ow-list-item" onClick={act}>{content}</Menu.Item>;
+          })}
         </Menu.Popup>
       </Menu.Positioner>
     </Menu.Portal>

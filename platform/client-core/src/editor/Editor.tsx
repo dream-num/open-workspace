@@ -848,7 +848,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
     : translate("workspace.productHome", locale, { name: owner ? appName(owner, locale) : "" });
   // Every text the menus and toolbars can show is declared as soon as they are built, shown or not (GLB-021).
   useEffect(() => {
-    if (context && view) declareMessages([...menuTexts(messages, view.searchable, context), ...(view.searchable === view.menus ? [] : menuTexts(messages, view.menus, context)), ...toolTexts(messages, [...view.tools, ...view.actions])]);
+    if (context && view) declareMessages([...menuTexts(messages, view.searchable, context), ...(view.searchable === view.menus ? [] : menuTexts(messages, view.menus, context)), ...toolTexts(messages, [...view.tools, ...view.actions], context)]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
@@ -861,7 +861,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
   return <PageSurface mode="file" app={owner} title={file.name} chrome={{ bar: false }}>
     <Frame root={shell} kind={kind} phone={phoneFrame} menusHidden={menusHidden} printRestricted={!canPrint || lost}
     // Opening a related file makes its product mark a way back to the source.
-    home={<a className="editor-home" href={home} aria-label={homeLabel} title={returnTo ? t(returnLabel(returnTo)) : homeLabel} onClick={(event) => {
+    home={<a className="editor-home" href={home} aria-label={homeLabel} data-tooltip={returnTo ? t(returnLabel(returnTo)) : homeLabel} onClick={(event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       void leave(() => home).catch(handleError);
@@ -872,10 +872,11 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
         onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter" && !composing(event)) event.currentTarget.blur(); }}/>
     </span>}
     fileActions={<>
-      <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "workspace.removeStar" : "workspace.addStar")}
+      <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" data-tooltip={t(file.starred ? "workspace.removeStar" : "workspace.addStar")}
         aria-label={t(file.starred ? "workspace.removeStar" : "workspace.addStar")} aria-pressed={Boolean(file.starred)}
         onClick={() => { keepFreshFile(file.id); run(() => updateFile(file.id, { starred: !file.starred })); }}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
-      <button className="editor-tool" type="button" title={t(can(file, "canMove") ? "workspace.move" : "workspace.askForAccess")} aria-label={t("workspace.move")}
+      <button className="editor-tool" type="button" data-tooltip={can(file, "canMove") ? t("workspace.move") : undefined}
+        title={can(file, "canMove") ? undefined : t("workspace.askForAccess")} aria-label={t("workspace.move")}
         disabled={!can(file, "canMove")} onClick={() => app.move()}><FolderInput size={18}/></button>
       {aiMark.activeText && (
         <span className="editor-view-only" data-testid="office-ai-text-mark" title={t("workspace.aiDisclosure.activeTextMeans")}>
@@ -933,9 +934,10 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
         const history = loaded?.session.collaboration?.history;
         const why = !history ? t("workspace.availableOnceTheServerIsConnected") : can(file, "canReadHistory") ? "" : t("workspace.askForAccess");
         return <button type="button" className="editor-round" disabled={Boolean(why)} aria-label={t("workspace.versionHistory")}
-          title={why ? `${t("workspace.versionHistory")}: ${why}` : t("workspace.versionHistory")} onClick={() => run(() => history!())}><History size={20}/></button>;
+          data-tooltip={why ? undefined : t("workspace.versionHistory")}
+          title={why ? `${t("workspace.versionHistory")}: ${why}` : undefined} onClick={() => run(() => history!())}><History size={20}/></button>;
       })()}
-      {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("workspace.comments")} title={t("workspace.comments")}
+      {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("workspace.comments")} data-tooltip={t("workspace.comments")}
         onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => comments.run!(context))}><MessageSquareText size={20}/></button>}
       {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
         <button key={action.id} className="secondary" disabled={!action.run}

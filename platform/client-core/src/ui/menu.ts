@@ -44,6 +44,10 @@ export interface MenuAction<C> {
   reason?: UnavailableReason;
   /** Returns a reason while the current state rules the action out, for example a page feature in a pageless document. */
   blocked?: (context: C) => UnavailableReason | false | undefined;
+  /** Layout of a submenu popup: standard vertical list (default) or a 3-column visual preset grid. */
+  layout?: "list" | "grid";
+  /** Three-level miniature markers (e.g. `["●", "○", "■"]` or `["1.", "a.", "i."]`) drawn in a visual preset grid tile. */
+  preview?: readonly [string, string, string];
   children?: MenuEntry<C>[];
 }
 

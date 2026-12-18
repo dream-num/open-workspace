@@ -1,9 +1,16 @@
 import {
-  BooleanNumber, DataStreamTreeTokenType, DocumentFlavor, DrawingTypeEnum, getDocsEmptySnapshot, IPermissionService, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
+  BaselineOffset, BooleanNumber, BuildTextUtils, DataStreamTreeTokenType, DEFAULT_DOCUMENT_PARAGRAPH_LINE_SPACING,
+  DEFAULT_DOCUMENT_PARAGRAPH_SPACE_ABOVE, DEFAULT_DOCUMENT_PARAGRAPH_SPACE_BELOW, DocumentFlavor, DrawingTypeEnum,
+  getDocsEmptySnapshot, HorizontalAlign, IPermissionService, IUniverInstanceService, mergeLocales, NamedStyleType,
+  resolveDocumentParagraphBullet, SpacingRule,
+  type DocumentDataModel, type IDocumentData,
 } from "@univerjs/core";
 import { DocSelectionManagerService, DocStateChangeManagerService, setDocumentPermissionValue } from "@univerjs/docs";
 import { UnitAction } from "@univerjs/protocol";
-import { getStyleInTextRange, SetDocZoomRatioCommand } from "@univerjs/docs-ui";
+import {
+  ChangeListNestingLevelCommand, getStyleInTextRange, SetDocZoomRatioCommand, SetInlineFormatFontSizeCommand,
+} from "@univerjs/docs-ui";
+import { DocumentEditArea } from "@univerjs/engine-render";
 import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { dressComments } from "./comment-look";
@@ -14,6 +21,8 @@ import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { resolveLicense } from "./license";
 import { editorTheme, syncEditorTheme } from "./theme";
+import { registerDocListCommands } from "./doc-list";
+import { pickFormatParagraph } from "./doc-list-plan";
 import { documentSurface } from "./doc-surface";
 import { extractDocParagraphFromStream, type ExtractedDocParagraph } from "./evidence-anchor";
 import type { EditorSession, MountEditor } from "./session";
@@ -35,6 +44,16 @@ export interface DocSession extends EditorSession {
   pageless: () => boolean;
   /** Reads the selected span or enclosing non-empty paragraph for "Use as evidence" (BP91). */
   activeParagraph: () => (ExtractedDocParagraph & { segmentId?: string }) | undefined;
+  /** Increases (+1) or decreases (-1) list nesting level for list items, or paragraph left indent for plain paragraphs. */
+  indent: (delta: 1 | -1) => Promise<boolean>;
+  /** Applies an automatic line spacing multiplier (e.g. 1, 1.15, 1.5, 2) to the selected paragraph(s). */
+  setLineSpacing: (multiplier: number) => Promise<boolean>;
+  /** Toggles space before or after the selected paragraph(s) between 10pt and 0pt, matching Google Docs. */
+  toggleParagraphSpace: (edge: "above" | "below") => Promise<boolean>;
+  /** Inserts a dynamic page number field into the active header/footer, opening the footer first when in the body. */
+  insertPageNumber: () => Promise<boolean>;
+  /** Steps the selected text's font size up or down by `delta` points, clamped to [1, 400]. */
+  stepFontSize: (delta: number) => Promise<boolean>;
 }
 
 /**
@@ -95,11 +114,67 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
 
     const pageless = () => model?.getDocumentStyle().documentFlavor !== DocumentFlavor.TRADITIONAL;
     const injector = univer.__getInjector();
+    registerDocListCommands(injector);
     const selections = injector.get(DocSelectionManagerService);
     const permissionService = injector.get(IPermissionService);
+    const bridge = commandBridge(univer);
     if (options.readOnly) setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);
+
+    const selectedParagraphs = () => {
+      const range = selections.getActiveTextRange();
+      const ranges = selections.getDocRanges() ?? [];
+      const activeRanges = ranges.length > 0 ? ranges : range ? [range] : [];
+      if (!model || activeRanges.length === 0) return undefined;
+      const segmentId = activeRanges[0].segmentId;
+      const body = model.getSelfOrHeaderFooterModel(segmentId)?.getBody();
+      if (!body) return undefined;
+      const paragraphs = BuildTextUtils.range.getParagraphsInRanges(activeRanges, body.paragraphs ?? [], body.dataStream ?? "");
+      return {
+        range: range ?? activeRanges[0],
+        segmentId,
+        body,
+        paragraphs,
+        representative: pickFormatParagraph(paragraphs, body.dataStream ?? ""),
+      };
+    };
+
+    const readSelectionFormat = () => {
+      const active = selectedParagraphs();
+      if (!active || !model) return {};
+      const { range, body, representative } = active;
+      const text = getStyleInTextRange(body, range, { ff: "Arial", fs: 11, ...model.getDocumentStyle().textStyle });
+      const paragraphStyle = representative?.paragraphStyle;
+      const snapshot = model.getSnapshot();
+      const bullet = representative ? resolveDocumentParagraphBullet(snapshot, representative) : undefined;
+      const align = paragraphStyle?.horizontalAlign === HorizontalAlign.CENTER ? "center" as const
+        : paragraphStyle?.horizontalAlign === HorizontalAlign.RIGHT ? "right" as const
+        : paragraphStyle?.horizontalAlign === HorizontalAlign.JUSTIFIED ? "justify" as const
+        : "left" as const;
+      const lineSpacing = paragraphStyle?.spacingRule === SpacingRule.EXACT
+        ? undefined
+        : paragraphStyle?.lineSpacing ?? DEFAULT_DOCUMENT_PARAGRAPH_LINE_SPACING;
+      return {
+        bold: text.bl === BooleanNumber.TRUE,
+        italic: text.it === BooleanNumber.TRUE,
+        underline: text.ul?.s === BooleanNumber.TRUE,
+        strikethrough: text.st?.s === BooleanNumber.TRUE,
+        superscript: text.va === BaselineOffset.SUPERSCRIPT,
+        subscript: text.va === BaselineOffset.SUBSCRIPT,
+        font: text.ff ?? undefined,
+        size: text.fs ?? undefined,
+        textColor: text.cl?.rgb ?? undefined,
+        highlightColor: text.bg?.rgb ?? undefined,
+        paragraphStyle: paragraphStyle?.namedStyleType ?? NamedStyleType.NORMAL_TEXT,
+        align,
+        listType: bullet?.listType,
+        lineSpacing,
+        spaceAbove: paragraphStyle?.spaceAbove?.v ?? DEFAULT_DOCUMENT_PARAGRAPH_SPACE_ABOVE,
+        spaceBelow: paragraphStyle?.spaceBelow?.v ?? DEFAULT_DOCUMENT_PARAGRAPH_SPACE_BELOW,
+      };
+    };
+
     return {
-      api: univerAPI, document, commands: commandBridge(univer),
+      api: univerAPI, document, commands: bridge,
       readOnly: (locked) => setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       // A standalone snapshot's catalog timestamp can move while the editor still holds the old text.
@@ -171,17 +246,44 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         return documentSurface(kind, file.id, range, saved && together ? model?.getRev() : undefined, before, Boolean(together));
       },
       // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
-      selectionFormat() {
-        const range = selections.getActiveTextRange();
-        const body = model?.getBody();
-        if (!range || !body) return {};
-        const text = getStyleInTextRange(body, range, { ff: "Arial", fs: 11, ...model?.getDocumentStyle().textStyle });
-        const paragraph = body.paragraphs?.find((entry) => entry.startIndex >= range.startOffset)?.paragraphStyle;
-        return {
-          bold: text.bl === BooleanNumber.TRUE, italic: text.it === BooleanNumber.TRUE, underline: text.ul?.s === BooleanNumber.TRUE,
-          strikethrough: text.st?.s === BooleanNumber.TRUE, font: text.ff ?? undefined, size: text.fs ?? undefined,
-          paragraphStyle: paragraph?.namedStyleType ?? NamedStyleType.NORMAL_TEXT,
-        };
+      selectionFormat: readSelectionFormat,
+      async indent(delta) {
+        const active = selectedParagraphs();
+        if (!active || !model) return false;
+        const snapshot = model.getSnapshot();
+        const hasList = active.paragraphs.some((paragraph) => Boolean(resolveDocumentParagraphBullet(snapshot, paragraph)));
+        if (hasList) return bridge.execute(ChangeListNestingLevelCommand.id, { type: delta });
+        const current = active.representative?.paragraphStyle?.indentStart?.v ?? 0;
+        const next = Math.max(0, Math.round(current + delta * 36));
+        return bridge.execute("doc-paragraph-setting.command", { paragraph: { indentStart: { v: next } } });
+      },
+      setLineSpacing: (multiplier) => bridge.execute("doc-paragraph-setting.command", {
+        paragraph: { lineSpacing: multiplier, spacingRule: SpacingRule.AUTO },
+      }),
+      toggleParagraphSpace(edge) {
+        const format = readSelectionFormat();
+        if (edge === "above") {
+          const next = (format.spaceAbove ?? 0) > 0 ? 0 : 10;
+          return bridge.execute("doc-paragraph-setting.command", { paragraph: { spaceAbove: { v: next } } });
+        }
+        const next = (format.spaceBelow ?? 0) > 0 ? 0 : 10;
+        return bridge.execute("doc-paragraph-setting.command", { paragraph: { spaceBelow: { v: next } } });
+      },
+      async insertPageNumber() {
+        if (!model || pageless()) return false;
+        const snapshot = model.getSnapshot();
+        const activeSegment = selections.getActiveTextRange()?.segmentId;
+        const inHeaderOrFooter = Boolean(activeSegment && (snapshot.headers?.[activeSegment] || snapshot.footers?.[activeSegment]));
+        if (!inHeaderOrFooter) {
+          const opened = await bridge.execute("doc.command.open-header-footer-panel", { editArea: DocumentEditArea.FOOTER });
+          if (!opened) return false;
+        }
+        return bridge.execute("doc.command.insert-header-footer-field", { unitId: file.id, fieldType: "PAGE" });
+      },
+      stepFontSize(delta) {
+        const current = readSelectionFormat().size ?? 11;
+        const next = Math.max(1, Math.min(400, Math.round(current + delta)));
+        return bridge.execute(SetInlineFormatFontSizeCommand.id, { value: next });
       },
       save: () => document.save(), dispose: () => { stopTheme(); univer.dispose(); },
       // @ in the body, a header, a footer or a shape, on a document shared through the workspace server (MN2).

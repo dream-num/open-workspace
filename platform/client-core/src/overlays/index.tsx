@@ -69,7 +69,7 @@ export function PopoverMenu({
         className="popover-trigger"
         aria-label={label}
         aria-describedby={describedBy}
-        title={customTooltip ? undefined : (title ?? label)}
+        data-tooltip={customTooltip ? undefined : title}
         data-ow-custom-tooltip={customTooltip ? "" : undefined}
         onPointerEnter={onTriggerPointerEnter}
         onPointerLeave={onTriggerPointerLeave}

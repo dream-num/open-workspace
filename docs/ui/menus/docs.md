@@ -17,13 +17,13 @@ Compared with Google Docs, whose menu structure was read from the live product o
 | File | Download › odt, rtf, html, epub, md | Disabled | The SDK cannot write these formats | |
 | Edit | Undo, Redo, Cut, Copy, Paste, Select all, Delete | Available | The Facade and `Doc*Command` | Select all and undo verified |
 | Edit | Find and replace | Available | `ui.operation.open-replace-dialog` | The command succeeds ⚠ The dialog's content was not checked |
-| Edit | Paste without formatting | Disabled | Not in the SDK | |
+| Edit | Paste without formatting | Available | `DocPasteSpecialCommand` with `{ value: "text" }` (`Mod+Shift+V`) | Verified |
 | View | Comments | Available | `docs.operation.toggle-comment-panel` | The comment panel opens |
 | View | Watermark | Added | Univer's watermark plugin, saved with the file | The command succeeds |
 | View | Mode, Show print layout, Show ruler, Show non-printing characters | Disabled | Not in the SDK | |
 | View | Full screen | Available | The browser's full screen | |
 | Insert | Image | Available | `doc.command.insert-float-image` | After a file is chosen there are 2 picture objects (with the shape inserted before) |
-| Insert | Table | Available | `CreateDocTableCommand`, 2×2 to 5×5 | `tables` is 1 |
+| Insert | Table | Available | `CreateDocTableCommand` (2×2 to 5×5) plus Custom table… (`DocCreateTableOperation`) | `tables` is 1 |
 | Insert | Building blocks | Adapted | Univer's three blocks in place of Google's templates: callout, code block, quote | `blockRanges` is 1, 2, 3 in turn |
 | Insert | Smart chips | Adapted | Becomes "Content controls": plain text, rich text, checkbox, dropdown, date, picture, `doc.command.insert-sdt` | Four kinds verified, `customRanges` growing each time. Rich text and picture ⚠ |
 | Insert | Link | Available | `doc.operation.show-hyper-link-edit-popup`. Text has to be selected first; the SDK does not insert a link at the cursor | With 5 characters selected, `url: https://example.com` is written |
@@ -36,27 +36,28 @@ Compared with Google Docs, whose menu structure was read from the live product o
 | Insert | Break › Section break (next page, continuous) | Available | `docs.operation.insert-section-break`, paged format only | `sectionBreaks` goes from 1 to 3 |
 | Insert | Break › Page break | Disabled | Not in the SDK | |
 | Insert | Page elements › Header, Footer | Available | `doc.command.open-header-footer-panel`, paged format only | `headers` and `footers` are 1 each |
-| Insert | Page elements › Page number | Disabled | Not in the SDK | |
+| Insert | Page elements › Page number | Available | Opens the footer when editing the body and inserts a `PAGE` field via `InsertHeaderFooterFieldCommand`, paged format only | Verified |
 | Insert | Table of contents | Available | `doc.operation.insert-table-of-contents`. The SDK inserts nothing when the document has no heading | Written when there is a level-one heading |
 | Insert | Footnote, Endnote | Available | `docs.operation.insert-footnote`, `insert-endnote`, paged format only | `customRanges` grows by 1 each |
 | Insert | Comment | Available | `docs.operation.start-add-comment`. Text has to be selected first | The comment "Looks good" is in the comment resource |
 | Insert | Bookmark | Disabled | Not in the SDK | |
 | Insert | Audio buttons, eSignature, Symbols, Tab | Absent | Google's own, or nothing to map to | |
-| Format | Text › bold, italic, underline, strikethrough, superscript, subscript | Available | `SetInlineFormat*Command` | Bold verified |
-| Format | Paragraph styles | Available | `SetParagraphNamedStyleCommand`: normal text, title, subtitle, heading 1 to 5 | Verified |
-| Format | Align & indent › the four alignments | Available | `Align*Command` | Verified |
-| Format | Align & indent › increase, decrease indent | Available | `doc.command.change-list-nesting-level`, acting on list items | List level 0 → 1 → 0 |
-| Format | Line & paragraph spacing | Available | `sidebar.operation.doc-paragraph-setting-panel` | The paragraph panel has indent and spacing |
+| Format | Text › bold, italic, underline, strikethrough, superscript, subscript, size | Available | `SetInlineFormat*Command` with selection checkmarks, plus Increase/Decrease font size | Bold verified |
+| Format | Paragraph styles | Available | `SetParagraphNamedStyleCommand`: normal text, title, subtitle, heading 1 to 5 (with selection checkmarks and shortcuts) | Verified |
+| Format | Align & indent › the four alignments | Available | `Align*Command` with selection checkmarks | Verified |
+| Format | Align & indent › increase, decrease indent, indentation options | Available | `ChangeListNestingLevelCommand` on list items, `DocParagraphSettingCommand` (`indentStart` ±36pt) on plain paragraphs, and Indentation options opening the paragraph panel | List level 0 → 1 → 0 and plain paragraph indent verified |
+| Format | Line & paragraph spacing | Available | Quick presets (Single, 1.15, 1.5, Double, Add/Remove space before/after paragraph) via `DocParagraphSettingCommand`, plus Custom spacing opening `sidebar.operation.doc-paragraph-setting-panel` | Verified |
 | Format | Columns › two, three | Available (Smart Docs only) | `doc.command.menu-insert-column-group` | Runs in Smart Docs without an error. Not shown in Docs |
 | Format | Columns › More options | Available (Docs only) | `sidebar.operation.doc-section-setting-panel` | ⚠ |
-| Format | Bullets & numbering | Available | `OrderListCommand`, `BulletListCommand`, `CheckListCommand` | Verified |
+| Format | Bullets & numbering | Available | `OrderListCommand` and `BulletListCommand` (each opening a 3×2 visual preset grid of the SDK's six presets) and `CheckListCommand`, skipping empty lines across multi-paragraph selections ([doc-list.ts](../../../modules/office/client/doc-list.ts)) | Verified |
 | Format | Headers & footers | Available | The same as "Page elements › Header" | |
+| Format | Page numbers | Available | Same as "Insert › Page elements › Page number", paged format only | Verified |
 | Format | Page orientation | Available | Opens the page setup dialog | |
 | Format | Switch to pageless format | Not offered | The two formats are two products, Docs and Smart Docs. The SDK's switch command drops headers, footers and other paged content | A new file's `documentFlavor` is 2 in Smart Docs and 1 in Docs |
 | Format | Table › insert rows and columns, delete rows and columns, delete table | Available | `DocTable*Command` | Verified |
 | Format | Image | Available | `sidebar.operation.doc-image` | The picture panel opens |
 | Format | Clear formatting | Available | `ui.command.clear-formatting` | The command succeeds ⚠ The format was not read back |
-| Format | Page numbers, Borders & lines | Disabled | Not in the SDK | |
+| Format | Borders & lines | Disabled | Not in the SDK | |
 | Tools | Word count | Available | The application's own: words split at white space, and each Chinese, Japanese or Korean character counts as a word | The message reads "Words: 5 · Characters: 26" |
 | Tools | Spelling and grammar, Accessibility | Disabled | Not in the SDK | |
 | Tools | Notification settings | Disabled | Waits for notifications | |
@@ -66,9 +67,9 @@ Compared with Google Docs, whose menu structure was read from the live product o
 
 ## Toolbar
 
-The entries and their order are Google Docs': undo, redo, print, paint format | zoom | paragraph style | font | font size | bold, italic, underline, text color, highlight color | link, comment, image | align (one button that opens left, center, right, justify), line and paragraph spacing | checklist, bullets, numbering, decrease indent, increase indent | clear formatting. Strikethrough is only under Format › Text, as at Google. There is no spelling button; the SDK has no spell check.
+The entries and their order are Google Docs': undo, redo, print, paint format | zoom | paragraph style (with visual heading previews) | font (with font-face previews) | font size | bold, italic, underline, text color (with active color bar), highlight color (with active color bar) | link, comment, image | align (horizontal 4-icon strip with dynamic trigger icon), line and paragraph spacing (quick spacing menu plus custom spacing) | checklist, bullets (3×2 visual preset grid), numbering (3×2 visual preset grid), decrease indent, increase indent | clear formatting. Strikethrough is only under Format › Text, as at Google. There is no spelling button; the SDK has no spell check.
 
-Style, font, size, bold, italic and underline show the format at the cursor (read from the SDK's selection service, see [editor.md](../editor.md)). For paint format only the command's success was confirmed ⚠.
+Style, font, size, bold, italic, underline, text/highlight colors, alignment, line spacing and list type show the format at the cursor (read from the SDK's selection service, see [editor.md](../editor.md)). For paint format only the command's success was confirmed ⚠.
 
 ## Comments
 

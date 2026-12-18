@@ -1250,10 +1250,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const file = copy ?? (entry.kind === "command" ? output : undefined);
           const made = flow ?? fileIn(file, live.record.workspace);
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
-          if (live.officeFiles) {
-            if (made && (copy || entry.id === "office.document.create" || entry.id === "office.document.export")) {
-              live.officeFiles.set(made.id, (file as { name: string }).name);
+          if (made && (copy || entry.id === "office.document.create" || entry.id === "office.document.export")) {
+            if (live.conversation && !live.shared && !live.bounded && !sources) {
+              const step = live.record.steps.find(step => step.call === call);
+              if (step) step.outputFile = made.id;
             }
+            live.officeFiles?.set(made.id, (file as { name: string }).name);
+          }
+          if (live.officeFiles) {
             // Only link IDs from authorized file operations, never a job ID or an arbitrary tool result.
             const sourceId = (input as { id?: unknown })?.id;
             const addressesFile = entry.acts?.some(act => act.resource === FILE_RESOURCE && act.target === "id");
@@ -1881,7 +1885,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const outcome = gate && !gate.allow ? gate.outcome : event.isError ? "failed" : "done";
           const reason = sources && outcome !== "done" ? sourceUnavailable : gate && !gate.allow ? gate.reason : event.isError ? clip(event.text, 300) : undefined;
           if (step) Object.assign(step, { outcome, endedAt: now(), ...(reason ? { reason } : {}) });
-          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" && !sources && !live.shared && !live.bounded?.captureDocument && !live.bounded?.omitReadSummary ? { summary: clip(event.text, 300) } : {}) });
+          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}),
+            ...(outcome === "done" && !sources && step?.outputFile && { outputFile: step.outputFile }),
+            ...(outcome === "done" && !sources && !live.shared && !live.bounded?.captureDocument && !live.bounded?.omitReadSummary ? { summary: clip(event.text, 300) } : {}) });
           void save(live);
         }
       },

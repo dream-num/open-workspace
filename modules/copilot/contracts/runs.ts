@@ -96,6 +96,8 @@ export interface RunStep {
   /** Whether the call named the run's target. */
   target: boolean;
   outcome: StepOutcome;
+  /** A confirmed Drive output of this call. Resolve its current metadata as the viewer. */
+  outputFile?: string;
   reason?: string;
   at: number;
   endedAt?: number;
@@ -188,7 +190,7 @@ export type RunEvent =
   | RunEventOf<"text.delta", { message: string; delta: string }>
   | RunEventOf<"text.done", { message: string; text: string }>
   | RunEventOf<"tool.started", { call: string; capability: string; title: string; effect: RunStep["effect"]; input: unknown; target: boolean }>
-  | RunEventOf<"tool.ended", { call: string; outcome: StepOutcome; reason?: string; summary?: string }>
+  | RunEventOf<"tool.ended", { call: string; outcome: StepOutcome; reason?: string; summary?: string; outputFile?: string }>
   | RunEventOf<"ask", { ask: RunAsk }>
   | RunEventOf<"answered", { ask: string; allowed: boolean }>
   | RunEventOf<"steered", { text: string; input?: "voice" }>

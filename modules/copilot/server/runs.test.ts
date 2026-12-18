@@ -953,8 +953,11 @@ test("a later task query records the completed Office copy, never an unrelated t
           const poll = tools.find(t => t.capability === "workspace.task.get")!;
           await exportFile.execute("submit", { id: "source", format: "xlsx" }, signal);
           await tools.find(t => t.capability === "office.tool.result")!.execute("read", { id: "office-job" }, signal);
-          await poll.execute("other", { id: "other" }, signal);
-          await poll.execute("finish", { id: "job" }, signal);
+          for (const id of ["other", "job"]) {
+            hooks.event({ type: "tool.started", call: id, tool: poll, input: { id } });
+            const result = await poll.execute(id, { id }, signal);
+            hooks.event({ type: "tool.ended", call: id, tool: poll, isError: result.isError, text: result.text });
+          }
           return { answer: JSON.stringify([...task.officeFiles!]), state: "done" };
         }).start(task, tools, hooks);
       },
@@ -962,7 +965,12 @@ test("a later task query records the completed Office copy, never an unrelated t
   });
   try {
     const started = await runs.start({ prompt: "Export an XLSX copy." }, ada);
-    for await (const _event of runs.follow(started.id, 0, ada, AbortSignal.timeout(5000))) { /* to its end */ }
+    const outputs = [];
+    for await (const event of runs.follow(started.id, 0, ada, AbortSignal.timeout(5000))) {
+      if (event.type === "tool.ended" && event.outputFile) outputs.push([event.call, event.outputFile]);
+    }
+    assert.deepEqual(outputs, [["job", "job-file"]]);
+    assert.deepEqual((await runs.read(started.id, ada)).steps.map(step => step.outputFile), [undefined, "job-file"]);
     const kept = await repository.run("default", started.id);
     assert.equal(kept?.answer, JSON.stringify([["source", null], ["job-file", "Stock.xlsx"]]));
     assert.deepEqual(kept?.artifacts.map(file => file.id), ["job-file"]);

@@ -168,6 +168,30 @@ async function waitFor<T>(fn: () => Promise<T | undefined>, timeoutMs = 6000): P
   throw new Error("Timed out waiting for async condition");
 }
 
+copilotScenario("BP56 F.6: HTTP and MCP share template IDs and preserve independent artwork changes", async (context, db) => {
+  const { ada, ok, mcpTool, app } = await setupWorkspace(context, db);
+  const client = await app("Template author", ada);
+  type Gallery = { templates: { id: string; theme: { headerArtwork: string } }[] };
+  type Draft = FormDefinition & { theme: { headerArtwork: string | null; accentColor: string } };
+  const gallery = await ok<Gallery>("forms.templates.list", {}, ada);
+  const listed = await mcpTool<Gallery>("forms_templates_list", {}, client.headers);
+  assert.equal(listed.isError, false);
+  assert.deepEqual(listed.value.templates.map((tpl) => tpl.id), gallery.templates.map((tpl) => tpl.id));
+  const template = gallery.templates.find((tpl) => tpl.id === "wedding-rsvp");
+  assert.ok(template);
+  const draft = await mcpTool<Draft>("forms_form_create", { title: "Our wedding", templateId: template.id }, client.headers);
+  assert.equal(draft.isError, false);
+  assert.equal(draft.value.theme.headerArtwork, template.id);
+  const { id, theme, questions } = draft.value;
+  const changed = await ok<Draft>("forms.form.update", { id, theme: { headerArtwork: "flower-order" } }, ada);
+  assert.equal(changed.theme.headerArtwork, "flower-order");
+  assert.equal(changed.theme.accentColor, theme.accentColor);
+  const cleared = await mcpTool<Draft>("forms_form_update", { id, theme: { headerArtwork: null } }, client.headers);
+  assert.equal(cleared.isError, false);
+  assert.equal(cleared.value.theme.headerArtwork, null);
+  assert.deepEqual(cleared.value.questions, questions);
+});
+
 copilotScenario("BP56 F.1: picking existing fields preserves the source schema and isolates respondents", async (context, db) => {
   const { ada, bob, ok, capability, mcpTool, app } = await setupWorkspace(context, db);
   const { id } = await ok<{ id: string }>("office.document.create", { kind: "base", name: "Requests" }, ada);

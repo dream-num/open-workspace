@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evaluateFormPath, formTemplates } from "@open-workspace/forms-contracts";
-import { localizeStarter } from "./starters.ts";
+import { evaluateFormPath, formTemplates, localizeStarter, validateFormStructure } from "@open-workspace/forms-contracts";
+
+test("each starter has its own artwork and palette and validates in both languages", () => {
+  assert.equal(formTemplates.length, 20);
+  assert.equal(new Set(formTemplates.map((form) => form.id)).size, formTemplates.length);
+  assert.equal(new Set(formTemplates.map((form) => form.theme.accentColor)).size, formTemplates.length);
+  for (const template of formTemplates) {
+    assert.equal(template.theme.headerArtwork, template.id);
+    for (const locale of ["en-US", "zh-CN"]) {
+      const form = localizeStarter(template, locale);
+      assert.deepEqual(validateFormStructure(form), [], template.id);
+      if (template.id === "wedding-rsvp") {
+        assert.deepEqual(evaluateFormPath(form, { "q-attend": "opt-1" }).visitedSectionIds, ["sec-main", "sec-details"]);
+        assert.deepEqual(evaluateFormPath(form, { "q-attend": "opt-2" }).visitedSectionIds, ["sec-main"]);
+      }
+    }
+  }
+  const template = formTemplates[0];
+  const validate = (headerArtwork: string | null) => validateFormStructure({ ...template, theme: { ...template.theme, headerArtwork } });
+  assert.deepEqual(validate(null), []);
+  assert.equal(validate("https://example.com/art.webp")[0].field, "theme.headerArtwork");
+});
 
 test("Chinese form starters translate the full draft without changing branching or quiz answers", () => {
   for (const template of formTemplates) {

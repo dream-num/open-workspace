@@ -19,6 +19,7 @@ import {
   formatAnswerForTable,
   formTemplates,
   gradeQuizResponse,
+  localizeStarter,
   questionTypesForField,
   sanitizeResponseForRespondent,
   templateById,
@@ -57,7 +58,7 @@ import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import { agentCall } from "@open-workspace/server-core/agents";
-import { localizeStarter, starterDefaults } from "./starters.ts";
+import { starterDefaults } from "./starters.ts";
 import { draftFormWithModel, suggestOptionsWithModel, suggestQuestionsWithModel, summarizeResponsesWithModel } from "./ai.ts";
 import { FormsPublicRateLimiter, generateLocalChallenge, hashClientIp, verifyChallengeToken } from "./challenge.ts";
 import type { FormsRepository, StoredForm, StoredFormResponse } from "./repository.ts";

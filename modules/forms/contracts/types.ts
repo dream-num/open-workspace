@@ -83,6 +83,8 @@ export interface FormSection extends BaseFormSection, FormCopy {
 export const textSizes = [10, 12, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36] as const;
 export type TextRole = "header" | "question" | "body";
 export interface FormTheme extends BaseFormTheme {
+  /** A local illustration key. External header images take precedence. */
+  headerArtwork?: string | null;
   header?: FormCopy;
   typography?: Partial<Record<TextRole, { font?: BaseFormTheme["fontStyle"]; size?: number }>>;
 }
@@ -316,7 +318,7 @@ export interface FormTemplateDefinition {
   zhName: string;
   description: string;
   zhDescription: string;
-  category: "events" | "feedback" | "hr" | "operations" | "education";
+  category: "events" | "feedback" | "hr" | "operations" | "education" | "orders";
   theme: FormTheme;
   sections: FormSection[];
   questions: FormQuestion[];

@@ -677,7 +677,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
         if (typeof requested === "object" && "summarize" in requested) {
           atEnd.current = true;
           void say(requested.prompt, "text", undefined, undefined, { attachments: [requested.summarize], summarizeAttachment: true });
-        } else if (typeof requested === "object") { if (!field.current?.value) prompt.reset(requested.starter); }
+        } else if (typeof requested === "object") prompt.fillIfEmpty(requested.starter);
         else if (requested) resetComposer(requested);
         requestAnimationFrame(prompt.focus);
       }

@@ -76,6 +76,10 @@ export function usePromptDraft(onEdit: (text: string) => void) {
     set({ text, tokens });
     setCaret(text.length);
   }
+  function fillIfEmpty(text: string) {
+    // Restoring a scoped draft and receiving an app starter can happen in the same render.
+    set(current => current.text ? current : { text, tokens: [] });
+  }
   function apply(edit: Edit) {
     pending.current = edit.caret;
     setCaret(edit.caret);
@@ -167,7 +171,7 @@ export function usePromptDraft(onEdit: (text: string) => void) {
     }
     return result + text.slice(from);
   }
-  return { ...draft, field, editor, caret, setCaret, focus, reset, update, serialize, replace, history, keys, typed };
+  return { ...draft, field, editor, caret, setCaret, focus, reset, fillIfEmpty, update, serialize, replace, history, keys, typed };
 }
 
 /** Keep the plain textarea as the shared voice input's selection mirror, as in the Chat composer. */

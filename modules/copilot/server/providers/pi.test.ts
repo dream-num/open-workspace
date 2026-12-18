@@ -51,15 +51,16 @@ function recorder(gate: (tool: AgentTool, input: unknown) => GateAnswer = () => 
   return { hooks, events, after };
 }
 
-test("a skill directory keeps its retrieval instructions without advertising unavailable history", async () => {
+test("a skill directory keeps its retrieval instructions without advertising absent tools or history", async () => {
   const { models, asked } = scriptedModels([{ text: "OK" }]);
   await piProvider(models).start({
     system: "S", history: [], prompt: "Hello", use: "copilot.chat", maxTurns: 2, context,
-    contextSources: { skills: async () => [] },
+    initialTools: [], contextSources: { skills: async () => [] },
   }, [], recorder().hooks).done;
+  assert.deepEqual(asked[0].tools?.map(tool => tool.name), ["read_workspace_context"]);
   const reader = asked[0].tools!.find(tool => tool.name === "read_workspace_context")!;
   assert.match(reader.description, /exact source/);
-  assert.doesNotMatch(reader.description, /UTC/);
+  assert.doesNotMatch(reader.description, /UTC|find_workspace_tools|settings/);
 });
 
 test("a selected worksheet binds identifiers before checks and never accepts a different target", async () => {

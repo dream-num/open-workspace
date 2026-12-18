@@ -110,7 +110,8 @@ function ChartView({ chart }: { chart: Chart }) {
 function ItemContent({ item }: { item: Item }) {
   return <>
     {item.image && <AnswerImage src={item.image} alt={item.label}/>}
-    <span dir="auto">{item.text}</span>
+    <span dir="auto">{item.text.split(/(\*\*[^*\n]+\*\*)/g).map((part, i) =>
+      i % 2 ? <strong key={i}>{part.slice(2, -2)}</strong> : part)}</span>
     {item.progress !== undefined && <div className="cp-progress"><progress aria-label={item.label} max={100} value={item.progress}/><bdi>{item.progress}%</bdi></div>}
   </>;
 }

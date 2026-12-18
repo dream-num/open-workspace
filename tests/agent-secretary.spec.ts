@@ -119,7 +119,8 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
       view({ kind: "line", title: "Units", labels: ["Mon", "Tue"], series: [{ name: "Plan", values: [3, 5] }, { name: "Actual", values: [2, 8] }] }),
       view({ kind: "tabs", title: "Batches", items: [{ label: "First", text: "In review" }, { label: "Second", text: "Awaiting delivery" }] }),
       "```mermaid\nflowchart TD\nA[Collect] -- ready --> B[Review]\nstyle B fill:#00776a\n```",
-      view({ kind: "timeline", title: "Dates", items: [{ date: "March 7", text: "Check quantities" }] }),
+      view({ kind: "bar", title: "Hours", items: [{ label: "Day", text: "5 to 7" }, { label: "Night", text: "Unconfirmed" }] }),
+      view({ kind: "timeline", title: "Dates", items: [{ date: "March 7", text: "Check **quantities**" }] }),
       view({ kind: "form", title: "Review", fields: [{ label: "Topic", type: "text" }, { label: "Day", type: "select", options: ["Mon", "Tue"] }] }),
       "```workspace-html\n<style>main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));padding:32px}</style><main><h1>Batch plan</h1></main><details><summary>Owners</summary>Marketing</details><script>bad()</script><img src='https://example.invalid/pixel'>\n```",
       "```html\n<h2>Source only</h2>\n```",
@@ -147,6 +148,8 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
     await expect(turn.locator("progress")).toHaveAttribute("value", "80");
     await expect(turn.locator(".cp-node")).toHaveText(["Collect", "Review"]);
     await expect(turn.locator(".cp-items-timeline")).toContainText("March 7");
+    await expect(turn.locator(".cp-items-columns")).toContainText("Unconfirmed");
+    await expect(turn.locator(".cp-items-timeline span strong")).toHaveText("quantities");
     await expect(turn.locator(".cp-plot polyline")).toHaveCount(2);
     await expect(turn.locator(".cp-readout bdi")).toHaveText(["5", "8"]);
     const scale = turn.locator(".cp-scale");
@@ -198,6 +201,35 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await turn.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await info.attach("rich-answer-phone", { body: await turn.locator('[data-kind="line"]').screenshot(), contentType: "image/png" });
+  } finally {
+    await server.stop();
+    await model.close();
+  }
+});
+
+test("a private reply keeps only the edited answer after a reload (COP-08, WSA-025)", async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const server = await freshServer(WITH_AI + ",chat", "embedded");
+  const model = await startModelStub();
+  try {
+    await prepareSecretary(page, server, model);
+    const prompt = "The lab can inspect the samples on Monday. Reply without promising a result date.";
+    const draft = "The lab can inspect the samples on Monday. We have no result date yet.";
+    const responses = [
+      { promptIncludes: prompt, text: "```workspace-draft\nWe guarantee same-day results.\n```" },
+      { promptIncludes: prompt, text: JSON.stringify({ texts: { p0: [{ quote: "The lab can inspect the samples on Monday", text: draft }] } }) },
+    ];
+    await page.request.post(`http://127.0.0.1:${model.port}/stub/script`, { data: { model: "gpt-4.1", responses } });
+    await page.goto(server.origin + "/#/chat/agent");
+    const composer = page.locator(".cp-composer textarea");
+    await composer.fill(prompt);
+    await composer.press("Enter");
+    const reply = page.locator(".cp-turn .cp-answer-draft textarea");
+    await expect(reply).toHaveValue(draft, { timeout: 30_000 });
+    await page.reload();
+    await expect(reply).toHaveValue(draft);
+    await expect(composer).toHaveValue("");
+    await info.attach("checked-reply", { body: await page.locator(".cp-turn").screenshot(), contentType: "image/png" });
   } finally {
     await server.stop();
     await model.close();

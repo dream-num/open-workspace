@@ -1312,7 +1312,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
             </div>}
           </div>
           {!blocked && (privateThread ? privateRecorder : <Suspense fallback={null}>
-            <VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} showSettings={false} {...(hints.length ? { hints } : {})}/>
+            <VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} richEditor={prompt.editor} onText={heard} showSettings={false} {...(hints.length ? { hints } : {})}/>
           </Suspense>)}
           {going && !draft.trim()
             ? <button type="button" className="cp-round cp-stop" aria-label={t("copilot.stop")} title={t("copilot.stop")} onClick={() => void stop()}><StopCircle size={20} aria-hidden/></button>

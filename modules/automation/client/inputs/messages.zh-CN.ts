@@ -5361,6 +5361,8 @@ export default {
   "flows.actionInput.organization.invitation.enter.destination.id.hint": "要加入的组织中的文档或聊天空间。",
   "flows.actionInput.organization.orgchart.get.departmentId.hint": "按可见部门筛选组织架构，显示负责人和汇报起点。",
   "flows.actionInput.organization.orgchart.get.userId.hint": "填写汇报链的中心用户标识，未指定用户和部门时默认为本人。",
+  "flows.actionInput.organization.member.list.responsibilitiesFor.hint": "填写成员 ID，仅返回该成员及其业务和群组职责。仅限管理范围不受限制的管理员使用。",
+  "flows.actionInput.organization.member.list.responsibilitiesFor.label": "查询职责的成员 ID",
   "flows.actionInput.organization.people.get.ids.hint": "填写要读取的标识。",
   "flows.actionInput.organization.people.search.among.hint": "优先显示已在此处的用户，不扩大可见范围。",
   "flows.actionInput.organization.people.search.ids.hint": "仅匹配指定标识的可见条目，空列表不匹配任何条目。",

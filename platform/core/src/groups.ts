@@ -86,6 +86,8 @@ export function collaborationGroup(group: { kind?: string; policyOnly?: boolean;
 }
 
 export interface GroupDetail {
+  /** Custom thumbnail on a single group's profile. Browse omits image data. */
+  picture?: string;
   preference?: GroupPreference;
   joinedAt?: number;
   automatic?: boolean;

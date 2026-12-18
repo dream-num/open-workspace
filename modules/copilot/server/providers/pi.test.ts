@@ -518,6 +518,21 @@ test("an interpretation is independent of predicted effects in chart commentary"
   assert.equal(result.answer, chart + "\n\n" + revised);
 });
 
+test("an incomplete table edit keeps the original values instead of showing the working outline", async () => {
+  const prompt = "Sort 12 books into 3 equal groups. Give each group a name.";
+  const table = (cell: string) => [
+    "The books are divided evenly.",
+    "| Group | Books |", "|---|---|", "| Oak | 4 |", "| Pine | " + cell + " |", "| Ash | 4 |",
+  ].join("\n");
+  for (const cell of ["[fill]", "?", "", "4 books"]) {
+    const { models, asked } = scriptedModels([{ text: table("4") }, { text: JSON.stringify({ texts: { p0: table(cell) } }) }]);
+    const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
+      answerReview: { question: prompt } }, [], recorder().hooks).done;
+    assert.match(asked[1].messages.at(-1)!.content as string, /Pine \| \[fill\]/);
+    assert.equal(result.answer, table(cell === "4 books" ? cell : "4"));
+  }
+});
+
 test("the editor reconstructs an explanation from quoted data without seeing speculative assertions", async () => {
   const data = '{"threshold":3,"closed":true}';
   const prompt = "What is known from " + data + "? Retain the record.";

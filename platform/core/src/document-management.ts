@@ -427,6 +427,24 @@ export interface OrgTemplateSummary {
 }
 
 export const officeTemplateEvents = {
+  typeChanged: {
+    type: "office.template.type.changed",
+    version: 1,
+    resource: "office.template",
+    description: "A template type was created, renamed, reordered, retired or restored.",
+    data: {
+      type: "object",
+      required: ["id", "scope", "kind", "action", "version"],
+      properties: {
+        id: { type: "string", description: "The template type id." },
+        scope: { enum: [...TEMPLATE_SCOPES], description: "The publication scope." },
+        departmentId: { type: "string", description: "The target department when scoped to one." },
+        kind: { enum: [...ORG_TEMPLATE_KINDS], description: "The editor of entries of this type." },
+        action: { enum: ["created", "updated", "retired", "restored"], description: "What happened to the template type." },
+        version: { type: "integer", description: "The template type version." },
+      },
+    },
+  },
   changed: {
     type: "office.template.org.changed",
     version: 1,

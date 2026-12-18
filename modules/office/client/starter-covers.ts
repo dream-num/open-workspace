@@ -58,6 +58,26 @@ import reflection from "./covers/smartdoc/reflection.webp?no-inline";
 import intentions from "./covers/smartdoc/intentions.webp?no-inline";
 import outline from "./covers/smartdoc/outline.webp?no-inline";
 import timetable from "./covers/smartdoc/timetable.webp?no-inline";
+import ridgeview from "./covers/slide/ridgeview.webp?no-inline";
+import courtyard from "./covers/slide/courtyard.webp?no-inline";
+import fieldwork from "./covers/slide/fieldwork.webp?no-inline";
+import nightshift from "./covers/slide/nightshift.webp?no-inline";
+import glow from "./covers/slide/glow.webp?no-inline";
+import boldstudio from "./covers/slide/boldstudio.webp?no-inline";
+import swot from "./covers/slide/swot.webp?no-inline";
+import perspective from "./covers/slide/perspective.webp?no-inline";
+import sprout from "./covers/slide/sprout.webp?no-inline";
+import tailwind from "./covers/slide/tailwind.webp?no-inline";
+import medialab from "./covers/slide/medialab.webp?no-inline";
+import introduce from "./covers/slide/introduce.webp?no-inline";
+import incident from "./covers/slide/incident.webp?no-inline";
+import offsite from "./covers/slide/offsite.webp?no-inline";
+import watergarden from "./covers/slide/watergarden.webp?no-inline";
+import prototype from "./covers/slide/prototype.webp?no-inline";
+import evergreen from "./covers/slide/evergreen.webp?no-inline";
+import silverprint from "./covers/slide/silverprint.webp?no-inline";
+import millinery from "./covers/slide/millinery.webp?no-inline";
+import plotline from "./covers/slide/plotline.webp?no-inline";
 
 /** Only URLs ship with the gallery. The browser loads editor captures on demand. */
 export const starterCovers: Record<string, string> = {
@@ -121,4 +141,24 @@ export const starterCovers: Record<string, string> = {
   intentions,
   outline,
   timetable,
+  ridgeview,
+  courtyard,
+  fieldwork,
+  nightshift,
+  glow,
+  boldstudio,
+  swot,
+  perspective,
+  sprout,
+  tailwind,
+  medialab,
+  introduce,
+  incident,
+  offsite,
+  watergarden,
+  prototype,
+  evergreen,
+  silverprint,
+  millinery,
+  plotline,
 };

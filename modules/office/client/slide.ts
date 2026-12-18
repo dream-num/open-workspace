@@ -272,8 +272,10 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     const loaded = together && await together.loadUnit(univer, "slide", file.id, !options.view) ? api.getPresentation(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this presentation.");
     const template = localTemplate(file.templateId, locale);
-    const templatePages = !data ? template?.slides?.map(({ title }) =>
-      createSlideByLayout({ layoutType: SlidePageLayoutTypeEnum.Blank, name: title })) : undefined;
+    const templatePages = !together && !data && template?.kind === "slide"
+      ? template.slides?.map(({ title }) => createSlideByLayout({ layoutType: SlidePageLayoutTypeEnum.Blank, name: title }))
+        ?? await (await import("./slide-starters")).starterSlides(template.id)
+      : undefined;
     const initial = data ? rebindSnapshotUnitId(data as ISlideData, file.id) : undefined;
     const deck = loaded || api.createPresentation({
       ...initial,

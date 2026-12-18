@@ -10,7 +10,7 @@ import {
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema } from "@open-workspace/core/files";
 import { libraryAccess, templateConflict, type LibraryServices } from "./template-access.ts";
-import { requireSelfContained, templateUpload } from "./template-upload.ts";
+import { bindTemplateImages, requireSelfContained, templateUpload } from "./template-upload.ts";
 import { typeCapabilities } from "./template-types.ts";
 import { rebindSnapshotUnitId } from "./snapshot-unit.ts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -316,6 +316,7 @@ export function orgTemplateCapabilities(options: LibraryServices & {
     }
     const loaded = await (collaboration ?? documents).read(caller, source.id);
     const snapshot = loaded.snapshot ?? defaultBlankSnapshot(kind, randomUUID(), title);
+    if (kind === "pdf") bindTemplateImages(snapshot);
     // Freeze the source's pictures, so every new copy owns its own Drive parts.
     if (blobs && documents.part) {
       await assertPictures(context.workspace, snapshot, async name => (await documents.part!(caller, source.id, name, "export"))?.size);

@@ -1,4 +1,5 @@
-import { DocumentFlavor } from "@univerjs/core";
+import { DocumentFlavor, ImageSourceType } from "@univerjs/core";
+import { PdfAssetStorageKind } from "@univerjs-pro/pdfs";
 import { isOrgTemplateKind, type OrgTemplateKind } from "@open-workspace/core/document-management";
 import { UNIVER_RELEASE } from "@open-workspace/core/files";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -71,6 +72,36 @@ function check(value: unknown, depth = 0) {
   }
 }
 
+// Exchange retains the original PDF for export. Its canvas looks up each decoded
+// image by asset id in the unit's bindings. Carry only local streams into the
+// existing picture pipeline, which gives them new Drive parts on first open.
+export function bindTemplateImages(snapshot: unknown) {
+  if (!object(snapshot) || snapshot.schema !== "univer-pdf-unit" || !object(snapshot.document)) return;
+  const assets = snapshot.document.assets;
+  if (!object(assets) || !object(assets.streams)) return;
+  if (Object.values(assets.streams).some(stream => object(stream) && stream.storage === "external-file")) return invalid();
+  if (!object(assets.images)) return;
+  const bindings = snapshot.resourceBindings ?? {};
+  if (!object(bindings)) return invalid();
+  let encodedBytes = 0;
+  for (const [id, image] of Object.entries(assets.images)) {
+    if (!object(image) || image.id !== id || Object.hasOwn(bindings, id) || typeof image.decodedAssetId !== "string") continue;
+    const stream = assets.streams[image.decodedAssetId];
+    if (!object(stream) || stream.storage !== "inline-base64" || typeof stream.value !== "string") continue;
+    const mimeType = stream.mimeType;
+    if (typeof mimeType !== "string" || !/^image\/(jpeg|png|webp)$/.test(mimeType)) continue;
+    if (["__proto__", "constructor", "prototype"].includes(id)) return invalid();
+    // Several images can point at the same stream. Bound the expanded bindings too.
+    encodedBytes += stream.value.length;
+    if (encodedBytes > WHOLE_FILE) return invalid();
+    bindings[id] = {
+      kind: PdfAssetStorageKind.UNIVERSER_RESOURCE, mimeType, byteLength: Buffer.byteLength(stream.value, "base64"),
+      source: `data:${mimeType};base64,${stream.value}`, imageSourceType: ImageSourceType.BASE64,
+    };
+    snapshot.resourceBindings = bindings;
+  }
+}
+
 export async function requireSelfContained(data: unknown) {
   check(data);
   if (!await embeddedPicturesOnly(data)) return invalid();
@@ -104,6 +135,7 @@ export async function templateUpload(raw: string, title: string) {
   if (!object(file) || file.sdk !== UNIVER_RELEASE || typeof file.kind !== "string" || !isOrgTemplateKind(file.kind)) return invalid();
   const { kind, data } = file;
   if (!object(data) || !data.id || typeof data.id !== "string" || !matches(kind, data)) return invalid();
+  if (kind === "pdf") bindTemplateImages(data);
   await requireSelfContained(data);
   return { kind, snapshot: data, preview: excerpt(kind, data) || title };
 }

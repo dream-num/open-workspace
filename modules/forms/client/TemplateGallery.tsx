@@ -78,7 +78,7 @@ function PreviewAnswer({ question }: { question: FormQuestion }) {
     return (
       <span className="fm-mini-options fm-mini-select">
         <span>{question.options?.[0]?.label}</span>
-        <CircleChevronDown size={8} />
+        <CircleChevronDown size={14} />
       </span>
     );
   }

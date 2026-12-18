@@ -236,10 +236,21 @@
   font-size: 4.2cqi;
 }
 
+.fm-mini-question:has(.fm-mini-select) {
+  position: relative;
+  padding-inline-end: 24px;
+}
+
 .fm-mini-select {
-  width: 58%;
-  justify-content: space-between;
+  width: 72%;
   border-block-end: 1px solid var(--ow-color-outline-variant);
+}
+
+.fm-mini-select svg {
+  position: absolute;
+  inset-inline-end: 4cqi;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
 }
 
 .fm-mini-radio,

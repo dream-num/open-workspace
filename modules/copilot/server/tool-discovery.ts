@@ -30,6 +30,8 @@ export function groupMailPolicy(prompt: string) {
 
 /** A written preview must not turn into a pending execution request. */
 export function groupMailPreview(prompt: string) {
+  // Admin's copy-to-assistant requests apply to every external mail scope.
+  if (/\bdo not change settings\b|\u6682\u4e0d\u6539\u8bbe\u7f6e/iu.test(prompt)) return true;
   return /\b(?:preview only|(?:plan|proposal) first|wait for (?:my )?(?:approval|confirmation)|do not (?:apply|make changes|modify) (?:yet|anything))\b|\u7b49\u6211\u786e\u8ba4|\u5148[^.!?\u3002\uff01\uff1f\n]{0,24}\u65b9\u6848|(?:\u5148|\u73b0\u5728|\u6682\u65f6)\u4e0d\u8981(?:\u4fee\u6539|\u6539\u52a8)/iu.test(prompt);
 }
 

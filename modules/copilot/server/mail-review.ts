@@ -7,22 +7,25 @@ const conflict = "The group address or its policy changed since the previous rev
 /** Keep the reviewed group ID, address hash and version in the existing private step record.
  * The written explanation may be excerpted and is never a source of version numbers.
  */
-export function addressReview(previous?: StoredRun) {
-  const before = previous?.state === "done" ? previous.steps.flatMap(s =>
-    s.outcome === "done" && s.addressReview ? [s.addressReview] : []) : [];
+export function addressReview(history: Pick<StoredRun, "state" | "steps">[]) {
+  // Only successful acts are recorded. A later failed act does not roll back earlier saves in a plan.
+  const before = history.flatMap(turn => turn.state === "done" ? turn.steps.flatMap(s => s.addressReviews ?? []) : []);
   const current = new Map<string, { changed: boolean; version: string; address: string; outbound?: boolean }>();
-  function record(step: StoredRun["steps"][number] | undefined, output: unknown) {
+  function record(step: StoredRun["steps"][number] | undefined, capability: string, output: unknown) {
+    if (capability !== "mail.external.get" && capability !== "mail.external.set") return output;
     if (!step || !output || typeof output !== "object") return output;
     const { groupId, version, address, own } = output as {
       groupId?: string; version?: string; address?: string; own?: { outbound?: boolean };
     };
     if (!groupId || !address || !version) return output;
     const addressHash = createHash("sha256").update(address).digest("hex");
-    step.addressReview = { groupId, addressHash, version };
+    // One approval step may cover several groups and include its own verification reads.
+    const review = { groupId, addressHash, version };
+    (step.addressReviews ??= []).push(review);
     // A successful write establishes the version for our own read-back. Its receipt omits
     // member permissions, so direct the assistant to the authorized read before reporting them.
-    if (step.capability === "mail.external.set") {
-      before.push(step.addressReview);
+    if (capability === "mail.external.set") {
+      before.push(review);
       current.delete(groupId);
       return { saved: true, version, verify: { tool: "mail_external_get", input: { scope: "address", id: groupId } },
         next: "Read this address now. Report the verified effective policy, sources and member permissions." };
@@ -58,5 +61,5 @@ export function addressReview(previous?: StoredRun) {
       throw new WorkspaceError("invalid_input", "Copy own.outbound to preserve it. Use inheritOutbound only when explicitly asked to remove that override.");
     }
   }
-  return { record, check };
+  return { record, check, hasPrevious: before.length > 0 };
 }

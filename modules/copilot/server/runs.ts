@@ -599,7 +599,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const ask = live && [...live.asks.values()][0]?.ask;
     const { workspace: _workspace, user: _user, artifacts: _artifacts, voiceBlob, context, steps, ...rest } = record;
     const flowDraft = record.artifacts.find(ref => ref.type === "automation.flow")?.id;
-    const shown = { ...rest, ...(flowDraft && { flowDraft }), steps: steps.map(({ pendingRequest: _request, addressReview: _review, ...step }) => step) };
+    const shown = { ...rest, ...(flowDraft && { flowDraft }), steps: steps.map(({ pendingRequest: _request, addressReviews: _reviews, ...step }) => step) };
     const attachments = recordAttachments(record);
     const cleanContext = context && "providerId" in context
       ? (() => {
@@ -1251,7 +1251,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           let material = live.bounded?.material ? live.bounded.material(output) : output;
           if (live.mailReview && (entry.id === "mail.external.get" || entry.id === "mail.external.set")) {
-            material = live.mailReview.record(live.record.steps.find(step => step.call === call), material);
+            material = live.mailReview.record(live.record.steps.find(step => step.call === call), entry.id, material);
           }
           if (live.bounded?.material && material === undefined) {
             const t = await copilotMessages(live.base);
@@ -1493,6 +1493,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
                 if (live.self) await options.agents?.prepare(now);
                 await requireKeptRun(live);
                 const output = await registry.execute(act.capability, act.input, now, signal);
+                live.mailReview?.record(live.record.steps.find(step => step.call === call), act.capability, output);
                 done.push({ capability: act.capability, output: output ?? null });
               } catch (error) {
                 done.push({ capability: act.capability, error: isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error) });
@@ -2263,7 +2264,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         ...(talksWithItsPerson(context, mention) ? { conversation: true as const } : {}),
       };
       // The run is the person's agent at work: made at their first use, named on every call it makes.
-      if (live.conversation && !sources && !bounded && !meeting) live.mailReview = addressReview(earlier.at(-1));
+      if (live.conversation && !sources && !bounded && !meeting) live.mailReview = addressReview(earlier.slice(-HISTORY));
       if (self) live.self = self;
       lives.set(runKey(record.workspace, record.id), live);
       emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used, ...(storedAttachments ? { attachments: structuredClone(storedAttachments) } : {}) });
@@ -2281,7 +2282,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // Explicit workflows have their own tool contracts. Ordinary typed and spoken turns share discovery.
         const searchable = Boolean(provider.toolDiscovery && !setup && !sources && !bounded && !identity && !live.flowProposal && !live.namedFlow && !mention);
         const listPolicy = searchable && live.conversation && !meeting && !storedAttachments?.length && !chosen?.used.length && groupMailPolicy(prompt);
-        const previewList = listPolicy && groupMailPreview(prompt);
+        const previewList = (listPolicy || (live.mailReview && /^@admin-group-mail\s/i.test(prompt.trim()))) && groupMailPreview(prompt);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
         const includePlan = Boolean(!previewList && !sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin)));
         // A flow may not substitute a Drive search or personal export for
@@ -2415,7 +2416,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           fileSummary ? "Summarize only the supplied file. For archives identify the members read and disclose members without text. If truncated, state that the summary covers only the available excerpt. For a spreadsheet or database, name the worksheet or table actually read." : "",
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
           pages?.history ? "There are " + previous.length + " earlier turns in the history source. Inline messages and individual pages may be excerpts." : "",
-          pages ? pageGuide(pages, chosen, runbook?.name, !previewList && earlier.at(-1)?.steps.some(s => s.outcome === "done" && s.addressReview))
+          pages ? pageGuide(pages, chosen, runbook?.name, !previewList && live.mailReview?.hasPrevious)
             : skillsBlock(chosen?.applied ?? [], context.actor.name),
           listPolicy && !runbook ? "Changing group email delivery or send-as permissions requires a workspace administrator. A group owner or manager role alone is insufficient." : "",
           live.linkEvidence ? "For an exact URL, compare multiple search results. Prefer the dedicated page over a general index. Return only a URL present in the results." : "",

@@ -32,6 +32,8 @@ import type { Profiles } from "./profile.ts";
 import { createAgents } from "./workspace-agent.ts";
 import { createPolicy, policySettings } from "./policy.ts";
 import { createRuns, talksWithItsPerson } from "./runs.ts";
+import { addressReview } from "./mail-review.ts";
+import type { StoredRun } from "./repository.ts";
 import { situation } from "./prompt.ts";
 import { ADMIN_CONTEXT_PROVIDER } from "@open-workspace/core/surface";
 import { serverSkills } from "@open-workspace/server-core/server-skills";
@@ -1080,6 +1082,37 @@ test("a run reads its prompt's times in a frame fixed at its start; an ambiguous
   runs.close();
 });
 
+test("BP25: planned saves and reads retain each reviewed version across a clarification", () => {
+  const step = (capability: string): StoredRun["steps"][number] => ({
+    call: capability, capability, effect: "none", outcome: "done", at: 1, target: false, title: capability,
+  });
+  const view = (groupId: string, version: string) => ({ groupId, address: groupId + "@example.test", version, own: {} });
+  const first = addressReview([]);
+  const reads = ["west", "east"].map(group => {
+    const read = step("mail.external.get");
+    first.record(read, read.capability, view(group, "0"));
+    return read;
+  });
+  const proposal = { state: "done" as const, steps: reads };
+  const approved = addressReview([proposal]);
+  const plan = step("ask_for_plan");
+  for (const group of ["west", "east"]) {
+    approved.record(plan, "mail.external.set", view(group, "1"));
+    const result = approved.record(plan, "mail.external.get", view(group, "1"));
+    assert.ok(!Object.hasOwn(result as object, "reviewConflict"));
+  }
+  const next = addressReview([proposal, { state: "done", steps: [plan] }, { state: "done", steps: [] }]);
+  for (const group of ["west", "east"]) {
+    const read = step("mail.external.get");
+    assert.ok(!Object.hasOwn(next.record(read, read.capability, view(group, "1")) as object, "reviewConflict"));
+    assert.ok(Object.hasOwn(next.record(read, read.capability, view(group, "2")) as object, "reviewConflict"));
+  }
+  plan.outcome = "failed";
+  const partial = addressReview([proposal, { state: "done", steps: [plan] }]);
+  const read = step("mail.external.get");
+  assert.ok(!Object.hasOwn(partial.record(read, read.capability, view("east", "1")) as object, "reviewConflict"));
+});
+
 test("BP25: a concurrent address edit stops the current turn before approval, then permits a freshly confirmed proposal", async t => {
   const repository = memoryCopilot();
   const entries = [catalogTool("mail.external.get", "mail"), catalogTool("mail.external.set", "mail", "command")];
@@ -1124,7 +1157,7 @@ test("BP25: a concurrent address edit stops the current turn before approval, th
   const turn = async (prompt: string) => {
     const run = await runs.start({ prompt, session: "mail-review-session" }, owner);
     for await (const _event of runs.follow(run.id, 0, owner, AbortSignal.timeout(10_000))) { /* finish */ }
-    assert.ok(!(await runs.read(run.id, owner)).steps.some(step => "addressReview" in step));
+    assert.ok(!(await runs.read(run.id, owner)).steps.some(step => "addressReviews" in step));
   };
   await turn("Preview");
   assert.match(JSON.parse(results[0].text).preserveOutbound, /Omit both/);
@@ -1180,7 +1213,12 @@ test("BP25: group mail administration discovers the authorized guide and policy 
     assert.ok(!names.includes("organization_group_get"), "a runbook cannot add a missing capability");
     assert.ok(!names.some(name => name.startsWith("mail_message_read")));
   }
-  for (const prompt of ["Configure our group mailbox. Show the plan first.", "请配置群邮箱，先给我方案，等我确认。"]) {
+  for (const prompt of [
+    "Configure our group mailbox. Show the plan first.", "请配置群邮箱，先给我方案，等我确认。",
+    "@admin-group-mail Review external mail for Group address (help@example.test). Explain who can send and receive, where replies go and which rules apply. Show any proposed changes first. Do not change settings or send email.",
+    "@admin-group-mail 请检查群组邮箱（help@example.test）的外部邮件权限，说明谁可以收发、回复会发给谁、规则来自哪里。先列出建议，暂不改设置，也不要发送邮件。",
+    "@admin-group-mail Review external mail for Organization. Do not change settings or send email.",
+  ]) {
     const { available } = await ask(prompt, owner);
     assert.ok(available.includes("mail_external_get"));
     assert.ok(!available.includes("mail_external_set"));

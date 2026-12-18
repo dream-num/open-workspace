@@ -187,12 +187,12 @@ test.describe("BP36 Flows parity", () => {
     await expect(row).toContainText("45 8 * * 1-5 · America/New_York");
     await expect(row).toContainText("Next run:");
 
-    // 4. Open in Flows, execute a test run against the stand-in model, and verify the assistant step output.
+    // 4. Open in Studio, execute a test run against the stand-in model, and verify the assistant step output.
     await script([
       { toolCalls: [{ name: "give_answer", arguments: { summary: "Q1 Plan is on track.", items: ["Review Q1 Plan"] } }] },
       { text: "Done." },
     ]);
-    await row.getByRole("link", { name: "Open in Flows" }).click();
+    await row.getByRole("link", { name: "Open in Studio" }).click();
     await expect(page).toHaveURL(/#\/flows\/f\/[0-9a-f-]+$/);
     await page.getByRole("button", { name: "Test run", exact: true }).click();
     await page.getByRole("button", { name: "Start test run" }).click();

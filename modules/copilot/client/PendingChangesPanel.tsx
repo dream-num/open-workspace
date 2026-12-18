@@ -1,9 +1,10 @@
 import { attentionDefaultText } from "@open-workspace/client-core/attention";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { kindById, type FileRevisions } from "@open-workspace/client-core/apps";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { callCapability, capabilityLabel, capabilityText } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { displayDateTime } from "@open-workspace/client-core/model";
 import { UserText } from "@open-workspace/client-core/text";
 import { Check, ExternalLink, X } from "@open-workspace/client-core/ui/icons";
 import {
@@ -27,10 +28,40 @@ import "./copilot.css";
  *   changes as well as direct "by your secretary" document edits.
  */
 
-export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: string[] }) {
+export function usePendingChanges(listedRequests: string[]) {
+  // A proposal and its linked change must reflect the same set of outstanding requests.
+  const requestKey = listedRequests.join(",");
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{
+    requestKey: string; loaded: boolean; items: PendingChangeView[]; directEdits: DirectSecretaryEditView[];
+  }>();
+
+  useEffect(() => {
+    let live = true;
+    void callCapability<{ items: PendingChangeView[]; directEdits?: DirectSecretaryEditView[] }>(pcIds.list, {
+      statuses: ["pending", "changes_requested", "confirmed"],
+      includeDirectEdits: true,
+      limit: 50,
+    }).then(res => {
+      if (live) setResult({ requestKey, loaded: true, items: res.items, directEdits: (res.directEdits ?? []).filter(edit => edit.canUndo) });
+    }, () => {
+      if (live) setResult({ requestKey, loaded: false, items: [], directEdits: [] });
+    });
+    return () => { live = false; };
+  }, [requestKey, revision]);
+
+  const current = result?.requestKey === requestKey ? result : undefined;
+  return {
+    items: current?.items ?? [], directEdits: current?.directEdits ?? [], loaded: current?.loaded,
+    refresh: () => setRevision(value => value + 1),
+  };
+}
+
+export function PendingChangesPanel({ changes, listedRequests = [], compact, showClear }: {
+  changes: ReturnType<typeof usePendingChanges>; listedRequests?: string[]; compact?: boolean; showClear?: boolean;
+}) {
   const t = useT();
-  const [items, setItems] = useState<PendingChangeView[]>([]);
-  const [directEdits, setDirectEdits] = useState<DirectSecretaryEditView[]>([]);
+  const { items, directEdits, loaded, refresh } = changes;
   const [expandedId, setExpandedId] = useState<string>();
   const [noteForId, setNoteForId] = useState<string>();
   const [revisionNote, setRevisionNote] = useState("");
@@ -40,25 +71,6 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
-    try {
-      const res = await callCapability<{ items: PendingChangeView[]; directEdits?: DirectSecretaryEditView[] }>(pcIds.list, {
-        statuses: ["pending", "changes_requested", "confirmed"],
-        includeDirectEdits: true,
-        limit: 50,
-      });
-      setItems(res.items ?? []);
-      setDirectEdits((res.directEdits ?? []).filter((e) => e.canUndo));
-    } catch {
-      setItems([]);
-      setDirectEdits([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
   async function runAction(id: string, work: () => Promise<void>, successMessage?: string) {
     if (busyId) return;
     setBusyId(id);
@@ -67,7 +79,7 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
     try {
       await work();
       if (successMessage) setStatusMsg(successMessage);
-      await load();
+      refresh();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -130,13 +142,16 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
   const snoozedSet = new Set(snoozedIds);
   const activeItems = showSnoozed ? allActiveItems : allActiveItems.filter((i) => !snoozedSet.has(i.id));
   const snoozedCount = allActiveItems.filter((i) => snoozedSet.has(i.id)).length;
-  const undoableConfirmed = items.filter((i) => i.status === "confirmed" && i.canUndo && !i.undoneAt).slice(0, 5);
+  // Only document changes retain a snapshot that the pending-change undo operation can restore.
+  const undoableConfirmed = items.filter(item => item.status === "confirmed" && item.worktreeId && item.canUndo && !item.undoneAt).slice(0, 5);
 
   const represented = (item: PendingChangeView) => Boolean(item.requestId && listedRequests.includes(item.requestId));
   const standalone = activeItems.filter((item) => !represented(item));
   const related = activeItems.filter(represented);
   function renderItem(item: PendingChangeView) {
-    const facts = item.computedFacts.summaryLines.map((line) => attentionDefaultText(t, line));
+    const action = item.computedFacts.capability;
+    const title = compact && action ? capabilityLabel(t, action, { description: item.summary }) : capabilityText(t, item.summary);
+    const facts = item.computedFacts.summaryLines.map(line => attentionDefaultText(t, line)).filter(line => line !== title);
     const isExpanded = expandedId === item.id;
     const canConfirmCard = !item.requiresDetailReview || item.detailOpenedAt !== undefined;
     const isBusy = busyId === item.id;
@@ -144,12 +159,13 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
       <div className="cp-pending-head">
         <div className="cp-pending-badges">
           <span className="cp-bp-badge">{item.priority}</span>
+          {compact && <span className="ag-time">{displayDateTime(item.createdAt)}</span>}
           {item.provenance.suggestedByContent && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.suggestedByContent")}</span>}
           {!item.canUndo && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.cannotUndo")}</span>}
           {(item.siblingConflict || item.conflictMessage) && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.conflictBadge")}</span>}
           {item.status === "changes_requested" && <span className="cp-bp-badge">{t("copilot.pending.changesRequestedBadge")}</span>}
         </div>
-        <strong><UserText>{capabilityText(t, item.summary)}</UserText></strong>
+        <strong><UserText>{title}</UserText></strong>
         {item.targetLabel && <span className="ag-detail"><UserText>{item.targetLabel}</UserText></span>}
       </div>
 
@@ -162,6 +178,7 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
       )}
 
       {isExpanded && <div className="cp-pending-details">
+        {compact && title !== item.summary && <p className="ag-detail"><UserText>{item.summary}</UserText></p>}
         {item.requireDetailReasons.length > 0 && <p className="ag-detail">
           <strong>{t("copilot.pending.reasonsLabel")}:</strong> {item.requireDetailReasons.join(" · ")}
         </p>}
@@ -212,9 +229,13 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
     </li>;
   }
 
+  if (compact && !allActiveItems.length && !undoableConfirmed.length && !directEdits.length && !statusMsg && !error) {
+    return loaded && showClear ? <p className="ag-clear"><Check size={18} aria-hidden/>{t("copilot.work.clear")}</p> : null;
+  }
+  const onlyRecent = compact && !allActiveItems.length && (undoableConfirmed.length > 0 || directEdits.length > 0);
   return <section className="ag-section" aria-labelledby="ag-pending-changes">
     <h2 id="ag-pending-changes">
-      {t("copilot.pending.title")}
+      {t(onlyRecent ? "copilot.pending.recentUndoHeading" : "copilot.pending.title")}
       {standalone.length > 0 && <span className="ag-count">{standalone.length}</span>}
       {snoozedCount > 0 && <Button variant="outlined" onClick={() => setShowSnoozed((prev) => !prev)}>
         {showSnoozed ? t("copilot.pending.hideSnoozed") : t("copilot.pending.showSnoozed", { count: snoozedCount })}
@@ -233,8 +254,8 @@ export function PendingChangesPanel({ listedRequests = [] }: { listedRequests?: 
       <ul className="ag-list cp-pending-list">{related.map(renderItem)}</ul>
     </details>}
 
-    {(undoableConfirmed.length > 0 || directEdits.length > 0) && <div className="cp-pending-recent">
-      <h3>{t("copilot.pending.recentUndoHeading")}</h3>
+    {(undoableConfirmed.length > 0 || directEdits.length > 0) && <div className={onlyRecent ? undefined : "cp-pending-recent"}>
+      {!onlyRecent && <h3>{t("copilot.pending.recentUndoHeading")}</h3>}
       <ul className="ag-list">
         {directEdits.map((edit) => <li key={edit.id} className="ag-row" data-direct-edit-id={edit.id}>
           <div className="ag-text">

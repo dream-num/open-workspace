@@ -5,10 +5,10 @@ import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
-import { callCapability, capabilityLabel, capabilityText } from "@open-workspace/client-core/capabilities";
+import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { FlowReview } from "./FlowReview";
 import { DailyReport } from "./DailyReport";
-import { PendingChangesPanel } from "./PendingChangesPanel";
+import { PendingChangesPanel, usePendingChanges } from "./PendingChangesPanel";
 import { ScheduledActions } from "./ScheduledActions";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { repeatIntervalLabel } from "@open-workspace/intl/recurrence";
@@ -16,6 +16,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
 import { Check, CircleAlert, CirclePause, Workflow, ExternalLink, Play, ProgressActivity, Settings, StopCircle, X } from "@open-workspace/client-core/ui/icons";
 import { CALENDAR_EVENT_RESOURCE, type FailureView, type WakePreview } from "@open-workspace/copilot-contracts";
+import { pendingChangeCapabilities } from "@open-workspace/core/pending-changes";
 import { requestOperations, requestPage, type WorkspaceRequest } from "@open-workspace/core/request";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -221,18 +222,18 @@ export default function AgentPage(props: AppPageProps) {
   return props.route.split("?")[0] === "/chat/agent" ? <PrivateConversation/> : <WorkPage {...props}/>;
 }
 
-function WorkPage({ app }: AppPageProps) {
+function WorkPage({ app, files }: AppPageProps) {
   const t = useT();
   const work = useWorkStatus();
   return <div className="cp-page ag-page">
     <ProductBar app={app}/>
     <main className="ag-main" aria-label={t("copilot.work.title")}>
-      <TaskOverview work={work} includeSchedule/>
+      <TaskOverview work={work} files={files} includeSchedule/>
     </main>
   </div>;
 }
 
-export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeof useWorkStatus>; includeSchedule?: boolean }) {
+export function TaskOverview({ work, files, includeSchedule }: { work: ReturnType<typeof useWorkStatus>; files: AppPageProps["files"]; includeSchedule?: boolean }) {
   const t = useT();
   const locale = useLocale();
   const modelsConfigured = useModelsConfigured();
@@ -249,23 +250,35 @@ export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeo
   };
   const time = (at: number) => displayDateTime(at);
   const waiting = (asked ?? []).filter((request) => request.state === "waiting" && request.mayDecide);
+  const listedRequests = waiting.map(request => request.id);
+  const changes = usePendingChanges(listedRequests);
+  const decide = (id: string, decision: "approve" | "decline") => act(id, async () => {
+    // Deciding through the linked change records the decision and answers the request in one operation.
+    const change = changes.items.find(item => item.requestId === id && !item.worktreeId
+      && (item.status === "pending" || item.status === "changes_requested"));
+    if (!change) return callCapability(requestOperations.decide.id, { id, decision });
+    if (decision === "decline") return callCapability(pendingChangeCapabilities.discard, { id: change.id });
+    return callCapability(pendingChangeCapabilities.confirm, { id: change.id, fromCard: true });
+  });
+  const compact = !includeSchedule;
   const heldByMonthlyBudget = status?.state === "idle" && status.failures.some(failure => failure.budgetPeriod === "month");
 
   return <>
       {status === undefined && <p role="status">{t("copilot.loading")}</p>}
       {status === null && <>
         <p className={modelsConfigured ? "cp-error" : "ag-empty"} role={modelsConfigured ? "alert" : "status"}>{error || t("copilot.work.noAgent")}</p>
-        <PendingChangesPanel/>
+        <PendingChangesPanel changes={changes}/>
       </>}
       {status && <>
         <header className="ag-head">
           {agent && <AgentFaceView face={agent.face} seed={agent.id} size={56} state={faceOf[status.state] ?? "idle"} label={agent.label} still={status.state === "stopped" || status.state === "suspended"}/>}
           <div className="ag-who">
-            <h1 className="ag-name">{status.agent.label}</h1>
+            <h1 className="ag-name">{compact ? status.agent.name : status.agent.label}</h1>
             <p className="ag-state" data-state={status.state}>
               <span className="ag-chip">{t(`copilot.work.state.${status.state}`)}</span>
               <span className="ag-reason">{t(heldByMonthlyBudget ? "copilot.work.reason.monthlyBudget" : `copilot.work.reason.${status.state}`, { name: status.agent.name })}</span>
             </p>
+            {status.nextWake !== undefined && <p className="ag-next-check">{t("copilot.work.nextCheck", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: status.hours.timeZone }).format(status.nextWake), zone: status.hours.timeZone })}</p>}
           </div>
           <div className="ag-actions">
             {status.state === "stopped"
@@ -274,35 +287,52 @@ export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeo
                 <Button variant="outlined" disabled={busy !== "" || !status.proactive.on || status.state === "notConfigured"} onClick={() => act("wake", () => callCapability("copilot.agent.wake"))}>{t("copilot.work.checkNow")}</Button>
                 <Button variant="outlined" icon={StopCircle} disabled={busy !== ""} onClick={() => act("stop", () => callCapability("copilot.agent.stop"))}>{t("copilot.work.stop")}</Button>
               </>}
-            <IconButton icon={Settings} href="#/copilot/agent" label={t("copilot.work.settings")}/>
+            {!compact && <IconButton icon={Settings} href="#/copilot/agent" label={t("copilot.work.settings")}/>}
           </div>
         </header>
         {problem && <p className="cp-error" role="alert">{problem}</p>}
 
-        <section className="ag-section" aria-labelledby="ag-now">
-          <h2 id="ag-now">{t("copilot.work.now")}</h2>
-          {status.current.length
-            ? <ul className="ag-list">{status.current.map((work) => <li key={work.run} className="ag-row"><ProgressActivity size={18} className="cp-spin"/><span className="ag-text">{work.prompt}</span><span className="ag-time">{time(work.startedAt)}</span></li>)}</ul>
-            : <p className="ag-empty">{t("copilot.work.nothingNow")}</p>}
-        </section>
-
-        <section className="ag-section" aria-labelledby="ag-proposals">
+        {(!compact || waiting.length > 0) && <section className="ag-section" aria-labelledby="ag-proposals">
           <h2 id="ag-proposals">{t("copilot.work.proposals")}{waiting.length > 0 && <span className="ag-count">{waiting.length}</span>}</h2>
           {waiting.length
-            ? <ul className="ag-list">{waiting.map((request) => <Proposal key={request.id} request={request} busy={busy !== ""}
-              onAccept={() => act(request.id, () => callCapability(requestOperations.decide.id, { id: request.id, decision: "approve" }))}
-              onDecline={() => act(request.id, () => callCapability(requestOperations.decide.id, { id: request.id, decision: "decline" }))}/>)}</ul>
+            ? <ul className="ag-list">{waiting.map((request) => <Proposal key={request.id} request={request} busy={busy !== "" || changes.loaded === undefined}
+                onAccept={() => decide(request.id, "approve")}
+                onDecline={() => decide(request.id, "decline")}/>)}</ul>
             : <p className="ag-empty">{t("copilot.work.noProposals")}</p>}
-        </section>
+        </section>}
 
-        <PendingChangesPanel listedRequests={waiting.map((request) => request.id)}/>
+        <PendingChangesPanel changes={changes} listedRequests={listedRequests} compact={compact}
+          showClear={Boolean(asked && !waiting.length && !status.waiting && !status.current.length && !status.failures.length)}/>
 
         {status.failures.length > 0 && <section className="ag-section" aria-labelledby="ag-failures">
-          <h2 id="ag-failures">{t("copilot.work.failures")}</h2>
+          <h2 id="ag-failures">{t("copilot.work.failures")}<span className="ag-count">{status.failures.length}</span></h2>
           <ul className="ag-list">{status.failures.map((failure) => <Failure key={failure.id} failure={failure} name={status.agent.name}/>)}</ul>
         </section>}
 
-        {includeSchedule && <ScheduledActions/>}
+        {(!compact || status.current.length > 0) && <section className="ag-section" aria-labelledby="ag-now">
+          <h2 id="ag-now">{t("copilot.work.now")}{status.current.length > 0 && <span className="ag-count">{status.current.length}</span>}</h2>
+          {status.current.length
+            ? <ul className="ag-list">{status.current.map((work) => <li key={work.run} className="ag-row"><ProgressActivity size={18} className="cp-spin"/><span className="ag-text"><UserText>{work.prompt}</UserText></span><span className="ag-time">{time(work.startedAt)}</span></li>)}</ul>
+            : <p className="ag-empty">{t("copilot.work.nothingNow")}</p>}
+        </section>}
+
+        {(!compact || status.outputs.length > 0) && <section className="ag-section" aria-labelledby="ag-outputs">
+          <h2 id="ag-outputs">{t("copilot.work.outputs")}{status.outputs.length > 0 && <span className="ag-count">{status.outputs.length}</span>}</h2>
+          {status.outputs.length
+            ? <ul className="ag-list">{status.outputs.map((entry) => {
+              const file = entry.resource?.type === FILE_RESOURCE ? files.find(item => item.id === entry.resource?.id) : undefined;
+              const action = capabilityLabel(t, entry.capability, { description: entry.title, input: file });
+              const href = hrefOf(entry.resource);
+              return <li key={entry.id} className="ag-row">
+                <span className="ag-text">
+                  <UserText>{file ? file.name : action}</UserText>
+                  <span className="ag-detail">{file && action} {time(entry.at)}</span>
+                </span>
+                {href && <a className="ag-link" href={href}><ExternalLink size={16}/>{t("copilot.work.open")}</a>}
+              </li>;
+            })}</ul>
+            : <p className="ag-empty">{t("copilot.work.noOutputs")}</p>}
+        </section>}
 
         <section className="ag-section" aria-labelledby="ag-activity">
           <h2 id="ag-activity">{t("copilot.work.activity")}</h2>
@@ -310,38 +340,32 @@ export function TaskOverview({ work, includeSchedule }: { work: ReturnType<typeo
           <a className="ag-link" href={`#/agents/activity/${encodeURIComponent(status.agent.id)}`}><ExternalLink size={16}/>{t("copilot.work.activityOpen")}</a>
         </section>
 
-        <section className="ag-section" aria-labelledby="ag-outputs">
-          <h2 id="ag-outputs">{t("copilot.work.outputs")}</h2>
-          {status.outputs.length
-            ? <ul className="ag-list">{status.outputs.map((entry) => <li key={entry.id} className="ag-row">
-              <span className="ag-text">{capabilityText(t, entry.title)}</span>
-              {hrefOf(entry.resource) && <a className="ag-link" href={hrefOf(entry.resource)}><ExternalLink size={16}/>{t("copilot.work.open")}</a>}
-            </li>)}</ul>
-            : <p className="ag-empty">{t("copilot.work.noOutputs")}</p>}
-        </section>
+        {includeSchedule && <ScheduledActions/>}
 
-        <section className="ag-section" aria-labelledby="ag-budget">
-          <h2 id="ag-budget">{t("copilot.work.budget")}</h2>
-          <p className="ag-text">{t("copilot.work.budgetUsed", { used: status.budget.used, limit: status.budget.limit })}</p>
-          <div className="ag-meter" role="meter" aria-label={t("copilot.work.budget")} aria-valuemin={0} aria-valuemax={status.budget.limit} aria-valuenow={status.budget.used}>
-            <span style={{ width: `${status.budget.limit ? Math.min(100, Math.round(status.budget.used / status.budget.limit * 100)) : 100}%` }}/>
-          </div>
-        </section>
+        <details className="ag-preferences" open={includeSchedule}>
+          <summary>{t("copilot.work.preferences")}</summary>
+          <section className="ag-section" aria-labelledby="ag-budget">
+            <h2 id="ag-budget">{t("copilot.work.budget")}</h2>
+            <p className="ag-text">{t("copilot.work.budgetUsed", { used: status.budget.used, limit: status.budget.limit })}</p>
+            <div className="ag-meter" role="meter" aria-label={t("copilot.work.budget")} aria-valuemin={0} aria-valuemax={status.budget.limit} aria-valuenow={status.budget.used}>
+              <span style={{ width: `${status.budget.limit ? Math.min(100, Math.round(status.budget.used / status.budget.limit * 100)) : 100}%` }}/>
+            </div>
+          </section>
 
-        <section className="ag-section" aria-labelledby="ag-settings">
-          <h2 id="ag-settings">{t("copilot.work.settingsTitle")}</h2>
-          <p className="ag-text">{t(status.proactive.on ? "copilot.work.proactiveOn" : "copilot.work.proactiveOff")}</p>
-          <p className="ag-text">{t(status.hours.source === "calendar" ? "copilot.work.hoursCalendar" : "copilot.work.hoursDefault", {
-            hours: status.hours.hours.map((segment) => `${segment.start}–${segment.end}`).join(", "), zone: status.hours.timeZone,
-          })}</p>
-          {status.wakeSchedule && <p className="ag-text">{t("copilot.work.checkInterval", { interval: repeatIntervalLabel(status.wakeSchedule, locale) })}</p>}
-          {status.nextWake !== undefined && <p className="ag-text">{t("copilot.work.nextCheck", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: status.hours.timeZone }).format(status.nextWake), zone: status.hours.timeZone })}</p>}
-          <PersonalWakeCadence onSaved={() => { void load(); }}/>
-          <MeetingPreparation/>
-          <DailyReport/>
-          <ApprovalRule/>
-          <a className="ag-link" href="#/copilot/agent">{t("copilot.work.settings")}</a>
-        </section>
+          <section className="ag-section" aria-labelledby="ag-settings">
+            <h2 id="ag-settings">{t("copilot.work.settingsTitle")}</h2>
+            <p className="ag-text">{t(status.proactive.on ? "copilot.work.proactiveOn" : "copilot.work.proactiveOff")}</p>
+            <p className="ag-text">{t(status.hours.source === "calendar" ? "copilot.work.hoursCalendar" : "copilot.work.hoursDefault", {
+              hours: status.hours.hours.map((segment) => `${segment.start}–${segment.end}`).join(", "), zone: status.hours.timeZone,
+            })}</p>
+            {status.wakeSchedule && <p className="ag-text">{t("copilot.work.checkInterval", { interval: repeatIntervalLabel(status.wakeSchedule, locale) })}</p>}
+            <PersonalWakeCadence onSaved={() => { void load(); }}/>
+            <MeetingPreparation/>
+            <DailyReport/>
+            <ApprovalRule/>
+            <a className="ag-link" href="#/copilot/agent">{t("copilot.work.settings")}</a>
+          </section>
+        </details>
       </>}
   </>;
 }
@@ -381,7 +405,10 @@ function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRe
       {!savesFlow && subject && subject !== title && <span className="ag-detail"><UserText>{subject}</UserText></span>}
       {to.length > 0 && <span className="ag-detail">{t("copilot.work.to", { to: to.join(", ") })}</span>}
       {request.kind === "plan" && <span className="ag-detail">{t("copilot.work.planActs", { count: request.plan?.acts.length ?? 0 })}</span>}
-      {request.message && <span className="ag-detail"><UserText>{request.message}</UserText></span>}
+      {request.message && <details className="ag-detail">
+        <summary>{t("copilot.work.requestNote")}</summary>
+        <UserText>{request.message}</UserText>
+      </details>}
       {savesFlow && <FlowReview input={request.input}/>}
       {savesFlow && <span className="ag-draft-note"><CirclePause size={16}/>{t("copilot.work.approveDraft")}</span>}
       {!savesFlow && <a className="ag-link" href={requestPage(request.id)}><ExternalLink size={16}/>{t("copilot.work.openRequest")}</a>}

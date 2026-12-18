@@ -244,7 +244,7 @@ test("the launcher omits both agent tiles, the account menu offers autonomous ta
   await expect(page).toHaveURL(/#\/copilot$/);
   await expect(page.locator(".cp-panel")).toHaveCount(0);
   await expect(page).toHaveTitle(`Ask ${agent.name} - Copilot`);
-  await expect(page.getByRole("tab", { name: "Autonomous tasks" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Assistant tasks" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Scheduled actions" })).toHaveCount(0);
   const header = page.locator(".ph-logo");
   await expect(header).toHaveAccessibleName(`Ask ${agent.name}`);
@@ -268,8 +268,35 @@ test("what the agent proposes waits on its page; Ada accepts it there, then undo
   await expect(proposal).toBeVisible({ timeout: 15_000 });
   await expect(proposal.locator("strong")).toHaveText("Create a calendar event");
   await expect(proposal).toContainText("Acme sync");
-  await proposal.getByRole("button", { name: "Approve" }).click();
+
+  await page.goto("/#/copilot");
+  const tasksButton = page.getByRole("button", { name: "Assistant tasks" });
+  await expect(tasksButton).toContainText("1 waiting");
+  await tasksButton.click();
+  const overview = page.getByRole("main", { name: "Assistant tasks" });
+  await expect(overview.getByRole("heading", { name: /Waiting for you/ })).toBeVisible();
+  await expect(overview.getByText("Acme sync", { exact: true }).first()).toBeVisible();
+  await expect(overview.getByRole("meter")).toBeHidden();
+  await overview.getByRole("tab", { name: "Scheduled actions" }).click();
+  await expect(overview.getByRole("region", { name: "Scheduled actions" })).toContainText("Studio");
+  await overview.getByRole("tab", { name: "Overview" }).click();
+  await expect(overview.locator(".ag-proposal")).toContainText("Acme sync");
+  const related = overview.locator(".cp-related-changes");
+  await expect(related).toBeVisible();
+  const changeId = await related.locator(".cp-pending-card").getAttribute("data-pending-id");
+  expect(changeId).toBeTruthy();
+  await overview.locator(".ag-proposal").getByRole("button", { name: "Approve" }).click();
+  await expect(overview.locator(".ag-proposal")).toHaveCount(0);
+  await expect(tasksButton).not.toContainText("waiting");
+  const change = page.locator(`[data-pending-id="${changeId}"]`);
+  await expect(change).toHaveCount(0);
+  const saved = await capability(request, "copilot.pendingchange.list", { statuses: ["confirmed"] });
+  expect(saved.body.items).toContainEqual(expect.objectContaining({ id: changeId, status: "confirmed" }));
+  await page.goto("/#/agent");
+  await expect(main.getByRole("heading", { name: /Waiting for you/ })).toBeVisible();
   await expect(proposal).toHaveCount(0);
+  await expect(change).toHaveCount(0);
+  await expect(main.locator(`[data-confirmed-undo-id="${changeId}"]`)).toHaveCount(0);
   // What it did is in My agents, which the page leads to: there she undoes the folder, by the undo its capability declares.
   await main.getByRole("link", { name: "Open its activity in My agents", exact: true }).click();
   await expect(page.getByRole("heading", { name: "My agents", level: 1 })).toBeVisible();
@@ -472,6 +499,13 @@ test("a notification stays visible without covering the agent's composer or inli
     await expect(turn("Create a shared drive called Delivery team.").locator('.cp-step[data-capability="drive.folder.create"] summary')).toHaveText("Create a shared drive");
     await ask.getByRole("button", { name: "Don't allow", exact: true }).click();
     await expect(ask).toBeHidden();
+
+    await page.goto("/#/copilot");
+    await expect(card).toBeVisible();
+    const main = page.locator(".cp-main");
+    await main.locator("textarea").fill("Prepare a follow-up");
+    await main.locator(".cp-send").click({ trial: true });
+    await expect(card).toBeVisible();
   } finally {
     if (notificationIds.length) await api("notifications.notification.remove", { ids: notificationIds });
     await ownRule(request, rule.key, rule.own ?? null);

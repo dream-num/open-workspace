@@ -6,7 +6,7 @@ import { SERVER, startEmpty } from "./support/workspace";
 
 /*
  * Skills a person writes, in the page (WA6; WSA-006, FLW-016): a skill described to the agent, read as a draft, named
- * and turned on in Copilot's Skills tab, then offered by @ in the composer and named under the answer, and no longer
+ * and turned on in Studio, then offered by @ in the composer and named under the answer, and no longer
  * offered once off (WAT-29); a template customized, a skill published for the organization and unpublished in Admin
  * (WAT-30); a skill chosen in a flow's Ask step, named by the checks once it is off (FAT-14). The server side of the
  * same scenarios is apps/api/src/skills.test.ts. The model is the stand-in of support/model-stub.mjs.
@@ -55,7 +55,9 @@ test.beforeEach(async ({ request }) => {
 
 async function openSkills(page: Page) {
   await page.goto("/#/copilot");
-  await page.getByRole("tab", { name: "Skills" }).click();
+  await page.getByRole("button", { name: "Personal settings", exact: true }).click();
+  await page.getByRole("link", { name: "Manage skills in Studio" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Skills" })).toBeVisible();
 }
 
 test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; @ offers it and the answer names it; off, @ no longer offers it", async ({ page }) => {
@@ -86,7 +88,7 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
   await expect(skill.getByText(`In Copilot, type @${name} or ask for this kind of work.`)).toBeVisible();
 
   // In Copilot, @ offers it; chosen, its name goes into the prompt, and the answer names the skill.
-  await page.getByRole("tab", { name: "Conversations" }).click();
+  await page.goto("/#/copilot");
   const composer = page.getByRole("textbox", { name: /^Ask / });
   await composer.fill("@Weekly");
   const offered = page.getByRole("listbox", { name: "Skills" });
@@ -99,10 +101,10 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
   await expect(page.getByRole("note").filter({ hasText: `Skill used: ${name}` })).toBeVisible();
 
   // Turned off, @ no longer offers it.
-  await page.getByRole("tab", { name: "Skills" }).click();
+  await openSkills(page);
   await page.getByRole("switch", { name: `Turn on ${name}` }).click();
   await expect(page.getByRole("switch", { name: `Turn on ${name}` })).not.toBeChecked();
-  await page.getByRole("tab", { name: "Conversations" }).click();
+  await page.goto("/#/copilot");
   await composer.fill("@Weekly");
   await expect(page.getByRole("listbox", { name: "Skills" })).toHaveCount(0);
 });
@@ -164,7 +166,6 @@ test("Studio saves a customized skill and reopens it under the same rail", async
 
 test("WAT-30: a template is customized into Ada's own skill; she publishes it for the organization and Admin › Apps › Skills unpublishes it", async ({ page, request }) => {
   await openSkills(page);
-  await page.getByRole("button", { name: "From a template" }).click();
   const templates = page.getByRole("region", { name: "Templates" });
   for (const template of ["Project summary", "Meeting notes & actions", "Draft external reply", "Shorten & polish"]) await expect(templates.getByText(template, { exact: true })).toBeVisible();
   await templates.getByRole("button", { name: "Customize Shorten & polish" }).click();

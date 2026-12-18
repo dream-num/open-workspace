@@ -112,8 +112,8 @@ test("BP29: Workspace connectors (generic CRM, uploaded code folder, GitHub) and
     await page.goto(site.origin + "/#/copilot");
     const appsCard = page.getByRole("region", { name: "Connected apps" });
     await expect(appsCard).toBeVisible();
-    await expect(appsCard).toContainText("Drive");
     await appsCard.getByRole("button", { name: "This organization only" }).click();
+    await expect(appsCard).toContainText("Drive");
     await expect(appsCard.getByText(/that you have permission to use/)).toBeVisible();
     await page.keyboard.press("Escape");
 

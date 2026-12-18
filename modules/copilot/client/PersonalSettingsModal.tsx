@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useId, useState, type ComponentType } from "react";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
-import { useModelsConfigured } from "@open-workspace/client-core/account";
+import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
+import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import {
   ChevronRight,
+  ExternalLink,
   Link,
   Mic,
   ShieldCheck,
@@ -26,6 +28,7 @@ export type PersonalSettingsTab = "agent" | "profile" | "skills" | "voice" | "co
 
 export interface PersonalSettingsModalProps {
   open?: PersonalSettingsTab;
+  createSkill?: boolean;
   onClose: () => void;
 }
 
@@ -176,7 +179,7 @@ function ConnectedAccessSettings({ onClose }: { onClose: () => void }) {
   const t = useT();
   const cards = [
     {
-      href: "#/copilot",
+      href: "#/copilot/connectors",
       Icon: Link,
       title: t("copilot.settings.connected.connectorsTitle"),
       description: t("copilot.settings.connected.connectorsDesc"),
@@ -223,7 +226,14 @@ function ConnectedAccessSettings({ onClose }: { onClose: () => void }) {
   </div>;
 }
 
-export function PersonalSettingsModal({ open, onClose }: PersonalSettingsModalProps) {
+export function useStudioSkills() {
+  const session = useSession();
+  const studio = appById("flows");
+  return Boolean(session?.modelsConfigured && studio && studio.state !== "planned" && !turnedOff(studio, session.servicesOff));
+}
+
+export function PersonalSettingsModal({ open, onClose, createSkill }: PersonalSettingsModalProps) {
+  const studio = useStudioSkills();
   const t = useT();
   const modelsConfigured = useModelsConfigured();
   const titleId = useId();
@@ -234,8 +244,8 @@ export function PersonalSettingsModal({ open, onClose }: PersonalSettingsModalPr
   }, [open]);
 
   useEffect(() => {
-    if (!modelsConfigured && tab === "skills") setTab("agent");
-  }, [modelsConfigured, tab]);
+    if ((!modelsConfigured || studio) && tab === "skills") setTab("agent");
+  }, [modelsConfigured, studio, tab]);
 
   if (!open) return null;
 
@@ -253,7 +263,11 @@ export function PersonalSettingsModal({ open, onClose }: PersonalSettingsModalPr
   const renderNavGroup = (heading: string, items: NavItem[]) => (
     <div className="cp-settings-nav-group">
       <p className="cp-settings-nav-heading">{heading}</p>
-      {items.map(({ id, label, Icon }) => (
+      {items.map(({ id, label, Icon }) => id === "skills" && studio ? (
+        <a key={id} className="cp-settings-nav-item" href="#/flows/skills" onClick={onClose}>
+          <ExternalLink size={18} aria-hidden/>{t("copilot.settings.studioSkills")}
+        </a>
+      ) : (
         <button
           key={id}
           type="button"
@@ -284,7 +298,7 @@ export function PersonalSettingsModal({ open, onClose }: PersonalSettingsModalPr
       <div className="cp-settings-content" role="tabpanel">
         {tab === "agent" && <AgentSettings/>}
         {tab === "profile" && <div className="cp-settings-pane"><Profile/></div>}
-        {tab === "skills" && modelsConfigured && <div className="cp-settings-pane"><Skills/></div>}
+        {tab === "skills" && modelsConfigured && <div className="cp-settings-pane"><Skills create={createSkill}/></div>}
         {tab === "voice" && <VoiceSpeechSettings/>}
         {tab === "connected" && <ConnectedAccessSettings onClose={onClose}/>}
       </div>

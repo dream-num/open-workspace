@@ -87,6 +87,67 @@ async function openPanel(page: Page) {
   await expect(panel(page)).toBeVisible();
   return panel(page);
 }
+test("Full Copilot keeps the draft and returns to the original side panel after changing tools", async ({ page }) => {
+  await page.goto("/#/files");
+  const side = await openPanel(page);
+  const original = page.url();
+  const draft = "Review the next milestone";
+  await composer(page).fill(draft);
+  await side.getByRole("button", { name: "Open full page" }).click();
+  const main = page.locator(".cp-main");
+  await expect(main.getByRole("textbox", { name: /^Ask / })).toHaveValue(draft);
+  await test.info().attach("copilot-desktop", { body: await page.screenshot(), contentType: "image/png" });
+  await expect(side).toHaveCount(0);
+  await expect(main.getByRole("button", { name: "Personal settings" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Notebooks" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Personal settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Personal settings" });
+  await settings.getByRole("tab", { name: "Instructions & style" }).click();
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await main.getByRole("tab", { name: "Chat", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(main.getByRole("tab", { name: "Gems" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(main.getByRole("tab", { name: "Research" })).toHaveAttribute("aria-selected", "true");
+  const dock = main.getByRole("button", { name: "Return to side panel" });
+  await expect(dock).toBeInViewport();
+  await dock.click();
+  await expect(page).toHaveURL(original);
+  await expect(composer(page)).toHaveValue(draft);
+  await expect(side.locator(".cp-panel")).not.toHaveAttribute("data-expanded", "true");
+
+  await side.getByRole("button", { name: "Open full page" }).click();
+  await expect(dock).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(original);
+  await expect(composer(page)).toHaveValue(draft);
+});
+
+test("On a phone the navigation opens settings and the return control stays visible", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/copilot");
+  const main = page.locator(".cp-main");
+  await expect(main.getByRole("textbox", { name: /^Ask / })).toBeInViewport();
+  expect(await main.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await test.info().attach("copilot-phone", { body: await page.screenshot(), contentType: "image/png" });
+  const picker = main.getByRole("combobox", { name: "Copilot workspace tools" });
+  await picker.selectOption("research");
+  await expect(picker).toHaveValue("research");
+  await picker.selectOption("chat");
+  await main.getByRole("button", { name: "Copilot navigation" }).click();
+  const menu = page.getByRole("dialog", { name: "Copilot navigation" });
+  await menu.getByRole("button", { name: "Personal settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Personal settings" });
+  await expect(settings).toBeVisible();
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  const dock = main.getByRole("button", { name: "Return to side panel" });
+  await expect(dock).toBeInViewport();
+  await dock.click();
+  await expect(panel(page)).toBeVisible();
+  await expect(main).toHaveCount(0);
+});
+
 async function budget(request: APIRequestContext, page: Page) {
   const book = await tool(request, "office_document_create", { kind: "sheet", name: "Budget", rows: [["Item", "Cost"], ["Rent", 1000], ["Food", 300]] });
   await page.goto(`/#/file/${book.id}`);

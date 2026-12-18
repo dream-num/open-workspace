@@ -13,7 +13,7 @@ export function BackgroundWork() {
   return <WorkSummary {...useWorkStatus()}/>;
 }
 
-export function WorkSummary({ status, load }: ReturnType<typeof useWorkStatus>) {
+export function WorkSummary({ status, load, href = AGENT_PAGE }: ReturnType<typeof useWorkStatus> & { href?: string }) {
   const t = useT();
   const [stopping, setStopping] = useState(false);
   if (!status || !status.current.length) return null;
@@ -23,7 +23,7 @@ export function WorkSummary({ status, load }: ReturnType<typeof useWorkStatus>) 
   };
   return <div className="ag-background" role="status">
     <ProgressActivity size={18} className="cp-spin"/>
-    <a className="ag-background-text" href={AGENT_PAGE}>
+    <a className="ag-background-text" href={href}>
       {t("copilot.work.background", { name: status.agent.name, work: status.current[0].prompt })}
     </a>
     <button type="button" className="cp-icon" aria-label={t("copilot.work.stop")} title={t("copilot.work.stop")} disabled={stopping} onClick={stop}><StopCircle size={20}/></button>

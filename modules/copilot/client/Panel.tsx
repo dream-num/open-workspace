@@ -28,6 +28,7 @@ import { GemsPanel } from "./GemsPanel";
 import { History } from "./History";
 import { PersonalSettingsModal, type PersonalSettingsTab } from "./PersonalSettingsModal";
 import { ResearchPanel } from "./ResearchPanel";
+import { openFullPage } from "./page-navigation";
 import { startOver } from "./store";
 import "./copilot.css";
 
@@ -83,7 +84,7 @@ export default function Panel({ close, expanded, toggleExpand }: SidePanelProps)
 
   const openFullCopilot = () => {
     setToolsOpen(false);
-    window.location.hash = "#/copilot";
+    openFullPage();
     close();
   };
 

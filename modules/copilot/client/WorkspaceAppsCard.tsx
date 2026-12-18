@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Popover } from "@open-workspace/client-core/shell";
-import { ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { Link, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceAppsStatusView } from "@open-workspace/core/outside-connections";
 import { capability } from "./availability";
@@ -26,23 +26,21 @@ export function WorkspaceAppsCard() {
   const label = t(restricted ? "copilot.bp29.apps.privateBoundary" : "copilot.bp29.apps.orgIsolated");
   const hint = t(restricted ? "copilot.bp29.apps.privateHint" : "copilot.bp29.apps.orgHint");
 
+  const boundary = restricted || status.privateAi.orgIsolationEnforced;
+  const connected = t("copilot.bp29.apps.connected", { count: connectedApps.length });
   return <section className="cp-bp-apps" aria-label={t("copilot.bp29.apps.title")}>
-    <div className="cp-bp-apps-row">
-      <span className="cp-bp-apps-label">{t("copilot.bp29.apps.connected", { count: connectedApps.length })}</span>
+    <Popover
+      className="cp-bp-private"
+      label={boundary ? label : connected}
+      title={connected}
+      icon={<>{boundary ? <ShieldCheck size={18} aria-hidden/> : <Link size={18} aria-hidden/>}<span>{boundary ? label : connected}</span></>}
+    >
+      <strong>{connected}</strong>
       <ul className="cp-bp-chips">
         {connectedApps.map((app) => <li key={app.id} className="cp-bp-badge">{app.name}</li>)}
       </ul>
-      <span className="cp-bp-badge">
-        {t("copilot.bp29.apps.connectors", { crm: status.connectors.crm, code: status.connectors.code })}
-      </span>
-      {(restricted || status.privateAi.orgIsolationEnforced) && <Popover
-        className="cp-bp-private"
-        label={label}
-        title={hint}
-        icon={<><ShieldCheck size={16} aria-hidden/>{label}</>}
-      >
-        <p>{hint}</p>
-      </Popover>}
-    </div>
+      <p>{t("copilot.bp29.apps.connectors", { crm: status.connectors.crm, code: status.connectors.code })}</p>
+      {boundary && <p>{hint}</p>}
+    </Popover>
   </section>;
 }

@@ -267,7 +267,25 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
       }
     }
     scored.sort(compare);
-    return { results: scored.slice(offset, end).map(({ entry }) => entry), more: scored.length > end };
+    const results = scored.slice(offset, end).map(({ entry }) => entry);
+    await attachGroupPictures(context.workspace, results.filter(entry => entry.kind === "group"));
+    return { results, more: scored.length > end };
+  }
+
+  // Resolve only visible groups on this page, never every group in the workspace.
+  async function attachGroupPictures(workspace: string, groups: { id: string; picture?: string; members?: GroupCardMember[] }[]) {
+    if (!groups.length) return;
+    const entries = [...groups];
+    for (const group of entries) {
+      for (const member of group.members ?? []) {
+        if (member.kind === "group") entries.push(member);
+      }
+    }
+    const pictures = await repository.groupAvatars(workspace, [...new Set(entries.map(group => group.id))]);
+    for (const group of entries) {
+      const png = pictures.get(group.id);
+      if (png) group.picture = "data:image/png;base64," + png;
+    }
   }
 
   /**
@@ -490,7 +508,10 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     if (cards.length && sees) {
       const active = new Map((await people(context, seen)).map((member) => [member.userId, member]));
       const byId = new Map(groups.map((group) => [group.id, group]));
-      for (const group of cards) found.set(group.id, await groupCard(group, context, sees, active, byId));
+      const entries: DirectoryCard[] = [];
+      for (const group of cards) entries.push(await groupCard(group, context, sees, active, byId));
+      await attachGroupPictures(context.workspace, entries);
+      for (const entry of entries) found.set(entry.id, entry);
     }
     const missing = asked.filter((id) => !found.has(id));
     if (missing.length && seen.organization) {

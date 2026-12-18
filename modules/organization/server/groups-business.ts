@@ -19,6 +19,7 @@ import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-ro
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import { decodePngRgba } from "@open-workspace/server-core/ai-disclosure";
 import type { Events } from "@open-workspace/server-core/events";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import {
@@ -43,6 +44,18 @@ import type { OrganizationRepository } from "./repository.ts";
  */
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Only the 96 px PNG thumbnail produced by the editor is stored. Never accept a URL or an SVG.
+const avatarBase64Limit = 65536;
+function checkGroupAvatar(value: string) {
+  const bytes = Buffer.from(value, "base64");
+  if (value.length <= avatarBase64Limit && bytes.toString("base64") === value && bytes.length >= 33 &&
+    bytes.readUInt32BE(16) === 96 && bytes.readUInt32BE(20) === 96) {
+    const decoded = decodePngRgba(bytes);
+    if (decoded?.width === 96 && decoded.height === 96) return;
+  }
+  throw new WorkspaceError("invalid_input", "A group avatar must be a 96 × 96 PNG thumbnail.");
+}
 
 const rawGroupBusinessSettings: ConfigDefinition[] = [
   {
@@ -95,6 +108,7 @@ const groupDetailSchema: JsonSchema = {
   properties: {
     id: { type: "string" }, workspace: { type: "string" }, name: { type: "string" }, email: { type: "string" },
     description: { type: "string" }, createdAt: { type: "number" }, memberCount: { type: "number" },
+    picture: { type: "string", description: "Custom group thumbnail as a PNG data URL on single-group responses." },
     departmentId: { type: "string" }, automatic: { type: "boolean" }, joinedAt: { type: "number" }, preference: { type: "object" },
     membershipLocked: { type: "boolean" },
     membershipLockSettings: { type: "array", items: { type: "string" } },
@@ -377,11 +391,15 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
   }
 
   async function buildDetail(store: OrganizationRepository, context: ExecutionContext, found: Group, settingsMap?: Map<string, GroupSettings>): Promise<GroupDetail> {
-    const [locks, standing, storedSettings] = await Promise.all([
+    // A manager can edit the group's own image even when directory sharing is off.
+    // Browse supplies a settings map and leaves image loading to the visible rows.
+    const [locks, standing, storedSettings, avatars] = await Promise.all([
       transitiveGroupLockSettings(store, configuration, context.workspace, found.id),
       callerGroupStanding(store, context, found.id),
       settingsMap ? Promise.resolve(settingsMap.get(found.id)) : store.groupSettings(context.workspace, found.id),
+      settingsMap ? undefined : store.groupAvatars(context.workspace, [found.id]),
     ]);
+    const avatar = avatars?.get(found.id);
     const settings = effectiveSettingsOf(storedSettings);
     const pendingReq = !standing.isMember ? Boolean(await store.pendingGroupJoinRequestFor(context.workspace, found.id, context.actor.id)) : false;
     let pendingJoinRequestsCount: number | undefined;
@@ -398,6 +416,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       id: found.id,
       workspace: found.workspace,
       name: found.kind === "department" ? found.name.replace(/ and below$/, "") : found.name,
+      ...(avatar ? { picture: "data:image/png;base64," + avatar } : {}),
       ...(found.departmentId ? { departmentId: found.departmentId } : {}),
       ...(found.email ? { email: found.email } : {}),
       ...(found.description ? { description: found.description } : {}),
@@ -709,7 +728,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     }),
     // 1. Create a group (member-owned or admin-owned, honoring `organization.groups.memberCreation`)
     capability<{
-      name: string; email?: string; slug?: string; description?: string;
+      name: string; email?: string; slug?: string; description?: string; avatarPng?: string;
       initialMembers?: { id: string; role: "member" | "manager" }[];
       subscription?: GroupSubscription;
       settings?: Partial<GroupSettingsValues>;
@@ -722,6 +741,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         properties: {
           name: { type: "string", minLength: 1, maxLength: 160 },
           email: { type: "string", description: "Group email address (optional; overrides slug)." },
+          avatarPng: { type: "string", maxLength: avatarBase64Limit, description: "Base64 of a 96 × 96 PNG group avatar." },
           initialMembers: { type: "array", maxItems: MAX_GROUP_RECIPIENTS, items: {
             type: "object", required: ["id", "role"], additionalProperties: false,
             properties: { id: { type: "string" }, role: { enum: ["member", "manager"] } },
@@ -742,6 +762,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           throw new WorkspaceError("forbidden", "Your organization restricts group creation to administrators (organization.groups.memberCreation).");
         }
       }
+      if (input.avatarPng !== undefined) checkGroupAvatar(input.avatarPng);
       const name = named(input.name);
       let email = input.email?.trim().toLowerCase() || undefined;
       if (!email && input.slug?.trim()) {
@@ -773,6 +794,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           ...(email ? { email } : {}),
           ...(input.description?.trim() ? { description: input.description.trim() } : {}),
         });
+        if (input.avatarPng) await store.setGroupAvatar(context.workspace, id, input.avatarPng);
         await store.putGroupSettings(mergedSettings);
         for (const member of input.initialMembers ?? []) {
           if (member.id === context.actor.id) continue;
@@ -855,11 +877,12 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     // 4. Update group profile & business settings (owner, manager, or org admin; IT-locked still allows non-membership edits except joinPolicy="open")
     capability<{
       id: string; name?: string; email?: string | null; description?: string | null;
+      avatarPng?: string | null;
       settings?: Partial<GroupSettingsValues>;
     }>({
       ...command, ...memberWrite, id: "organization.group.settings.update", idempotent: true,
       acts: [{ act: "edit", resource: "organization.group" }],
-      description: "Updates a group's name, email, description or business settings (joining, posting, archive visibility, discoverability, collaborative inbox, moderation and email distribution). Allowed for group owners, managers and organization administrators. On IT-locked groups, non-administrators cannot open self-joining.",
+      description: "Updates a group's name, email, description, avatar or business settings (joining, posting, archive visibility, discoverability, collaborative inbox, moderation and email distribution). Allowed for group owners, managers and organization administrators. On IT-locked groups, non-administrators cannot open self-joining.",
       input: {
         type: "object", required: ["id"], additionalProperties: false,
         properties: {
@@ -867,6 +890,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           name: { type: "string", minLength: 1, maxLength: 160 },
           email: { type: ["string", "null"] },
           description: { type: ["string", "null"] },
+          avatarPng: { type: ["string", "null"], maxLength: avatarBase64Limit, description: "Base64 of a 96 × 96 PNG. Clear with null to show visible member portraits." },
           settings: groupSettingsValuesSchema,
         },
       },
@@ -903,6 +927,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           throw new WorkspaceError("conflict", "Cannot enable self-joining or join requests on a group referenced by a dynamic group's memberOf rule.");
         }
       }
+      if (typeof input.avatarPng === "string") checkGroupAvatar(input.avatarPng);
       const nextEmail = input.email === undefined ? found.email : (input.email === null || !input.email.trim() ? undefined : input.email.trim().toLowerCase());
       if (nextEmail && !EMAIL.test(nextEmail)) throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
       const nextName = input.name === undefined ? found.name : named(input.name);
@@ -924,6 +949,10 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           ...(found.departmentId !== undefined ? { departmentId: found.departmentId } : {}),
           ...(found.includeDescendants !== undefined ? { includeDescendants: found.includeDescendants } : {}),
         });
+        if (input.avatarPng !== undefined) {
+          await store.setGroupAvatar(context.workspace, found.id, input.avatarPng);
+          fields.push("avatar");
+        }
         if (input.settings) {
           if (input.settings.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
             const liveRoleLocks = await transitiveAdminAssignmentsForGroup(store, context.workspace, found.id);

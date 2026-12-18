@@ -307,6 +307,14 @@ test("PAT-11: a group's card shows its description, size, and members with a hel
   assert.deepEqual((await directory.get({ ids: ["grace"] }, context("wen", "member"))).people[0].groups?.map(({ id }) => id), ["g-sales"]);
   assert.equal((await card(context("wen", "member"), "g-east")).membersVisible, true);
   assert.equal((await card(context("grace", "member"), "g-east")).membersVisible, false, "Grace is in Growth team, not in East");
+  await repository.setGroupAvatar("default", "g-sales", "thumbnail");
+  await repository.setGroupAvatar("default", "g-east", "child");
+  const parent = await card(context("grace", "member"));
+  assert.equal(parent.picture, "data:image/png;base64,thumbnail");
+  const child = parent.members?.find(member => member.id === "g-east");
+  assert.equal(child?.picture, "data:image/png;base64,child");
+  assert.deepEqual(child?.members?.map(member => member.id), ["wen"], "Wen belongs to the parent through East");
+  assert.equal((await card(context("grace", "member"), "g-east")).members, undefined);
   assert.equal((await card(context("ada", "admin"))).membersVisible, true, "the organization's administrator sees them");
 });
 

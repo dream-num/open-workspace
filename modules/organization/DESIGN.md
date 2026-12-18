@@ -89,6 +89,12 @@ Who sees the members is the organization's choice, `Organization.groupMembers`, 
 
 A reader who may see them gets the active members the directory lets them find, people first, then each held group with its own members under it, at most `GROUP_CARD_MEMBERS` (50) entries in all with `membersMore` beyond, and the administrators given the group. A reader who may not sees no names at all, administrators included, as PAT-11 asks ("the count and no names"). The rule is asked for each group by itself, the held ones too, so a reader in Sales but not in East sees East's members on Sales' card, since they are Sales' members, but not on East's own card. The same rule leaves a group off a person's card for whoever may not see its members, and refuses `organization.group.members` to them, so that no other way tells who is in it.
 
+### Group pictures
+
+`organization.group.create` and `organization.group.settings.update` accept an optional `avatarPng` field. It holds a 96 × 96 PNG encoded as base64, with a maximum of 65,536 characters. Omit the field to leave the image unchanged or send `null` on update to remove it. Updates require the same authority as the other profile fields and report `avatar` in the settings change event. The image stays out of the event.
+
+Migration 866 adds a nullable `avatar_png` column on SQLite and PostgreSQL. Existing groups start without an image. A single group profile returns the saved thumbnail as a `picture` data URL, including when the directory is disabled. Browse leaves it out. The directory loads pictures in batches for the results it can show. The default collage is computed from the people already on the reader's group card. It stores no copies of member pictures.
+
 ## Trusted partner domains (BP18)
 
 An organization can restrict external collaboration to an allowlist of trusted partner domains (`organization.trustedDomainsOnly`, off by default, ADP-040).

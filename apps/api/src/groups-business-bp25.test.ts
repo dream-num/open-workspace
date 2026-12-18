@@ -102,7 +102,10 @@ for (const engine of engines) {
     // === 1. Member-owned distribution list & creation policy ===
     // Default policy is "members": Grace creates a member-owned group via MCP and becomes its owner!
     assert.deepEqual(await tool(graceApp.headers, "organization.group.creation", {}), { allowed: true });
+    // A solid 96 × 96 grayscale PNG, independent of the browser's canvas codec.
+    const avatarPng = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAAAAADH8yjkAAAAIElEQVR4nO3BgQAAAADDoPlTX+AIVQEAAAAAAAAAAHwDJGAAAVWkzOIAAAAASUVORK5CYII=";
     const product = await tool<GroupDetail>(graceApp.headers, "organization.group.create", {
+      avatarPng,
       name: "Product Forum",
       slug: "product-forum",
       description: "Product discussions and releases",
@@ -112,6 +115,15 @@ for (const engine of engines) {
     assert.equal(product.myRole, "owner", "creator automatically becomes business owner");
     assert.equal(product.settings.collaborativeInbox, true);
     assert.equal(product.settings.moderationPolicy, "all_messages");
+    assert.equal(product.picture, "data:image/png;base64," + avatarPng);
+    const list = await ok<GroupDetail[]>("organization.group.browse", { filter: "my_groups" }, grace);
+    assert.equal(list.find(group => group.id === product.id)?.picture, undefined);
+    await ok("organization.directory.settings.update", { sharing: "disabled" }, ada);
+    assert.equal((await ok<GroupDetail>("organization.group.get", { id: product.id }, grace)).picture, product.picture);
+    await toolError(bobApp.headers, "organization.group.settings.update", { id: product.id, avatarPng: null });
+    const cleared = await tool<GroupDetail>(graceApp.headers, "organization.group.settings.update", { id: product.id, avatarPng: null });
+    assert.equal(cleared.picture, undefined);
+    await ok("organization.directory.settings.update", { sharing: "enabled" }, ada);
 
     // Business role (group owner) NEVER grants IT policy authority (decision 0074).
     await failStatus("admin.setting.change", { groupId: product.id, key: "copilot.agentExternalActions", value: "forbidden", expectedVersion: 0 }, grace, 403, "group owner cannot set IT policy");

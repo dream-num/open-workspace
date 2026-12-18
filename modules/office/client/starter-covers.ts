@@ -118,6 +118,26 @@ import branching from "./covers/board/branching.webp?no-inline";
 import monsters from "./covers/board/monsters.webp?no-inline";
 import chapters from "./covers/board/chapters.webp?no-inline";
 import branches from "./covers/board/branches.webp?no-inline";
+import uplands from "./covers/pdf/uplands.webp?no-inline";
+import designweek from "./covers/pdf/designweek.webp?no-inline";
+import archive from "./covers/pdf/archive.webp?no-inline";
+import bluewater from "./covers/pdf/bluewater.webp?no-inline";
+import specimen from "./covers/pdf/specimen.webp?no-inline";
+import identity from "./covers/pdf/identity.webp?no-inline";
+import facilitate from "./covers/pdf/facilitate.webp?no-inline";
+import ratecard from "./covers/pdf/ratecard.webp?no-inline";
+import postmark from "./covers/pdf/postmark.webp?no-inline";
+import furnish from "./covers/pdf/furnish.webp?no-inline";
+import orchard from "./covers/pdf/orchard.webp?no-inline";
+import summer from "./covers/pdf/summer.webp?no-inline";
+import nocturne from "./covers/pdf/nocturne.webp?no-inline";
+import hirebrief from "./covers/pdf/hirebrief.webp?no-inline";
+import quarterly from "./covers/pdf/quarterly.webp?no-inline";
+import farmfold from "./covers/pdf/farmfold.webp?no-inline";
+import milestones from "./covers/pdf/milestones.webp?no-inline";
+import imprint from "./covers/pdf/imprint.webp?no-inline";
+import foresee from "./covers/pdf/foresee.webp?no-inline";
+import seasons from "./covers/pdf/seasons.webp?no-inline";
 
 /** Only URLs ship with the gallery. The browser loads editor captures on demand. */
 export const starterCovers: Record<string, string> = {
@@ -241,4 +261,24 @@ export const starterCovers: Record<string, string> = {
   monsters,
   chapters,
   branches,
+  uplands,
+  designweek,
+  archive,
+  bluewater,
+  specimen,
+  identity,
+  facilitate,
+  ratecard,
+  postmark,
+  furnish,
+  orchard,
+  summer,
+  nocturne,
+  hirebrief,
+  quarterly,
+  farmfold,
+  milestones,
+  imprint,
+  foresee,
+  seasons,
 };

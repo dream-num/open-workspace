@@ -46,8 +46,16 @@ import sails from "./starter-photos/sails.webp?no-inline";
 import ascent from "./starter-photos/ascent.webp?no-inline";
 import circus from "./starter-photos/circus.webp?no-inline";
 import monster from "./starter-photos/monster.webp?no-inline";
+import reef from "./starter-photos/reef.webp?no-inline";
+import bird from "./starter-photos/bird.webp?no-inline";
+import poppies from "./starter-photos/poppies.webp?no-inline";
+import veil from "./starter-photos/veil.webp?no-inline";
+import opera from "./starter-photos/opera.webp?no-inline";
+import arches from "./starter-photos/arches.webp?no-inline";
+import farm from "./starter-photos/farm.webp?no-inline";
+import cutouts from "./starter-photos/cutouts.webp?no-inline";
 
-const photographs = { facade, wheel, soda, atelier, pour, river, concert, garden, cast, graduate, swatch, baristas, reading, sea, ginger, matcha, summit, atrium, trail, nightbus, lamp, maker, panels, wind, fashion, sofa, desk, council, lilies, prism, moss, milliner, mei, leon, imani, otto, asha, sam, bea, kit, villa, loft, cabin, palm, sails, ascent, circus, monster };
+const photographs = { facade, wheel, soda, atelier, pour, river, concert, garden, cast, graduate, swatch, baristas, reading, sea, ginger, matcha, summit, atrium, trail, nightbus, lamp, maker, panels, wind, fashion, sofa, desk, council, lilies, prism, moss, milliner, mei, leon, imani, otto, asha, sam, bea, kit, villa, loft, cabin, palm, sails, ascent, circus, monster, reef, bird, poppies, veil, opera, arches, farm, cutouts };
 export type Photograph = keyof typeof photographs;
 
 /** A created file owns its picture. Fit the photograph to the requested frame before embedding the bytes. */

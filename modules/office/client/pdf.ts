@@ -85,7 +85,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const joined = together && await together.collaborationPlugins("pdf", container, false, file.protected, file.id, options.view, options.presentation, file.capabilities);
   const mobile = await phoneFor(options.formFactor, () => import("./phone.pdf"));
-  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), mobile, Boolean(together));
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), mobile, Boolean(together), together ? file.id : undefined);
   let stopTheme: (() => void) | undefined;
   try {
     // Like Sheets, Docs and Slides, the PDF editor uses the application's menu bar and toolbar.
@@ -106,8 +106,11 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
     if (together) await together.prepare(univer, api, "pdf", options, file, container);
     const loaded = together && await together.loadUnit(univer, "pdf", file.id, !options.view) ? api.getPdf(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this PDF.");
-    const initial = data ? rebindSnapshotUnitId(data as Data, file.id) : getPdfsEmptySnapshot(file.id, file.name);
-    const pdf = loaded || api.createPdf({ ...initial, id: file.id, name: file.name });
+    const initial = getPdfsEmptySnapshot(file.id, file.name);
+    if (!together && !data && file.templateId) {
+      await (await import("./pdf-starters")).preparePdf(initial, file.templateId);
+    }
+    const pdf = loaded || api.createPdf({ ...(data ? rebindSnapshotUnitId(data as Data, file.id) : initial), id: file.id, name: file.name });
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, undefined) } : {}),

@@ -300,7 +300,7 @@ export function NativeComparisonView(input: {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/30 p-2">
       <div
         className={cn(
-          "grid h-full min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-border shadow-[0_12px_32px_rgb(15_23_42/0.08),0_1px_2px_rgb(15_23_42/0.06)] oc-layout",
+          "grid h-full min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-border shadow-xs oc-layout",
           sidebarCollapsed ? "grid-cols-[44px_minmax(0,1fr)]" : "grid-cols-[220px_minmax(0,1fr)]",
         )}
       >

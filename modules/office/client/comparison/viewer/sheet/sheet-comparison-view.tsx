@@ -292,7 +292,7 @@ function WorkbookDiffViewerContent(input: WorkbookDiffViewerProps): ReactElement
   };
 
   return (
-    <section className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-xl border border-border bg-card shadow-[0_12px_32px_rgb(15_23_42/0.08),0_1px_2px_rgb(15_23_42/0.06)]">
+    <section className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-xl border border-border bg-card shadow-xs">
       <header className="grid min-h-16 gap-2 border-b border-border bg-[linear-gradient(180deg,var(--color-card),color-mix(in_srgb,var(--color-muted)_38%,var(--color-card)))] px-4 py-2.5">
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
           <div className="flex min-w-0 items-start gap-3">

@@ -327,7 +327,7 @@
 }
 .wb-board > section, .wb-primary, .wb-side, .wb-metrics {
   min-width: 0; background: var(--wb-paper); border-radius: var(--wb-radius);
-  box-shadow: 0 2px 8px rgb(25 54 95 / 4%); box-sizing: border-box;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ow-color-on-surface) 4%, transparent); box-sizing: border-box;
 }
 .wb-board > section { padding: clamp(16px, 1.5vw, 28px); }
 .wb-main > .dialog-place { display: contents; }
@@ -359,25 +359,25 @@
 .wb-todos .wb-copy small:empty { display: none; }
 .wb-board .wb-task-form input:first-child { flex-basis: 120px; }
 .wb-board .wb-next {
-  padding: 18px; border-radius: var(--wb-radius); background-color: #ffcf54; color: #27210d;
-  background-image: repeating-radial-gradient(circle at 96% 16%, transparent 0 8px, #ffffff40 8px 9px, transparent 9px 10px);
+  padding: 18px; border-radius: var(--wb-radius); background-color: color-mix(in srgb, var(--ow-color-rich-text-yellow) 72%, var(--ow-color-paper)); color: var(--ow-color-on-paper);
+  background-image: repeating-radial-gradient(circle at 96% 16%, transparent 0 8px, color-mix(in srgb, var(--ow-color-paper) 25%, transparent) 8px 9px, transparent 9px 10px);
   background-repeat: no-repeat; background-size: 104px 106px; background-position: right top;
 }
 .wb-board .wb-next time, .wb-board .wb-next small { color: inherit; }
 .wb-board .wb-next time { font-size: 12px; }
 .wb-board .wb-next strong { margin: 10px 0 16px; font-size: 18px; }
-.wb-board .wb-next > div a { background: #242529; color: white; border-radius: var(--ow-radius-full); padding: 6px 10px; font-size: 12px; }
+.wb-board .wb-next > div a { background: var(--ow-palette-neutral-800); color: var(--ow-color-paper); border-radius: var(--ow-radius-full); padding: 6px 10px; font-size: 12px; }
 .wb-board .wb-week button { gap: 0; padding-block: 2px; }
 .wb-board .wb-event { min-height: 34px; }
 .wb-events { max-height: 254px; overflow-y: auto; }
 .wb-board .wb-symbol { border-radius: 50%; }
-.wb-project-cards .wb-symbol { background: linear-gradient(140deg, #7b80fa, #3549ed); color: white; }
-.wb-project-cards article:nth-child(even) .wb-symbol { background: linear-gradient(140deg, #ffb963, #ef6a46); }
+.wb-project-cards .wb-symbol { background: linear-gradient(140deg, var(--ow-palette-primary-400), var(--ow-palette-primary-700)); color: var(--ow-color-paper); }
+.wb-project-cards article:nth-child(even) .wb-symbol { background: linear-gradient(140deg, color-mix(in srgb, var(--ow-color-rich-text-yellow), var(--ow-color-file-icon-slide)), var(--ow-color-file-icon-pdf)); }
 .wb-inbox .wb-feed-tabs { margin-bottom: 10px; }
 .wb-inbox .wb-row { min-height: 56px; gap: 10px; }
 .wb-runs { max-height: 132px; overflow-y: auto; }
-.wb-runs .wb-symbol { width: 11px; height: 11px; border: 2px solid var(--wb-paper); outline: 3px solid var(--wb-panel); background: #2da583; }
-.wb-runs .wb-sent.wb-symbol { background: #f4ad2b; }
+.wb-runs .wb-symbol { width: 11px; height: 11px; border: 2px solid var(--wb-paper); outline: 3px solid var(--wb-panel); background: var(--ow-color-file-icon-sheet); }
+.wb-runs .wb-sent.wb-symbol { background: var(--ow-color-file-icon-slide); }
 .wb-runs .wb-symbol svg { display: none; }
 .wb-distribution { display: flex; flex-direction: column; }
 .wb-distribution > small { margin-top: 4px; white-space: normal; font-size: 12px; }
@@ -385,11 +385,11 @@
 .wb-no-due { justify-items: center; text-align: center; background: var(--wb-panel); border-radius: 12px; margin-top: 12px; padding: 20px 8px; }
 .wb-board .wb-no-due button { background: var(--wb-paper); color: var(--ow-color-primary); }
 .wb-arc { width: min(100%, 210px); justify-self: center; align-self: center; position: relative; }
-.wb-arc svg { display: block; width: 100%; mask: repeating-conic-gradient(from -90deg at 50% 94.1%, black 0deg 2.15deg, transparent 2.15deg 3.6deg); }
+.wb-arc svg { display: block; width: 100%; mask: repeating-conic-gradient(from -90deg at 50% 94.1%, currentColor 0deg 2.15deg, transparent 2.15deg 3.6deg); }
 .wb-arc strong { position: absolute; bottom: 0; width: 100%; text-align: center; font-size: clamp(26px, 3.5vw, 40px); font-weight: 600; }
-.wb-state-done { --wb-state: #268967; }
-.wb-state-pending { --wb-state: #f4b62e; }
-.wb-state-overdue { --wb-state: #de684e; }
+.wb-state-done { --wb-state: var(--ow-color-file-icon-sheet); }
+.wb-state-pending { --wb-state: color-mix(in srgb, var(--ow-color-rich-text-yellow) 75%, var(--ow-color-file-icon-slide)); }
+.wb-state-overdue { --wb-state: color-mix(in srgb, var(--ow-color-error), var(--ow-color-rich-text-red)); }
 .wb-arc path { color: var(--wb-state); }
 .wb-legend { display: flex; gap: 6px; }
 .wb-legend button[aria-pressed] {
@@ -413,12 +413,12 @@
 
 .ow-slack-root .wb-main { --wb-radius: 10px; }
 .ow-slack-root .wb-board .wb-distribution {
-  color: white; background: radial-gradient(ellipse at bottom left, #438bb0, transparent 68%), linear-gradient(120deg, #153b61, #217db0);
-  border: 0; --wb-panel: #ffffff16; --wb-muted: #f1f8fe;
+  color: var(--ow-color-on-chrome); background: radial-gradient(ellipse at bottom left, var(--ow-palette-primary-500), transparent 68%), linear-gradient(120deg, var(--ow-color-chrome), var(--ow-palette-primary-600));
+  border: 0; --wb-panel: var(--ow-color-chrome-hover); --wb-muted: var(--ow-color-on-chrome-container);
 }
-.ow-slack-root .wb-state-done { --wb-state: #89e9de; }
-.ow-slack-root .wb-state-pending { --wb-state: #ffd471; }
-.ow-slack-root .wb-state-overdue { --wb-state: #ff9b86; }
+.ow-slack-root .wb-state-done { --wb-state: color-mix(in srgb, var(--ow-color-file-icon-sheet) 40%, var(--ow-color-paper)); }
+.ow-slack-root .wb-state-pending { --wb-state: color-mix(in srgb, var(--ow-color-rich-text-yellow) 65%, var(--ow-color-paper)); }
+.ow-slack-root .wb-state-overdue { --wb-state: color-mix(in srgb, var(--ow-color-rich-text-red) 50%, var(--ow-color-paper)); }
 .ow-slack-root .wb-board .wb-next { background-color: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ow-slack-root .wb-next > div a { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .ow-slack-root .wb-board .wb-week button { padding-block: 6px; gap: 3px; background: var(--wb-panel); }

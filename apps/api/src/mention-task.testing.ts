@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -697,7 +697,8 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
     assert.equal(containsSecret(messages, secrets), false);
     type Room = { events: { event_id: string; content: { body?: string } }[] };
     const rooms = await eventually(async () => {
-      const { rooms } = JSON.parse(await readFile(matrixData, "utf8")) as { rooms: Record<string, Room> };
+      // The in-process Matrix fixture replaces this file synchronously. Close the Windows handle before its next timer.
+      const { rooms } = JSON.parse(readFileSync(matrixData, "utf8")) as { rooms: Record<string, Room> };
       for (const space of spaces) {
         const room = rooms[space.room!];
         if (!room) return;

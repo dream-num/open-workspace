@@ -1,8 +1,74 @@
 import { expect, test } from "@playwright/test";
 import { instant } from "../platform/intl/src/time";
-import { madeSheet, openProduct, startEmpty, tool } from "./support/workspace";
+import { madeSheet, openProduct, SERVER, startEmpty, tool } from "./support/workspace";
 
 test.beforeEach(startEmpty);
+
+test("the project counts all readable linked tasks and keeps restricted tasks out of drilldowns", async ({ page, request }) => {
+  const project = await tool(request, "projects_project_create", { title: "Milestone review" });
+  const task = async (title: string, due?: string) => {
+    const item = await tool(request, "todos_item_create", { title, due });
+    await tool(request, "projects_project_bind", {
+      projectId: project.id, resource: { workspace: project.workspaceId, type: "todos.item", id: item.id }, bindingRole: "supporting",
+    });
+    return item.id;
+  };
+  const finished = await task("Draft completed");
+  await tool(request, "todos_item_complete", { item: finished });
+  await task("Undated follow-up");
+  await task("Old deadline", "2001-01-01");
+  const hidden = await task("Restricted notes");
+  await page.route("**/capabilities/todos.item.get", route => route.request().postDataJSON().item === hidden
+    ? route.fulfill({ status: 403, json: {} }) : route.continue());
+  await page.goto("/#/projects/p/" + project.id);
+  const card = page.getByRole("region", { name: "Task status" });
+  await expect(card.getByRole("status")).toBeVisible();
+  await expect(card).toBeInViewport();
+  await expect(card.locator(".po-bands i")).toHaveCount(3);
+  await expect(page.getByText("Restricted notes")).toHaveCount(0);
+  for (const [status, title] of [["Pending", "Undated follow-up"], ["Overdue", "Old deadline"], ["Done", "Draft completed"]]) {
+    const button = card.getByRole("button", { name: new RegExp(status) });
+    await expect(button).toContainText("1");
+    await button.click();
+    await expect(card.getByRole("link")).toHaveCount(1);
+    await expect(card.getByRole("link")).toContainText(title);
+  }
+});
+
+test("the overview reads and posts in a linked space, respects removal and never previews a personal chat", async ({ page, request }) => {
+  const call = async (id: string, data: object) => {
+    const result = await request.post(SERVER + "/workspace-api/capabilities/" + id, { data });
+    expect(result.ok(), id).toBeTruthy();
+    return result.json();
+  };
+  const project = await tool(request, "projects_project_create", { title: "Team review" });
+  const bind = (id: string) => tool(request, "projects_project_bind", {
+    projectId: project.id, resource: { workspace: project.workspaceId, type: "chat.conversation", id }, bindingRole: "chat_space",
+  });
+  const room = await call("chat.conversation.create", { kind: "space", name: "Team updates", people: [] });
+  const message = await call("chat.message.send", { conversation: room.id, text: "Please check the agenda" });
+  await bind(room.id);
+  await page.goto("/#/projects/p/" + project.id);
+  const chat = page.getByRole("region", { name: "Project chat" });
+  await expect(chat.getByText("Please check the agenda")).toBeVisible();
+  await chat.getByRole("textbox", { name: "Message Team updates" }).fill("Agenda checked");
+  await chat.getByRole("button", { name: "Send message" }).click();
+  await expect(chat.getByText("Agenda checked")).toBeVisible();
+  await call("chat.message.remove", { conversation: room.id, message: message.id });
+  await page.reload();
+  await expect(chat.getByText("Agenda checked")).toBeVisible();
+  await expect(chat.getByText("Please check the agenda")).toHaveCount(0);
+  await page.route("**/capabilities/chat.conversation.get", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), kind: "direct" } });
+  });
+  const timeline: string[] = [];
+  page.on("request", request => { if (request.url().endsWith("/chat.message.list")) timeline.push(request.url()); });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Link chat", exact: true })).toBeVisible();
+  await expect(page.getByText("Agenda checked")).toHaveCount(0);
+  expect(timeline).toEqual([]);
+});
 
 test("the overview counts a calendar event only once and keeps project actions in view on a phone", async ({ page, request }) => {
   const project = await tool(request, "projects_project_create", { title: "Partner schedule review" });
@@ -108,8 +174,10 @@ test("a project keeps its chosen sheet, shows one action for the latest revision
   await expect(view).toHaveCount(0);
   await button("Compare versions").click();
   const comparison = page.getByRole("dialog", { name: "Compare versions" });
-  await expect(comparison.getByRole("cell", { name: "Item", exact: true })).toBeVisible({ timeout: 30000 });
-  await expect(comparison.getByRole("cell", { name: "Revised terms", exact: true })).toBeVisible();
+  await expect(comparison.getByTestId("readonly-workbook-view")).toHaveCount(2, { timeout: 30000 });
+  await comparison.getByRole("button", { name: /^A1\b/ }).click();
+  await expect(comparison.getByTestId("base-workbook-diff-fx-text")).toHaveText("Item");
+  await expect(comparison.getByTestId("target-workbook-diff-fx-text")).toHaveText("Revised terms");
   await comparison.getByRole("button", { name: "Close", exact: true }).click();
   await button("Unlink").click();
   await expect(linked).toHaveCount(0);
@@ -177,7 +245,9 @@ test("a project can reuse a previous checklist and follow tasks without mandator
   await page.reload();
   await expect(page.getByRole("link", { name: /Confirm budget/ }).first()).toBeVisible();
   await button("Overview").click();
-  await expect(page.getByRole("progressbar", { name: "Tasks completed" })).toHaveAttribute("max", "1");
+  const distribution = page.getByRole("region", { name: "Task status" });
+  await expect(distribution.getByRole("button", { name: /1\s*Pending/ })).toBeVisible();
+  await expect(distribution.getByRole("button", { name: /0\s*Done/ })).toBeDisabled();
   await expect(page.getByRole("link", { name: /Confirm budget/ })).toBeVisible();
   await more.click();
   await button("Related projects").click();

@@ -1,11 +1,14 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { fileKinds } from "@open-workspace/client-core/apps";
+import { CatalogThumbnail, coverMargins } from "@open-workspace/client-core/covers";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { displayDateTime, trashedIds, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { displayNumber } from "@open-workspace/client-core/localization";
+import { displayDate, displayDateTime, trashedIds, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, filePath, ProductIcon } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
+import { uploadIcon } from "@open-workspace/client-core/uploads";
 import { FilePlus } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { ProjectRecord, GoalBinding } from "@open-workspace/core/projects";
@@ -80,13 +83,13 @@ export function Materials({ goal, files, canEdit, reload }: MaterialProps) {
 
   return <section className="prj-materials">
     <div className="prj-bar">
-      <h2>{t("projects.files")}</h2>
+      <h2>{t("projects.files")}{materials.length > 0 && <small>{displayNumber(materials.length)}</small>}</h2>
       {active && kinds.length > 0 && <button type="button" className="primary" disabled={busy} onClick={() => setPicker(true)}>
         <FilePlus size={18} aria-hidden/>{t("projects.add")}
       </button>}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
-    {materials.length > 0 ? <ul className="prj-list">
+    {materials.length > 0 ? <ul className="prj-list po-files">
       {materials.map(item => <Material key={item.id} item={item} source={sources.get(item.resource.id)}
         busy={busy} remove={active ? () => void remove(item) : undefined}/>)}
     </ul> : <p className="prj-empty">{t("projects.noFiles")}</p>}
@@ -128,31 +131,39 @@ function Material({ item, source, busy, remove }: {
     : file && (!pinned || same) ? filePath(file) : undefined;
   const canCompare = source && !same && (native?.Comparison || (item.retained && canCompareUpload(source.file)));
   const open = () => setPreview({ compare: false, source: source ?? undefined });
-  const added = displayDateTime(item.addedAt, locale);
+  const added = displayDate(item.addedAt, locale, { month: "short", day: "numeric", year: "numeric" });
 
+  const detail = revision && file ? t("projects.linked", { revision: String(revision), date: added }) : t("projects.added", { date: added });
+  const Upload = file?.kind === "upload" ? uploadIcon(file) : undefined;
+  const glyph = <span className="file-cover-icon">
+    {Upload ? <Upload size={40} aria-hidden/> : <ProductIcon kind={file?.kind ?? "upload"} size={40}/>}
+  </span>;
   return <li className="prj-row">
-    <ProductIcon kind={file?.kind ?? "upload"}/>
-    <div className="prj-info">
-      <strong><UserText>{file?.name ?? t("projects.file")}</UserText></strong>
-      <span>{revision && file ? t("projects.linked", { revision: String(revision), date: added }) : t("projects.added", { date: added })}</span>
+    <div className="po-file-title">
+      {Upload ? <Upload size={18} aria-hidden/> : <ProductIcon kind={file?.kind ?? "upload"} size={18}/>}
+      <strong title={file?.name}><UserText>{file?.name ?? t("projects.file")}</UserText></strong>
     </div>
+    <div className="po-cover" data-padded={file && coverMargins(file)}>
+      {file && (!pinned || same) ? <CatalogThumbnail file={file}>{glyph}</CatalogThumbnail> : glyph}
+    </div>
+    <small title={displayDateTime(item.addedAt, locale)}>{detail}</small>
     <div className="prj-actions">
       {source === undefined ? <span role="status">{t("projects.loading")}</span> : <>
-        {href ? <a href={href} target="_blank" rel="noopener" onClick={event => {
+        {href ? <a className="po-view" href={href} target="_blank" rel="noopener" onClick={event => {
           // Keep the native deep link available in a new tab. The retained copy also
           // works when the editor has already aged this revision out of its history.
           if (!native || !item.retained || !file?.capabilities?.canExport || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           open();
         }}>{t(!pinned || same ? "projects.view" : "projects.pinned")}</a>
-          : item.retained ? <button type="button" className="text-button" onClick={open}>{t("projects.pinned")}</button>
+          : item.retained ? <button type="button" className="text-button po-view" onClick={open}>{t("projects.pinned")}</button>
           : <span>{t("projects.unavailable")}</span>}
         {file && pinned && !same && <a href={filePath(file)} target="_blank" rel="noopener">{t("projects.latest")}</a>}
         {source && canCompare && <button type="button" className="text-button" onClick={() => setPreview({ compare: true, source })}>
           {t("projects.compare")}
         </button>}
       </>}
-      {remove && <button type="button" className="text-button" disabled={busy} onClick={remove}>{t("projects.unlink")}</button>}
+      {remove && <button type="button" className="text-button po-unlink" disabled={busy} onClick={remove}>{t("projects.unlink")}</button>}
     </div>
     {preview && <Suspense fallback={<span role="status">{t("projects.loading")}</span>}>
       <MaterialPreview item={item} {...preview} onClose={() => setPreview(undefined)}/>

@@ -27,6 +27,9 @@ export type ProjectItem = {
   title: string;
   href: string;
   status?: string;
+  notes?: string;
+  overdue?: boolean;
+  space?: { people: { id: string; name: string; picture?: string }[]; mayPost: boolean };
   start?: number;
   end?: number;
   allDay?: boolean;
@@ -58,11 +61,15 @@ interface Calendar { id: string; name: string; access: string }
 interface Occurrence { event: string; calendar: string; recurrenceId: string; title: string; start: string; end: string; time: EventTime; hidden?: boolean }
 interface Task {
   id: string; title: string; state: "pending" | "open" | "done" | "dismissed";
+  overdue: boolean; notes?: string;
   due?: { date: string; at?: string }; planned?: { startAt: string; endAt: string };
 }
 interface Flow { id: string; name: string; enabled: boolean; lastRun?: ProjectItem["lastRun"] }
 interface Meeting { id: string; title?: string; code: string; start?: number; end?: number }
-interface Conversation { id: string; name: string; people: Array<{ name?: string; state?: string }> }
+interface Conversation {
+  id: string; kind: string; name: string; may: { post: { allowed: boolean } };
+  people: Array<{ id: string; name: string; picture?: string; state?: string }>;
+}
 interface EventRecord { id: string; calendar: string; title: string; time: EventTime; hidden?: boolean; recurrence?: string; rdates?: string[] }
 
 const time = createTimeService();
@@ -84,6 +91,8 @@ const meeting = (row: Meeting): ProjectItem => ({
 });
 const conversation = (row: Conversation): ProjectItem => ({
   kind: "conversation", id: row.id, href: "#" + conversationRoute(row.id),
+  space: row.kind === "space" || row.kind === "group"
+    ? { people: row.people.filter(person => person.name && person.state !== "erased"), mayPost: row.may.post.allowed } : undefined,
   title: row.name || row.people.filter((person) => person.state !== "erased").map((person) => person.name).filter(Boolean).join(", "),
 });
 const flow = (row: Flow): ProjectItem => ({
@@ -97,7 +106,7 @@ const task = (row: Task): ProjectItem => {
   const due = row.due?.at ?? (row.due && time.dayBounds(row.due.date, displayTimeZone()).start);
   const start = row.planned?.startAt ?? due;
   return {
-    kind: "task", id: row.id, title: row.title, status: row.state, href: "#/tasks/item/" + encode(row.id),
+    kind: "task", id: row.id, title: row.title, status: row.state, notes: row.notes, overdue: row.overdue, href: "#/tasks/item/" + encode(row.id),
     due: row.due ? (row.due.at ? epochMilliseconds(row.due.at) : epochMilliseconds(time.dayBounds(addDays(row.due.date, 1), displayTimeZone()).start) - 1) : undefined,
     allDay: !row.planned && !row.due?.at,
     start: start ? epochMilliseconds(start) : undefined, end: row.planned && epochMilliseconds(row.planned.endAt),
@@ -181,7 +190,7 @@ async function readSource(kind: Source, id: string): Promise<ProjectItem | undef
   switch (kind) {
     case "meeting": return meeting((await callCapability<{ meeting: Meeting }>("meet.meeting.get", { meeting: id })).meeting);
     case "conversation": return conversation(await callCapability<Conversation>("chat.conversation.get", { conversation: id }));
-    case "task": return task(await callCapability<Task>("todos.item.get", { item: id }));
+    case "task": return task(await callCapability<Task>("todos.item.get", { item: id, timeZone: displayTimeZone() }));
     case "flow": return flow(await callCapability<Flow>("automation.flow.get", { id }));
     case "calendar": {
       const row = (await projectCalendars()).find((entry) => entry.id === id);

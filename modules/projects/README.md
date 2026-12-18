@@ -16,7 +16,11 @@ Open `#/projects` to search and filter projects. Select **New project** to start
 
 A project at `#/projects/p/<id>` has an overview, communication, stakeholders, progress, related projects, approvals, review, past projects and automation. The list links to the secondary [outcome register](client/Records.tsx) at `#/projects/records`. Existing decisions, rationale, proposals, policies and execution records retain their business meaning. There is no second application or legacy tool namespace.
 
-The overview shows visible task completion, pending approvals, linked communication and participants. It highlights follow-ups and the next 30 days of events. Communication, stakeholders, progress and approvals are direct tabs. More opens related projects, prior examples, retrospective and automation. In Progress, Link schedule lets a person choose one event or recurring series, or follow an entire calendar. Events linked both ways appear once.
+The overview opens with the next action and the current status of readable project tasks, including undated ones. Select a task state for its list. Materials show the Drive thumbnail when it matches the linked version. The dashboard also shows the latest linked approvals, follow-ups and the next 30 days of events. A linked group or space displays recent messages for members with Chat access. People with posting rights can reply in an active project.
+
+Communication, stakeholders, progress and approvals are direct tabs. More opens related projects, prior examples, retrospective and automation. In Progress, Link schedule lets a person choose one event or recurring series, or follow an entire calendar. Events linked both ways appear once.
+
+When a linked Office file changes, **Compare versions** opens the linked revision beside the latest version. If additional revisions are available, use **Compare with** to choose another one. The project keeps its original link. Opening and closing the comparison leaves the file unchanged.
 
 ## Ownership
 

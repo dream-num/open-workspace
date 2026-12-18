@@ -2,11 +2,13 @@
 
 | Area | Acceptance evidence |
 | --- | --- |
-| Overview metrics, overflow navigation, schedule scope selection and task follow-up | [Dashboard scenarios](../../tests/projects.spec.ts) |
+| Current project material thumbnails match the same version in Drive and Workbench | [File covers](../../tests/covers.spec.ts) |
+| Linked space messages, posting, removal and keeping personal conversations out of previews | [Project chat](../../tests/projects.spec.ts) |
+| Task state counts, overflow navigation, schedule scope selection and task follow-up | [Dashboard scenarios](../../tests/projects.spec.ts) |
 | Creation, filtering, reopening, deletion, optional approval and prior project reference | [Browser scenarios](../../tests/projects.spec.ts) |
 | Shared ownership, delegated scopes, revision binding, transfer and deletion | [HTTP and MCP tests](../../apps/api/src/projects.test.ts) and [service tests](server/project-service.test.ts) |
 | Communication and restricted content | [Communication tests](server/communication.test.ts) |
-| Office revisions, pictures and comparison | [Snapshot tests](../office/server/tools/version-snapshot.test.ts) and [comparison tests](../office/client/compare-revisions.test.ts) |
+| Office revisions, pictures and comparison | [Snapshot tests](../office/server/tools/version-snapshot.test.ts), [revision validation](../office/client/compare-revisions.test.ts) and [six product views](../../tests/office-comparison.spec.ts) |
 | Schedule reconstruction | [Project timeline](client/schedule-history.test.ts), [month layout](client/project-month.test.ts) and [source permissions](../knowledge/server/source-history.test.ts) |
 | Reports and citations | [Report tests](server/report-service.test.ts) |
 

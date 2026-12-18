@@ -137,7 +137,7 @@ export async function nativeLive(executable: string, attach: AttachLive) {
   }
   const lines = createInterface({ input: child.stdout });
   lines.on("line", line => {
-    const [kind, id, data, micros] = JSON.parse(line);
+    const [kind, id, data, detail] = JSON.parse(line);
     if (kind === "ready") {
       if (data === "pulse") {
         pulses = setInterval(pulse, 250);
@@ -154,10 +154,20 @@ export async function nativeLive(executable: string, attach: AttachLive) {
     if (kind === "probe") {
       const delivery = channel("open-workspace.live.delivery");
       if (delivery.hasSubscribers) void devices.get(id)?.connection.then(connection => {
-        if (connection) delivery.publish({ step: "probe", connection: connection.id, value: data, nativeWriteMicros: micros });
+        if (connection) delivery.publish({ step: "probe", connection: connection.id, value: data, nativeWriteMicros: detail });
       });
     }
-    if (kind === "text") void devices.get(id)?.connection.then(c => c?.receive(data));
+    if (kind === "text") void devices.get(id)?.connection.then(connection => {
+      if (!connection) return;
+      connection.receive(data);
+      // Acknowledge this exact input after its hub response has entered
+      // the pipe. An older pong cannot confirm a newer subscription.
+      const serial = detail;
+      if (serial !== null && serial !== undefined) {
+        flush();
+        write({ op: "barrier", id, serial });
+      }
+    });
     if (kind === "end") {
       channel("open-workspace.live.native-end").publish({ id, reason: data });
       end(id);

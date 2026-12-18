@@ -45,11 +45,13 @@ const PENDING: usize = 64;
 enum Input {
     Pulse { until: u64 },
     Accept { id: u64 },
+    Barrier { id: u64, serial: u64 },
     Close { id: u64, code: u16, reason: String },
     Send { text: String, to: Vec<(u64, u64)> },
 }
 enum Frame {
     Accept,
+    Barrier(u64),
     Send(Utf8Bytes, u64),
     Close(CloseFrame),
 }
@@ -82,6 +84,7 @@ impl Gateway {
         match command {
             Input::Pulse { until } => self.parent_until.store(until, Ordering::Relaxed),
             Input::Accept { id } => queue(id, Frame::Accept),
+            Input::Barrier { id, serial } => queue(id, Frame::Barrier(serial)),
             Input::Close { id, code, reason } => queue(
                 id,
                 Frame::Close(CloseFrame {
@@ -225,6 +228,25 @@ fn probe(text: &str) -> Option<u64> {
         .filter(|&n| n <= 9_007_199_254_740_991)
 }
 
+// Every parent-bound control invalidates earlier acknowledgements, even
+// when clients reuse a sequence number or interleave subscription changes.
+#[derive(Default)]
+struct ProbeBarrier {
+    sent: u64,
+    confirmed: u64,
+}
+
+impl ProbeBarrier {
+    fn forward(&mut self, text: &str) -> Option<u64> {
+        self.sent += 1;
+        probe(text).map(|_| self.sent)
+    }
+
+    fn ready(&self) -> bool {
+        self.sent != 0 && self.sent == self.confirmed
+    }
+}
+
 async fn run(
     state: &Gateway,
     id: u64,
@@ -241,7 +263,7 @@ async fn run(
     let mut ping = interval(state.ping);
     ping.tick().await;
     let mut answered = true;
-    let mut hub_ready = false;
+    let mut barrier = ProbeBarrier::default();
     loop {
         let mut approved = false;
         let mut echoed = None;
@@ -255,22 +277,23 @@ async fn run(
                         continue;
                     };
                     approved = until != 0;
-                    if !approved && text.as_str().starts_with(r#"{"type":"pong","sequence":"#) {
-                        hub_ready = true;
-                    }
                     (Message::Text(text), limit)
+                }
+                Some(Frame::Barrier(serial)) => {
+                    barrier.confirmed = serial;
+                    continue;
                 }
                 Some(Frame::Close(close)) => (Message::Close(Some(close)),WRITE),
                 _=>return "peer-queue",
             },
             input=ws.next()=>match input {
                 Some(Ok(Message::Text(text))) => {
-                    if let Some(sequence) = local_probe(text.as_str(), hub_ready, state.parent_until.load(Ordering::Relaxed)) {
+                    if let Some(sequence) = local_probe(text.as_str(), barrier.ready(), state.parent_until.load(Ordering::Relaxed)) {
                         echoed = Some((sequence,Instant::now()));
                         (Message::Text(json!({"type":"pong","sequence":sequence}).to_string().into()), WRITE)
                     } else {
-                        hub_ready = false;
-                        if !forward(&state.parent, Output::Control(json!(["text",id,text.as_str()]))).await {return "control-pipe";}
+                        let serial = barrier.forward(text.as_str());
+                        if !forward(&state.parent, Output::Control(json!(["text",id,text.as_str(),serial]))).await {return "control-pipe";}
                         continue;
                     }
                 }
@@ -418,6 +441,22 @@ async fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_earlier_probe_cannot_confirm_a_later_subscription() {
+        let mut barrier = ProbeBarrier::default();
+        let ping = r#"{"type":"ping","sequence":3}"#;
+        assert!(!barrier.ready());
+        let first = barrier.forward(ping).unwrap();
+        assert_eq!(barrier.forward(r#"{"type":"subscribe"}"#), None);
+        let next = barrier.forward(ping).unwrap();
+        barrier.confirmed = first;
+        assert!(!barrier.ready());
+        barrier.confirmed = next;
+        assert!(barrier.ready());
+        barrier.forward(r#"{"type":"focus"}"#);
+        assert!(!barrier.ready());
+    }
+
     #[test]
     fn only_canonical_safe_probes_are_echoed() {
         let valid = r#"{"type":"ping","sequence":3}"#;

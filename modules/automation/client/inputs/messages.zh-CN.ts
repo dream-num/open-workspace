@@ -1554,7 +1554,7 @@ export default {
   "flows.actionInput.forms.form.create.theme.hint": "可设置主题颜色、页眉图片、文字格式和附件，并分别设置标题、题目和正文的字体与字号。",
   "flows.actionInput.forms.form.create.title.hint": "填写新表单标题。",
   "flows.actionInput.forms.form.delete.id.hint": "要删除的表单标识。",
-  "flows.actionInput.forms.form.fields.baseFileId.hint": "填写你可以编辑的多维表格文件标识。",
+  "flows.actionInput.forms.form.fields.baseFileId.hint": "填写你可以编辑的智能表格文件标识。",
   "flows.actionInput.forms.form.fields.tableId.hint": "填写数据表标识。留空时使用第一张数据表。",
   "flows.actionInput.forms.form.get.id.hint": "从表单或文件列表获取表单标识或文件标识。",
   "flows.actionInput.forms.form.list.status.hint": "可筛选草稿、已发布或已关闭。",

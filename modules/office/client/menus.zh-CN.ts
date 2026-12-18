@@ -450,7 +450,7 @@ export default {
   "office.menu.tools.mode.select": "选择",
   "office.menu.tools.mode.strikeout": "删除线",
   "office.menu.tools.mode.underline": "下划线",
-  "office.menu.tools.form.create": "从多维表格创建表单",
+  "office.menu.tools.form.create": "从智能表格创建表单",
   "office.menu.tools.form.open": "打开关联表单",
   "office.menu.tools.notifications": "通知设置",
   "office.menu.tools.spelling": "拼写检查",

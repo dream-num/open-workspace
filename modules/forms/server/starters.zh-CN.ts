@@ -17,7 +17,7 @@ export const chineseDefaults = {
   invalidFiles: "请提供云端硬盘文件的 ID 和名称。",
   invalidStyle: "表单文字样式无效。",
   titleRequired: "请输入表单标题。",
-  fieldAccess: "请选择你可以编辑的多维表格。",
+  fieldAccess: "请选择你可以编辑的智能表格。",
   fieldChanged: "关联字段已变更，请联系表单编辑者重新选择字段。",
   invalidBinding: "请从同一张数据表中选择字段，每个字段只能添加一次。请检查字段类型和选项。",
 };
@@ -79,7 +79,7 @@ export const chineseStarters: Record<string, Record<string, string>> = {
     "q-mc1": "AI 助手通过哪种协议调用 Open Workspace 的功能？",
     "q-mc1.correct": "回答正确！MCP 可向助手提供工作区功能。",
     "q-mc1.incorrect": "请复习智能体协议指南。",
-    "q-essay": "请说明为什么填写表单的人不会获得关联多维表格的读取权限。",
+    "q-essay": "请说明为什么填写表单的人不会获得关联智能表格的读取权限。",
     confirmation: "答卷已提交，成绩将在教师批阅后公布。",
   },
   "employee-pulse": {

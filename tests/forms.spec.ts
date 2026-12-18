@@ -165,12 +165,25 @@ test("starts on the active smart table, cancels without creating, and keeps Open
   await setLanguage(request, "zh-CN");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await button("添加多维表格字段").click();
+  await button("添加智能表格字段").click();
   await expect(dialog.getByLabel(/Email/)).toBeDisabled();
   await dialog.getByRole("checkbox", { name: /Name/ }).check();
   await test.info().attach("mobile-fields", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
   await button("取消").click();
   await expect(page.getByLabel("题目标题")).toHaveCount(1);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("link", { name: "智能表格", exact: true }).click();
+  await expect(button("打开表单")).toBeVisible({ timeout: 30_000 });
+  await menu(page, "工具", "从智能表格创建表单");
+  await expect(dialog.getByLabel("数据表", { exact: true })).toBeVisible();
+  await test.info().attach("desktop-fields-zh", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
+  await button("取消").click();
+  await expect(button("打开表单")).toBeVisible({ timeout: 30_000 });
+  await page.goto("/#/forms");
+  await button("从智能表格创建").click();
+  await expect(dialog.getByRole("heading", { name: "选择智能表格" })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Event registration/ })).toBeVisible();
+  await test.info().attach("choose-file-zh", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
 });
 
 test("an existing form can retry loading, add different field types and re-add a removed field", async ({ page, request }) => {
@@ -193,7 +206,7 @@ test("an existing form can retry loading, add different field types and re-add a
     await page.route("**/capabilities/forms.form.fields", (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
     await page.goto(`/#/forms/${form.id}`);
     if (chinese) await page.reload();
-    await button(chinese ? "添加多维表格字段" : "Add smart table fields").click();
+    await button(chinese ? "添加智能表格字段" : "Add smart table fields").click();
     await expect(dialog.getByRole("alert")).toContainText(chinese ? "无法加载字段" : "Couldn’t load the fields");
     await test.info().attach(chinese ? "retry-zh" : "retry-en", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
     await button(chinese ? "重新加载字段" : "Reload fields").click();

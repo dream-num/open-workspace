@@ -116,6 +116,11 @@ export function notices(listing, crates = []) {
   const entries = crates.filter(crate => !crate.engine).map(({ name, version, license, texts }) => ({
     title: `cargo:${name} ${version}: ${license}`, texts,
   }));
+  // The Office comparison viewer ships from source, outside the installed dependency graph.
+  entries.push({
+    title: "@univerkit/unit-comparison-viewer (adapted from 0cd6e02) and Univer Workspace comparison adapters (a4e6419): Apache-2.0",
+    texts: [readFileSync(new URL("../modules/office/client/comparison/viewer/LICENSE", import.meta.url), "utf8").trim()],
+  });
   for (const [license, packages] of Object.entries(listing)) {
     for (const { name, versions, paths = [] } of packages) {
       versions.forEach((version, index) => {

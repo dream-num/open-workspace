@@ -6,6 +6,8 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 ## Installed
 
+Office loads the [adapted UniverKit comparison viewer](../modules/office/client/comparison/README.md) from source (Apache-2.0) and reuses the installed Univer history adapters and Sheet plugins at the workspace SDK version. The lazy viewer uses [clsx 2.1.1](https://www.npmjs.com/package/clsx/v/2.1.1) (MIT, previously transitive) and [tailwind-merge 3.6.0](https://www.npmjs.com/package/tailwind-merge/v/3.6.0) (MIT) for conditional and conflicting utility classes. The build emits the viewer's license together with other notices.
+
 [mysql2 3.26.6](https://www.npmjs.com/package/mysql2/v/3.26.6) (MIT, about 653 KiB unpacked) provides prepared statements and TLS for MySQL connections. Only the automation server loads this JavaScript driver, on demand.
 
 [Undici 7.30.5](https://www.npmjs.com/package/undici/v/7.30.5) (MIT, about 1.7 MB unpacked) provides isolated HTTP, HTTPS and SOCKS5 dispatchers for server-side model connections. Changing the process-wide proxy would also redirect unrelated traffic.

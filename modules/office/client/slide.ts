@@ -61,7 +61,7 @@ import { rebindSnapshotUnitId } from "./snapshot-unit";
 export { actions, menus, toolbar } from "./slide.menus";
 
 // Each plugin that renders UI text ships its own locale pack; only the active language is loaded.
-const localePacks = {
+export const localePacks = {
   "en-US": () => Promise.all([
     import("@univerjs/design/locale/en-US"), import("@univerjs/ui/locale/en-US"), import("@univerjs/docs-ui/locale/en-US"),
     import("@univerjs/drawing-ui/locale/en-US"), import("@univerjs/thread-comment-ui/locale/en-US"),
@@ -207,6 +207,26 @@ export type PageEdge = "left" | "center" | "right" | "top" | "middle" | "bottom"
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
 export const phone = true;
 
+export function registerSlideCanvas(univer: import("@univerjs/core").Univer, container: HTMLElement, editorLicense: string, collaborating: boolean) {
+  // The license goes first: Pro plugins that depend on it would otherwise register it without a key.
+  univer.registerPlugin(UniverLicensePlugin, { license: editorLicense });
+  univer.registerPlugin(UniverRenderEnginePlugin);
+  univer.registerPlugin(UniverUIPlugin, { container, header: false, headerMenu: false, toolbar: false, footer: false });
+  univer.registerPlugin(UniverDocsPlugin);
+  univer.registerPlugin(UniverDocsUIPlugin, { toc: false });
+  // A collaborated file keeps its pictures on the server: the collaboration client takes their storage over.
+  univer.registerPlugin(UniverDrawingPlugin, { override: collaborating ? [[IImageIoService, null]] : [] });
+  univer.registerPlugin(UniverDrawingUIPlugin);
+  univer.registerPlugin(UniverSlidesPlugin);
+  // Chart, table and shape renderers use the Slides UI services even when the original is read-only.
+  univer.registerPlugin(UniverSlidesUIPlugin);
+  // The rest follows the Univer `all-unit` example: charts and tables, comments, then print.
+  univer.registerPlugin(UniverSlidesChartPlugin);
+  univer.registerPlugin(UniverSlidesChartUIPlugin);
+  univer.registerPlugin(UniverSlidesTablePlugin);
+  univer.registerPlugin(UniverSlidesTableUIPlugin);
+}
+
 export const mount: MountEditor<SlideSession> = async (container, file, data, options) => {
   const { locale, formFactor } = options;
   const placed = editorLocale(locale);
@@ -232,23 +252,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
 
   let stopTheme: (() => void) | undefined;
   try {
-    // The license goes first: Pro plugins that depend on it would otherwise register it without a key.
-    univer.registerPlugin(UniverLicensePlugin, { license: editorLicense });
-    univer.registerPlugin(UniverRenderEnginePlugin);
-    univer.registerPlugin(UniverUIPlugin, { container, header: false, headerMenu: false, toolbar: false, footer: false });
-    univer.registerPlugin(UniverDocsPlugin);
-    univer.registerPlugin(UniverDocsUIPlugin, { toc: false });
-    // A collaborated file keeps its pictures on the server: the collaboration client takes their storage over.
-    univer.registerPlugin(UniverDrawingPlugin, { override: together ? [[IImageIoService, null]] : [] });
-    univer.registerPlugin(UniverDrawingUIPlugin);
-    univer.registerPlugin(UniverSlidesPlugin);
-    // Chart, table and shape renderers use the Slides UI services even when the original is read-only.
-    univer.registerPlugin(UniverSlidesUIPlugin);
-    // The rest follows the Univer `all-unit` example: charts and tables, comments, then print.
-    univer.registerPlugin(UniverSlidesChartPlugin);
-    univer.registerPlugin(UniverSlidesChartUIPlugin);
-    univer.registerPlugin(UniverSlidesTablePlugin);
-    univer.registerPlugin(UniverSlidesTableUIPlugin);
+    registerSlideCanvas(univer, container, editorLicense, Boolean(together));
     univer.registerPlugin(UniverSlidesThreadCommentUIPlugin);
     univer.registerPlugin(UniverSlidesPrintPlugin);
     univer.registerPlugin(UniverWatermarkPlugin);

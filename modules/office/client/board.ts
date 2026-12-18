@@ -63,7 +63,7 @@ import { rebindSnapshotUnitId } from "./snapshot-unit";
 // Boards uses the same internal document for shapes, standalone text and connector labels.
 const BOARD_TEXT = createInternalEditorID("BOARD_SHAPE_TEXT");
 
-const localePacks = {
+export const localePacks = {
   "en-US": () => Promise.all([
     import("@univerjs/design/locale/en-US"), import("@univerjs/ui/locale/en-US"), import("@univerjs/docs-ui/locale/en-US"),
     import("@univerjs/drawing-ui/locale/en-US"), import("@univerjs-pro/shape-editor-ui/locale/en-US"),
@@ -184,6 +184,30 @@ export interface BoardSession extends EditorSession {
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
 export const phone = true;
 
+export function registerBoardCanvas(univer: import("@univerjs/core").Univer, container: HTMLElement, locale: string) {
+  // The Board keeps its own layout: the canvas tool strip and settings menu are the SDK's interface.
+  univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
+  univer.registerPlugin(UniverDocsPlugin);
+  univer.registerPlugin(UniverDocsUIPlugin);
+  univer.registerPlugin(UniverBoardsPlugin);
+  univer.registerPlugin(UniverBoardsUIPlugin);
+  univer.registerPlugin(UniverDocsLatexPlugin);
+  univer.registerPlugin(UniverDocsLatexUIPlugin);
+  univer.registerPlugin(UniverBoardsLatexUIPlugin);
+  univer.registerPlugin(UniverInkPlugin);
+  univer.registerPlugin(UniverInkUIPlugin);
+  univer.registerPlugin(UniverBoardsChartPlugin);
+  univer.registerPlugin(UniverBoardsChartUIPlugin);
+  univer.registerPlugin(UniverBoardsMindPlugin);
+  univer.registerPlugin(UniverBoardsMindUIPlugin);
+  univer.registerPlugin(UniverBoardsTablePlugin);
+  univer.registerPlugin(UniverBoardsTableUIPlugin);
+  univer.registerPlugin(UniverResourcesPlugin, { registrations: boardResourceRegistrations(locale) });
+  univer.registerPlugin(UniverBoardsResourcesPlugin);
+  univer.registerPlugin(UniverResourcesUIPlugin);
+  univer.registerPlugin(UniverBoardsResourcesUIPlugin);
+}
+
 export const mount: MountEditor<BoardSession> = async (container, file, data, options) => {
   const { locale, formFactor } = options;
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
@@ -193,27 +217,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
   let stopTheme: (() => void) | undefined;
   try {
-    // The Board keeps its own layout: the canvas tool strip and settings menu are the SDK's interface.
-    univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
-    univer.registerPlugin(UniverDocsPlugin);
-    univer.registerPlugin(UniverDocsUIPlugin);
-    univer.registerPlugin(UniverBoardsPlugin);
-    univer.registerPlugin(UniverBoardsUIPlugin);
-    univer.registerPlugin(UniverDocsLatexPlugin);
-    univer.registerPlugin(UniverDocsLatexUIPlugin);
-    univer.registerPlugin(UniverBoardsLatexUIPlugin);
-    univer.registerPlugin(UniverInkPlugin);
-    univer.registerPlugin(UniverInkUIPlugin);
-    univer.registerPlugin(UniverBoardsChartPlugin);
-    univer.registerPlugin(UniverBoardsChartUIPlugin);
-    univer.registerPlugin(UniverBoardsMindPlugin);
-    univer.registerPlugin(UniverBoardsMindUIPlugin);
-    univer.registerPlugin(UniverBoardsTablePlugin);
-    univer.registerPlugin(UniverBoardsTableUIPlugin);
-    univer.registerPlugin(UniverResourcesPlugin, { registrations: boardResourceRegistrations(locale) });
-    univer.registerPlugin(UniverBoardsResourcesPlugin);
-    univer.registerPlugin(UniverResourcesUIPlugin);
-    univer.registerPlugin(UniverBoardsResourcesUIPlugin);
+    registerBoardCanvas(univer, container, locale);
     univer.registerPlugin(UniverBoardsThreadCommentUIPlugin);
     univer.registerPlugin(UniverBoardsPrintPlugin);
     if (joined) together!.register(univer, joined.plugins);

@@ -4,6 +4,12 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
+### Comparing revisions and review drafts
+
+The file kind contributes a lazy `FileRevisions.Comparison` through client-core. Callers pass the two native revision numbers and may supply an already authorized retained left snapshot. Office validates the file, kind, revision and product shape. The merge reviewer uses the revision required by the merge guard and the read-only merge preview. The short list of independently rejectable edits stays separate from the complete comparison.
+
+Both paths use the same [comparison engine and viewer](client/comparison/README.md). Full details are paged until the engine reports no more changes. A contiguous authorized changeset interval can supply stable alignment. A gap, unavailable history or a transformed draft uses snapshot comparison. Neither path saves a document, creates a session for either pane or grants access to another version.
+
 `contracts/` (models, service interface, capability and event definitions), `server/`, `client/`. The editors are the client; the headless Univer, collaboration and conversion are the server.
 
 ## Contracts

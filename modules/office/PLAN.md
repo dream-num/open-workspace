@@ -53,6 +53,8 @@ Proves: AT-10, AT-47.
 
 ## AP5: Agent changes need review (in progress)
 
+- [x] AGP-052 and AGP-AT-04. Inspect a submitted Copilot edit, exclude a change and confirm the remaining proposal in Compare. Cover cancellation, feedback, read-only history and narrow screens in [agent review](../../tests/agent-review.spec.ts) and [product coverage](../../tests/office-comparison.spec.ts).
+
 Needs: AP2.
 
 1. Contracts in `platform/core/src/office-review.ts`; the port `DOCUMENT_REVIEW` in `platform/server-core` (done)

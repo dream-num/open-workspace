@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { defineConfig, type Plugin, type ViteDevServer, type PreviewServer } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
 // The workspace server (pnpm serve) converts Office and PDF files. Development and preview reach it under the
 // page's own origin, so the exchange clients need no cross-origin setup.
@@ -69,6 +70,7 @@ export default defineConfig({
   build: { rollupOptions: { input: ["index.html", "embed/picker/index.html", "embed/editor/index.html"] } },
   plugins: [
     react(),
+    tailwindcss(),
     { name: "workspace-embedded-pages", configureServer: serveEmbeddedEntries, configurePreviewServer: serveEmbeddedEntries },
     interfacePackManifestPlugin(),
   ],

@@ -270,6 +270,9 @@ importers:
       '@univerjs-pro/bases-exchange-client':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs-pro/bases-history':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react@19.3.1)(rxjs@7.8.2)
       '@univerjs-pro/bases-history-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
@@ -291,6 +294,9 @@ importers:
       '@univerjs-pro/boards-exchange-client':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs-pro/boards-history':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react@19.3.1)(rxjs@7.8.2)
       '@univerjs-pro/boards-history-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
@@ -450,6 +456,9 @@ importers:
       '@univerjs-pro/docs-formula-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs-pro/docs-history':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react@19.3.1)(rxjs@7.8.2)
       '@univerjs-pro/docs-history-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
@@ -489,6 +498,9 @@ importers:
       '@univerjs-pro/docs-table-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs-pro/edit-history':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react@19.3.1)(rxjs@7.8.2)
       '@univerjs-pro/edit-history-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
@@ -552,6 +564,9 @@ importers:
       '@univerjs-pro/sheets-exchange-client':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs-pro/sheets-history':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react@19.3.1)(rxjs@7.8.2)
       '@univerjs-pro/sheets-history-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
@@ -582,6 +597,9 @@ importers:
       '@univerjs-pro/slides-exchange-client':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs-pro/slides-history':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react@19.3.1)(rxjs@7.8.2)
       '@univerjs-pro/slides-history-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@univerjs-pro/resources@1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
@@ -711,15 +729,30 @@ importers:
       '@univerjs/sheets':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs/sheets-conditional-formatting':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2)
       '@univerjs/sheets-crosshair-highlight':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
       '@univerjs/sheets-data-validation-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs/sheets-filter':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2)
       '@univerjs/sheets-filter-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs/sheets-formula':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs/sheets-numfmt':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs/sheets-table':
+        specifier: 1.7.0-insiders.20261215-2bf0b01
+        version: 1.7.0-insiders.20261215-2bf0b01(react@19.3.1)(rxjs@7.8.2)
       '@univerjs/sheets-ui':
         specifier: 1.7.0-insiders.20261215-2bf0b01
         version: 1.7.0-insiders.20261215-2bf0b01(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rxjs@7.8.2)
@@ -744,6 +777,9 @@ importers:
       ajv:
         specifier: 8.20.0
         version: 8.20.0
+      clsx:
+        specifier: 2.1.1
+        version: 2.1.1
       fastify:
         specifier: 5.12.8
         version: 5.12.8
@@ -798,6 +834,9 @@ importers:
       sqlite-vec:
         specifier: 0.1.9
         version: 0.1.9
+      tailwind-merge:
+        specifier: 3.6.0
+        version: 3.6.0
       undici:
         specifier: 7.30.5
         version: 7.30.5
@@ -6541,6 +6580,9 @@ packages:
   supports-color@11.0.0:
     resolution: {integrity: sha512-/zyImLdxhdygBIaVX0xTlQhKaCDLCrm665aqHk8xqK/Pa6k61fL6gwQGQq1k31yNyz6x55PppQgF2DMyPQa5xw==}
     engines: {node: '>=22'}
+
+  tailwind-merge@3.6.0:
+    resolution: {integrity: sha512-uxL7qAVQriqRQPAyK3pj66VqskWqoZ37PW94jwOTwNfq/z9oyu1V+eqrZqtR2+fCiXdYOZe/Modt8GtvqNzu+w==}
 
   tailwindcss@4.3.5:
     resolution: {integrity: sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ==}
@@ -13892,6 +13934,8 @@ snapshots:
   supports-color@10.2.2: {}
 
   supports-color@11.0.0: {}
+
+  tailwind-merge@3.6.0: {}
 
   tailwindcss@4.3.5: {}
 

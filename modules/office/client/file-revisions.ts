@@ -4,7 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { FileVersionsAndApprovals } from "@open-workspace/core/drive-approvals";
 import type { OfficeKind } from "./kinds";
 
-const Comparison = lazy(() => import("./ProjectComparison"));
+const Comparison = lazy(() => import("./comparison/Revisions"));
 
 export function fileRevisions(kind: OfficeKind): FileRevisions {
   return {
@@ -31,6 +31,6 @@ export function fileRevisions(kind: OfficeKind): FileRevisions {
       return [...revisions].sort((a, b) => b - a);
     },
     href: (fileId, revision) => "#/file/" + encodeURIComponent(fileId) + "?viewSnapshot=1&nativeRevision=" + revision,
-    Comparison: kind === "doc" || kind === "smartdoc" || kind === "sheet" ? Comparison : undefined,
+    Comparison: kind === "pdf" ? undefined : Comparison,
   };
 }

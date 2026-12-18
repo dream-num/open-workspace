@@ -4,6 +4,10 @@ The editors built on Univer, the headless Univer on the server, collaboration, a
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
+**Compare versions** opens two read-only panes in Projects and in the merge preview for agent edits. Select a change in the tree to locate it in the document, smart document, spreadsheet, presentation, whiteboard or smart table. Sheets starts with content. **Formatting** inspects style changes, **Show formulas** displays formula text and **Formula changes only** filters the tree and highlights.
+
+On a submitted draft, reviewers can **Confirm merge**, **Ask for changes** with a note or **Reject** and confirm discard, subject to their existing permissions. Closing comparison leaves the draft unchanged. Saved versions and direct edits have no draft actions.
+
 | | |
 | --- | --- |
 | Work packages | MN2 (mentions in the text), MN3 (mentions in comments), BP60 (Part N pending changes revising AP5), BP19 (generated presentations, in [Business Plus parity](../../docs/roadmap.md#business-plus-parity)), BP30 (branded default documents and organization template gallery), AP5 (agent changes need review), N1 (shared storage for Office files and sheet blocks), N4 (collaboration on several machines), T1, T5, W5, W8, W12, G6, EN1 (drafts on a conflict), EN2 (protected sheets without offline editing, proofs on the collaboration connection), OD2 (pictures as parts of the file), PP1 (protected parts in the one authorization service), in the [roadmap](../../docs/roadmap.md) |

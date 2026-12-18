@@ -10,6 +10,7 @@ import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "../authorization.ts";
 import { contextFor } from "../capabilities.ts";
+import { MAX_LIVE_EGRESS_MS } from "../cluster/live-egress.ts";
 import { checkingLiveCredentials } from "../identity.ts";
 import { NO_ORGANIZATION } from "../module.ts";
 import type { LiveView, ReplayAudience } from "./bus.ts";
@@ -169,6 +170,8 @@ export function createLiveHub(options: {
   now?: () => number;
   /** A dedicated PostgreSQL role can overlap bounded pages of primary reads. */
   credentialPages?: number;
+  /** Reserve the shared gateway's maximum intentional delay before approving a write. */
+  gatewayPacing?: boolean;
   source: LiveSource;
   history: LiveHistory;
   /** The kinds of event the modules declare, to find what each is about. */
@@ -388,11 +391,12 @@ export function createLiveHub(options: {
     }
   }
 
-  const fresh = (connection: Connection) => now() - connection.checkedAt < MAX_IDENTITY_AGE_MS;
+  const approvalAge = MAX_IDENTITY_AGE_MS - (options.gatewayPacing ? MAX_LIVE_EGRESS_MS : 0);
+  const fresh = (connection: Connection) => now() - connection.checkedAt < approvalAge;
   const unconfirmed = (connection: Connection) => close(connection, { type: "reset", reason: "Access could not be confirmed in time. Reconnect and reload." }, CLOSE.behind);
 
-  const usable = (connection: Connection, approval: ReadApproval, at: number) => at - connection.checkedAt < MAX_IDENTITY_AGE_MS
-    && approval.identityKey === connection.identityKey && at - approval.startedAt < MAX_IDENTITY_AGE_MS;
+  const usable = (connection: Connection, approval: ReadApproval, at: number) => at - connection.checkedAt < approvalAge
+    && approval.identityKey === connection.identityKey && at - approval.startedAt < approvalAge;
 
   // Overflow falls back to the ordinary event. A device hint cannot start
   // work without an authorized broadcast or starve unrelated deliveries.
@@ -402,7 +406,7 @@ export function createLiveHub(options: {
   async function deliverReadable(connection: Connection, event: EventEnvelope, read: (connection: Connection) => Promise<boolean>, encode?: () => string, dense = false) {
     const deadline = now() + LIVE_PING_SECONDS * 1000;
     const queue = connection.peer.queued;
-    const reserve = queue ? Math.min(MAX_IDENTITY_AGE_MS / 2, Math.max(0, queue.transitMs)) : 0;
+    const reserve = queue ? Math.min(approvalAge / 2, Math.max(0, queue.transitMs)) : 0;
     let text: string | undefined;
     let refreshIdentity = false;
     while (!connection.closed && now() < deadline) {
@@ -415,7 +419,7 @@ export function createLiveHub(options: {
           continue;
         }
       }
-      if (refreshIdentity || !fresh(connection) || (queue && now() + reserve >= connection.checkedAt + MAX_IDENTITY_AGE_MS)) {
+      if (refreshIdentity || !fresh(connection) || (queue && now() + reserve >= connection.checkedAt + approvalAge)) {
         refreshIdentity = false;
         try {
           const { principal, checkedAt } = await confirm(connection, dense ? "broadcast" : "point");
@@ -472,7 +476,7 @@ export function createLiveHub(options: {
       if (at + reserve >= deadline) break;
       if (!usable(connection, approval, at + reserve)) continue;
       if (queue) {
-        const expires = Math.min(deadline, connection.checkedAt + MAX_IDENTITY_AGE_MS, approval.startedAt + MAX_IDENTITY_AGE_MS);
+        const expires = Math.min(deadline, connection.checkedAt + approvalAge, approval.startedAt + approvalAge);
         const submitted = queue.sendApproved(personal ?? text!, wall + Math.floor(expires - at));
         if (submitted) {
           // Keep the head of this device's queue until the transport confirms
@@ -590,21 +594,54 @@ export function createLiveHub(options: {
 
   // Limit in-flight dense audience pages across events, including devices
   // already draining a queue. Small rooms never wait behind this FIFO.
-  const pendingPages: (() => void)[] = [];
+  const pendingPages = new Set<() => void>();
   // The private authority has a dedicated batch connection pool. Do not
   // serialize its network round trips behind the local SQL pool size.
   const broadcastPages = options.remoteReads ? 6 : pages - 1;
   let activePages = 0;
-  async function decideBroadcast(event: EventEnvelope, ready: Read[]) {
-    if (activePages < broadcastPages) activePages++;
-    else await new Promise<void>(resume => pendingPages.push(resume));
-    try {
-      await checkingLiveCredentials.run("audience", () => decide(event, ready));
-    } finally {
-      const next = pendingPages.shift();
-      if (next) next();
-      else activePages--;
-    }
+  let stalledPages = 0;
+  function resumePage() {
+    // Uncancellable requests still count against capacity. At most one
+    // replacement can run while a timed-out provider finishes.
+    if (activePages < broadcastPages + Math.min(1, stalledPages)) pendingPages.values().next().value?.();
+  }
+  function decideBroadcast(event: EventEnvelope, ready: Read[]) {
+    return new Promise<void>((resolve, reject) => {
+      const unanswered = new Set(ready);
+      const requests = ready.map(request => ({
+        connection: request.connection,
+        answer(allowed: boolean) {
+          if (unanswered.delete(request)) request.answer(allowed);
+        },
+      }));
+      let stalled = false;
+      function start() {
+        pendingPages.delete(start);
+        activePages++;
+        void checkingLiveCredentials.run("audience", () => decide(event, requests)).then(resolve, reject).finally(() => {
+          clearTimeout(timer);
+          if (stalled) stalledPages--;
+          activePages--;
+          resumePage();
+        });
+      }
+      const timer = setTimeout(() => {
+        if (!pendingPages.delete(start)) {
+          stalled = true;
+          stalledPages++;
+        }
+        for (const request of unanswered) {
+          if (!request.connection.closed) unconfirmed(request.connection);
+          request.answer(false);
+        }
+        unanswered.clear();
+        resolve();
+        resumePage();
+      }, LIVE_PING_SECONDS * 1000);
+      timer.unref();
+      pendingPages.add(start);
+      resumePage();
+    });
   }
 
   function readsFor(event: EventEnvelope, audience = 0) {

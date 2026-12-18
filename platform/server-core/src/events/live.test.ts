@@ -40,6 +40,7 @@ function peer() {
 
 function workspace({ beforeCheck, readChecks, readBatch, projection, ...options }: {
   credentialPages?: number;
+  gatewayPacing?: boolean;
   remoteReads?: Parameters<typeof createLiveHub>[0]["remoteReads"];
   projection?: ReturnType<typeof memoryOutbox>["project"];
   now?(): number;
@@ -936,10 +937,10 @@ test("an identity lookup admitted after a delivery deadline cannot start a resou
 
 test("the last clock check follows frame preparation and the peer buffer check", async () => {
   let time = 0;
-  const { hub, publish, readable, questions } = workspace({ now: () => time });
+  const { hub, publish, readable, questions } = workspace({ now: () => time, gatewayPacing: true });
   const reader = peer(), ada = person("ada");
   readable.add("ada:n1");
-  reader.buffered = () => { time = 5_000; readable.delete("ada:n1"); return 0; };
+  reader.buffered = () => { time = 3_500; readable.delete("ada:n1"); return 0; };
   const connection = hub.open(ada, reader, { channel: "page", credentials: "ada", again: async () => ada })!;
   connection.receive(JSON.stringify({ type: "subscribe", types: ["notes.*"] }));
   await publish("ada", "notes.note.changed", "withdrawn", "n1");
@@ -950,7 +951,7 @@ test("the last clock check follows frame preparation and the peer buffer check",
 });
 
 test("RT1: pressure during a read discards the approval and checks revocation on drain", async () => {
-  const { hub, publish, readable, questions } = workspace();
+  const { hub, publish, readable, questions } = workspace({ gatewayPacing: true });
   let release!: () => void, started!: () => void;
   const drained = new Promise<void>(resolve => { release = resolve; });
   const waiting = new Promise<void>(resolve => { started = resolve; });
@@ -964,7 +965,7 @@ test("RT1: pressure during a read discards the approval and checks revocation on
       return drained;
     },
     sendApproved(text: string, expires: number) {
-      assert.ok(expires > Date.now() && expires <= Date.now() + 5_000);
+      assert.ok(expires > Date.now() && expires <= Date.now() + 3_500);
       approvals.push(JSON.parse(text).event.data.name);
     },
   } });
@@ -1097,6 +1098,31 @@ test("RT1: a blocked socket waits before authorization without delaying a writab
   resume();
   await t.waitFor(() => assert.equal(questions(), 2));
   assert.deepEqual(slow.end.events(), []);
+});
+
+test("RT1: one stuck broadcast reader cannot hold the only page indefinitely", async t => {
+  let release!: (ok: boolean) => void;
+  const held = new Promise<boolean>(resolve => { release = resolve; });
+  const { hub, publish, connect } = workspace({
+    credentialPages: 2,
+    readChecks(resource, readers) {
+      return readers.map((_, i) => resource.id === "large" && !i ? held : Promise.resolve(true));
+    },
+  });
+  t.after(() => { release(true); hub.close(); });
+  const readers = Array.from({ length: 1024 }, (_, i) => connect(person(String(i))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.changed"] });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await publish("ada", "notes.note.changed", "blocked", "large");
+  await t.waitFor(() => assert.deepEqual(readers[1].end.events(), ["blocked"]));
+  t.mock.timers.tick(31_000);
+  t.mock.timers.reset();
+  assert.ok(readers[0].end.state.closed);
+  const others = Array.from({ length: 1024 }, (_, i) => connect(person("other" + i)));
+  for (const reader of others) reader.say({ type: "subscribe", types: ["notes.note.added"] });
+  await publish("ada", "notes.note.added", "later", "other");
+  await t.waitFor(() => assert.deepEqual(others[0].end.events(), ["later"]));
+  assert.deepEqual(readers[0].end.events(), []);
 });
 
 test("RT1: a private delivery proceeds while a multi-page broadcast awaits its decisions", async t => {

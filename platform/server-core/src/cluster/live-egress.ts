@@ -7,7 +7,7 @@ import type { Duplex } from "node:stream";
 // deadline must span an entire fan-out, or all remaining peers flush at once.
 const BURST = 32;
 const WRITES_PER_MS = 8;
-const MAX_DELAY_MS = 1500;
+export const MAX_LIVE_EGRESS_MS = 1500;
 
 export function liveEgress(now = () => performance.now()) {
   const destinations = new Map<string, ReturnType<typeof destination>>();
@@ -29,7 +29,7 @@ export function liveEgress(now = () => performance.now()) {
       replenish();
       for (const [socket, since] of pending) {
         // A delayed timer must not prolong the hold under sustained load.
-        if (credit < 1 && last - since < MAX_DELAY_MS) break;
+        if (credit < 1 && last - since < MAX_LIVE_EGRESS_MS) break;
         pending.delete(socket);
         credit = Math.max(0, credit - 1);
         socket.uncork();

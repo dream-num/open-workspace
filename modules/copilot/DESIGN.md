@@ -160,6 +160,20 @@ Copilot asks identity for one thing, as before: the agent's account. The account
 
 ## Interface
 
+### Interactive answers and private notices (COP-08, COP-11, WSA-025)
+
+The panel, full page and private Chat render the same Markdown answer. The [prompt](server/prompt.ts) describes a small set of local controls. The [reader](contracts/answer.ts) recognizes two complete triple-backtick blocks. `workspace-draft` contains editable plain text. `workspace-choices` contains two or three distinct replies on separate lines, each limited to 80 characters to keep buttons compact. The number of replies follows [Google Chat's guidance for cards](https://developers.google.com/workspace/chat/audience). Ordinary Markdown task lists provide local checkboxes. Editors that require replacement text, background jobs and calls keep their existing output formats.
+
+The [renderer](client/Answer.tsx) enables the controls once the turn finishes successfully. Incomplete, unknown and malformed workspace blocks stay inert. Answers restricted to selected sources keep their links and controls disabled. Selecting an option appends text for the person to review in the composer. Edits and ticks last for the mounted answer. Reopening history restores the generated text. Copying a draft takes the edited value. Copying the answer or reading it aloud uses the original wording without the control tags.
+
+Only a [private notice](client/NoticeCard.tsx) supplied by the server can link the mail draft to a follow-up task, recipient list and review request. Its proposed reply still requires approval of the exact recipients and text. Markdown cannot create an approval or invoke a capability. The storage schema, run events and AG-UI adapter are unchanged.
+
+The [code renderer](client/CodeSyntax.tsx) highlights completed, labeled examples up to 32,000 characters. Unknown languages and large examples remain copyable as plain code. Standalone JSON objects and arrays, unlabeled data blocks and valid JSON in unsupported workspace blocks use the JSON view. [Indentation](client/answer-code.ts) affects display only. Copying the code preserves the original data, including large integer literals. Token spans contain text only, even when the source describes markup or an action.
+
+The first identity conversation and PDF answers use the same renderer with model links and interactive extensions disabled. Mail excerpts stay literal and link to a mailbox-checked source. In the [conversation](client/Conversation.tsx), proposed document and slide edits and personal Chat replies show the exact text used by the existing apply or insert operation. The surrounding card owns the title and the buttons, so the preview cannot contribute extra text to an editor. Time choices come from the resolved time frame and retain their existing follow-up action. Only the setup approval can display its tool arguments as JSON.
+
+### Other interface surfaces
+
 The pending changes panel asks the registered file kind for a revision provider. Direct edits use the before and after revision numbers from the existing view, with fixed labels and no target picker. File authorization remains with the provider. Undo stays independent if the provider is unavailable.
 
 **Forms of other modules' generation (BP19).** A form in the panel, not a run, where what is made is reviewed as a structure rather than as an answer: the presentation plan in Slides (`client/PresentationPlan.tsx`) shows Office's outline as editable steps and approves it through Office's capability. It holds the presentation it was opened on by id and reads the saved revision from the editor's surface at Approve (`presentationBlocked` and `openPresentation` in the contracts), so that a re-resolved context, which the editor provides again at each change of its save state, does not unmount it. One fetch of the catalog answers both whether Copilot answers and whether a generation is offered (`client/availability.ts`).

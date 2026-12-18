@@ -117,7 +117,7 @@ test("retired aliases in module CSS are reported without scanning dependencies",
   const module = join("modules", "localization");
   mkdirSync(join(root, module, "client"), { recursive: true });
   mkdirSync(join(root, module, "node_modules"), { recursive: true });
-  const settings = join(module, "client", "settings.css");
+  const settings = "modules/localization/client/settings.css";
   writeFileSync(join(root, settings), ".field { border-color: var(--g-line); }");
   writeFileSync(join(root, module, "node_modules", "vendor.css"), ":root { --g-vendor: red; }");
   assert.deepEqual(retiredStyleProblems(root), [`${settings}: retired token --g-line`]);

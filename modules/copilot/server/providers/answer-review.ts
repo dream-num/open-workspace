@@ -63,15 +63,27 @@ function supportedDraft(value: unknown, review: NonNullable<AgentTask["answerRev
   return sentences.join("\n").replace(/([\u3001\uff0c\uff1a])\n/g, "$1");
 }
 
+const separator = /^[ \t]*\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*$/;
+
+/** An empty heading above row labels is a legitimate corner. Every other
+ * cell must be filled before the table can replace the original. */
+function incompleteTable(text: string) {
+  return text.split("\n").some((row, index, lines) => {
+    if (separator.test(lines[index + 1] ?? "")) row = row.replace(/^[ \t]*\|[ \t]*(?=\|)/, "");
+    return /\|[ \t]*[?\uff1f]?[ \t]*\|/.test(row);
+  });
+}
+
 /** A table can anchor a second writer on a guessed status. Supply its axes
  * and recalculate the cells from the question without showing those guesses. */
 function outline(text: string) {
-  return text.replace(/^\|([^|\n]*)\|.*\|[ \t]*$/gm, (row, label: string, index: number) => {
-    const adjacent = text.slice(index + row.length).split("\n", 2)[1];
-    if (adjacent?.match(/^\|[\s:|-]+\|/) || /^\|[\s:|-]+\|/.test(row)) return row;
+  return text.split("\n").map((row, index, lines) => {
+    if (separator.test(lines[index + 1] ?? "") || separator.test(row)) return row;
+    const cells = row.trim().split("|");
+    if (cells.length < 4 || cells[0] || cells.at(-1)) return row;
     // Brackets are rejected by the markup check if the editor echoes a cell.
-    return "|" + label + "|" + " [fill] |".repeat((row.match(/\|/g)?.length ?? 2) - 2);
-  });
+    return "|" + cells[1] + "|" + " [fill] |".repeat(cells.length - 3);
+  }).join("\n");
 }
 
 /** Keep the layout in the host. Only strings are editable, never the code, data
@@ -193,8 +205,7 @@ export function prepareReview(review: NonNullable<AgentTask["answerReview"]>, so
         if (typeof value !== "string" || !value.trim() || markup.test(value) || value.length > p.text.length * 2 + 240) return p.text;
         if (p.kind === "prose") {
           if (/[?\uff1f]$/.test(value.trim()) && review.question.includes(value.trim())) return p.text;
-          // The first cell names the row. Comparison headers often leave it blank.
-          if (/^\|.*\|[ \t]*[?\uff1f]?[ \t]*\|/m.test(value)) return p.text;
+          if (incompleteTable(value)) return p.text;
         }
         // The edit may drop a speculative interpretation of an inline value.
         // It cannot insert new code or alter an existing example.

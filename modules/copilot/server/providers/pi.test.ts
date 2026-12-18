@@ -520,16 +520,18 @@ test("an interpretation is independent of predicted effects in chart commentary"
 
 test("an incomplete table edit keeps the original values instead of showing the working outline", async () => {
   const prompt = "Sort 12 books into 3 equal groups. Give each group a name.";
-  const table = (cell: string) => [
+  const table = (row: string) => [
     "The books are divided evenly.",
-    "| | Books |", "|---|---|", "| Oak | 4 |", "| Pine | " + cell + " |", "| Ash | 4 |",
+    "| | Books |", "|---|---|", "| Oak | 4 |", row, "| Ash | 4 |",
   ].join("\n");
-  for (const cell of ["[fill]", "?", "", "4 books"]) {
-    const { models, asked } = scriptedModels([{ text: table("4") }, { text: JSON.stringify({ texts: { p0: table(cell) } }) }]);
+  const original = table("| Pine | 4 |");
+  const complete = "| Pine | 4 books |";
+  for (const row of ["| Pine | [fill] |", "  | Pine | ? |", "| Pine |  |", "| ? | 4 |", "|  | 4 |", complete]) {
+    const { models, asked } = scriptedModels([{ text: original }, { text: JSON.stringify({ texts: { p0: table(row) } }) }]);
     const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
       answerReview: { question: prompt } }, [], recorder().hooks).done;
     assert.match(asked[1].messages.at(-1)!.content as string, /Pine \| \[fill\]/);
-    assert.equal(result.answer, table(cell === "4 books" ? cell : "4"));
+    assert.equal(result.answer, row === complete ? table(complete) : original);
   }
 });
 

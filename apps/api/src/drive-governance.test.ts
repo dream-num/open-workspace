@@ -452,6 +452,12 @@ for (const engine of ENGINES) {
       expectedVersion: legalDrive.settingsVersion,
     }, driveMgr);
 
+    // A scoped service-account maintainer has no authority over Drive access requests.
+    await ws.ok("organization.adminscope.assign", {
+      principalKind: "user", principalId: "bystander",
+      scopes: [{ departmentId: legalDept.id, includeDescendants: true }],
+      privileges: ["identity.sharedagents.manage"],
+    }, admin);
     const deptReq = await ws.ok<WorkspaceRequest>("drive.access.request", { id: legalDrive.id, role: "editor" }, eng2);
     assert.equal(deptReq.requiredApprovals, 2);
 
@@ -462,6 +468,7 @@ for (const engine of ENGINES) {
     assert.ok(head1Queue.some((r) => r.id === deptReq.id));
     assert.ok(head2Queue.some((r) => r.id === deptReq.id));
     assert.equal(bystanderQueue.some((r) => r.id === deptReq.id), false);
+    assert.equal((await ws.capability("workspace.request.decide", { id: deptReq.id, decision: "approve" }, bystander)).status, 404);
 
     const dh1 = await ws.ok<WorkspaceRequest>("workspace.request.decide", { id: deptReq.id, decision: "approve" }, deptHead1);
     assert.equal(dh1.state, "waiting");

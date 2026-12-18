@@ -107,7 +107,7 @@ export interface Memberships {
   /** Returns the ordered active department head user ids for `departmentId` in `workspace` (BP51/BP55). */
   departmentHeadsOf?(workspace: string, departmentId: string): Promise<string[]>;
   /**
-   * Returns active user ids who are department heads of `departmentId` OR hold delegated department
+   * Returns active non-guest heads of `departmentId` and holders of delegated `departments.manage`
    * admin scopes covering `departmentId` (directly, via an ancestor `includeDescendants` scope, or via a group).
    */
   departmentAdminUsers?(workspace: string, departmentId: string): Promise<string[]>;

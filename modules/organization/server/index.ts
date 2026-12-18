@@ -51,7 +51,7 @@ import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-cor
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { createAddressBookDirectory } from "./address-book.ts";
 import {
-  activeAdminScopesFor, assertCanModifyRoleAssignedGroup, createAdminScopes, groupTreeAdminRoleIneligibility,
+  activeAdminScopesFor, assertCanModifyRoleAssignedGroup, createAdminScopes, departmentAdminScopes, groupTreeAdminRoleIneligibility,
   groupTreeAllowsSelfJoin, isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin,
   scopedMemberIdsFor, targetCoversDepartment, transitiveAdminAssignmentsForGroup,
 } from "./admin-scopes.ts";
@@ -1515,7 +1515,7 @@ export const organization: ServerModule = {
         return heads
           .sort((a, b) => a.sortOrder - b.sortOrder)
           .map((h) => h.memberId)
-          .filter((id) => roles.has(id));
+          .filter((id) => roles.has(id) && roles.get(id) !== "guest");
       },
       departmentAdminUsers: async (workspace, departmentId) => {
         const targetDept = await repository.department(workspace, departmentId);
@@ -1524,20 +1524,11 @@ export const organization: ServerModule = {
         const orderedHeadIds = heads.sort((a, b) => a.sortOrder - b.sortOrder).map((h) => h.memberId);
         const activeDepartments = await repository.departments(workspace, { includeArchived: false });
         const departmentsById = new Map(activeDepartments.map((d) => [d.id, d]));
-        const assignments = await repository.adminRoleAssignments(workspace);
-        const legacyScopes = await repository.adminScopes(workspace);
-        const seenAssignmentIds = new Set<string>();
         const scopedUsers = new Set<string>();
         const scopedGroups = new Set<string>();
-        for (const assignment of assignments) {
-          seenAssignmentIds.add(assignment.id);
-          if (assignment.scopeKind !== "department" || !assignment.scopes.length) continue;
-          if (!assignment.scopes.some((target) => targetCoversDepartment(target, targetDept, departmentsById))) continue;
-          if (assignment.principalKind === "user") scopedUsers.add(assignment.principalId);
-          else if (assignment.principalKind === "group") scopedGroups.add(assignment.principalId);
-        }
-        for (const scope of legacyScopes) {
-          if (seenAssignmentIds.has(scope.id)) continue;
+        for (const scope of await departmentAdminScopes(repository, workspace)) {
+          // A scoped specialist (e.g. a service account maintainer) cannot approve department Drive access.
+          if (!scope.privileges.includes("departments.manage")) continue;
           if (!scope.scopes.some((target) => targetCoversDepartment(target, targetDept, departmentsById))) continue;
           if (scope.principalKind === "user") scopedUsers.add(scope.principalId);
           else if (scope.principalKind === "group") scopedGroups.add(scope.principalId);
@@ -1550,22 +1541,7 @@ export const organization: ServerModule = {
         const candidateIds = [...new Set([...orderedHeadIds, ...scopedUsers])];
         if (!candidateIds.length) return [];
         const activeRoles = await memberships.roles!(workspace, candidateIds);
-        const result: string[] = [];
-        const added = new Set<string>();
-        for (const id of orderedHeadIds) {
-          if (activeRoles.has(id) && !added.has(id)) {
-            added.add(id);
-            result.push(id);
-          }
-        }
-        for (const id of scopedUsers) {
-          const role = activeRoles.get(id);
-          if (role && role !== "guest" && !added.has(id)) {
-            added.add(id);
-            result.push(id);
-          }
-        }
-        return result;
+        return candidateIds.filter(id => activeRoles.has(id) && activeRoles.get(id) !== "guest");
       },
       admitGuest: async (workspace, userId) => {
         await repository.atomically(async (store) => {

@@ -46,12 +46,16 @@ export async function activeAdminScopesFor(
 ): Promise<AdminScope[]> {
   const member = await store.member(workspace, userId);
   if (!member || member.state !== "active" || member.role === "guest") return [];
-  // Sequential queries so callers running inside a single PostgreSQL transaction client never pipeline queries concurrently.
+  const groups = new Set(await store.groupsOf(workspace, userId));
+  return (await departmentAdminScopes(store, workspace)).filter(scope =>
+    scope.principalKind === "user" ? scope.principalId === userId : groups.has(scope.principalId));
+}
+
+/** Resolve role overrides and legacy rows the same way for both a caller and a department's administrator list. */
+export async function departmentAdminScopes(store: OrganizationRepository, workspace: string): Promise<AdminScope[]> {
   const assignments = await store.adminRoleAssignments(workspace);
   const allScopes = await store.adminScopes(workspace);
   const customRoles = await store.adminRoles(workspace);
-  const groups = await store.groupsOf(workspace, userId);
-  const groupSet = new Set(groups);
   const customById = new Map(customRoles.map((r) => [r.id, r.privileges]));
   // Prefer workspace_admin_role_assignments as the source of truth; track every assignment id so stale
   // legacy workspace_admin_scopes rows can never override narrowed or reassigned BP57 assignments.
@@ -60,9 +64,6 @@ export async function activeAdminScopesFor(
   for (const assignment of assignments) {
     seenAssignmentIds.add(assignment.id);
     if (assignment.scopeKind !== "department" || !assignment.scopes.length) continue;
-    const applies = (assignment.principalKind === "user" && assignment.principalId === userId)
-      || (assignment.principalKind === "group" && groupSet.has(assignment.principalId));
-    if (!applies) continue;
     const rawPrivs = assignment.privilegesOverride?.length
       ? assignment.privilegesOverride
       : (prebuiltById.get(assignment.roleId) ?? customById.get(assignment.roleId) ?? []);
@@ -86,10 +87,7 @@ export async function activeAdminScopesFor(
   }
   for (const scope of allScopes) {
     if (seenAssignmentIds.has(scope.id)) continue;
-    if ((scope.principalKind === "user" && scope.principalId === userId)
-      || (scope.principalKind === "group" && groupSet.has(scope.principalId))) {
-      byId.set(scope.id, scope);
-    }
+    byId.set(scope.id, scope);
   }
   return [...byId.values()];
 }

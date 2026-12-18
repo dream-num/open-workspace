@@ -178,6 +178,8 @@ test("a group shows one card wherever it is named, with its members only where t
     await expect(members.getByRole("list", { name: `Members of East ${stamp}` })).toContainText("Hedy Lamarr");
     await expect(card.getByRole("link")).toHaveCount(0);
     await expect(card.locator("button")).toHaveCount(0);
+    await members.getByRole("button", { name: "Katherine Johnson" }).locator(".pp-avatar").hover();
+    await expect(card.getByRole("dialog", { name: "Katherine Johnson" })).toBeVisible();
     await ada.mouse.move(1, 1);
     await expect(card).toBeHidden();
 

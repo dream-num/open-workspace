@@ -279,7 +279,8 @@ function CardOf({ card }: { card: RichPersonCard }) {
     });
   };
   return active.kind === "group"
-    ? <GroupCard card={active as DirectoryCard} name={(member) => <PersonName id={member.id} entry={member}/>}/>
+    ? <GroupCard card={active as DirectoryCard} name={(member, identity) =>
+      <PersonName id={member.id} entry={member} className="pc-member" defer>{identity}</PersonName>}/>
     : <PersonCard card={active} onOpenPerson={openPerson}/>;
 }
 

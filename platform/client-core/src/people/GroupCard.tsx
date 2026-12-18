@@ -51,14 +51,19 @@ export function GroupAvatar({ group, size }: {
   return <Avatar entry={{ ...group, kind: "group" }} size={size}/>;
 }
 
-/** A list of members, each held group with its own members under it. `name` draws a name that shows its own card. */
-function Members({ members, label, name }: { members: GroupCardMember[]; label: string; name?: (member: GroupCardMember) => ReactNode }) {
+type MemberName = (member: GroupCardMember, identity: ReactNode) => ReactNode;
+
+/** The portrait and name open one card, including for members of a nested group. */
+function Members({ members, label, name }: { members: GroupCardMember[]; label: string; name?: MemberName }) {
   const t = useT();
+  const identity = (member: GroupCardMember) => <>
+    {member.kind === "group" ? <GroupAvatar group={member} size={24}/> : <Avatar entry={member} size={24}/>}
+    <span className="gc-name">{member.name}</span>
+  </>;
   return <ul className="gc-members" aria-label={label}>
     {members.map((member) => <li key={`${member.kind}:${member.id}`}>
       <span className="gc-member">
-        {member.kind === "group" ? <GroupAvatar group={member} size={24}/> : <Avatar entry={member} size={24}/>}
-        <span className="gc-name">{name ? name(member) : member.name}</span>
+        {name ? name(member, identity(member)) : identity(member)}
         {member.guest && <span className="pc-mark">{t("workspace.people.guest")}</span>}
         {member.kind === "group" && <span className="gc-count">{t("workspace.people.members", { count: member.memberCount ?? 0 })}</span>}
       </span>
@@ -87,7 +92,7 @@ function groupDescription(card: DirectoryCard, t: ReturnType<typeof useT>) {
 }
 
 /** The card's content, for a group's card already read. */
-export function GroupCard({ card, name }: { card: DirectoryCard; name?: (member: GroupCardMember) => ReactNode }) {
+export function GroupCard({ card, name }: { card: DirectoryCard; name?: MemberName }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const offered = personActions(card);

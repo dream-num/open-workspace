@@ -327,7 +327,7 @@ G2 adds module validation for settings such as locale tags and IANA time zones. 
 
 | Kind | Who installs it | Runs | Reach |
 | --- | --- | --- | --- |
-| Configuration | An administrator | Nowhere: it is data | Brand, theme, navigation, switches, templates, defaults. Hiding a menu changes no permission |
+| Configuration | An administrator | Nowhere: it is data | Brand, theme, navigation, switches, [templates](design/template-library.md), defaults. Hiding a menu changes no permission |
 | Trusted module | Whoever runs the deployment | In the server process and in the client bundle | The public interfaces of other modules. Its own tables and migrations |
 | Remote application | An organization, within what the deployment allows | Outside, on its own origin | The public API under its own, limited authorization |
 

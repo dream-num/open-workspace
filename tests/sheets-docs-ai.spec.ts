@@ -164,6 +164,7 @@ test("SAI-AT-02: Ada generates a structured table with formulas and revises a se
     });
     await genForm.getByRole("button", { name: "Preview", exact: true }).click();
     await expect(genForm.getByRole("article", { name: "Preview of the generated table" })).toContainText("Q3 Travel Budget");
+    await test.info().attach("sheet-generated", { body: await side.screenshot(), contentType: "image/png" });
     await genForm.getByRole("button", { name: "Insert into sheet" }).click();
     await expect(genForm.getByRole("status").filter({ hasText: "The generated table was inserted into this spreadsheet." })).toBeVisible();
     expect((await call("office.sheet.read", { id: book.id, range: "A1:B4" })).values).toEqual([["Item", "Cost"], ["Flights", 600], ["Hotel", 450], ["Total", 1050]]);
@@ -187,6 +188,7 @@ test("SAI-AT-02: Ada generates a structured table with formulas and revises a se
     });
     await revForm.getByRole("button", { name: "Preview", exact: true }).click();
     await expect(revForm.getByRole("article", { name: "Proposed spreadsheet revision" })).toContainText("Buffer");
+    await test.info().attach("sheet-revision", { body: await side.screenshot(), contentType: "image/png" });
     await revForm.getByRole("button", { name: "Apply revision" }).click();
     await expect(revForm.getByRole("status").filter({ hasText: "The revision was applied to this spreadsheet." })).toBeVisible();
     expect((await call("office.sheet.read", { id: book.id, range: "C1:C4" })).values).toEqual([["Buffer"], [60], [45], [105]]);
@@ -270,6 +272,7 @@ test("SAI-AT-05: Ada proofreads a document, reviews structured suggestions and a
     const list = form.getByRole("article", { name: "Proofreading suggestions" });
     await expect(list).toContainText("box contains");
     await expect(list).toContainText("shipping");
+    await test.info().attach("doc-diff", { body: await side.screenshot(), contentType: "image/png" });
     await form.getByRole("button", { name: "Apply selected" }).click();
     await expect(form.getByRole("status").filter({ hasText: "Accepted corrections were applied to this document." })).toBeVisible();
     expect(await call("office.doc.read", { id: doc.id })).toBe("The box contains six bolts and shipping starts Monday.");
@@ -311,6 +314,7 @@ test("SAI-AT-06: Ada condenses a multi-paragraph document, previews word reducti
     const preview = form.getByRole("article", { name: "Condensed document preview" });
     await expect(preview).toContainText("Executive Summary");
     await expect(preview).toContainText(/Condensed from \d+ words to \d+ words/);
+    await test.info().attach("doc-condensed", { body: await side.screenshot(), contentType: "image/png" });
     await form.getByRole("button", { name: "Replace", exact: true }).click();
     await expect(form.getByRole("status").filter({ hasText: "This document was replaced with the condensed version." })).toBeVisible();
     expect(await call("office.doc.read", { id: doc.id })).toBe("## Executive Summary\nAll warehouses passed safety inspections and completed conveyor upgrades.");

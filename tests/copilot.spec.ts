@@ -649,6 +649,8 @@ test("the Docs rewrite shortcut refuses broader model requests and applies the r
   expect(replies.some(reply => reply.content.includes(selected))).toBe(true);
   expect(JSON.stringify(turns)).not.toContain(privateLine);
   const write = page.waitForRequest(req => req.url().endsWith("/workspace-api/capabilities/office.doc.write") && req.method() === "POST");
+  await expect(side.locator(".cp-review .cp-passage")).toHaveText(revised);
+  await test.info().attach("document-revision", { body: await side.screenshot(), contentType: "image/png" });
   await side.getByRole("button", { name: "Replace selected passage" }).click();
   expect((await write).postDataJSON()).toEqual({ id, range, mode: "selection", text: revised });
   await expect(side.getByRole("status").filter({ hasText: "Selected passage replaced." })).toBeVisible();
@@ -1328,6 +1330,7 @@ test("Copilot shows the time it read a request in, asks which day ambiguous word
     await expect(step(page, "modelsfixture.text.summarize")).toHaveClass(/cp-step-refused/);
     const choices = time.getByRole("button", { name: /^I mean / });
     await expect(choices).toHaveCount(2);
+    await test.info().attach("time-clarification", { body: await side.screenshot(), contentType: "image/png" });
     const run = (await capability(request, "copilot.session.list")).body[0] as { id: string };
     const turns = (await capability(request, "copilot.session.read", { id: run.id })).body.turns as { time: { mentions: { candidates: { value: { date: string } }[] }[] } }[];
     const later = turns[0].time.mentions[0].candidates[1].value.date;

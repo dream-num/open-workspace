@@ -26,7 +26,7 @@ import {
   type MailPreview,
 } from "@open-workspace/mail-contracts";
 import { blobOf, mailApi, type DeliveryAnswer, type RemoteImage } from "./api";
-import { kindIcon } from "./cards";
+import { cardIcon } from "./cards";
 import { deliveryDetail } from "./delivery";
 import { stripTrailingCardLinksHtml } from "./rich-text";
 import { fullTime } from "./when";
@@ -37,7 +37,7 @@ export function MailAttachmentName({ file }: { file: Pick<MailAttachment, "name"
   const upload = { name: file.name, mediaType: file.type };
   const Icon = uploadIcon(upload);
   const format = !extension(file.name) && uploadFormatLabel(upload);
-  return <><Icon size={20} aria-hidden/><span className="ml-file-name">{file.name}</span>{format && <small>{format}</small>}</>;
+  return <><Icon size={20} aria-hidden/><span className="ml-file-name" title={file.name}>{file.name}</span>{format && <small>{format}</small>}</>;
 }
 
 export interface MailAnchorHighlight {
@@ -451,7 +451,7 @@ export function FileCard({ card }: { card: MailCard }) {
   const name = file?.name ?? card.name ?? "";
   // A sheet, a document, a presentation or any other Drive file: its cover where its app draws one, else its icon.
   const kind = file?.kind ?? card.kind;
-  const Icon = kindIcon(kind);
+  const Icon = cardIcon(kind, name, file?.mediaType);
   const color = kind ? describe(kind).color : undefined;
   return <a ref={link} className="ml-card" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.openLabel", { name })} title={t("mail.card.opensInNewTab")} data-kind={kind}>
     <span className="ml-card-cover" aria-hidden="true">{file ? <Cover file={file}><Icon size={40} style={{ color }}/></Cover> : <Icon size={40} style={{ color }}/>}</span>

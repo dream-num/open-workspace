@@ -6,3 +6,4 @@ export * from "./branching.ts";
 export * from "./quiz.ts";
 export * from "./prefill.ts";
 export * from "./templates.ts";
+export * from "./starters.ts";

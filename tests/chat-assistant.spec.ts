@@ -131,6 +131,10 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     expect(panelBox?.width).toBeGreaterThan(280);
     expect(insertBox?.height).toBeGreaterThanOrEqual(32);
     await info.attach("desktop-chat-assistant-measures", { body: JSON.stringify({ panel: panelBox, insert: insertBox }), contentType: "application/json" });
+    const review = panel.locator(".cp-review");
+    await expect(review.locator(".cp-passage")).toHaveText(reply);
+    await expect(review.getByRole("button", { name: "Use in Chat draft" })).toBeVisible();
+    await info.attach("chat-reply-review", { body: await review.screenshot(), contentType: "image/png" });
     await useReply.click();
     await expect(draft).toHaveValue(original + "\n\n" + reply);
     await expect(myText).toHaveValue("");

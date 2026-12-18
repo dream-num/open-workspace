@@ -3,6 +3,7 @@ import { appById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Bell } from "@open-workspace/client-core/ui/icons";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { highlightFormats, highlightSources, type ChatHighlight, type HighlightFormat, type HighlightPreferences } from "@open-workspace/copilot-contracts";
 import "./agent-call.css";
@@ -75,18 +76,24 @@ export function HighlightCard({ id, items, revision, outputs, refresh }: { id: s
     catch (failure) { setError(String(failure)); }
     finally { setBusy(false); }
   }
-  return <><ul>{items.map(item => <li key={item.route}><a href={"#" + item.route}><bdi>{item.author}</bdi></a> <bdi>{item.excerpt}</bdi></li>)}</ul>
-    <button type="button" disabled={busy} onClick={() => void hide(Date.now() + 60 * 60_000)}>{t("copilot.highlight.snooze")}</button>
-    <button type="button" disabled={busy} onClick={() => void hide(0)}>{t("copilot.highlight.dismiss")}</button>
-    {revision && <div className="cp-highlight-output">
-      <button type="button" disabled={busy} onClick={() => void create(true)}>{t("copilot.highlight.plan")}</button>
-      {prepare && <button type="button" disabled={busy} onClick={() => void reply()}>{t("copilot.highlight.draftReply")}</button>}
-      <label>{t("copilot.highlight.output")} <SelectControl value={format} disabled={busy} onChange={event => { setFormat(event.target.value as HighlightFormat); setResult(undefined); }}>
-        {highlightFormats.map(kind => <option key={kind} value={kind}>{t(formats[kind])}</option>)}
-      </SelectControl></label>
-      {saved ? <a href={(saved.format === "todo" ? "#/calendar/tasks/item/" : "#/file/") + encodeURIComponent(saved.id)}>{t("copilot.highlight.open")}</a>
-        : <button type="button" disabled={busy} onClick={() => void create()}>{t("copilot.highlight.create")}</button>}
-    </div>}
+  return <><ul className="cp-highlight-items">{items.map(item => <li key={item.route}><a href={"#" + item.route}><bdi>{item.author}</bdi></a> <bdi>{item.excerpt}</bdi></li>)}</ul>
+    {revision && <>
+      <div className="cp-card-actions">
+        <Button variant="outlined" size="sm" disabled={busy} onClick={() => void create(true)}>{t("copilot.highlight.plan")}</Button>
+        {prepare && <Button variant="outlined" size="sm" disabled={busy} onClick={() => void reply()}>{t("copilot.highlight.draftReply")}</Button>}
+      </div>
+      <div className="cp-highlight-output">
+        <label>{t("copilot.highlight.output")} <SelectControl value={format} disabled={busy} onChange={event => { setFormat(event.target.value as HighlightFormat); setResult(undefined); }}>
+          {highlightFormats.map(kind => <option key={kind} value={kind}>{t(formats[kind])}</option>)}
+        </SelectControl></label>
+        {saved ? <Button variant="tonal" href={(saved.format === "todo" ? "#/calendar/tasks/item/" : "#/file/") + encodeURIComponent(saved.id)}>{t("copilot.highlight.open")}</Button>
+          : <Button variant="filled" disabled={busy} onClick={() => void create()}>{t("copilot.highlight.create")}</Button>}
+      </div>
+    </>}
+    <div className="cp-card-actions">
+      <Button size="sm" disabled={busy} onClick={() => void hide(Date.now() + 60 * 60_000)}>{t("copilot.highlight.snooze")}</Button>
+      <Button size="sm" disabled={busy} onClick={() => void hide(0)}>{t("copilot.highlight.dismiss")}</Button>
+    </div>
     {error && <p role="alert">{error}</p>}
   </>;
 }

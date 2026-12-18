@@ -2,6 +2,8 @@ import { useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { FileText } from "@open-workspace/client-core/ui/icons";
 import type { AgentNotice } from "@open-workspace/copilot-contracts";
 
 export function MeetingPreview({ preview }: { preview: NonNullable<AgentNotice["preparation"]> }) {
@@ -17,7 +19,9 @@ export function MeetingPreview({ preview }: { preview: NonNullable<AgentNotice["
     finally { setBusy(false); }
   }
   return <><ul>{preview.points.map(point => <li key={point.route}><a href={"#" + point.route}><UserText>{point.text}</UserText></a></li>)}</ul>
-    {preview.file ? <a href={`#/file/${encodeURIComponent(preview.file)}`}>{t("copilot.private.openPreparation")}</a>
-      : <button type="button" disabled={busy} onClick={() => void expand()}>{t("copilot.private.expandPreparation")}</button>}
+    <div className="cp-card-actions">
+      {preview.file ? <Button variant="tonal" icon={FileText} href={`#/file/${encodeURIComponent(preview.file)}`}>{t("copilot.private.openPreparation")}</Button>
+        : <Button variant="filled" icon={FileText} disabled={busy} onClick={() => void expand()}>{t("copilot.private.expandPreparation")}</Button>}
+    </div>
     {error && <p role="alert">{error}</p>}</>;
 }

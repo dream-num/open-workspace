@@ -63,7 +63,10 @@ test("SUT-07: an administrator confirms each group and each invitation in the se
     const dialog = pane.getByRole("alertdialog");
     for (const value of [...names, ...addresses]) {
       await expect(dialog).toContainText(value);
-      if (value === names[0]) await test.info().attach("setup-confirm-group", { body: await dialog.screenshot(), contentType: "image/png" });
+      if (value === names[0]) {
+        await expect(dialog.locator(".cp-code [data-token~=property]").first()).toBeVisible();
+        await test.info().attach("setup-confirm-group", { body: await dialog.screenshot(), contentType: "image/png" });
+      }
       await dialog.getByRole("button", { name: "Allow", exact: true }).click();
     }
     await expect(pane.getByText("I created the two groups and invited five people.", { exact: true })).toBeVisible();

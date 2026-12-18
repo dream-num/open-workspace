@@ -10,6 +10,7 @@ import { appendCardLinksHtml, hasRichFormatting, sanitizeComposerHtml, stripTrai
 
 /** A file of a draft: with its content while only the page has it, with `blobId` once the provider keeps it. */
 export interface DraftFile { name: string; type: string; size: number; content?: string; blobId?: string }
+export interface DraftCard { file: string; name: string; kind?: string; mediaType?: string; canAttach?: boolean }
 
 export const attachmentSize = (bytes: number, locale: string) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024
   ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(bytes / 1024)} KB` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
@@ -40,7 +41,17 @@ export interface Draft {
   /** E4: messages of the mailbox attached whole, as Forward as attachment does. */
   messages?: { id: string; subject: string }[];
   /** E4: workspace files put in as cards: only their title and link go out (MAIL-050). */
-  cards?: { file: string; name: string; kind?: string }[];
+  cards?: DraftCard[];
+}
+
+export const attachmentBytes = (files: DraftFile[]) => files.reduce((sum, file) => sum + file.size, 0);
+
+/** A different file may have finished reading while this batch was in flight. Replace a Drive link only if the copy fits. */
+export function addDraftAttachments(draft: Pick<Draft, "attachments" | "cards">, added: DraftFile[], limit: number, copy?: DraftCard) {
+  const attachments = [...draft.attachments, ...added];
+  if (attachmentBytes(attachments) > limit) return undefined;
+  const cards = copy ? draft.cards?.filter(card => card.file !== copy.file) : draft.cards;
+  return { attachments, cards };
 }
 
 /** Keep Drive cards in the provider's plain-text draft in the same form recipients receive. */

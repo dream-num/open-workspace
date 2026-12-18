@@ -47,7 +47,7 @@ import { microsoftReasons } from "./providers/microsoft.ts";
 import { smtpGatewayCheck, smtpGatewaySend } from "./providers/smtp-client.ts";
 import { evaluateOrgRules, evaluateSpam, matchesBlockedSender, scanForMalware } from "./security.ts";
 import { isLoopback, type MailSettings } from "./settings.ts";
-import type { AddressBookPort } from "@open-workspace/server-core/address-book";
+import type { AddressBookDirectoryPort, AddressBookPort } from "@open-workspace/server-core/address-book";
 import type { AuditMailOperation, AuditRuleExecutionOperation } from "@open-workspace/core/audit-families";
 import { auditActorAttribution, outboundAgentHeaders } from "@open-workspace/server-core/agents";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
@@ -291,6 +291,7 @@ export function createMail(deps: {
   memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup" | "mailGroup" | "listMembersForReview" | "listGroupsForReview" | "listDepartments" | "groupAllowsSelfJoin" | "canSeeGroupMembers">;
   adminPrivileges?: AdminPrivilegeService;
   addressBook?: () => AddressBookPort | undefined;
+  directory?: () => Pick<AddressBookDirectoryPort, "membersByEmail"> | undefined;
   trustedDomains?: TrustedDomains;
   reviewers?: () => FlowTaskReviewers | undefined;
   repository: MailRepository;
@@ -1961,7 +1962,7 @@ export function createMail(deps: {
 
     /**
      * E4: whether each recipient may open a file the caller puts in a message as a card (MAIL-050), before it is sent:
-     * a person of the organization with a mailbox here who may or may not, an address in the organization's domains
+     * a person with a bound mailbox or a visible directory address, an address in the organization's domains
      * the workspace cannot tell, or one outside it. Says whether the caller may share the file to let them in.
      */
     async cardCheck(context: ExecutionContext, input: { mailbox: string; file: string; recipients: string[] }): Promise<MailCardCheck & { mailbox: string }> {
@@ -1972,14 +1973,27 @@ export function createMail(deps: {
       const file = await documents.find(caller, input.file);
       if (!file) throw new WorkspaceError("not_found", "You cannot open that file, so it cannot go into a message as a card.");
       const recipients = addresses(input.recipients, "recipients");
-      const bindings = (await repository.bindings(context.workspace)).filter((binding) => binding.state === "active");
-      const domains = new Set(bindings.map((binding) => domainOf(binding.address)));
-      if (await settings.mode(context.workspace) !== "off") {
+      const usersByAddress = new Map(recipients.map(address => [address, new Set<string>()]));
+      const domains = new Set<string>();
+      for (const binding of await repository.bindings(context.workspace)) {
+        if (binding.state !== "active") continue;
+        domains.add(domainOf(binding.address));
+        usersByAddress.get(binding.address)?.add(binding.user);
+      }
+      // A directory email can differ from the mailbox. Only resolve unbound recipients visible to the sender.
+      const unbound = recipients.filter(address => !usersByAddress.get(address)?.size);
+      const directory = deps.directory?.();
+      if (unbound.length && directory) {
+        const members = await directory.membersByEmail(context, unbound);
+        for (const [address, member] of members) usersByAddress.get(address)?.add(member.userId);
+      }
+      const needsDomains = unbound.some(address => !usersByAddress.get(address)?.size && !domains.has(domainOf(address)));
+      if (needsDomains && await settings.mode(context.workspace) !== "off") {
         for (const domain of await provider.client(context.workspace).then((client) => client.domains()).catch(() => [])) domains.add(domain.name);
       }
       const answer: MailCardCheck["recipients"] = [];
-      for (const address of recipients) {
-        const users = [...new Set(bindings.filter((binding) => binding.address === address).map((binding) => binding.user))];
+      for (const [address, matches] of usersByAddress) {
+        const users = [...matches];
         if (users.length) {
           let open: string | undefined;
           for (const user of users) if (!open && await documents.allowed({ workspace: context.workspace, user }, file.id, "read")) open = user;

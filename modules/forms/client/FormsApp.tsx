@@ -2,8 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSPrope
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { appById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
-import { NewMark, ProductIcon } from "@open-workspace/client-core/shell";
-import { translateText, useT } from "@open-workspace/client-core/i18n";
+import { ProductIcon } from "@open-workspace/client-core/shell";
+import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { fileAsNow, listFiles } from "@open-workspace/client-core/storage";
 import {
@@ -19,7 +19,7 @@ import {
 
 const ShareDialog = lazy(() => import("@open-workspace/client-core/sharing/ShareDialog"));
 import {
-  formTemplates,
+  templateById,
   type FormDefinition,
   type FormPostSubmit,
   type FormPublishing,
@@ -38,6 +38,7 @@ import { DraftDialog } from "./FormAssistant";
 import { TableFieldsDialog } from "./TableFieldsDialog";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { TextStyles, typography } from "./FormTypography";
+import { ArtworkPicker, TemplateGallery } from "./TemplateGallery";
 import { FormRunner } from "./FormRunner";
 import { PublishDialog } from "./PublishDialog";
 import { ResponsesTab } from "./ResponsesTab";
@@ -59,64 +60,6 @@ function parseFormsRoute(route: string): {
   if (sub === "settings") return { view: "editor", formId, tab: "settings", query };
   return { view: "editor", formId, tab: "questions", query };
 }
-
-function TemplateMiniature({ accent, bg, variant }: { accent: string; bg: string; variant: string }) {
-  return (
-    <svg viewBox="0 0 180 120" width="100%" height="100%" aria-hidden preserveAspectRatio="xMidYMid slice">
-      <rect width="180" height="120" fill={bg} />
-      <rect x="22" y="12" width="136" height="30" rx="6" fill="#ffffff" />
-      <rect x="22" y="12" width="136" height="7" rx="3" fill={accent} />
-      <rect x="32" y="25" width="76" height="5" rx="2" fill="#3c4043" opacity=".75" />
-      <rect x="32" y="33" width="52" height="3.5" rx="1.5" fill="#9aa0a6" />
-
-      <rect x="22" y="48" width="136" height="28" rx="6" fill="#ffffff" />
-      {variant === "feedback" ? (
-        <>
-          <rect x="32" y="54" width="60" height="4" rx="2" fill="#5f6368" opacity=".6" />
-          {[0, 1, 2, 3, 4].map((i) => (
-            <circle key={i} cx={40 + i * 22} cy="67" r="5" fill={i < 4 ? accent : "#dadce0"} opacity={i < 4 ? ".85" : "1"} />
-          ))}
-        </>
-      ) : variant === "operations" ? (
-        <>
-          <rect x="32" y="54" width="116" height="4" rx="1.5" fill={accent} opacity=".28" />
-          <rect x="32" y="61" width="54" height="4" rx="1.5" fill="#dadce0" />
-          <rect x="94" y="61" width="22" height="4" rx="1.5" fill="#dadce0" />
-          <rect x="124" y="61" width="24" height="4" rx="1.5" fill={accent} opacity=".55" />
-          <rect x="32" y="68" width="48" height="4" rx="1.5" fill="#dadce0" />
-          <rect x="124" y="68" width="24" height="4" rx="1.5" fill={accent} opacity=".55" />
-        </>
-      ) : variant === "education" ? (
-        <>
-          <circle cx="35" cy="59" r="4.5" fill={accent} />
-          <rect x="46" y="56.5" width="70" height="4.5" rx="2" fill="#5f6368" opacity=".7" />
-          <rect x="124" y="55" width="24" height="8" rx="4" fill={accent} opacity=".2" />
-          <circle cx="35" cy="70" r="4" fill="none" stroke="#9aa0a6" strokeWidth="1.8" />
-          <rect x="46" y="68" width="54" height="4" rx="2" fill="#dadce0" />
-        </>
-      ) : (
-        <>
-          <circle cx="35" cy="59" r="4" fill="none" stroke={accent} strokeWidth="2" />
-          <rect x="46" y="56.5" width="84" height="4.5" rx="2" fill="#dadce0" />
-          <circle cx="35" cy="69" r="4" fill="none" stroke="#bdc1c6" strokeWidth="1.8" />
-          <rect x="46" y="66.5" width="66" height="4.5" rx="2" fill="#e8eaed" />
-        </>
-      )}
-
-      <rect x="22" y="82" width="136" height="26" rx="6" fill="#ffffff" />
-      <rect x="31" y="90" width="8" height="8" rx="2" fill="none" stroke={accent} strokeWidth="2" />
-      <rect x="46" y="92" width="74" height="4.5" rx="2" fill="#dadce0" />
-    </svg>
-  );
-}
-
-const CATEGORY_LABEL: Record<string, string> = {
-  events: "Events",
-  feedback: "Feedback",
-  operations: "Operations",
-  education: "Quiz",
-  hr: "HR",
-};
 
 export default function FormsApp({ app, route }: AppPageProps) {
   const parsed = parseFormsRoute(route);
@@ -240,42 +183,7 @@ function FormsHome({ app, query }: { app: AppPageProps["app"]; query: string }) 
 
           {(error || listError) && <div className="fm-banner fm-banner-error" role="alert" style={{ marginBottom: 14 }}>{error || listError}</div>}
 
-          <div className="fm-templates">
-            <button type="button" className="fm-template-card" disabled={busy} onClick={() => void handleCreateBlank()}>
-              <div className="fm-template-preview">
-                <NewMark size={56}/>
-              </div>
-              <span className="fm-template-title">{t("forms.home.blankForm")}</span>
-              <span className="fm-template-sub">{t("forms.home.blankSubtitle")}</span>
-            </button>
-
-            {formTemplates.map((tpl) => {
-              const tplName = translateText(`forms.template.form.${tpl.id}.name`, tpl.name);
-              const tplSub = translateText(`forms.template.form.${tpl.id}.subtitle`, CATEGORY_LABEL[tpl.category] ?? tpl.category);
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  className="fm-template-card"
-                  disabled={busy}
-                  onClick={() => void handleCreateFromTemplate(tpl.id, tplName)}
-                >
-                  <div
-                    className="fm-template-preview"
-                    style={{ "--fm-tpl-bg": tpl.theme.backgroundColor, "--fm-tpl-accent": tpl.theme.accentColor } as CSSProperties}
-                  >
-                    <TemplateMiniature
-                      accent={tpl.theme.accentColor}
-                      bg={tpl.theme.backgroundColor}
-                      variant={tpl.category}
-                    />
-                  </div>
-                  <span className="fm-template-title">{tplName}</span>
-                  <span className="fm-template-sub">{tplSub}</span>
-                </button>
-              );
-            })}
-          </div>
+          <TemplateGallery busy={busy} onBlank={handleCreateBlank} onCreate={handleCreateFromTemplate} />
         </div>
       </section>
 
@@ -469,6 +377,10 @@ export function FormWorkspace({
 
   const form = result.form!;
   const effectiveTheme = liveTheme ?? form.theme;
+  const palette = form.templateId ? templateById(form.templateId)?.theme : undefined;
+  const swatches = palette
+    ? [[palette.accentColor, palette.backgroundColor], ...ACCENT_SWATCHES]
+    : ACCENT_SWATCHES;
   const fontClass = effectiveTheme.fontStyle === "formal"
     ? " fm-font-formal"
     : effectiveTheme.fontStyle === "playful"
@@ -651,7 +563,7 @@ export function FormWorkspace({
             <div className="fm-col" style={{ gap: 8 }}>
               <strong style={{ fontSize: 13 }}>{t("forms.builder.themeColor")}</strong>
               <div className="fm-swatch-grid">
-                {ACCENT_SWATCHES.map(([accent, bg]) => {
+                {swatches.map(([accent, bg]) => {
                   const selected = effectiveTheme.accentColor === accent;
                   return (
                     <button
@@ -669,6 +581,8 @@ export function FormWorkspace({
               </div>
             </div>
 
+            <ArtworkPicker theme={effectiveTheme} onChange={setLiveTheme} />
+
             <TextStyles theme={effectiveTheme} onChange={setLiveTheme} />
 
             <div className="fm-field" style={{ flex: "none" }}>
@@ -681,7 +595,7 @@ export function FormWorkspace({
                 onChange={(e) =>
                   setLiveTheme((prev) => ({
                     ...(prev ?? form.theme),
-                    headerImageUrl: e.target.value || undefined,
+                    headerImageUrl: e.target.value,
                   }))
                 }
               />

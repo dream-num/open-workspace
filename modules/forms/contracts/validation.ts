@@ -16,6 +16,7 @@ export {
 } from "@open-workspace/core/forms";
 
 import { isSafeHttpUrl, validateFormStructure as validateEngine, type ValidationIssue } from "@open-workspace/core/forms";
+import { templateById } from "./templates.ts";
 import { textSizes, type FormFormat, type FormImage, type FormQuestion, type FormSection, type FormTheme } from "./types.ts";
 
 export function validImageData(data: unknown): data is string {
@@ -54,6 +55,10 @@ export function validateFormStructure(form: {
       issues.push({ field: "attachments", message: messages?.invalidFiles ?? "Expected Drive file IDs and names." });
     }
   };
+  const artwork = form.theme?.headerArtwork;
+  if (artwork != null && !templateById(artwork)) {
+    issues.push({ field: "theme.headerArtwork", message: messages?.invalidImage ?? "Unknown form artwork." });
+  }
   if (form.theme?.header) checkCopy(form.theme.header);
   for (const style of Object.values(form.theme?.typography ?? {})) {
     if (!style || (style.size !== undefined && !textSizes.some((size) => size === style.size)) ||

@@ -7,14 +7,14 @@ import { describe } from "@open-workspace/client-core/apps";
 import { FileAccessDialog, needsAccessDialog } from "@open-workspace/client-core/files/FileAccessDialog";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { can, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { searchAddressBook } from "@open-workspace/client-core/people/directory";
 import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
-import { listFiles } from "@open-workspace/client-core/storage";
+import { fileAsNow, listFiles, readUpload } from "@open-workspace/client-core/storage";
 import {
   AlignCenter, AlignLeft, AlignRight, Baseline, Bold, CircleAlert, HardDrive, Image,
-  IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, Mail, Maximize, Minimize, Minus, Paperclip,
+  IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, Maximize, Minimize, Minus, Paperclip,
   Redo2, RemoveFormatting, Smile, Strikethrough, Trash2, Underline, Undo2, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import { Button } from "@open-workspace/client-core/ui/Button";
@@ -26,8 +26,9 @@ import {
   type HeldSend, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck,
 } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
-import { cardAccessOf, kindIcon } from "./cards";
-import { attachmentSize, draftHtml, draftText, type Draft } from "./drafts";
+import { cardAccessOf, cardIcon } from "./cards";
+import { addDraftAttachments, attachmentBytes, attachmentSize, draftHtml, draftText, type Draft, type DraftCard, type DraftFile } from "./drafts";
+import { MailAttachmentName } from "./Reading";
 import {
   COMPOSER_EMOJIS, escapeHtml, hasRichFormatting, HIGHLIGHT_COLORS, htmlToPlainText, inlineImageHtml,
   plainTextToHtml, restoreTextSelection, safeHref, sanitizeComposerHtml, TEXT_COLORS,
@@ -74,6 +75,47 @@ const DEFAULT_FORMAT: FormatState = {
 
 export interface ComposerHandle {
   saveAndClose(): Promise<boolean>;
+}
+
+const canAttachCopy = (file: WorkspaceFile) => file.kind === "upload" && !file.protected && can(file, "canDownload");
+
+function driveCard(file: WorkspaceFile): DraftCard {
+  return { file: file.id, name: file.name, kind: file.kind, mediaType: file.mediaType, canAttach: canAttachCopy(file) };
+}
+
+async function attachmentOf(name: string, blob: Blob, mediaType?: string) {
+  return { name, type: blob.type || mediaType || "application/octet-stream", size: blob.size, content: await base64Of(blob) };
+}
+
+function DriveChip({ card, copying, onAttach, onRemove }: {
+  card: DraftCard; copying: boolean; onAttach(): void; onRemove(): void;
+}) {
+  const t = useT();
+  // A provider draft carries only the name and URL. Restore the icon and delivery options on reopen.
+  const [restored, setRestored] = useState<DraftCard>();
+  useEffect(() => {
+    if (card.kind && card.canAttach !== undefined) return;
+    let current = true;
+    void fileAsNow(card.file).then(file => {
+      if (current && file) setRestored(driveCard(file));
+    }, () => {});
+    return () => { current = false; };
+  }, [card]);
+  const { kind, mediaType, canAttach } = restored ?? card;
+  const Icon = cardIcon(kind, card.name, mediaType);
+  return <div className="ml-compose-card">
+    <Icon size={20} aria-hidden="true" style={kind ? { color: describe(kind).color } : undefined}/>
+    <span className="ml-file-name" title={card.name}>{card.name}</span>
+    {canAttach
+      ? <SelectControl className="ml-file-mode" aria-label={t("mail.compose.sendFileAs", { name: card.name })} value="link"
+          onChange={event => { if (event.target.value === "copy") onAttach(); }}>
+          <option value="link">{t(copying ? "mail.compose.attaching" : "mail.compose.driveLink")}</option>
+          <option value="copy">{t("mail.compose.attachCopy")}</option>
+        </SelectControl>
+      : <span className="ml-file-mode">{t("mail.compose.driveLink")}</span>}
+    <button type="button" className="ml-round small" aria-label={t("mail.compose.removeCard", { name: card.name })} title={t("mail.compose.removeCard", { name: card.name })}
+      onClick={onRemove}><X size={16}/></button>
+  </div>;
 }
 
 export function Composer({
@@ -155,6 +197,7 @@ export function Composer({
   const t = useT();
   const locale = useLocale();
   const [sending, setSending] = useState(false);
+  const [copying, setCopying] = useState<string>();
   const [problem, setProblem] = useState(initialProblem ?? "");
   const [retry, setRetry] = useState(false);
   const [small, setSmall] = useState(false);
@@ -526,11 +569,19 @@ export function Composer({
     });
   }
 
+  const tooLarge = () => setProblem(t("mail.compose.tooLarge", { megabytes: Math.round(effectiveLimit / 1024 / 1024) }));
+
+  function addAttachments(files: DraftFile[], copy?: DraftCard) {
+    const change = addDraftAttachments(latest.current, files, effectiveLimit, copy);
+    if (!change) return tooLarge();
+    set(change);
+  }
+
   async function insertPhotos(files: FileList | null) {
     if (!files?.length) return;
     const inlineFiles: File[] = [];
     const attachedFiles: File[] = [];
-    let total = weight;
+    let total = attachmentBytes(latest.current.attachments);
     for (const file of Array.from(files)) {
       if (!RASTER_IMAGE_TYPE.test(file.type)) {
         setProblem(t("mail.compose.photoInvalid"));
@@ -538,7 +589,7 @@ export function Composer({
       }
       total += file.size;
       if (total > effectiveLimit) {
-        setProblem(t("mail.compose.tooLarge", { megabytes: Math.round(effectiveLimit / 1024 / 1024) }));
+        tooLarge();
         break;
       }
       if (!mergeMode && file.size <= INLINE_IMAGE_MAX_BYTES) inlineFiles.push(file);
@@ -558,10 +609,8 @@ export function Composer({
       }
     }
     if (attachedFiles.length) {
-      const added = await Promise.all(attachedFiles.map(async (file) => ({
-        name: file.name, type: file.type || "application/octet-stream", size: file.size, content: await base64Of(file),
-      })));
-      set({ attachments: [...latest.current.attachments, ...added] });
+      const added = await Promise.all(attachedFiles.map(file => attachmentOf(file.name, file)));
+      addAttachments(added);
     }
   }
 
@@ -578,7 +627,7 @@ export function Composer({
 
   function finish(keep: boolean): Promise<boolean> {
     if (finishing.current) return finishing.current.keep === keep ? finishing.current.result : Promise.resolve(false);
-    if (sending || done.current) return Promise.resolve(false);
+    if (sending || copying || done.current) return Promise.resolve(false);
     setClosing(true);
     if (!keep) done.current = true;
     const result = (async () => {
@@ -609,18 +658,39 @@ export function Composer({
   }
   useImperativeHandle(ref, () => ({ saveAndClose: () => finish(true) }));
   const title = draft.subject.trim() || t(`mail.compose.title.${draft.mode}`);
-  const weight = draft.attachments.reduce((sum, file) => sum + file.size, 0);
+
+  async function attachCopy(card: DraftCard) {
+    if (copying || sending || finishing.current || done.current) return;
+    setCopying(card.file);
+    setProblem("");
+    const failed = () => setProblem(t("mail.compose.copyFailed", { name: card.name }));
+    try {
+      // Recheck the current file before reading bytes. The download itself enforces Drive access.
+      const file = await fileAsNow(card.file);
+      if (!file || !canAttachCopy(file)) return failed();
+      if (file.size !== undefined && attachmentBytes(latest.current.attachments) + file.size > effectiveLimit) return tooLarge();
+      const blob = await readUpload(file.id);
+      if (!blob) return failed();
+      if (attachmentBytes(latest.current.attachments) + blob.size > effectiveLimit) return tooLarge();
+      const attachment = await attachmentOf(file.name, blob, file.mediaType);
+      addAttachments([attachment], card);
+    } catch {
+      failed();
+    } finally {
+      setCopying(undefined);
+    }
+  }
 
   async function attach(files: FileList | null) {
     if (!files?.length) return;
     const added = [];
-    let total = weight;
+    let total = attachmentBytes(latest.current.attachments);
     for (const file of Array.from(files)) {
       total += file.size;
-      if (total > effectiveLimit) { setProblem(t("mail.compose.tooLarge", { megabytes: Math.round(effectiveLimit / 1024 / 1024) })); break; }
-      added.push({ name: file.name, type: file.type || "application/octet-stream", size: file.size, content: await base64Of(file) });
+      if (total > effectiveLimit) { tooLarge(); break; }
+      added.push(await attachmentOf(file.name, file));
     }
-    set({ attachments: [...draft.attachments, ...added] });
+    if (added.length) addAttachments(added);
   }
 
   function importMergeCsv() {
@@ -636,7 +706,7 @@ export function Composer({
   }
 
   async function send(confirmed = false) {
-    if (finishing.current || sending || done.current) return;
+    if (finishing.current || copying || sending || done.current) return;
     const invalid = everyone.find(address => !MAIL_ADDRESS.test(address));
     if (invalid) {
       setProblem(t("mail.compose.invalidRecipient", { address: invalid }));
@@ -727,7 +797,7 @@ export function Composer({
   return <>
     {expanded && !small && <div className="ml-composer-scrim" aria-hidden="true" onClick={() => setExpanded(false)}/>}
     <section className={`ml-composer ${small ? "small" : ""} ${expanded && !small ? "expanded" : ""} ${formatBarVisible ? "with-format" : ""}`}
-      role="dialog" aria-label={title} aria-busy={closing || sending} inert={closing || sending}>
+      role="dialog" aria-label={title} aria-busy={closing || sending || !!copying} inert={closing || sending || !!copying}>
       <header className="ml-composer-bar">
         <h2 onClick={small ? () => setSmall(false) : undefined}>{title}</h2>
         <IconButton size="sm" icon={Minus} label={t(small ? "mail.compose.restore" : "mail.compose.minimize")} onClick={() => { setSmall(!small); if (!small) setExpanded(false); }}/>
@@ -840,14 +910,16 @@ export function Composer({
         </div>}
         {draft.attachments.length > 0 && <ul className="ml-attachments composing" aria-label={t("mail.web.attachments")}>
           {draft.attachments.map((file, index) => <li key={`${file.name}-${index}`}>
-            <span className="ml-file-name">{file.name}</span><span className="ml-muted">{attachmentSize(file.size, locale)}</span>
+            <MailAttachmentName file={file}/><span className="ml-muted">{attachmentSize(file.size, locale)}</span>
+            <span className="ml-file-mode">{t("mail.compose.attachment")}</span>
             <button type="button" className="ml-round small" aria-label={t("mail.compose.removeFile", { name: file.name })} title={t("mail.compose.removeFile", { name: file.name })}
               onClick={() => set({ attachments: draft.attachments.filter((_file, at) => at !== index) })}><X size={16}/></button>
           </li>)}
         </ul>}
         {draft.messages?.length ? <ul className="ml-attachments composing" aria-label={t("mail.compose.attachedMessages")}>
           {draft.messages.map((entry) => <li key={entry.id}>
-            <Mail size={18} aria-hidden="true"/><span className="ml-file-name">{t("mail.compose.attachedMessage", { subject: entry.subject || t("mail.web.noSubject") })}</span>
+            <MailAttachmentName file={{ name: t("mail.compose.attachedMessage", { subject: entry.subject || t("mail.web.noSubject") }), type: "message/rfc822" }}/>
+            <span className="ml-file-mode">{t("mail.compose.attachment")}</span>
             <button type="button" className="ml-round small" aria-label={t("mail.compose.removeFile", { name: entry.subject })} title={t("mail.compose.removeFile", { name: entry.subject })}
               onClick={() => set({ messages: draft.messages!.filter((other) => other.id !== entry.id) })}><X size={16}/></button>
           </li>)}
@@ -858,11 +930,9 @@ export function Composer({
             const blocked = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "no_access") : [];
             const unknown = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "unknown") : [];
             const outside = typeof check === "object" ? check.recipients.filter((recipient) => recipient.access === "outside") : [];
-            const Icon = kindIcon(card.kind);
             return <li key={card.file}>
-              <div className="ml-compose-card"><Icon size={20} aria-hidden="true" style={card.kind ? { color: describe(card.kind).color } : undefined}/><span className="ml-file-name">{card.name}</span>
-                <button type="button" className="ml-round small" aria-label={t("mail.compose.removeCard", { name: card.name })} title={t("mail.compose.removeCard", { name: card.name })}
-                  onClick={() => set({ cards: cards.filter((other) => other.file !== card.file) })}><X size={16}/></button></div>
+              <DriveChip card={card} copying={copying === card.file} onAttach={() => void attachCopy(card)}
+                onRemove={() => set({ cards: cards.filter(other => other.file !== card.file) })}/>
               {typeof check === "string" && <p className="ml-why">{check}</p>}
               {blocked.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.cannotOpenFile", { addresses: blocked.map((recipient) => recipient.address).join(", ") })}</p>}
               {unknown.length > 0 && <p className="ml-card-warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{t("mail.compose.unknownAccess", { addresses: unknown.map((recipient) => recipient.address).join(", ") })}</p>}
@@ -965,7 +1035,7 @@ export function Composer({
     {choosing && <FilePicker title={t("mail.compose.insertFiles")} action={t("mail.compose.insert")} multiple protectedFiles already={cards.map((card) => card.file)}
       uploadFolder={() => mailApi.uploadFolder(draft.from).then((made) => made.folder)} onClose={() => setChoosing(false)} onPick={({ files: picked }) => {
       setChoosing(false);
-      const added = picked.filter((file) => !cards.some((card) => card.file === file.id)).map((file) => ({ file: file.id, name: file.name, kind: file.kind }));
+      const added = picked.filter((file) => !cards.some((card) => card.file === file.id)).map(driveCard);
       if (added.length) set({ cards: [...cards, ...added] });
     }}/>}
     {asking && <FileAccessDialog check={asking} onCancel={() => setAsking(undefined)} onDone={() => { setAsking(undefined); void send(true); }}/>}

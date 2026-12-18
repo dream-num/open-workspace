@@ -50,7 +50,7 @@ const documents = {
   allowed: async (caller: { user: string }, id: string, action: string) => id === sheet.id && (caller.user === "hedy" || (caller.user === "ada" && action === "read")),
 } as unknown as Documents;
 
-function setUp(url: string, options: { timeoutMs?: number; fetch?: typeof fetch; fetchRemote?: Parameters<typeof createMail>[0]["fetchRemote"] } = {}) {
+function setUp(url: string, options: { timeoutMs?: number; fetch?: typeof fetch; fetchRemote?: Parameters<typeof createMail>[0]["fetchRemote"]; directory?: Parameters<typeof createMail>[0]["directory"] } = {}) {
   const values: Record<string, ConfigValue> = { "mail.native.mode": "test", "mail.native.url": url };
   const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async () => SECRET });
   const published: { type: string; data: Record<string, unknown> }[] = [];
@@ -60,7 +60,7 @@ function setUp(url: string, options: { timeoutMs?: number; fetch?: typeof fetch;
     settings, repository, provider: nativeProvider((workspace) => settings.nativeConnection(workspace), { timeoutMs: options.timeoutMs, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     events: { publish: async (_context: unknown, type: string, data: Record<string, unknown>) => { published.push({ type, data }); } } as never,
     people: async (_workspace, ids) => people.filter((person) => ids.includes(person.id)), wait: async () => {},
-    documents, origin: () => ORIGIN, ...(options.fetchRemote ? { fetchRemote: options.fetchRemote } : {}),
+    documents, directory: options.directory, origin: () => ORIGIN, ...(options.fetchRemote ? { fetchRemote: options.fetchRemote } : {}),
   });
   return { mail, published, repository };
 }
@@ -316,6 +316,33 @@ test("MAT-04, MAT-09: a message as an .eml or an Outlook .msg, attached whole an
     [ALICE, "open", "ada"], [BOB, "no_access", "grace"], ["carol@sender.example", "outside", ""], ["someone@openworkspace.test", "unknown", ""],
   ]);
   await assert.rejects(mail.cardCheck(grace, { mailbox: BOB, file: sheet.id, recipients: [ALICE] }), { code: "not_found" });
+});
+
+test("MAIL-050: bound mailboxes take precedence and only visible directory members resolve for unbound addresses", async (t) => {
+  const hedy = as("hedy", "owner");
+  const checked: string[][] = [];
+  const { mail } = setUp(await launch(t), { directory: () => ({
+    async membersByEmail(context, emails) {
+      assert.equal(context, hedy);
+      checked.push(emails);
+      const result = new Map<string, { userId: string; name: string; email: string }>();
+      for (const email of emails) {
+        if (email === "ada@example.com") result.set(email, { userId: "ada", name: "Ada", email });
+        if (email === "grace@openworkspace.test") result.set(email, { userId: "grace", name: "Grace", email });
+      }
+      return result;
+    },
+  }) });
+  await mail.bind(hedy, { user: "ada", address: ALICE, bound: true });
+  const input = { mailbox: ALICE, file: sheet.id };
+  await mail.cardCheck(hedy, { ...input, recipients: [ALICE] });
+  assert.deepEqual(checked, []);
+  const recipients = [ALICE, "Ada@Example.com", "grace@openworkspace.test", "hidden@openworkspace.test", "other@outside.example"];
+  const check = await mail.cardCheck(hedy, { ...input, recipients });
+  assert.deepEqual(checked, [["ada@example.com", "grace@openworkspace.test", "hidden@openworkspace.test", "other@outside.example"]]);
+  assert.deepEqual(check.recipients.map(person => [person.access, person.user]), [
+    ["open", "ada"], ["open", "ada"], ["no_access", "grace"], ["unknown", undefined], ["outside", undefined],
+  ]);
 });
 
 test("MAT-10: remote pictures and a tracking pixel are held back, and fetched by the workspace only when asked", async (t) => {

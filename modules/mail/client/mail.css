@@ -104,7 +104,14 @@
 .ml-attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px 0; margin-inline-start: 56px; padding: 0; list-style: none; }
 .ml-attachments li { display: flex; align-items: center; gap: 8px; max-width: 280px; height: 48px; padding-block: 0; padding-inline: 12px 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
 .ml-attachments.composing { margin: 8px 16px; }
-.ml-attachments.composing li { height: 36px; }
+.ml-attachments.composing li, .ml-compose-card { width: 100%; max-width: 420px; height: 36px; }
+.ml-attachments.composing .ml-muted { font-size: 12px; white-space: nowrap; }
+.ml-attachments.composing li > :not(.ml-file-name), .ml-compose-card > :not(.ml-file-name) { flex: none; }
+.ml-composer .ml-file-name { flex: 1; min-width: 0; }
+.ml-file-mode { display: inline-flex; align-items: center; padding: 0 8px; height: 24px; border: 0; border-radius: 6px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font: 500 12px/18px var(--ow-font-family-body); white-space: nowrap; }
+.ml-compose-card .ml-file-mode { color: var(--ow-color-primary); }
+.ml-compose-card select.ml-file-mode { cursor: pointer; }
+.ml-compose-card select.ml-file-mode:hover { background: var(--ow-color-state-hover); }
 .ml-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml-answers { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 16px 0; margin-inline: 72px 16px; }
 .ml-thread > .ml-why { margin-inline-start: 72px; }
@@ -135,6 +142,7 @@
 .ml-compose-warning svg { flex: none; margin-top: 1px; }
 .ml-compose-text, .ml-compose-rich { flex: 1; min-height: 200px; margin: 12px 16px 8px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ow-color-on-surface); font: 14px/21px var(--ow-font-family-body); }
 .ml-compose-text { resize: none; }
+.ml-compose-fields:has(.ml-compose-cards) :is(.ml-compose-text, .ml-compose-rich) { min-height: 126px; }
 .ml-compose-rich { overflow-wrap: anywhere; word-break: break-word; }
 .ml-compose-rich p, .ml-compose-rich div { margin: 0 0 4px; }
 .ml-compose-rich ul, .ml-compose-rich ol { margin: 4px 0; padding-inline-start: 24px; }
@@ -229,8 +237,7 @@
 .ml-preview-head dd { margin: 0; overflow-wrap: anywhere; }
 .ml-original { margin: 0; padding: 12px; border-radius: 8px; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: 12px/18px var(--ow-font-family-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ml-compose-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 8px 16px; padding: 0; list-style: none; }
-.ml-compose-card { display: flex; align-items: center; gap: 8px; max-width: 320px; height: 36px; padding-block: 0; padding-inline: 12px 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
-.ml-compose-card svg { flex: none; color: var(--ow-color-success); }
+.ml-compose-card { display: flex; align-items: center; gap: 8px; padding-inline: 12px 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
 .ml-card-warning { overflow-wrap: anywhere; display: flex; align-items: flex-start; gap: 6px; margin: 4px 0 0; color: var(--ow-color-warning); font-size: 12px; }
 .ml-card-warning svg { flex: none; margin-top: 2px; }
 

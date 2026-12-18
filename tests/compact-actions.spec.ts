@@ -114,7 +114,7 @@ test("Slack exposes app navigation and form controls in compact sheets", async (
   }
   await page.setViewportSize({ width: 320, height: 760 });
   await page.goto("/?pack=slack#/forms");
-  const prompt = page.getByPlaceholder("Describe a form to draft with AI...");
+  const prompt = page.getByPlaceholder(/Describe a form/);
   await expect(prompt).toBeInViewport();
   expect(await prompt.evaluate(el => el.clientWidth)).toBeGreaterThan(120);
   await page.goto("/?pack=slack#/approvals");

@@ -1,3 +1,5 @@
+import { answerText } from "./answer.ts";
+
 /*
  * Copilot's answers read aloud (V5; VOI-022; docs/design/voice-input.md, section 7). What a voice reads is the
  * answer's text and nothing else of a run: not the calls Copilot made, not what they gave back, not what the model
@@ -32,8 +34,7 @@ export interface SpokenAnswer {
  * before the device's voice does.
  */
 export function spokenText(markdown: string): string {
-  return markdown
-    .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(\n[ \t]*\1[ \t]*(?=\n|$)|$)/gm, "")
+  return answerText(markdown, true)
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")

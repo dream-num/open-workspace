@@ -102,6 +102,8 @@ test("SUT-05: the administrator introduces, renames and confirms their agent in 
     const painting = await livePainting(canvas);
     await test.info().attach("identity-live-face", { body: JSON.stringify({ before, painting }), contentType: "application/json" });
     const intro = page.getByRole("region", { name: "Meet your agent in conversation" });
+    await expect(intro.locator(".cp-notice-card")).toContainText("Acorn");
+    await expect(intro.locator(".cp-answer").first()).toContainText(greeting);
     const desktopWidth = Math.round((await intro.boundingBox())!.width);
     await test.info().attach("first-run-identity-wide", { body: await page.locator(".setup-step").screenshot(), contentType: "image/png" });
     await page.setViewportSize({ width: 390, height: 844 });

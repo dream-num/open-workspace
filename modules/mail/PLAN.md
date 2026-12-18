@@ -84,6 +84,8 @@ The same native fixture qualifies received originals and sheet cards (MAT-04 and
 
 As built: steps 1 to 4. `.msg` is passed on as it is and, with `@kenjiuno/msgreader`, previewed as an `.eml` is, read in a worker thread that refuses a damaged, oversized or slow file with why; a `.msg` whose only body is compressed RTF is decompressed and read in the same worker (MS-OXRTFCP, MS-OXRTFEX). `open-workspace-mail` feeds `mail_delivery` and `mail_delivery_events` with attempt counts, next try, host and queue name joined by stable `send_id` and `ENVID` (migration 224). Insert files using Drive puts any Drive file in as a card.
 
+MAIL-050 and MAIL-051. The [composer scenario](../../tests/mail.spec.ts) checks directory email resolution, file type icons, a reopened Drive link, failed and oversized downloads, and the exact bytes received after attaching a copy.
+
 ## E5: A company's deployment
 
 Needs: E1 to E4.

@@ -187,6 +187,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
       return question;
     }, { timeout: 20_000 }).toBe("Save an email draft");
     await expect(confirm.locator("details code")).toHaveText("mail.draft.save");
+    await info.attach("mail-draft-approval", { body: await confirm.screenshot(), contentType: "image/png" });
     await confirm.getByRole("button", { name: "Don't allow", exact: true }).click();
     const declinedTurn = side.locator(".cp-turn").last();
     await expect(declinedTurn).toHaveAttribute("data-state", "failed");
@@ -259,7 +260,8 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
       await history.getByRole("button", { name: "Find an answer" }).click();
       const citation = history.getByRole("link", { name: "Open email: Cedar delivery" });
       await expect(citation).toHaveAttribute("href", "#/mail/" + encodeURIComponent(alice) + "/all/" + encodeURIComponent(archived.id));
-      await expect(history.getByText("on 3 June", { exact: true })).toBeVisible();
+      await expect(history.locator("blockquote")).toHaveText("on 3 June");
+      expect(await history.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       const historyCalls = await requests();
       expect(historyCalls).toHaveLength(2);
       const modelInputs = JSON.stringify(historyCalls.map(row => row.messages));

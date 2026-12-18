@@ -94,8 +94,18 @@ test("BP57 Steps C & D + Part S.1: dynamic group rule builder & preview, cross-a
     await dynDialog.getByRole("button", { name: "Preview matches" }).click();
     const previewRegion = dynDialog.getByRole("region", { name: "Rule preview" });
     await expect(previewRegion).toContainText("1 matching member");
-    await expect(previewRegion).toContainText("Alice SalesMgr");
     await expect(previewRegion).not.toContainText("Bob Engineer");
+    await previewRegion.getByRole("button", { name: "Alice SalesMgr" }).locator(".pp-avatar").hover();
+    const match = dynDialog.getByRole("dialog", { name: "Alice SalesMgr" });
+    await expect(match).toContainText("Sales manager");
+    await expect(match).toBeInViewport({ ratio: 1 });
+    await hedy.mouse.move(1, 1);
+    await expect(match).toBeHidden();
+    await dynDialog.getByRole("button", { name: "Add condition" }).click();
+    await expect(previewRegion).toBeHidden();
+    await expect(dynDialog.getByRole("button", { name: "Preview matches" })).toBeDisabled();
+    await expect(dynDialog.getByRole("button", { name: "Create" })).toBeDisabled();
+    await dynDialog.getByRole("button", { name: "Remove condition" }).last().click();
 
     await dynDialog.getByRole("button", { name: "Create" }).click();
     await expect(dynDialog).toBeHidden();

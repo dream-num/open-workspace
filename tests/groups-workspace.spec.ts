@@ -5,6 +5,8 @@ import { call, closeAccounts, make, prepareAccounts, sessionUserId, visit, workI
 
 async function capture(page: Page, name: string) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  await expect.poll(() => page.locator(".grp-main").evaluateAll(nodes =>
+    nodes.every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
   if (!process.env.GOUT) return;
   await page.mouse.move(1, 1);
   await page.evaluate(() => document.fonts.ready);
@@ -34,6 +36,10 @@ test("Group purposes, subscriptions, departmental mail and effective policy prev
     await expect(page.getByText("Customer Care", { exact: true })).toBeVisible();
     await expect(button("Department groups")).toHaveCount(0);
     await capture(page, "01-no-departments");
+    await page.getByRole("searchbox", { name: "Search groups" }).fill("no-such-list");
+    await expect(page.getByText("No matching groups.")).toBeVisible();
+    await button("Clear search and filters").click();
+    await expect(page.getByRole("link", { name: "Customer Care" })).toBeVisible();
     await open("contacts");
     await button("Directory").click();
     await page.locator(".ct-dir-row .pc-trigger").first().focus();
@@ -49,7 +55,7 @@ test("Group purposes, subscriptions, departmental mail and effective policy prev
     const dept = directory.find(g => g.departmentId === design.id && g.includeDescendants)!;
     await call(page, "organization.group.settings.update", { id: dept.id, email: "design@example.com" });
     await call(page, "admin.setting.change", { departmentId: studio.id, key: "copilot.agentDailyBudget", expectedVersion: 0, value: 200 });
-    const { topic } = await call<{ topic: { id: string } }>(page, "organization.group.topic.create", {
+    await call(page, "organization.group.topic.create", {
       groupId: support.id, subject: "Onboarding checklist", body: "Can we add a quick guide to the next welcome email?", distribute: false,
     });
     await open("groups");
@@ -77,6 +83,13 @@ test("Group purposes, subscriptions, departmental mail and effective policy prev
     await expect(page.locator("article[data-selected]")).toHaveCount(3);
     await all.uncheck();
     await expect(page.locator("article[data-selected]")).toHaveCount(0);
+    await all.check();
+    await expect(page.getByText("3 groups selected")).toBeVisible();
+    await capture(page, "61-bulk-mobile");
+    await page.getByRole("combobox", { name: "Edit subscriptions" }).selectOption("abridged");
+    await expect(page.getByText("Updated subscriptions for 3 groups.")).toBeVisible();
+    await expect(page.locator("article[data-selected]")).toHaveCount(0);
+    await expect(row.getByRole("combobox")).toHaveValue("abridged");
     const filter = page.getByRole("combobox", { name: "Filter groups" });
     await filter.selectOption("favorite");
     await expect(page.locator("article.grp-record")).toHaveCount(1);
@@ -99,13 +112,50 @@ test("Group purposes, subscriptions, departmental mail and effective policy prev
     await page.locator(".grp-topic-item").first().click();
     await expect(page.getByText("Can we add a quick guide to the next welcome email?", { exact: true })).toBeVisible();
     await capture(page, "07-conversations");
+    await page.setViewportSize({ width: 320, height: 844 });
+    await expect(page.locator(".grp-topics")).toBeHidden();
+    await capture(page, "62-mobile-thread");
+    await page.locator(".grp-reply textarea").fill("A draft for this topic");
+    await button("Back to conversations").click();
+    await expect(page.locator(".grp-topics")).toBeVisible();
+    await expect(page.locator(".grp-topic-item").first()).toBeFocused();
+    await page.locator(".grp-topic-item").first().press("Enter");
+    await expect(button("Back to conversations")).toBeFocused();
+    await expect(page.locator(".grp-reply textarea")).toHaveValue("A draft for this topic");
+    await button("Back to conversations").click();
+    await button("Resolved").click();
+    await expect(page.getByText("No conversations match your search.")).toBeVisible();
+    await button("Clear search and filters").click();
+    await expect(page.locator(".grp-topic-item")).toContainText("Onboarding checklist");
+    await button("New conversation").click();
+    await dialog.getByLabel("Subject").fill("Not ready to send");
+    await capture(page, "63-mobile-compose");
+    await page.keyboard.press("Escape");
+    const discard = page.getByRole("dialog", { name: "Discard this conversation?" });
+    await discard.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog.getByLabel("Subject")).toHaveValue("Not ready to send");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await discard.getByRole("button", { name: "Discard" }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 920 });
     for (const [i, name] of ["Collaborative inbox", "Moderation", "Members", "About", "My membership settings", "Settings"].entries()) {
       const tab = page.getByRole("tab", { name: new RegExp("^" + name) });
       await tab.click();
       await expect(tab).toHaveAttribute("aria-selected", "true");
       await capture(page, String(i + 8).padStart(2, "0") + "-" + name.replaceAll(" ", "-"));
     }
-    await call(page, "organization.group.preference.update", { id: support.id, topicId: topic.id, starred: true });
+    const settings = page.locator(".grp-settings");
+    const description = settings.getByLabel("Description");
+    await expect(settings.getByRole("button", { name: "Save" })).toBeDisabled();
+    await description.fill("Draft");
+    await settings.getByRole("button", { name: "Cancel" }).click();
+    await expect(description).toHaveValue("Customer requests and follow-ups");
+    await description.fill("Customer support queue");
+    await settings.getByRole("button", { name: "Save" }).click();
+    await expect(settings.getByRole("status")).toContainText("Saved");
+    await page.getByRole("tab", { name: "Collaborative inbox" }).click();
+    await button("Star conversation").click();
+    await expect(button("Star conversation")).toHaveAttribute("aria-pressed", "true");
     for (const [i, name] of ["Recent groups", "All groups", "Favorite groups", "Starred conversations"].entries()) {
       await page.getByRole("link", { name, exact: true }).click();
       await expect(page.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
@@ -322,6 +372,62 @@ test("Administrator group creation, priority, audience scope and approval templa
   } catch (error) {
     if (process.env.GOUT) await page.screenshot({ path: process.env.GOUT + "/fail-admin.png" }).catch(() => {});
     throw error;
+  } finally {
+    await closeAccounts(pages);
+  }
+});
+
+test("Group pagination clears the selection and subscription retries keep only unfinished groups", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const pages = await prepareAccounts(browser);
+  const [page] = pages;
+  try {
+    const org = await call<{ id: string }>(page, "organization.organization.create", { name: "Research labs" });
+    await workIn(page, org.id);
+    const ids: string[] = [];
+    for (let i = 1; i <= 51; i++) {
+      const group = await call<{ id: string }>(page, "organization.group.create", {
+        name: "Lab " + i, email: "lab" + i + "@example.com",
+      });
+      ids.push(group.id);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await visit(page, "#/groups");
+    const rows = page.locator("article.grp-record");
+    const selected = page.locator("article.grp-record[data-selected]");
+    const choose = (name: string) => page.getByRole("checkbox", { name, exact: true }).check();
+    await expect(rows).toHaveCount(50);
+    await expect(page.getByText("1–50 of 51")).toBeVisible();
+    await choose("Select all subscriptions");
+    await expect(selected).toHaveCount(50);
+    await page.locator(".grp-pager").getByRole("button", { name: "Next" }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("Lab 51");
+    await expect(selected).toHaveCount(0);
+    await capture(page, "64-last-page");
+    await page.locator(".grp-pager").getByRole("button", { name: "Back" }).click();
+    await choose("Lab 1");
+    await choose("Lab 2");
+    await choose("Lab 3");
+
+    // The second group loses its mailing address after the page loads.
+    await call(page, "organization.group.settings.update", { id: ids[1], email: null });
+    const edit = page.getByRole("combobox", { name: "Edit subscriptions" });
+    await edit.selectOption("digest");
+    await expect(page.locator(".grp-main").getByRole("alert")).toBeVisible();
+    await expect(rows.first().getByRole("combobox")).toHaveValue("digest");
+    await expect(selected).toHaveCount(2);
+    await expect(selected.first()).toContainText("Lab 2");
+    await expect(selected.last()).toContainText("Lab 3");
+    await capture(page, "65-subscription-retry");
+
+    await call(page, "organization.group.settings.update", { id: ids[1], email: "lab2@example.com" });
+    await edit.selectOption("abridged");
+    await expect(page.getByText("Updated subscriptions for 2 groups.")).toBeVisible();
+    await expect(selected).toHaveCount(0);
+    await expect(rows.first().getByRole("combobox")).toHaveValue("digest");
+    await expect(rows.nth(1).getByRole("combobox")).toHaveValue("abridged");
+    await expect(rows.nth(2).getByRole("combobox")).toHaveValue("abridged");
   } finally {
     await closeAccounts(pages);
   }

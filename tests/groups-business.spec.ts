@@ -54,8 +54,10 @@ test("GRP-AT-01, GRP-AT-02, GRP-AT-03, GRP-AT-04: member-owned and admin-owned d
     await assertNoHorizontalOverflow(grace.page, 1440, 900);
 
     await grace.page.getByRole("button", { name: "Create group" }).click();
-    const dialog = grace.page.getByRole("dialog");
+    const dialog = grace.page.getByRole("dialog", { name: /Create group/ });
     await dialog.getByLabel("Name").fill("Support Inbox");
+    await dialog.locator('.grp-photo input[type="file"]').setInputFiles("public/avatars/fluent/129.webp");
+    await expect(dialog.locator('.grp-photo [data-mode="cover"] img')).toHaveAttribute("src", /^data:image\/png;base64,/);
     await dialog.getByLabel("Group email").fill(`support.${stamp}@example.com`);
     await dialog.getByLabel("Description").fill("Customer support collaborative inbox");
     await dialog.getByRole("button", { name: "Next" }).click();
@@ -63,9 +65,18 @@ test("GRP-AT-01, GRP-AT-02, GRP-AT-03, GRP-AT-04: member-owned and admin-owned d
     await dialog.getByLabel("Message moderation").selectOption("all_messages");
     await dialog.getByLabel("Enable Collaborative Inbox").check();
     await dialog.getByRole("button", { name: "Next" }).click();
+    await dialog.getByRole("combobox", { name: "Who to add" }).fill("Carol");
+    await grace.page.getByRole("option", { name: /Carol Member/ }).click();
+    await dialog.getByRole("button", { name: carol.name, exact: true }).locator(".pp-avatar").hover();
+    const invitee = dialog.getByRole("dialog", { name: carol.name });
+    await expect(invitee).toContainText(carol.email);
+    await expect(invitee).toBeInViewport({ ratio: 1 });
+    await grace.page.mouse.move(1, 1);
+    await expect(invitee).toBeHidden();
     await dialog.getByRole("button", { name: "Create", exact: true }).click();
 
     await expect(grace.page.getByRole("heading", { name: "Support Inbox" })).toBeVisible();
+    await expect(grace.page.locator('.grp-identity [data-mode="cover"] img')).toHaveAttribute("src", /^data:image\/png;base64,/);
     await expect(grace.page.getByText("Owner", { exact: true })).toBeVisible();
     await expect(grace.page.getByText("Collaborative inbox", { exact: true }).first()).toBeVisible();
 
@@ -78,17 +89,19 @@ test("GRP-AT-01, GRP-AT-02, GRP-AT-03, GRP-AT-04: member-owned and admin-owned d
     await card.getByRole("button", { name: "Request to join" }).click();
     await expect(bob.page.getByText("Join request sent to Support Inbox.")).toBeVisible();
 
-    // 3. Grace reviews join request on Members tab, approves Bob, adds Carol, and promotes Bob to Manager.
+    // 3. Grace checks Carol's membership, approves Bob and promotes him to Manager.
     await grace.page.getByRole("tab", { name: /Members/ }).click();
-    await expect(grace.page.getByText("Bob Manager")).toBeVisible();
+    await expect(grace.page.getByRole("button", { name: carol.name, exact: true })).toBeVisible();
+    await grace.page.getByRole("button", { name: "Bob Manager", exact: true }).locator(".pp-avatar").hover();
+    await expect(grace.page.getByRole("dialog", { name: "Bob Manager" })).toContainText(bob.email);
+    await grace.page.mouse.move(1, 1);
+    await expect(grace.page.getByRole("dialog", { name: "Bob Manager" })).toBeHidden();
     await grace.page.getByRole("button", { name: "Approve" }).click();
     await expect(grace.page.getByText("Pending join requests")).toBeHidden();
 
     // Promote Bob to Manager in UI
     await grace.page.getByLabel("Role of Bob Manager").selectOption("manager");
-    // Add Carol via API for speed so she can post a moderated topic
     const supportId = decodeURIComponent(grace.page.url().split("#/groups/")[1]!);
-    await call(grace.page, "organization.group.member.add", { id: supportId, kind: "user", member: carol.id, role: "member" });
 
     // 4. Carol posts a discussion topic -> held for moderation!
     await visit(carol.page, `#/groups/${encodeURIComponent(supportId)}`);
@@ -102,21 +115,78 @@ test("GRP-AT-01, GRP-AT-02, GRP-AT-03, GRP-AT-04: member-owned and admin-owned d
     await visit(bob.page, `#/groups/${encodeURIComponent(supportId)}`);
     await bob.page.getByRole("tab", { name: /Moderation/ }).click();
     await expect(bob.page.getByText("SSO login issue")).toBeVisible();
+    await bob.page.getByRole("button", { name: /Read message/ }).click();
+    await expect(bob.page.getByText("Customer reports redirect loop on login.")).toBeVisible();
+    await bob.page.getByRole("button", { name: "Reject" }).click();
+    await bob.page.getByRole("dialog", { name: /Reject the message from Carol/ }).getByRole("button", { name: "Cancel" }).click();
     await bob.page.getByRole("button", { name: "Approve" }).click();
     await expect(bob.page.getByText("No messages waiting for moderation.")).toBeVisible();
 
     await bob.page.getByRole("tab", { name: "Collaborative inbox" }).click();
     await bob.page.getByRole("button", { name: /SSO login issue/ }).click();
-    await bob.page.getByLabel("Assignee").selectOption(carol.id);
-    await bob.page.getByLabel("Status").selectOption("resolved");
+    const author = bob.page.locator(".grp-post").getByRole("button", { name: carol.name, exact: true });
+    await author.focus();
+    await expect(bob.page.getByRole("dialog", { name: carol.name })).toContainText(carol.email);
+    await author.press("Escape");
+    const assignee = bob.page.getByRole("button", { name: "Assignee", exact: true });
+    await assignee.click();
+    const picker = bob.page.getByRole("dialog", { name: "Assignee" });
+    await expect(picker.getByRole("searchbox")).toBeFocused();
+    await picker.getByRole("searchbox").press("Escape");
+    await expect(assignee).toBeFocused();
+    await assignee.press("Enter");
+    await picker.getByRole("searchbox").fill(carol.email);
+    const carolChoice = picker.getByRole("button", { name: /Carol Member/ });
+    await expect(carolChoice).toBeVisible();
+    await picker.getByRole("searchbox").press("ArrowDown");
+    await expect(carolChoice).toBeFocused();
+    await carolChoice.press("Enter");
+    await expect(assignee).toHaveText(carol.name);
+    for (const selector of [".grp-inbox-controls", ".grp-reply-tools"]) {
+      const heights = await bob.page.locator(selector + " > button").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
+      expect(heights.length).toBeGreaterThan(1);
+      expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
+    }
+    const status = bob.page.getByRole("button", { name: "Status", exact: true });
+    await status.click();
+    await bob.page.getByRole("menuitem", { name: "Resolved" }).click();
+    await expect(status).toHaveText("Resolved");
+    await bob.page.getByRole("button", { name: "Add note" }).click();
     await bob.page.getByLabel("Resolution note").fill("Updated ACS callback URL");
     await bob.page.getByRole("button", { name: "Save" }).click();
-    await expect(bob.page.getByText("Assigned to Carol Member")).toBeVisible();
+    await expect(bob.page.locator(".grp-note")).toHaveText("Updated ACS callback URL");
+    const assigned = bob.page.locator(".grp-thread-row .grp-meta").filter({ hasText: "Assigned to Carol Member" });
+    await expect(assigned.getByRole("button", { name: carol.name })).toBeVisible();
 
     // Post a reply in the approved conversation
-    await bob.page.getByLabel("Reply").fill("Verified with the customer.");
-    await bob.page.getByRole("button", { name: "Send reply" }).click();
+    await bob.page.getByLabel("Reply", { exact: true }).fill("Verified with the customer.");
+    await bob.page.getByLabel("Reply", { exact: true }).press("Control+Enter");
     await expect(bob.page.getByText("Verified with the customer.")).toBeVisible();
+
+    // A regular assignee can update status, but cannot reassign the conversation.
+    await visit(carol.page, `#/groups/${encodeURIComponent(supportId)}`);
+    await carol.page.getByRole("button", { name: /SSO login issue/ }).click();
+    await expect(carol.page.getByRole("button", { name: "Status", exact: true })).toHaveText("Resolved");
+    await expect(carol.page.getByRole("button", { name: "Assignee", exact: true })).toHaveCount(0);
+    await carol.page.getByLabel("Reply", { exact: true }).fill("The customer confirmed the fix.");
+    await carol.page.getByRole("button", { name: "Send reply" }).click();
+    await expect(carol.page.getByText("Your message was submitted for moderation.")).toBeVisible();
+    await visit(bob.page, `#/groups/${encodeURIComponent(supportId)}`);
+    await bob.page.getByRole("button", { name: /SSO login issue/ }).click();
+    const response = bob.page.locator(".grp-post").filter({ hasText: "The customer confirmed the fix." });
+    await response.getByRole("button", { name: "Approve" }).click();
+    await expect(response).toBeVisible();
+    await expect(response.getByText("Pending moderation")).toHaveCount(0);
+
+    // Posting and archive settings also apply to members who manage the inbox.
+    await call(grace.page, "organization.group.settings.update", {
+      id: supportId, settings: { postPolicy: "owners", archiveVisibility: "owners_only" },
+    });
+    await visit(bob.page, `#/groups/${encodeURIComponent(supportId)}`);
+    await expect(bob.page.getByText("Who can read these conversations?")).toBeVisible();
+    await expect(bob.page.getByRole("tab", { name: /Moderation/ })).toHaveCount(0);
+    await expect(bob.page.getByRole("button", { name: "New conversation" })).toHaveCount(0);
+    await expect(bob.page.getByRole("tab", { name: "Settings", exact: true })).toBeVisible();
 
     // Verify phone viewport zero horizontal overflow on #/groups detail and list
     await assertNoHorizontalOverflow(bob.page, 390, 844);
@@ -270,6 +340,143 @@ async function withGroupMembers(browser: Browser, names: string[], run: (page: P
     await closeAccounts(pages);
   }
 }
+
+test("Group portraits use visible members until a manager uploads a shared avatar and can restore the collage", async ({ browser }) => {
+  await withGroupMembers(browser, ["Alice", "Morgan"], async (page, [alice, morgan]) => {
+    const group = await call<{ id: string }>(page, "organization.group.create", {
+      name: "Illustration", initialMembers: [{ id: alice.id, role: "manager" }, { id: morgan.id, role: "member" }],
+    });
+    const path = "#/groups/" + encodeURIComponent(group.id);
+    await visit(alice.page, path + "/settings");
+    const header = alice.page.locator(".grp-identity .og-group-face");
+    const editor = alice.page.locator(".grp-photo");
+    const save = alice.page.locator(".grp-settings").getByRole("button", { name: "Save", exact: true });
+    await expect(header.locator('[data-mode="collage"]')).toHaveAttribute("data-collage-count", "3");
+    const file = editor.locator('input[type="file"]');
+    await file.setInputFiles({ name: "test.png", mimeType: "image/png", buffer: Buffer.from("broken image") });
+    await expect(editor.getByRole("alert")).toBeVisible();
+    await expect(save).toBeDisabled();
+    await file.setInputFiles("public/avatars/fluent/129.webp");
+    await expect(editor.locator('[data-mode="cover"] img')).toHaveAttribute("src", /^data:image\/png;base64,/);
+    await expect(header.locator('[data-mode="collage"]')).toBeVisible();
+    await save.click();
+    await expect(header.locator('[data-mode="cover"]')).toBeVisible();
+    const cover = await header.locator("img").getAttribute("src");
+    expect(cover).toMatch(/^data:image\/png;base64,/);
+
+    await visit(morgan.page, "#/groups");
+    const preview = morgan.page.getByRole("button", { name: "Preview group Illustration" });
+    await expect(preview.locator("img")).toHaveAttribute("src", cover!);
+    await preview.hover();
+    await expect(morgan.page.getByRole("dialog", { name: "Illustration" }).locator(".pc-head img")).toHaveAttribute("src", cover!);
+    const refused = await morgan.page.request.post(api("capabilities/organization.group.settings.update"), {
+      data: { id: group.id, avatarPng: null },
+    });
+    expect(refused.status()).toBe(403);
+    const invalid = await page.request.post(api("capabilities/organization.group.settings.update"), {
+      data: { id: group.id, avatarPng: Buffer.from("<svg/>").toString("base64") },
+    });
+    expect(invalid.status()).toBe(400);
+
+    await visit(alice.page, path + "/settings");
+    const reset = editor.getByRole("button", { name: "Use member avatars" });
+    await reset.click();
+    await expect(editor.locator('[data-mode="collage"]')).toBeVisible();
+    await alice.page.locator(".grp-save").getByRole("button", { name: "Cancel" }).click();
+    await expect(editor.locator('[data-mode="cover"]')).toBeVisible();
+    await reset.click();
+    await save.click();
+    await expect(header.locator('[data-mode="collage"]')).toBeVisible();
+    await visit(page, "#/admin/p/organization.groups");
+    await expect(page.getByRole("button", { name: "Preview group Illustration" }).locator('[data-mode="collage"]'))
+      .toHaveAttribute("data-collage-count", "3");
+  });
+});
+
+test("Groups and Admin show the same directory cards for direct and nested members", async ({ browser }) => {
+  test.setTimeout(120_000);
+  await withGroupMembers(browser, ["InternationalOperationsCoordinator", "Researcher"], async (admin, [direct, nested]) => {
+    const create = (name: string) => call<{ id: string }>(admin, "organization.group.create", { name });
+    const parent = await create("Product Design");
+    const child = await create("Research Team");
+    await call(direct.page, "identity.account.avatar.set", { portraitId: 129 });
+    await call(admin, "organization.group.member.add", { id: parent.id, kind: "user", member: direct.id });
+    await call(admin, "organization.group.member.add", { id: child.id, kind: "user", member: nested.id });
+    await call(admin, "organization.group.member.add", { id: parent.id, kind: "group", member: child.id });
+
+    for (const path of ["#/groups/", "#/admin/p/organization.groups/"]) {
+      const app = path === "#/groups/";
+      await admin.setViewportSize({ width: 1440, height: 900 });
+      await visit(admin, path + parent.id + (app ? "/members" : ""));
+      const table = admin.getByRole("table", { name: "Members", exact: true });
+      const trigger = table.getByRole("button", { name: direct.name, exact: true });
+      const avatar = trigger.locator("img");
+      await expect(avatar).toHaveAttribute("src", "/avatars/fluent/129.webp");
+      await expect(table.getByRole("link", { name: "Research Team" })).toHaveAttribute("href", path + child.id);
+      const preview = table.getByRole("button", { name: "Preview group Research Team" });
+      await preview.hover();
+      const groupCard = admin.getByRole("dialog", { name: "Research Team" });
+      await expect(groupCard).toContainText(nested.name);
+      await admin.mouse.move(1, 1);
+      await expect(groupCard).toBeHidden();
+      await avatar.hover();
+      const card = admin.getByRole("dialog", { name: direct.name });
+      await expect(card).toContainText(direct.email);
+      await admin.mouse.move(1, 1);
+      await expect(card).toBeHidden();
+
+      const search = admin.getByRole("searchbox", { name: "Search members by name or email" });
+      await search.fill(direct.email.toUpperCase());
+      await expect(table.getByRole("row")).toHaveCount(2);
+      await expect(trigger).toBeVisible();
+      await search.fill(nested.name);
+      await expect(admin.getByText("No members match your search.")).toBeVisible();
+      await admin.getByRole("button", { name: /Expanded members/ }).click();
+      const expanded = admin.getByRole("table", { name: "Expanded members" });
+      await expanded.getByRole("button", { name: "Via Research Team" }).first().hover();
+      await expect(groupCard).toContainText(nested.name);
+      await admin.mouse.move(1, 1);
+      await expect(groupCard).toBeHidden();
+      const nestedName = expanded.getByRole("button", { name: nested.name, exact: true });
+      await nestedName.focus();
+      const nestedCard = admin.getByRole("dialog", { name: nested.name });
+      await expect(nestedCard).toContainText(nested.email);
+      await nestedName.press("Escape");
+      await expect(nestedCard).toBeHidden();
+
+      await search.clear();
+      await admin.getByRole("button", { name: "Direct members" }).click();
+      await admin.setViewportSize({ width: 320, height: 844 });
+      await expect(table).toBeVisible();
+      expect(await table.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      await avatar.click();
+      await expect(card).toBeInViewport({ ratio: 1 });
+      await admin.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+      const remove = table.getByRole("button", { name: `Remove ${direct.name} from the group` });
+      await remove.click();
+      const confirmation = admin.getByRole("dialog", { name: /Remove/ });
+      await expect(confirmation).toContainText("Product Design");
+      await confirmation.getByRole("button", { name: app ? "Cancel" : "Remove from group" }).click();
+      await expect(confirmation).toBeHidden();
+      if (app) await expect(trigger).toBeVisible();
+      else await expect(trigger).toHaveCount(0);
+    }
+
+    // An account outside a restricted group cannot use the roster or search to read its people.
+    await call(admin, "organization.organization.update", { groupMembers: "members" });
+    await visit(direct.page, "#/groups/" + parent.id + "/members");
+    await expect(direct.page.locator(".grp-members").getByRole("alert")).toBeVisible();
+    await expect(direct.page.getByRole("table", { name: "Members" })).toHaveCount(0);
+    await expect(direct.page.locator(".grp-members .og-group-person")).toHaveCount(0);
+    await direct.page.getByRole("button", { name: "Preview group Product Design" }).hover();
+    const restricted = direct.page.getByRole("dialog", { name: "Product Design" });
+    await expect(restricted).toContainText("Only the people in this group see who is in it.");
+    await expect(restricted).not.toContainText(nested.name);
+    await expect(direct.page.locator('.grp-identity [data-mode="collage"]')).toHaveCount(0);
+    await expect(restricted.locator('[data-mode="collage"]')).toHaveCount(0);
+  });
+});
 
 test("Long directory names and addresses keep user actions and access review in view", async ({ browser }) => {
   await withGroupMembers(browser, ["InternationalOperationsCoordinator"], async (admin, [member]) => {

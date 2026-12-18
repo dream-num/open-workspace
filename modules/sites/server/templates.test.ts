@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { drafts } from "./drafts.ts";
+import { memorySites } from "./memory.ts";
 import { templateFiles, templateIds } from "./templates.ts";
 
 test("every Chinese site starter keeps page paths and translates navigation and page text", () => {
@@ -17,4 +20,20 @@ test("every Chinese site starter keeps page paths and translates navigation and 
     }
     assert.deepEqual(templateFiles(id, "A & B", "en-US"), english);
   }
+});
+
+test("only the server's original starter photos can enter a Site without a Drive reference", async () => {
+  const store = drafts({ repository: memorySites() });
+  const caller: ExecutionContext = {
+    workspace: "workspace", actor: { id: "pat", name: "Pat", kind: "person" }, channel: "page", requestId: "site", scopes: ["read", "write"],
+  };
+  const { files } = templateFiles("hub", "Company");
+  const photo = files.find(file => file.path === "studio.webp")!;
+  await assert.rejects(store.prepare(caller, { files: [{ ...photo }] }), /Upload media to Drive/);
+  const limits = { bytes: 1024 * 1024, files: 5 };
+  const draft = await store.change(caller, "team", 0, { files }, limits);
+  const original = await store.read(caller.workspace, draft.files, photo.path);
+  assert.equal(original?.bytes.toString("base64"), photo.content);
+  assert.equal(original?.file.type, "image/webp");
+  await assert.rejects(store.change(caller, "team", 1, { put: [photo] }, { ...limits, bytes: 1 }), /larger|limit|bytes/i);
 });

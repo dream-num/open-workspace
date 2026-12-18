@@ -6,7 +6,46 @@ import { Building } from "@open-workspace/client-core/ui/icons";
 import { COMPANY_HOME, PUBLISHED_SITE, SITE_KIND, type CompanyHomeEntry } from "@open-workspace/sites-contracts";
 import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
 import sprite from "./product-mark.svg?no-inline";
+import growth from "./covers/growth.webp?no-inline";
+import revenue from "./covers/revenue.webp?no-inline";
+import studio from "./covers/studio.webp?no-inline";
+import folio from "./covers/folio.webp?no-inline";
+import hub from "./covers/hub.webp?no-inline";
 
+import servicesCover from "./covers/services.webp?no-inline";
+import negativeCover from "./covers/negative.webp?no-inline";
+import lightboxCover from "./covers/lightbox.webp?no-inline";
+import typeCover from "./covers/type.webp?no-inline";
+import cinemaCover from "./covers/cinema.webp?no-inline";
+import projectsCover from "./covers/projects.webp?no-inline";
+import advisorCover from "./covers/advisor.webp?no-inline";
+import towerCover from "./covers/tower.webp?no-inline";
+import moodCover from "./covers/mood.webp?no-inline";
+import crimsonCover from "./covers/crimson.webp?no-inline";
+import puppetCover from "./covers/puppet.webp?no-inline";
+import valleyCover from "./covers/valley.webp?no-inline";
+import blueprintCover from "./covers/blueprint.webp?no-inline";
+import citrusCover from "./covers/citrus.webp?no-inline";
+import launchCover from "./covers/launch.webp?no-inline";
+
+const covers: Record<string, string> = {
+  growth, revenue, studio, folio, hub,
+  services: servicesCover,
+  negative: negativeCover,
+  lightbox: lightboxCover,
+  type: typeCover,
+  cinema: cinemaCover,
+  projects: projectsCover,
+  advisor: advisorCover,
+  tower: towerCover,
+  mood: moodCover,
+  crimson: crimsonCover,
+  puppet: puppetCover,
+  valley: valleyCover,
+  blueprint: blueprintCover,
+  citrus: citrusCover,
+  launch: launchCover,
+};
 const SitesMark = artworkIcon(sprite, "app-sites");
 
 const SITE_PAGE_TYPE = ["sites", "page"].join(".");
@@ -20,6 +59,9 @@ const looks: Record<string, [string, string]> = {
 
 /** A Site drawn small: a banner over a few lines of page, in its template's colors. */
 function SiteMiniature({ templateId }: MiniatureProps) {
+  if (templateId && Object.hasOwn(covers, templateId)) {
+    return <img src={covers[templateId]} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>;
+  }
   const [banner, page] = looks[templateId ?? ""] ?? ["#5e35b1", "#ffffff"];
   return <svg viewBox="0 0 160 120" width="100%" height="100%" aria-hidden preserveAspectRatio="xMidYMid slice">
     <rect width="160" height="120" fill={page}/>
@@ -49,6 +91,26 @@ export const sites: AppManifest = {
     id: SITE_KIND, label: "Site", plural: "Sites", title: "Untitled site", color: "#5069ca", icon: SitesMark, frame: "sheet",
     View: lazy(() => import("./Editor")), Miniature: SiteMiniature, SavedCover: lazy(() => import("./SiteCover")),
     templates: [
+      { id: "growth", name: "Audience growth", subtitle: "Dashboard" },
+      { id: "revenue", name: "Revenue report", subtitle: "Dashboard" },
+      { id: "studio", name: "Architecture studio", subtitle: "Business" },
+      { id: "folio", name: "Photography portfolio", subtitle: "Personal" },
+      { id: "hub", name: "Company home", subtitle: "Work" },
+      { id: "services", name: "Employee services", subtitle: "Intranet" },
+      { id: "negative", name: "Photo journal", subtitle: "Personal" },
+      { id: "lightbox", name: "Artist gallery", subtitle: "Personal" },
+      { id: "type", name: "Design résumé", subtitle: "Personal" },
+      { id: "cinema", name: "Film production", subtitle: "Business" },
+      { id: "projects", name: "Project index", subtitle: "Business" },
+      { id: "advisor", name: "Independent consultant", subtitle: "Personal" },
+      { id: "tower", name: "Real estate", subtitle: "Business" },
+      { id: "mood", name: "Creative team", subtitle: "Business" },
+      { id: "crimson", name: "Brand studio", subtitle: "Business" },
+      { id: "puppet", name: "Animation studio", subtitle: "Business" },
+      { id: "valley", name: "Climate product", subtitle: "Product" },
+      { id: "blueprint", name: "Developer tools", subtitle: "Product" },
+      { id: "citrus", name: "Team workspace", subtitle: "Product" },
+      { id: "launch", name: "Product launch", subtitle: "Product" },
       { id: "event", name: "Event", subtitle: "Personal" },
       { id: "club", name: "Club", subtitle: "Personal" },
       { id: "project", name: "Project", subtitle: "Work" },

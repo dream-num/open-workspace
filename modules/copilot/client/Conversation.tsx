@@ -1,10 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import Markdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Answer, CodeBlock, CopyText, InsertReply } from "./Answer";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { Button } from "@open-workspace/client-core/ui/Button";
+import { Card } from "@open-workspace/client-core/ui/Card";
 import { appById, appName } from "@open-workspace/client-core/apps";
-import { requestPage } from "@open-workspace/core/request";
 import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
 import { UserText } from "@open-workspace/client-core/text";
 import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
@@ -16,7 +15,7 @@ import { ADMIN_CONTEXT_PROVIDER, clearSecretaryFocus, consumeSecretaryPrompt, de
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
-import { ArrowUp, AtSign, Build, CircleAlert, CircleCheck, Clock3, CloudUpload, Copy, HardDrive, Layers, Mic, Pin, PinOff, Plus, ProgressActivity, RefreshCw, Stop, StopCircle, TriangleAlert, Upload, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowUp, AtSign, Build, CircleAlert, CircleCheck, Clock3, CloudUpload, FileText, HardDrive, Layers, MessageSquare, Mic, Pencil, Pin, PinOff, Plus, Presentation, ProgressActivity, RefreshCw, ShieldCheck, SpellCheck, Stop, StopCircle, TriangleAlert, Upload, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { MAX_COPILOT_ATTACHMENTS, PendingAttachmentTray, TurnAttachments, type PendingAttachment } from "./AttachmentCards";
@@ -44,9 +43,7 @@ import { matchesPage, pinPage, type Binding } from "./conversation-context";
 import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
-import { Followup } from "./Followup";
-import { HighlightCard } from "./ChatHighlights";
-import { MeetingPreview } from "./MeetingPreview";
+import { NoticeCard } from "./NoticeCard";
 import { DocumentSources } from "./DocumentSources";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { useSkills } from "./skill-store";
@@ -239,13 +236,6 @@ function ReadAloud({ run, owner }: { run: RunView; owner: symbol }) {
   </p>;
 }
 
-const answerComponents: Components = {
-  a: ({ href, children, title }) => {
-    const file = href?.startsWith("#/file/") || href?.startsWith("/#/file/") || href?.startsWith(window.location.origin + "/#/file/");
-    return <a href={href} title={title} {...(file && { target: "_blank", rel: "noopener noreferrer" })}>{children}</a>;
-  },
-};
-
 function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { turn: Turn; target: boolean; store: typeof conversationStore; sourceLabels?: ReadonlyMap<string, SourceOption>; showFeedbackRequest?: boolean }) {
   const { say, answer } = store;
   const t = useT();
@@ -269,11 +259,6 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
   }, [scoped, run.id, store]);
   const [draftResult, setDraftResult] = useState<"used" | "full">();
   const [applied, setApplied] = useState<"saving" | "done" | "changed" | "failed">();
-  const [copiedAnswer, setCopiedAnswer] = useState(false);
-  const copyTimerRef = useRef<number | undefined>(undefined);
-  useEffect(() => () => {
-    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
-  }, []);
   // Reworded text goes in place of the selection, or below it as a second version (BP19, GEN-004).
   const [placed, setPlaced] = useState<"replace" | "below">("replace");
   const { passage, title, box, summary } = turn;
@@ -311,6 +296,43 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
     } catch { setApplied("failed"); }
   }
   const working = run.state === "running" || run.state === "waiting";
+  // Preview exactly what the corresponding editor will receive. Only conversation prose is Markdown.
+  const review = title ? { icon: Presentation, label: t("copilot.review.title") }
+    : box ? { icon: Presentation, label: t("copilot.review.slide") }
+    : summary ? { icon: FileText, label: t("copilot.review.summary") }
+    : turn.proofreading ? { icon: SpellCheck, label: t("copilot.review.proofread") }
+    : passage ? { icon: Pencil, label: t("copilot.review.passage") }
+    : turn.draftTarget ? { icon: MessageSquare, label: t("copilot.review.reply") }
+    : undefined;
+  const response = <>
+    <div className="cp-answer">
+      {turn.parts.map((part, index) => part.kind === "step"
+        ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step} labelKey={part.labelKey} scoped={scoped}/></ul>
+        : dismissed ? null : <div key={part.message + index} className="cp-text">{review ? <span className="cp-passage">{part.text}</span> : <Answer text={part.text} scoped={scoped} complete={run.state === "done"}/>}</div>)}
+      {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
+    </div>
+    {run.flowDraft && <a className="cp-chip cp-flow-preview" href={`#/flows/f/${encodeURIComponent(run.flowDraft)}`}>{t("copilot.flow.previewDraft")}</a>}
+    {turn.proofreading && run.state === "done" && !run.answer && <p role="status">{t("copilot.doc.noCorrections")}</p>}
+    {run.state === "done" && run.answer.trim() && (passage || title || summary || (box && run.context?.slideParagraphs)) && !target && applied !== "done" && !dismissed && <div className="cp-card-actions">
+      <Button variant="filled" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(summary ? "copilot.doc.acceptSummary" : box ? "copilot.slide.applyText" : title ? "copilot.slide.applyTitle" : turn.proofreading ? "copilot.doc.applyCorrections" : "copilot.doc.applyPassage")}</Button>
+      {box && <Button variant="outlined" disabled={applied === "saving"} onClick={() => void applyProposal("below")}>{t("copilot.slide.insertBelow")}</Button>}
+      {summary && <Button variant="outlined" disabled={applied === "saving"} onClick={() => store.discardSummary(run.id)}>{t("copilot.doc.discardSummary")}</Button>}
+      {turn.proofreading && <Button variant="outlined" disabled={applied === "saving"} onClick={() => store.dismissCorrections(run.id)}>{t("copilot.doc.dismissCorrections")}</Button>}
+    </div>}
+    {applied && applied !== "saving" && <p role="status">{t(summary
+      ? applied === "done" ? "copilot.doc.summarySaved" : applied === "changed" ? "copilot.doc.summaryChanged" : "copilot.doc.summaryFailed"
+      : box ? applied === "done" ? placed === "below" ? "copilot.slide.textInsertedBelow" : "copilot.slide.textApplied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.textFailed"
+      : title
+      ? applied === "done" ? "copilot.slide.applied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.applyFailed"
+      : applied === "done" ? "copilot.doc.applied" : applied === "changed" ? "copilot.doc.selectionChanged" : "copilot.doc.applyFailed")}</p>}
+    {run.state === "done" && run.answer.trim() && turn.draftTarget && turn.draftTarget === surfaceDraftTarget() && draftResult !== "used" &&
+      <div className="cp-card-actions"><Button variant="filled" onClick={() => {
+        const ok = insertSurfaceDraft(turn.draftTarget!, run.answer);
+        setDraftResult(ok ? "used" : "full");
+        if (ok) void recordImplicitFeedbackSignal(run.id, "inserted", "copilot_answer");
+      }}>{t("copilot.chat.insertReply")}</Button></div>}
+    {draftResult && <p role="status">{t(draftResult === "used" ? "copilot.chat.insertedReply" : "copilot.chat.replyTooLong")}</p>}
+  </>;
   return <article ref={article} className="cp-turn" data-run={run.id} data-state={run.state}>
     <TurnAttachments attachments={run.attachments}/>
     <p className="cp-prompt" data-input={run.input ?? "text"}>
@@ -320,57 +342,18 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
     {run.voiceMessage && <AgentVoicePlayer run={run}/>}
     {working && target && run.target?.name && <p className="cp-target" role="status">{t("copilot.workingOn", { name: run.target.name })}</p>}
     <TimeNote run={run} onChoose={(text) => void say(text, "text")}/>
-    <div className="cp-answer">
-      {turn.parts.map((part, index) => part.kind === "step"
-        ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step} labelKey={part.labelKey} scoped={scoped}/></ul>
-        : dismissed ? null : <div key={part.message + index} className="cp-text">{passage || title || box || summary ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]} components={answerComponents} disallowedElements={scoped ? ["a", "img"] : undefined} unwrapDisallowed>{part.text}</Markdown>}</div>)}
-      {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
-    </div>
-    {run.flowDraft && <a className="cp-chip cp-flow-preview" href={`#/flows/f/${encodeURIComponent(run.flowDraft)}`}>{t("copilot.flow.previewDraft")}</a>}
-    {turn.proofreading && run.state === "done" && !run.answer && <p role="status">{t("copilot.doc.noCorrections")}</p>}
-    {run.state === "done" && run.answer.trim() && (passage || title || summary || (box && run.context?.slideParagraphs)) && !target && applied !== "done" && !dismissed && <>
-      <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(summary ? "copilot.doc.acceptSummary" : box ? "copilot.slide.applyText" : title ? "copilot.slide.applyTitle" : turn.proofreading ? "copilot.doc.applyCorrections" : "copilot.doc.applyPassage")}</button>
-      {box && <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyProposal("below")}>{t("copilot.slide.insertBelow")}</button>}
-      {summary && <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => store.discardSummary(run.id)}>{t("copilot.doc.discardSummary")}</button>}
-      {turn.proofreading && <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => store.dismissCorrections(run.id)}>{t("copilot.doc.dismissCorrections")}</button>}
-    </>}
-    {applied && applied !== "saving" && <p role="status">{t(summary
-      ? applied === "done" ? "copilot.doc.summarySaved" : applied === "changed" ? "copilot.doc.summaryChanged" : "copilot.doc.summaryFailed"
-      : box ? applied === "done" ? placed === "below" ? "copilot.slide.textInsertedBelow" : "copilot.slide.textApplied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.textFailed"
-      : title
-      ? applied === "done" ? "copilot.slide.applied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.applyFailed"
-      : applied === "done" ? "copilot.doc.applied" : applied === "changed" ? "copilot.doc.selectionChanged" : "copilot.doc.applyFailed")}</p>}
-    {run.state === "done" && run.answer.trim() && turn.draftTarget && turn.draftTarget === surfaceDraftTarget() && draftResult !== "used" &&
-      <button type="button" className="cp-chip" onClick={() => {
-        const ok = insertSurfaceDraft(turn.draftTarget!, run.answer);
-        setDraftResult(ok ? "used" : "full");
-        if (ok) void recordImplicitFeedbackSignal(run.id, "inserted", "copilot_answer");
-      }}>{t("copilot.chat.insertReply")}</button>}
-    {draftResult && <p role="status">{t(draftResult === "used" ? "copilot.chat.insertedReply" : "copilot.chat.replyTooLong")}</p>}
+    {review && !dismissed && run.answer.trim()
+      ? <Card className="cp-notice-card cp-review">
+        <p className="cp-notice-title"><review.icon size={20} aria-hidden/>{review.label}</p>
+        {response}
+      </Card>
+      : response}
     <UsedSkills run={run}/>
     <SourceCitations citations={run.sourceCitations} sources={sourceLabels}/>
     {!working && !dismissed && run.answer.trim() && <>
       <div className="cp-turn-actions">
         <ReadAloud run={run} owner={store.voiceOwner}/>
-        <button
-          type="button"
-          className="cp-icon cp-copy-answer"
-          aria-label={t("copilot.answer.copy")}
-          title={t(copiedAnswer ? "copilot.answer.copied" : "copilot.answer.copy")}
-          data-testid="copilot-copy-answer"
-          onClick={() => {
-            void navigator.clipboard?.writeText(run.answer).catch(() => undefined);
-            setCopiedAnswer(true);
-            if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
-            copyTimerRef.current = window.setTimeout(() => {
-              setCopiedAnswer(false);
-              copyTimerRef.current = undefined;
-            }, 2000);
-            void recordImplicitFeedbackSignal(run.id, "copied", "copilot_answer");
-          }}
-        >
-          <Copy size={18} aria-hidden="true"/>
-        </button>
+        <CopyText kind="answer" text={run.answer} onCopy={() => void recordImplicitFeedbackSignal(run.id, "copied", "copilot_answer")}/>
         <AiFeedbackControls outputId={run.id} outputKind="copilot_answer"/>
       </div>
       {showFeedbackRequest && <AiFeedbackRequestBar
@@ -380,14 +363,14 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
         skillId={run.skills?.[0]?.id}
       />}
     </>}
-    {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
-      <p className="cp-ask-title">{t("copilot.ask.title")}</p>
+    {turn.ask && <Card className="cp-notice-card cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
+      <p className="cp-notice-title"><ShieldCheck size={20} aria-hidden/>{t("copilot.ask.title")}</p>
       <p className="cp-ask-what">
         {capabilityLabel(t, turn.ask.capability, { input, description: run.steps.find(step => step.call === turn.ask?.call)?.title })}
         {folder && "name" in folder && typeof folder.name === "string" && <> · <UserText>{folder.name}</UserText></>}
       </p>
       <p className="cp-ask-effect">{t(turn.ask.effect === "destructive" ? "copilot.ask.destructive" : turn.ask.capability === capability("organization.invitation.create") ? "copilot.ask.invitation" : turn.ask.effect === "write" ? "copilot.ask.write" : "copilot.ask.external")}</p>
-      {turn.run.context?.providerId === SETUP_CONTEXT && turn.ask.input !== undefined && <pre className="cp-ask-input">{JSON.stringify(turn.ask.input, null, 2)}</pre>}
+      {turn.run.context?.providerId === SETUP_CONTEXT && turn.ask.input !== undefined && <div className="cp-text"><CodeBlock language="json" source={JSON.stringify(turn.ask.input, null, 2)} complete/></div>}
       <details className="cp-ask-details"><summary>{t("copilot.source.details")}</summary><code>{turn.ask.capability}</code></details>
       <div className="cp-ask-actions">
         <Button variant="outlined" onClick={() => void answer(turn, false)}>{t("copilot.ask.deny")}</Button>
@@ -395,7 +378,7 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
       </div>
       {/* The question is a request (AP3): it is decided here, on its page, or on a phone, by the same decision. */}
       <p className="cp-ask-elsewhere">{t("copilot.ask.elsewhere")} <a href={turn.ask.link ?? `#/requests/${encodeURIComponent(turn.ask.id)}`}>{t("copilot.ask.open")}</a></p>
-    </div>}
+    </Card>}
     {run.state === "failed" && <p className="cp-failed" role="alert"><strong>{t("copilot.failed")}</strong> {run.error}</p>}
     {run.state === "done" && run.error && <p className="cp-note" role="note">{run.error}</p>}
     {run.state === "cancelled" && <p className="cp-note" role="note">{t("copilot.cancelled")}</p>}
@@ -1050,37 +1033,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const entries = conversation.turns.map(turn => ({ at: turn.run.startedAt, node: turnEntry(turn) }));
   if (privateThread) {
     for (const notice of privateThread.notices) entries.push({ at: notice.at, node: <article key={`notice-${notice.id}`} className="cp-agent-notice" aria-label={t("copilot.private.notice")}>
-      <p><UserText>{notice.title}</UserText></p>
-      {notice.todo && <a href={`#/calendar/tasks/item/${encodeURIComponent(notice.todo.id)}`}><UserText>{notice.todo.title}</UserText></a>}
-      {notice.report && <a href={`#/file/${encodeURIComponent(notice.report.id)}`} target="_blank" rel="noopener noreferrer"><UserText>{notice.report.name}</UserText></a>}
-      {notice.highlight && <HighlightCard key={notice.highlightRevision} id={notice.id} items={notice.highlight} revision={notice.highlightRevision} outputs={notice.highlightOutputs} refresh={privateThread.refresh}/>}
-      {notice.followup && <Followup key={`${notice.id}-${notice.followup.recipients.join(",")}`} notice={notice.id} mail={notice.followup}/>}
-      {notice.preparation && <MeetingPreview preview={notice.preparation}/>}
-      {notice.minutes && <>
-        {notice.minutes.points.length > 0 && <ul>{notice.minutes.points.map((point, index) => <li key={index}><UserText>{point}</UserText></li>)}</ul>}
-        {notice.minutes.todos?.map(todo => <a key={todo.id} href={`#/calendar/tasks/item/${encodeURIComponent(todo.id)}`}><UserText>{todo.title}</UserText></a>)}
-        <a href={`#/file/${encodeURIComponent(notice.minutes.recording)}`} target="_blank" rel="noopener noreferrer">{t("copilot.private.meetingRecord")}</a>
-      </>}
-      {notice.meetingRecap && <div className="cp-meeting-recap" data-testid="meeting-recap">
-        {notice.meetingRecap.title && <p className="cp-recap-title"><strong><UserText>{notice.meetingRecap.title}</UserText></strong></p>}
-        {notice.meetingRecap.decisions.length > 0 && <>
-          <p className="cp-recap-heading">{t("copilot.private.recapDecisions")}</p>
-          <ul>{notice.meetingRecap.decisions.map((decision, index) => <li key={index}><UserText>{decision}</UserText></li>)}</ul>
-        </>}
-        {notice.meetingRecap.actions.length > 0 && <>
-          <p className="cp-recap-heading">{t("copilot.private.recapActions")}</p>
-          <ul>{notice.meetingRecap.actions.map((action, index) => <li key={action.todo ?? index}>
-            {action.todo ? <a href={`#/calendar/tasks/item/${encodeURIComponent(action.todo)}`}><UserText>{action.title}</UserText></a> : <UserText>{action.title}</UserText>}
-            {action.dueDate && <small> · {action.dueDate}</small>}
-          </li>)}</ul>
-        </>}
-        {notice.meetingRecap.openQuestions && notice.meetingRecap.openQuestions.length > 0 && <>
-          <p className="cp-recap-heading">{t("copilot.private.recapQuestions")}</p>
-          <ul>{notice.meetingRecap.openQuestions.map((question, index) => <li key={index}><UserText>{question}</UserText></li>)}</ul>
-        </>}
-        <a href={notice.meetingRecap.link}>{t("copilot.private.recapOpenMinutes")}</a>
-      </div>}
-      {notice.request && <a href={requestPage(notice.request)}>{t("copilot.work.openRequest")}</a>}
+      <NoticeCard notice={notice} refresh={privateThread.refresh}/>
       <AiFeedbackControls
         outputId={notice.id}
         outputKind={notice.minutes || notice.meetingRecap ? "meeting_minutes" : "proactive_message"}
@@ -1255,7 +1208,12 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
           </div>
         </div>}
       </div>}
-      {entries.map(entry => entry.node)}
+      <InsertReply.Provider value={blocked || submitting ? undefined : reply => {
+        write(draft ? draft + "\n" + reply : reply);
+        requestAnimationFrame(() => field.current?.focus());
+      }}>
+        {entries.map(entry => entry.node)}
+      </InsertReply.Provider>
       {conversation.pending && <article className="cp-turn" aria-busy="true">
         <TurnAttachments attachments={conversation.pending.attachments}/>
         <p className="cp-prompt">{conversation.pending.prompt}</p>

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { Card } from "@open-workspace/client-core/ui/Card";
+import { Check, Send, Sparkles } from "@open-workspace/client-core/ui/icons";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import type { AgentPersona } from "@open-workspace/copilot-contracts";
+import { Answer } from "./Answer";
 import { changeAgent, loadAgent } from "./agent-store";
 import { createConversationStore, running } from "./store";
 
@@ -61,19 +66,30 @@ export function FirstIdentityConversation({ onThinking, onSaving, onSaved, onSki
     } finally { setBusy(false); onSaving(false); }
   }
   return <section aria-label={t("copilot.setup.intro.heading")} className="cp-identity-talk">
-    {!last && <div className="setup-actions"><button type="button" disabled={working} onClick={() => void say(t("copilot.setup.intro.greet"))}>{t("copilot.setup.intro.greet")}</button></div>}
+    {!last && <Button variant="tonal" icon={Sparkles} disabled={working} onClick={() => void say(t("copilot.setup.intro.greet"))}>{t("copilot.setup.intro.greet")}</Button>}
     <div role="log" aria-label={t("copilot.setup.intro.heading")} aria-live="polite">
-      {conversation.turns.map(({ run }) => <div key={run.id}><p className="cp-prompt">{run.prompt}</p><p>{run.answer}</p>
-        {run.error && <p role="alert">{run.error}</p>}</div>)}
+      {conversation.turns.map(({ run }) => <div className="cp-turn" key={run.id}>
+        <p className="cp-prompt">{run.prompt}</p>
+        {run.answer && <div className="cp-answer"><div className="cp-text"><Answer text={run.answer} scoped complete={run.state === "done"}/></div></div>}
+        {run.error && <p className="cp-failed" role="alert">{run.error}</p>}
+      </div>)}
     </div>
-    {working && <p role="status">{t("copilot.thinking")}</p>}
-    {last && !saved && <form onSubmit={event => void send(event)}>
-      <label className="setup-field">{t("copilot.setup.intro.reply")}<input value={message} disabled={working} onChange={event => setMessage(event.target.value)}/></label>
-      <div className="setup-actions"><button type="submit" disabled={working || !message.trim()}>{t("copilot.send")}</button>
-      {proposal && <button type="button" className="primary" disabled={working} onClick={() => void confirm()}>
-        {t("copilot.setup.intro.confirm", { name: proposal.name, persona: t(`copilot.persona.${proposal.persona}`) })}
-      </button>}</div>
-    </form>}
+    {working && <p className="cp-thinking" role="status">{t("copilot.thinking")}</p>}
+    {last && !saved && <>
+      {proposal && <Card className="cp-notice-card">
+        <p className="cp-notice-title"><Sparkles size={20} aria-hidden/><bdi>{proposal.name}</bdi></p>
+        <p>{t(`copilot.personaHint.${proposal.persona}`)}</p>
+        <div className="cp-card-actions">
+          <Button icon={Check} variant="filled" disabled={working} onClick={() => void confirm()}>
+            {t("copilot.setup.intro.confirm", { name: proposal.name, persona: t(`copilot.persona.${proposal.persona}`) })}
+          </Button>
+        </div>
+      </Card>}
+      <form className="cp-card-actions" onSubmit={event => void send(event)}>
+        <TextField label={t("copilot.setup.intro.reply")} value={message} disabled={working} onChange={event => setMessage(event.target.value)}/>
+        <Button type="submit" icon={Send} variant="tonal" disabled={working || !message.trim()}>{t("copilot.send")}</Button>
+      </form>
+    </>}
     {(failure || conversation.error) && <p role="alert">{failure || conversation.error}</p>}
   </section>;
 }

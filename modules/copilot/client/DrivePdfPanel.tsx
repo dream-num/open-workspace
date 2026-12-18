@@ -4,6 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { filesChanged } from "@open-workspace/client-core/storage";
 import { UserText } from "@open-workspace/client-core/text";
+import { Answer } from "./Answer";
 import { capability } from "./availability";
 
 /*
@@ -120,7 +121,7 @@ export function DrivePdfPanel({ file, initialMode, askReason, spokenReason, onCl
       </form>
       {asking && <p role="status">{t("copilot.drivePdf.asking")}</p>}
       {askResult && <article className="cp-spoken-card" aria-label={t("copilot.drivePdf.answerCard")}>
-        <p className="cp-drive-answer"><UserText>{askResult.answer}</UserText></p>
+        <div className="cp-answer"><div className="cp-text"><Answer text={askResult.answer} scoped complete/></div></div>
         {askResult.citations.length > 0 && <div className="cp-drive-citations">
           <p className="cp-plan-note">{t("copilot.drivePdf.citations")}</p>
           <ul className="cp-spoken-sections">
@@ -149,7 +150,7 @@ export function DrivePdfPanel({ file, initialMode, askReason, spokenReason, onCl
       {speaking && <p role="status">{t("copilot.drivePdf.speaking")}</p>}
       {spokenResult && <article className="cp-spoken-card" aria-label={t("copilot.drivePdf.spokenCard")}>
         {audioUrl && <audio className="cp-spoken-player" controls src={audioUrl} aria-label={t("copilot.drivePdf.player")}/>}
-        <p className="cp-drive-answer"><UserText>{spokenResult.summary}</UserText></p>
+        <div className="cp-answer"><div className="cp-text"><Answer text={spokenResult.summary} scoped complete/></div></div>
         {spokenResult.savedFile && <p className="cp-plan-note">
           <a className="cp-link" href={`#/file/${encodeURIComponent(spokenResult.savedFile.id)}`}>{spokenResult.savedFile.name}</a>
         </p>}

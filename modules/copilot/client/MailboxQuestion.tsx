@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { UserText } from "@open-workspace/client-core/text";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { Card } from "@open-workspace/client-core/ui/Card";
+import { Mail, Search } from "@open-workspace/client-core/ui/icons";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { capability } from "./availability";
 
 type Answer = { found: false } | { found: true; excerpt: string; source: { mailbox: string; message: string; subject: string } };
@@ -30,19 +35,23 @@ export function MailboxQuestion({ mailbox }: { mailbox: string }) {
       if (routedMailbox() === mailbox) setFailure(error instanceof Error ? error.message : t("copilot.mail.historyError"));
     } finally { setPending(false); }
   }
-  return <details className="cp-doc-sources cp-mail-question">
+  return <details className="cp-mail-question">
     <summary>{t("copilot.mail.history")}</summary>
-    <form onSubmit={event => { event.preventDefault(); void ask(); }}>
-      <label>{t("copilot.mail.historyQuestion", { mailbox })}
-        <input type="text" value={question} maxLength={2000} disabled={pending} onChange={event => setQuestion(event.target.value)}/>
-      </label>
-      <button className="cp-chip" type="submit" disabled={pending || !question.trim()}>{t("copilot.mail.historyAsk")}</button>
-    </form>
-    {pending && <p role="status">{t("copilot.mail.historySearching")}</p>}
-    {failure && <p role="alert">{failure}</p>}
-    {answer?.found === false && <p role="status">{t("copilot.mail.historyNone")}</p>}
-    {answer?.found && <div role="status"><p>{answer.excerpt}</p>
-      <a href={`#/mail/${encodeURIComponent(mailbox)}/all/${encodeURIComponent(answer.source.message)}`}>{t("copilot.mail.historySource", { subject: answer.source.subject || t("copilot.mail.historyUntitled") })}</a>
-    </div>}
+    <Card className="cp-notice-card">
+      <form className="cp-card-actions" onSubmit={event => { event.preventDefault(); void ask(); }}>
+        <TextField label={t("copilot.mail.historyQuestion", { mailbox })} value={question} maxLength={2000} disabled={pending}
+          onChange={event => { setQuestion(event.target.value); setAnswer(undefined); setFailure(undefined); }}/>
+        <Button icon={Search} variant="tonal" type="submit" disabled={pending || !question.trim()}>{t("copilot.mail.historyAsk")}</Button>
+      </form>
+      {pending && <p className="cp-thinking" role="status">{t("copilot.mail.historySearching")}</p>}
+      {failure && <p role="alert">{failure}</p>}
+      {answer?.found === false && <p role="status">{t("copilot.mail.historyNone")}</p>}
+      {answer?.found && <div role="status" className="cp-mail-result">
+        <blockquote><UserText>{answer.excerpt}</UserText></blockquote>
+        <a href={`#/mail/${encodeURIComponent(mailbox)}/all/${encodeURIComponent(answer.source.message)}`}>
+          <Mail size={18} aria-hidden/><UserText>{t("copilot.mail.historySource", { subject: answer.source.subject || t("copilot.mail.historyUntitled") })}</UserText>
+        </a>
+      </div>}
+    </Card>
   </details>;
 }

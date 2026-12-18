@@ -75,9 +75,6 @@ copilotScenario("a Copilot run's edit of a reviewed sheet lands in its agent's w
   const [kept] = await ok("office.worktree.list", { id: quote }) as DocumentWorktree[];
   assert.deepEqual([kept.state, kept.written.by.id, Boolean(kept.written.by.agent), kept.canMerge], ["written", "ada", true, false]);
 
-  // Ada edits the quote meanwhile, as people do while an agent works.
-  await ok("office.sheet.write", { id: quote, cell: "A4", rows: [["Chair", 70]] });
-
   // The agent submits its worktree and tries to merge it: submitting is its own, merging never is (AGP-052).
   await script([
     { toolCalls: [{ name: "office_worktree_submit", arguments: { id: quote, worktree: kept.id } }] },
@@ -88,6 +85,10 @@ copilotScenario("a Copilot run's edit of a reviewed sheet lands in its agent's w
   assert.deepEqual(submitted.steps.map((step) => [step.capability, step.outcome]), [["office.worktree.submit", "done"], ["office.worktree.merge", "failed"]], JSON.stringify(submitted));
   assert.match(submitted.steps[1].reason ?? "", /^forbidden: Only a person merges/);
   assert.doesNotMatch(await values(), /Lamp/);
+
+  // Keep the authorization check independent of collaboration saving Ada's concurrent change.
+  // The reviewer still has to merge a draft that is behind the main sheet.
+  await ok("office.sheet.write", { id: quote, cell: "A4", rows: [["Chair", 70]] });
 
   // Ada looks at what merging would make of the quote, over MCP as a program would, and merges it over HTTP.
   const looked = await mcp("tools/call", { name: "office_worktree_preview", arguments: { id: quote, worktree: kept.id, content: true } }, ada);

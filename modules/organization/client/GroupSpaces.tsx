@@ -139,8 +139,7 @@ function SpaceLinks({ group, initial }: { group: Group; initial?: string }) {
       {!plan && rooms && <button type="button" onClick={() => edit(draft(group))}><Plus size={18}/>{t("organization.spaces.link")}</button>}
       {!rooms && error && <button type="button" onClick={() => { edit(); setReload(value => value + 1); }}>{t("organization.spaces.retry")}</button>}
     </div>
-    {!rooms && !error && <p role="status">{t("organization.loading")}</p>}
-    {notice && <p role="status">{notice}</p>}
+    {(notice || (!rooms && !error)) && <p role="status">{notice || t("organization.loading")}</p>}
     {!plan && rooms?.filter(room => room.link).map(room => <div key={room.id} className="og-space-row og-space-linked">
       <div className="og-space-text"><a href={`#/chat/c/${encodeURIComponent(room.id)}`}>{room.name}<ExternalLink size={16}/></a>
         <p>{t(room.link?.mode === "strict" ? "organization.spaces.strict" : "organization.spaces.incremental")}</p>

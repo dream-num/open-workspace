@@ -952,6 +952,8 @@ test("Access review follows list membership, protected ranges, space membership 
 });
 
 test("Group space sync previews changes and preserves independent Chat memberships", async ({ browser }) => {
+  // This flow signs in four accounts and crosses Groups, Admin and Chat twice.
+  test.setTimeout(120_000);
   await withGroupMembers(browser, ["Designer", "Partner", "Researcher"], async (admin, [designer, partner, researcher]) => {
     const capture = async (name: string) => {
       await expect.poll(() => admin.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
@@ -1029,6 +1031,7 @@ test("Group space sync previews changes and preserves independent Chat membershi
     await panel.getByRole("checkbox").check();
     await button("Unlink").click();
     await expect(panel.getByRole("status")).toContainText("Space unlinked");
+    await expect(panel.getByRole("status")).toHaveCount(1);
     expect(await roster()).not.toContain(designer.id);
     expect(await roster()).toContain(partner.id);
     await admin.setViewportSize({ width: 1440, height: 960 });

@@ -857,6 +857,7 @@ export default {
   "workspace.capability.forms.ai.summarize": "总结表单助手",
   "workspace.capability.forms.form.create": "创建表单",
   "workspace.capability.forms.form.delete": "删除表单",
+  "workspace.capability.forms.form.fields": "列出表单可用的多维表格字段",
   "workspace.capability.forms.form.get": "查看表单",
   "workspace.capability.forms.form.list": "列出表单",
   "workspace.capability.forms.form.publish": "发布表单",

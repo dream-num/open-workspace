@@ -857,6 +857,7 @@ export default {
   "workspace.capability.forms.ai.summarize": "Summarize form assistant",
   "workspace.capability.forms.form.create": "Create form",
   "workspace.capability.forms.form.delete": "Delete form",
+  "workspace.capability.forms.form.fields": "List smart table fields for a form",
   "workspace.capability.forms.form.get": "View form",
   "workspace.capability.forms.form.list": "List forms",
   "workspace.capability.forms.form.publish": "Publish form",

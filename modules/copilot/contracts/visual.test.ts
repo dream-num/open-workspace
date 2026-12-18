@@ -56,6 +56,18 @@ test("numeric comparison columns preserve every row and reject mismatched dimens
   assert.equal(answerBlock(block({ ...columns, items: [] })), undefined);
 });
 
+test("text-only comparisons cannot invent a scale or mask invalid chart data", () => {
+  const items = [{ label: "Day", text: "5 to 7" }, { label: "Night", text: "Unconfirmed" }];
+  for (const kind of ["bar", "line", "pie"]) {
+    const value = { title: "Hours", kind, items };
+    assert.deepEqual(visual(JSON.stringify(value)), { kind: "columns", title: "Hours", items });
+    assert.equal(answerText(block(value)), "Hours\nDay · 5 to 7\nNight · Unconfirmed");
+    assert.equal(answerBlock(block({ ...value, series: [] })), undefined);
+    assert.equal(answerBlock(block({ ...value, labels: ["Unknown"] })), undefined);
+    assert.equal(answerBlock(block({ ...value, items: [{ label: "Day" }] })), undefined);
+  }
+});
+
 test("timeline dates can supply missing labels without accepting malformed entries", () => {
   const timeline = { kind: "timeline", title: "Dates" };
   const view = (date: unknown) => block({ ...timeline, items: [{ date, text: "Review" }] });

@@ -46,6 +46,10 @@ export function visual(source: string, impliedKind?: "form"): Visual | undefined
   // Some providers put the form kind on the fence. Still require the same validated fields.
   if (impliedKind && value.kind !== undefined && value.kind !== impliedKind) return;
   const { kind = impliedKind, title, items, fields, labels: axis, series, unit } = value;
+  // A chart label with only complete text items has no axis to plot.
+  // Keep the comparison readable without guessing numbers from descriptions.
+  if ((kind === "bar" || kind === "line" || kind === "pie") && axis === undefined && series === undefined &&
+    unit === undefined && list(items, 12) && items.every(item)) return { kind: "columns", title, items };
   // Numeric comparisons sometimes arrive as a chart matrix. Validate the matrix
   // before transposing it into one text column per option.
   if (kind === "bar" || kind === "line" || kind === "pie" || (kind === "columns" && items === undefined)) {

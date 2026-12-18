@@ -474,6 +474,128 @@ test("a grant withdrawn while a provider waits stops the selected words from rea
   assert.doesNotMatch(JSON.stringify(asked), /"values":/);
 });
 
+test("pi keeps a provider preface out of the completed event and stored answer", async () => {
+  const { models } = scriptedModels([{ text: "Private preface\n</think>\n\nReady." }]);
+  const { hooks, events } = recorder();
+  const run = piProvider(models).start({ system: "You are Copilot.", history: [], prompt: "Status?", use: "copilot.chat", maxTurns: 2, context }, [], hooks);
+  assert.deepEqual(await run.done, { answer: "Ready.", state: "done" });
+  assert.doesNotMatch(JSON.stringify(events), /Private|think/);
+  assert.deepEqual(events.filter(event => event.type === "text.done").map(event => event.text), ["Ready."]);
+});
+
+test("a factual edit keeps code, data and local actions outside the model's writable text", async () => {
+  const prompt = "Two shipments are pending. Tell the recipient what we know.";
+  const chart = '```workspace-view\n{"kind":"bar","title":"Queue","labels":["Pending"],"series":[{"name":"Orders","values":[2]}]}\n```';
+  const payload = '```json\n{"pending":2}\n```';
+  const draft = (body: string) => "```workspace-draft\n" + body + "\n```";
+  const original = [chart, payload, draft("Hi Alex, they will arrive tomorrow.")].join("\n\n");
+  const revised = "Hello, both shipments are still pending.";
+  const { models, asked } = scriptedModels([{ text: original }, { text: JSON.stringify({ texts: { p0: [{ quote: "Two shipments are pending", text: revised },
+    { quote: "shipments", text: "Expect them on day 8." }, { quote: "Unstated fact", text: "Received." }] } }) }]);
+  const { hooks, events } = recorder();
+  const task = { system: "Private notes", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
+    answerReview: { question: prompt, policy: "Never share personal details." } };
+  const result = await piProvider(models).start(task, [sheetRead], hooks).done;
+  assert.equal(result.answer, [chart, payload, draft(revised)].join("\n\n"));
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1].tools, undefined);
+  assert.equal(asked[1].reasoningEffort, "off");
+  assert.match(JSON.stringify(asked[1].messages), /Never share personal details/);
+  assert.doesNotMatch(JSON.stringify(asked[1].messages), /Private notes|workspace-view|Queue|Alex|tomorrow/);
+  assert.doesNotMatch(JSON.stringify(events), /Alex|tomorrow/);
+});
+
+test("an editor cannot change the number of passages, create controls, add links or run a tool", async () => {
+  const prompt = "Reply to the inquiry. The permit is pending.";
+  const text = "```workspace-draft\nThe permit is pending.\n```";
+  const attempts: Partial<GenerateResult>[] = [
+    { text: "unfinished", finish: "length" },
+    { text: JSON.stringify({ texts: ["One", "Two"] }) },
+    ...["```workspace-html\n<h1>New</h1>\n```", "[Click](https://example.invalid)", "a@example.invalid", "- [ ] call", "Ready in 9 days."].map(value => ({
+      text: JSON.stringify({ texts: { p0: [{ quote: "permit is pending", text: value }] } }),
+    })),
+    { text: JSON.stringify({ texts: { p0: [{ quote: "invented", text: "Accepted." }] } }) },
+    { toolCalls: [{ id: "t", name: sheetRead.name, input: { id: "secret" } }] },
+  ];
+  for (const attempt of attempts) {
+    const { models, asked } = scriptedModels([{ text }, attempt]);
+    const { hooks, after } = recorder();
+    const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
+      answerReview: { question: prompt } }, [sheetRead], hooks).done;
+    assert.equal(asked.length, 2);
+    assert.equal(result.answer, text);
+    assert.deepEqual(after, []);
+  }
+});
+
+test("an optional edit can fail or be steered without exceeding the run budget", async () => {
+  const prompt = "Reply about room 3. It is available.";
+  const text = "```workspace-draft\nRoom 3 is available.\n```";
+  for (const steer of [false, true]) {
+    const { models, asked } = scriptedModels([{ text }, { text: "{}" }]);
+    let run: ReturnType<ReturnType<typeof piProvider>["start"]> | undefined;
+    const provider = piProvider({
+      async generate(input, caller) {
+        const answer = await models.generate(input, caller);
+        if (asked.length === 2) {
+          if (!steer) throw Error("Service offline");
+          run!.steer("Add directions.");
+        }
+        return answer;
+      },
+    });
+    run = provider.start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
+      answerReview: { question: prompt } }, [], recorder().hooks);
+    const result = await run.done;
+    assert.equal(asked.length, 2);
+    if (!steer) assert.deepEqual(result, { answer: text, state: "done" });
+  }
+});
+
+test("raw values and a comparison rebuilt from numeric series are never editable captions", async () => {
+  const prompt = "Compare the 2 records. Keep the data.";
+  const text = [
+    '{"record":1}',
+    '```workspace-view\n{"kind":"columns","labels":["One","Two"],"series":[{"name":"Quantity","values":[2,3]}]}\n```',
+  ].join("\n\n");
+  const { models, asked } = scriptedModels([{ text }]);
+  const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
+    answerReview: { question: prompt } }, [], recorder().hooks).done;
+  assert.equal(result.answer, text);
+  assert.equal(asked.length, 1);
+});
+
+test("short replies, live tool results and the last budgeted call do not start a factual edit", async () => {
+  const prompt = "Room 3 is available. Please respond.";
+  const text = "```workspace-draft\nRoom 3 is available.\n```";
+  const call = { id: "read", name: sheetRead.name, input: { id: "calendar", range: null } };
+  const cases: [number, Partial<GenerateResult>[]][] = [[1, [{ text }]], [2, [{ text: "Room 3." }]], [4, [{ toolCalls: [call] }, { text }]]];
+  for (const [maxTurns, script] of cases) {
+    const { models, asked } = scriptedModels([...script]);
+    const { hooks } = recorder();
+    const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns, context,
+      answerReview: { question: prompt } }, [sheetRead], hooks).done;
+    assert.equal(asked.length, script.length);
+    assert.equal(result.answer, script.at(-1)!.text);
+  }
+});
+
+test("an empty first answer gets one tool-free retry within the model budget", async () => {
+  for (const maxTurns of [1, 2]) {
+    const { models, asked } = scriptedModels([{ text: "<think>unfinished" }, { text: "Ready." }]);
+    const { hooks, events } = recorder();
+    const run = piProvider(models).start({ system: "You are Copilot.", history: [], prompt: "Status?", use: "copilot.chat", maxTurns, context }, [sheetRead], hooks);
+    const result = await run.done;
+    assert.equal(asked.length, maxTurns);
+    assert.equal(result.state, maxTurns === 1 ? "failed" : "done");
+    if (maxTurns === 2) {
+      assert.equal(asked[1].tools, undefined);
+      assert.equal(result.answer, "Ready.");
+      assert.deepEqual(events.filter(event => event.type === "text.done").map(event => event.text), ["Ready."]);
+    }
+  }
+});
+
 test("pi answers through the models module: the use, the conversation and the tools go to generate, the text streams back", async () => {
   const { models, asked } = scriptedModels([{ text: "The total is 3." }]);
   const { hooks, events } = recorder();
@@ -749,8 +871,11 @@ test("a search readback with newly acquired evidence reauthorizes before publica
   }
 });
 
-test("a rich conversation can still discover tools when the initial schemas exceed the remaining budget", async () => {
-  const { models, asked } = scriptedModels([{ text: "Ready" }]);
+test("rich conversations keep discovery and fit the input budget after a tool result", async () => {
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "read", name: "sheet_0", input: { id: "report" } }] },
+    { text: "Ready" },
+  ]);
   const tools = Array.from({ length: 5 }, (_, i) => ({
     ...sheetRead, name: "sheet_" + i, description: "A".repeat(2800),
   }));
@@ -758,8 +883,11 @@ test("a rich conversation can still discover tools when the initial schemas exce
     context, use: "copilot.chat", system: "S".repeat(23_000), history: [], prompt: "Show this report.",
     maxTurns: 2, initialTools: tools.map(tool => tool.name),
   }, tools, recorder().hooks).done;
-  assert.ok(requestCost(asked[0]) <= 12_288);
-  assert.ok(asked[0].tools?.some(tool => tool.name === "find_workspace_tools"));
+  assert.equal(asked.length, 2);
+  for (const request of asked) {
+    assert.ok(requestCost(request) <= 12_288);
+    assert.ok(request.tools?.some(tool => tool.name === "find_workspace_tools"));
+  }
   assert.ok(asked[0].tools?.some(tool => tool.name === "sheet_0"));
 });
 

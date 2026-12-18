@@ -30,7 +30,7 @@ import {
 import type { Contexts } from "./context.ts";
 import { memoryCopilot } from "./memory.ts";
 import type { Profiles } from "./profile.ts";
-import { attachmentsBlock } from "./prompt.ts";
+import { answerFormat, attachmentsBlock } from "./prompt.ts";
 import { createRuns } from "./runs.ts";
 
 const ada: ExecutionContext = {
@@ -308,6 +308,12 @@ test("loadAttachmentImages encodes raster images for vision models, skips SVGs/o
   assert.deepEqual(withVision.images[0], { type: "image", data: pngBytes.toString("base64"), mimeType: "image/png" });
   assert.equal(withVision.inlineIds.has("img-png"), true);
   assert.equal(withVision.inlineIds.has("img-svg"), false);
+  const prompt = answerFormat([
+    { id: "img-svg", name: "logo.svg", kind: "upload", mediaType: "image/svg+xml" },
+    { id: "img-png", name: "chart.png", kind: "upload", mediaType: "image/png" },
+  ], withVision.inlineIds);
+  assert.match(prompt, /!\[Caption\]\(#attachment-2\)/);
+  assert.doesNotMatch(prompt, /#attachment-1/);
   assert.equal(attachmentReadCapability({ kind: "upload", mediaType: "image/svg+xml", name: "logo.svg" }), "drive.file.read");
   assert.match(withVision.omittedReasons.get("img-huge") ?? "", /10 MB/);
 

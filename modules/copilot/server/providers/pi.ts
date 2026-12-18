@@ -1,9 +1,11 @@
 import { findParameters, readParameters, readPage, READ_CONTEXT, toolPage, type ContextPage, type ToolSearch } from "@open-workspace/server-core/agent-access";
+import { answerBody } from "@open-workspace/copilot-contracts";
 import { verifiedLink } from "../search-evidence.ts";
 import { copilotMessages } from "../run-messages.ts";
 import { pageResults } from "../context-pages.ts";
 import { materialBudget, preservesFigures, requestCost, textCost } from "@open-workspace/server-core/models";
 import { randomUUID } from "node:crypto";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { documentRoute } from "@open-workspace/core/navigation";
 import { Agent, type AgentMessage, type AgentTool as PiTool, type StreamFn } from "@earendil-works/pi-agent-core";
 import {
@@ -13,6 +15,7 @@ import {
 import type { GenerateResult, Message, MessagePart, ModelService, ToolDefinition } from "@open-workspace/server-core/models";
 import { isSourceSearch, searchCalls, searchPlan } from "../search-evidence.ts";
 import { FIND_TOOLS, matchingTools } from "../tool-discovery.ts";
+import { hasMaterial, prepareReview } from "./answer-review.ts";
 import { completeSummaryText, writeConversationSummary } from "./conversation-summary.ts";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "../agent.ts";
 
@@ -143,7 +146,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources" | "searchReadback" | "linkedFlow" | "initialRead">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources" | "searchReadback" | "linkedFlow" | "initialRead" | "answerReview">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
   let refresh = task.initialRead;
   let requestedSource = false;
   let requestedAttachments = false;
@@ -169,6 +172,17 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         open.text += delta;
         stream.push({ type: "text_delta", contentIndex: partial.content.indexOf(open), delta, partial });
       };
+      // A reasoning marker may span several chunks. Hold a short prefix for
+      // compatible providers that return a standalone closing marker too.
+      let prefix = "";
+      let streaming = task.use !== "copilot.chat";
+      const forward = (delta: string) => {
+        if (streaming) return add(delta);
+        prefix += delta;
+        if (prefix.length < 96 || prefix.trimStart().startsWith("<think>")) return;
+        streaming = true;
+        add(answerBody(prefix));
+      };
       try {
         let messages = modelMessages(transcript.messages);
         const unread = pending?.entries().next().value;
@@ -187,9 +201,9 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
             schemaRoom -= cost;
             return true;
           });
-        // The first request also pays for earlier turns and image parts. Leave less relevant schemas
-        // discoverable instead of exhausting the broker's input budget before the model can answer.
-        if (!modelCalls && visible?.has(FIND_TOOLS) && !task.sourceRead && !task.linkedFlow) {
+        // Recheck after each tool result. Earlier messages and images still count, while
+        // the least relevant schemas remain available through discovery.
+        if (visible?.has(FIND_TOOLS) && !task.sourceRead && !task.linkedFlow) {
           for (let i = tools.length - 1; i >= 0 && requestCost({ messages, tools }) > 2 * materialBudget; i--) {
             const name = tools[i].name;
             if (name !== FIND_TOOLS && name !== READ_CONTEXT && name !== task.initialRead?.name) tools.splice(i, 1);
@@ -279,16 +293,49 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           const toolCalls = selected.map(input => ({ id: randomUUID(), name, input }));
           answer = { text: "", toolCalls, finish: "tool-calls", usage: {} };
         } else {
+          if (!unread && budget < 1) throw new Error("The model call limit was reached.");
           const office = task.officeFiles && officeLinks(task.officeFiles, messages);
           const checkFirstReply = office && !modelCalls;
+          const review = !modelCalls && task.answerReview && hasMaterial(task.answerReview.question) && task.maxTurns > 1 && task.use === "copilot.chat" && !task.authorizeSources &&
+            !source && !office && !task.linkedFlow && !task.initialRead && !task.searchReadback ? task.answerReview : undefined;
           if (!unread) modelCalls += material && material.parts.length > 1 ? material.parts.length + 1 : 1;
           answer = unread ? { text: "", toolCalls: [{ id: randomUUID(), name: READ_CONTEXT, input: { source: unread[0], offset: unread[1] } }], finish: "tool-calls", usage: {} }
             : material ? await writeConversationSummary(models, { ...request, output: replyBody }, task.context, material, source?.conversationSource) : await models.generate({
             ...request,
             ...(offered.length && !proposal && !conversationSummary && { tools: offered }),
             ...(proposal && { output: proposal === "slideTitle" ? slideTitle : proposal === "slideText" ? slideText : replyBody }),
-            ...(!office && !needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: add }),
+            ...(!review && !office && !needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: forward }),
           }, task.context);
+          // A chat provider can stop after a reasoning preface alone. Retry the first empty
+          // answer once within the existing budget, without any tools or side effects.
+          if (task.use === "copilot.chat" && modelCalls === 1 && !source && !task.authorizeSources && !office && !task.linkedFlow &&
+            !task.initialRead && !task.searchReadback && answer.finish === "stop" && !answer.toolCalls.length && !answerBody(answer.text).trim()) {
+            if (modelCalls >= task.maxTurns) throw new Error("The model did not return a visible answer.");
+            modelCalls++;
+            answer = await models.generate({ ...request, messages: [...messages, {
+              role: "user", content: "The response was empty. Give the final answer or ask for the missing information. No action has been taken.",
+            }] }, task.context);
+            if (answer.toolCalls.length || answer.finish !== "stop" || !answerBody(answer.text).trim()) {
+              throw new Error("The model did not return a visible answer.");
+            }
+            block().text = answerBody(answer.text);
+          }
+          // Withhold the provisional text until the last, tool-free call has finished.
+          if (review && modelCalls === 1 && answer.finish === "stop" && !answer.toolCalls.length) {
+            const edit = prepareReview(review, answer.text);
+            if (edit) {
+              modelCalls++;
+              try {
+                const result = await models.generate({ ...request, messages: edit.messages, reasoningEffort: "off" }, task.context);
+                const corrected = edit.checked(result);
+                if (corrected) answer = { ...answer, text: corrected };
+              } catch (error) {
+                // A temporary failure of the optional edit must not lose the completed answer.
+                if (options?.signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+                if (error instanceof WorkspaceError && !["rate_limited", "unavailable"].includes(error.code)) throw error;
+              }
+            }
+          }
           // No action has run yet. A made-up Drive link must never reach the conversation or its next turn.
           if (checkFirstReply && !answer.toolCalls.length) {
             const unverified = (text: string) => !text.trim() || text.match(driveLink)?.some(link => !office.known.has(link));
@@ -350,7 +397,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           if (answer.finish !== "stop" || answer.toolCalls.length || !answer.text.trim()) throw new Error("The model did not answer from the selected documents.");
           await source.authorize(checkedReads);
           add(answer.text);
-        } else if (!needsSource && !compose && !text && answer.text) add(answer.text);
+        } else if (!needsSource && !compose && !text && answer.text) add(answerBody(answer.text));
         let calls = answer.toolCalls;
         if (plan && calls.some(call => call.name === plan.name)) {
           if (calls.length !== 1) throw new Error("Expected one search selection.");
@@ -609,8 +656,12 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           }
         } else if (event.type === "message_end" && event.message.role === "assistant") {
           if (event.message.stopReason === "toolUse") return;
-          const said = textOf((event.message as AssistantMessage).content);
-          if (said) { texts.push(said); hooks.event({ type: "text.done", message, text: said }); }
+          const content = textOf((event.message as AssistantMessage).content);
+          if (content) {
+            const said = answerBody(content);
+            if (said) texts.push(said);
+            hooks.event({ type: "text.done", message, text: said });
+          }
         } else if (event.type === "tool_execution_start") {
           const tool = byName.get(event.toolName);
           if (tool) hooks.event({ type: "tool.started", call: event.toolCallId, tool, input: event.args });
@@ -641,7 +692,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         }
         if (task.authorizeSources && !publishedRead) {
           // Text written while choosing tools may predate every read. Only the final answer can cite their results.
-          const final = last?.stopReason === "stop" && textOf(last.content).trim();
+          const final = last?.stopReason === "stop" && answerBody(textOf(last.content)).trim();
           return final ? { state: "done" as const, answer: final } : { state: "failed" as const, answer: "" };
         }
         if (limited && pending.size) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.partial") };

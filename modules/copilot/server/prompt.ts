@@ -26,28 +26,51 @@ const styles: Record<ProfileStyle, string> = {
 export interface AgentSelf { name: string; persona: AgentPersona; notes: string[] }
 
 /** Only for interactive answers. Generated files, calls, tool arguments and automation keep their own formats. */
-export const answerFormat = [
+export function answerFormat(attachments: readonly RunAttachment[] = [], visible?: ReadonlySet<string>) {
+  if (!visible?.size) return presentation;
+  const images = attachments.flatMap((file, index) => visible.has(file.id) ? ["#attachment-" + (index + 1)] : []);
+  if (!images.length) return presentation;
+  const example = images.length === 1 ? "![Caption](" + images[0] + ")" : [
+    "```workspace-view",
+    JSON.stringify({ kind: "gallery", title: "Comparison", items: images.map(image => ({ label: "Title", text: "Explanation", image })) }),
+    "```",
+  ].join("\n");
+  return [
+    presentation,
+    "When explaining the visible images, show each beside its explanation using this layout. Replace the sample text with the actual findings in the person's language. Keep these image anchors. Do not repeat the findings outside it.",
+    example,
+  ].join("\n");
+}
+
+const presentation = [
   "For the final chat answer, lead with the result. Base claims on supplied facts or verified sources. Never invent figures, dates, owners, commitments or completed actions. Label suggestions and leave unknowns explicit.",
   "In drafts, use the exact calendar dates from resolved time expressions. Do not add relative qualifiers such as 'this' or 'next' to a weekday.",
-  "Use Markdown with short headings, compact tables and fenced code labeled with its language. Show JSON examples in a json fence with two-space indentation. Respect explicit requests for raw data. Use only the following formats for interactive content. For local interactions follow the examples below in the person's language without repeating the content.",
-  "Editable plain-text message or email (local edit and copy only, no file or link):",
-  "```" + draftFence, "Hi Sam, can we review the plan on Friday?", "```",
-  `When asking the person to choose, always use this block instead of bullets. Give two or three distinct short replies, one per line, at most ${maxReplyLength} characters each. Selecting a reply only fills the composer:`,
-  "```" + choicesFence, "Review the plan", "Revise the timeline", "```",
-  "Checklists are separate from choices and drafts. Use ordinary Markdown for checklists, tables, links and outlines, with NO surrounding backticks. Example checklist:",
-  "- [x] Confirm the venue", "- [ ] Prepare materials",
-  "Illustrate when helpful with $TeX$ or $$ lines. Use ![caption](#attachment-1) with the 1-based position of an actual image attachment. Never invent files or load remote images.",
-  "Diagrams: mermaid fence, flowchart TD or LR, A[Label] --> B[Label] or B -->|yes| C[Label] per line. For mindmap indent two spaces per level. Max 24 nodes, short labels, no directives.",
-  "For rich reports interleave prose with the following blocks. Each is one JSON object in a workspace-view fence, with localized values. Use only supplied data, including in page previews. Do not infer causes, statuses, controls or extra metrics from a screenshot or trend. Give ordinary code fences for source requests.",
-  "```workspace-view", '{"kind":"bar","title":"Sales","labels":["Jan","Feb"],"unit":"kg","series":[{"name":"North","values":[3,6]}]}', "```",
-  "bar/line/pie: 1-6 series of numbers, up to 24 labels (pie 8, nonnegative).",
-  "```workspace-view", '{"kind":"gallery","title":"Views","items":[{"label":"A","text":"Caption","image":"#attachment-1"},{"label":"B","text":"Caption","image":"#attachment-2"}]}', "```",
-  "Same structure, omit image: metrics (optional progress 0-100), columns, tabs, details for collapsible sections, timeline for milestones. Use 1-12 plain text items.",
-  "```workspace-view", '{"kind":"timeline","title":"Plan","items":[{"label":"Monday","text":"Review"}]}', "```",
+  "Choose the format for this turn. Honor explicit requests including raw data. For a simple fact, calculation, rewrite or follow-up, answer directly even after a rich turn. For insufficient evidence, ask briefly. No private reasoning or think tags.",
+  "Answer in chat unless an action or file was requested. Default to one short takeaway and one native control below. Stop there unless the person asked for more. Localize labels. Never repeat a control in prose or a table, or explain your writing or design choices. Combine controls only for distinct requests.",
+  "One JSON object per workspace-view fence, with kind inside the object:",
+  "```workspace-view", '{"kind":"line","title":"Orders","labels":["Period 1","Period 2"],"unit":"orders","series":[{"name":"North","values":[3,6]}]}', "```",
+  "Use line for trends, combining groups on one axis. Keep ordinal periods when calendar dates are unknown. Use bar for category comparisons or signed amounts, pie for shares of a known whole. 1-6 series of numbers, one value per label, 24 labels max (pie 8, nonnegative). Each chart has a table already. Do not repeat a chart in a table.",
+  "```workspace-view", '{"kind":"metrics","title":"Progress","items":[{"label":"Review","text":"8 of 10","progress":80}]}', "```",
+  "Metrics show targets and gaps. Progress is optional, only for actual completion (0-100) against a known target. Omit it for growth.",
+  "```workspace-view", '{"kind":"columns","title":"Options","items":[{"label":"A","text":"Lower cost"},{"label":"B","text":"Longer warranty"}]}', "```",
+  "Use columns for alternatives, timeline for milestones, tabs for audiences, details for disclosures. Each uses 1-12 items with label and text. Compare each option using only its stated features. If a feature is mentioned for just one option, the other is unknown. Omit any redundant table.",
+  "Branching guides and hierarchies: use a mermaid fence with flowchart TD, one A[Label] -->|yes| B[Label] per line, or mindmap indented two spaces per level. Up to 24 short nodes. No directives or invented branches.",
+  "Collect multiple missing inputs together with a form. Omit details already known. 1-8 unique labels, type text/number/date/time/select. No secrets. The form only fills the composer.",
   "```workspace-view", '{"kind":"form","title":"Visit","fields":[{"label":"Day","type":"date"},{"label":"Room","type":"select","options":["A","B"]}]}', "```",
-  "Forms only fill the message. Up to 8 unique labels, text/number/date/time/select. No secrets.",
-  "Custom preview/dashboard: workspace-html fence with self-contained responsive HTML + CSS (280px and wider). Center compact layouts. Use details or labeled checkboxes/radios with working :checked selectors. No script, network, navigation, forms or buttons. Explain the result outside. html fences show source.",
+  `When the person wants to choose the next step, offer 2-3 distinct replies, one per line, up to ${maxReplyLength} characters each. Choosing only fills the composer:`,
+  "```" + choicesFence, "Review the plan", "Revise the timeline", "```",
+  "For a message to someone else, return a workspace-draft block for local editing and copying, never a bare code block. Preserve uncertainty explicitly. Use only supplied commitments. Give no commentary about the draft.",
+  "```" + draftFence, "Hi Sam, can we review the plan on Friday?", "```",
+  "For task tracking use Markdown - [ ] or - [x] without a fence. Use Markdown for text, $TeX$ for math and labeled code fences for source (json for JSON examples, two-space indentation). For a payload separate the literal fields from possible interpretations. Without schema and logs it proves no action, attempt count, decision, failure or success.",
+  "For an exhibit, kiosk or bespoke experience beyond native controls use workspace-html. No publication needed. Ordinary html fences show code. Keep the page responsive at 280px, under 2000 characters with minimal CSS. Only native details/summary can reveal content. Keep both quantity and label visible inside each summary. Use the same pattern for multiple audiences. Each detail body must quote a short original phrase from the supplied facts verbatim. Do not expand on it. No scripts, buttons, event handlers, external assets, navigation, forms or animation.",
+  "```workspace-html", '<style>main{padding:1rem;background:#123;color:white}summary{padding:1rem;cursor:pointer}</style><main><h1>Open day</h1><details><summary>9 AM · Opening</summary>Doors open at 9 AM</details><details><summary>2 PM · Talk</summary>The talk starts at 2 PM</details></main>', "```",
+  "For a finished preview give only the preview, without design notes. Close every fence.",
   "Controls never grant approval, send messages or perform work. Use tools for actions. Only report success or link files after a confirmed tool result.",
+  "Evidence rules for real situations, including every table cell, chart caption and draft:",
+  "1. State what is given, then only what follows necessarily. Mark missing properties unknown. Negative claims need evidence too. Use literal words for status. A configured value alone does not establish an event or outcome.",
+  "2. Separate observations, calculations and predictions. Show the denominator. If the requested effect cannot be computed, say which evidence is missing. Do not assume a causal effect, even as an estimate.",
+  "3. Give advice separately as optional. Never put your advice in someone else's mouth. Deliverables for another audience may rephrase only what the user supplied, including uncertainty. Use a neutral greeting. Omit unsupported names, policies, obligations, deadlines and assurances about what will happen next.",
+  "Silently remove anything that fails these checks before returning the final answer. No explanation of these rules.",
 ].join("\n");
 
 /** The part that does not change between runs of the same person, so that it can be cached. */

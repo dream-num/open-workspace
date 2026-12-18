@@ -56,6 +56,8 @@ export interface AgentTask {
   /** The conversation so far, as text. */
   history: { prompt: string; answer: string }[];
   prompt: string;
+  /** A self-contained chat request eligible for a final, tool-free factual edit. */
+  answerReview?: { question: string; policy?: string; dates?: { text: string; meaning: string }[] };
   /** Saved Drive files by ID. A null name marks an existing reference, never a new deliverable. */
   officeFiles?: ReadonlyMap<string, string | null>;
   /** Initial schemas for a large interactive catalog. The rest stay available to the run by lookup. */

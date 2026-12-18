@@ -194,6 +194,7 @@
 .cp-step-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .cp-step-title summary, .cp-ask-details summary { cursor: pointer; }
 .cp-step-title code, .cp-ask-details code { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); overflow-wrap: anywhere; }
+.cp-step-diagnostic { display: block; margin-top: 4px; padding: 8px 12px; border-radius: 8px; background: var(--ow-color-surface-container-low); white-space: pre-wrap; max-height: min(14em, 35vh); overflow: auto; }
 .cp-step-reason { margin-top: 2px; color: var(--ow-color-on-error-container); }
 .cp-step-outcome { display: inline-flex; align-items: center; gap: 4px; max-width: 50%; }
 .cp-step-outcome svg { flex: none; }

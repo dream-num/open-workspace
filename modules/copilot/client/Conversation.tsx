@@ -196,14 +196,28 @@ function stepTitle(capability: string, scoped: boolean, t: ReturnType<typeof use
 function Step({ step, labelKey, scoped = false }: { step: RunStep; labelKey?: string; scoped?: boolean }) {
   const t = useT();
   const title = stepTitle(step.capability, scoped, t);
+  // A failed tool can echo a full validation report. Keep it with the
+  // capability identifier while showing refusals and recovery advice inline.
+  let reason = step.outcome === "done" ? undefined : step.reason;
+  let diagnostic: string | undefined;
+  if (reason && step.outcome === "failed") {
+    if (step.capability === "automation.flow.run") reason = t("copilot.step.flowFailed");
+    else if (step.capability === "automation.flow.get") reason = t("copilot.step.flowUnavailable");
+    else {
+      diagnostic = reason;
+      reason = undefined;
+    }
+  }
   return <li className={`cp-step cp-step-${step.outcome}`} data-capability={step.capability}>
     <Build size={18} className="cp-step-tool"/>
     <div className="cp-step-title">
-      <details><summary>{title || capabilityLabel(t, step.capability, { description: step.title, key: labelKey })}</summary><code>{step.capability}</code></details>
-      {step.reason && step.outcome !== "done" && <span className="cp-step-reason">
-        {step.capability === "automation.flow.run" && step.outcome === "failed" ? t("copilot.step.flowFailed")
-          : step.capability === "automation.flow.get" && step.outcome === "failed" ? t("copilot.step.flowUnavailable") : step.reason}
-      </span>}</div>
+      <details>
+        <summary>{title || capabilityLabel(t, step.capability, { description: step.title, key: labelKey })}</summary>
+        <code>{step.capability}</code>
+        {diagnostic && <code className="cp-step-diagnostic">{diagnostic}</code>}
+      </details>
+      {reason && <span className="cp-step-reason">{reason}</span>}
+    </div>
     <span className="cp-step-outcome">{outcomeIcon(step.outcome)}{t(`copilot.step.${step.outcome}`)}</span>
   </li>;
 }

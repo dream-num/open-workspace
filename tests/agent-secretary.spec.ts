@@ -207,7 +207,7 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
   }
 });
 
-test("a private reply keeps only the edited answer after a reload (COP-08, WSA-025)", async ({ page }, info) => {
+test("a private reply keeps the edited answer after reload and folds tool diagnostics (COP-08, WSA-025)", async ({ page }, info) => {
   test.setTimeout(120_000);
   const server = await freshServer(WITH_AI + ",chat", "embedded");
   const model = await startModelStub();
@@ -230,6 +230,29 @@ test("a private reply keeps only the edited answer after a reload (COP-08, WSA-0
     await expect(reply).toHaveValue(draft);
     await expect(composer).toHaveValue("");
     await info.attach("checked-reply", { body: await page.locator(".cp-turn").screenshot(), contentType: "image/png" });
+
+    const followUp = "Prepare a handout for the lab.";
+    const text = "I could not create the handout.";
+    await page.request.post(`http://127.0.0.1:${model.port}/stub/script`, { data: { model: "gpt-4.1", responses: [
+      { promptIncludes: followUp, toolCalls: [{ name: "office_document_create", arguments: { kind: "unknown", name: "x".repeat(140) } }] },
+      { promptIncludes: followUp, text },
+    ] } });
+    await composer.fill(followUp);
+    await composer.press("Enter");
+    const turn = page.locator(".cp-turn").last();
+    await expect(turn.getByText(text, { exact: true })).toBeVisible({ timeout: 30_000 });
+    const step = turn.locator(".cp-step-failed");
+    await expect(step.locator(".cp-step-outcome")).toHaveText("Failed");
+    const diagnostic = step.locator(".cp-step-diagnostic");
+    await expect(diagnostic).toHaveCount(1);
+    await expect(diagnostic).toBeHidden();
+    await info.attach("failed-step", { body: await turn.screenshot(), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await info.attach("failed-step-mobile", { body: await turn.screenshot(), contentType: "image/png" });
+    await step.locator("summary").click();
+    await expect(diagnostic).toBeVisible();
+    expect(await turn.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await info.attach("failed-step-details", { body: await turn.screenshot(), contentType: "image/png" });
   } finally {
     await server.stop();
     await model.close();

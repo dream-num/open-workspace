@@ -32,6 +32,8 @@ In the editor panel, the document, slide and Chat reply previews share the 16px 
 
 Charts offer a data table below the plot. Line charts display all series on the same axis. The selected line is solid and the others are dashed. The readout wraps on narrow screens and includes each series at the selected point. Tables with up to five columns use 7px horizontal cell padding below 450px. Completed answers with more than two time references group the readings under a disclosure. A malformed preview keeps the source in a disclosure. Graphs fit the reading column, with an original-size view for large diagrams. The graph viewport is at most 520px or 60vh, whichever is smaller. Custom pages have their own scrolling viewport up to 440px or 58vh in a message. Expansion uses a dialog up to 1220px or 96vw. Flexible grid tracks with a fixed minimum shrink to their padded container. At 360px or less the preview uses 10px body padding. The edit and save actions remain outside the page. [Browser coverage](../../tests/agent-secretary.spec.ts) checks these controls in a private Chat.
 
+Failed steps keep their status visible. The step disclosure places technical diagnostics below the capability name with 8px vertical and 12px horizontal padding. Long reports wrap and scroll within 14em or 35vh, whichever is smaller. Refusals, conflicts and recovery instructions for flows stay visible.
+
 ## Ask Gemini in Drive
 
 In Drive, the Gemini button at the top right opens a page of its own (`drive.google.com/drive/ai`), not a side panel.

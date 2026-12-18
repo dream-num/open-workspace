@@ -203,6 +203,7 @@ export interface IUnitComparisonResult {
 }
 
 export interface IUnitComparisonViewerProps {
+  readonly formulaPreview: boolean;
   readonly comparison: UnitComparisonViewerValue;
   readonly createUniver: UnitComparisonUniverFactory;
   readonly leftHeaderControl?: ReactNode;

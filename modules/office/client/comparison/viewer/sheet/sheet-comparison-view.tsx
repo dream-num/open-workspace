@@ -83,6 +83,7 @@ const EMPTY_PANE_FX_STATES: WorkbookComparePaneFxStates = {
 };
 
 interface WorkbookDiffViewerProps {
+  readonly formulaPreview: boolean;
   readonly compare: {
     readonly leftLabel: string;
     readonly leftWorkbookData: IWorkbookData | null;
@@ -123,7 +124,7 @@ function WorkbookDiffViewerContent(input: WorkbookDiffViewerProps): ReactElement
   // Open Workspace keeps displaying formula text separate from filtering the change tree and highlights.
   const t = useT();
   const [formulaOnly, setFormulaOnly] = useState(false);
-  const [showFormulaText, setShowFormulaText] = useState(false);
+  const [showFormulaText, setShowFormulaText] = useState(input.formulaPreview);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("worksheet");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSheetId, setActiveSheetId] = useState<string | null>(null);
@@ -338,7 +339,8 @@ function WorkbookDiffViewerContent(input: WorkbookDiffViewerProps): ReactElement
             >{t("office.comparison.onlyFormula")}</button>}
             <button
               aria-pressed={showFormulaText || formulaOnly}
-              disabled={formulaOnly}
+              disabled={formulaOnly || input.formulaPreview}
+              title={input.formulaPreview ? t("office.comparison.draftFormulas") : undefined}
               className={cn(
                 "inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 showFormulaText || formulaOnly
@@ -348,7 +350,7 @@ function WorkbookDiffViewerContent(input: WorkbookDiffViewerProps): ReactElement
               type="button"
               onClick={() => setShowFormulaText((previous) => !previous)}
             >
-              <FunctionSquare aria-hidden="true" size={15} />
+              <FunctionSquare aria-hidden="true" size={16} />
               {messages.showFormulas}
             </button>
           </div>

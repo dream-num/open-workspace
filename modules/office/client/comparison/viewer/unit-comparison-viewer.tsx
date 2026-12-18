@@ -86,6 +86,7 @@ function renderSheetComparison(
     <div className="min-h-0 flex-1 overflow-hidden p-2">
       <Suspense fallback={<div className="h-full" />}>
         <WorkbookDiffViewer
+          formulaPreview={props.formulaPreview}
           createUniver={props.createUniver}
           darkMode={props.darkMode}
           leftSourceControl={props.leftHeaderControl}

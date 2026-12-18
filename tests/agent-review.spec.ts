@@ -321,7 +321,7 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
 
       await local(request, "office.review.update", { id: quote, expectedVersion: 0, enabled: true });
       await script([
-        { toolCalls: [{ name: "office_sheet_write", arguments: { id: quote, cell: "A3", rows: [["Lamp", 40]] } }] },
+        { toolCalls: [{ name: "office_sheet_write", arguments: { id: quote, cell: "A3", rows: [["Lamp", 40, "=B3*2"]] } }] },
         { text: "Added, for your review." },
       ]);
       expect((await ran("Add a lamp at 40.")).steps.map((step) => step.outcome)).toEqual(["done"]);
@@ -361,6 +361,11 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
       await expect(comparison.getByTestId("readonly-workbook-view")).toHaveCount(2, { timeout: 30000 });
       await expect(comparison.getByRole("button", { name: /Value.*40/ })).toHaveCount(0);
       await expect(comparison.getByText("Excluded changes · 1")).toBeVisible();
+      const formulas = comparison.getByRole("button", { name: "Show formulas" });
+      await expect(formulas).toBeDisabled();
+      await expect(formulas).toHaveAttribute("aria-pressed", "true");
+      await comparison.getByRole("button", { name: /Formula.*=B3\*2/ }).first().click();
+      await expect(comparison.getByTestId("target-workbook-diff-fx-text")).toContainText("=B3*2");
       await comparison.getByRole("button", { name: /Value.*Lamp/ }).click();
       await expect(comparison.getByTestId("target-workbook-diff-fx-text")).toHaveText("Lamp");
       await comparison.getByRole("button", { name: "Reject", exact: true }).click();

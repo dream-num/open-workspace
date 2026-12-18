@@ -30,6 +30,7 @@ export interface ComparisonInput {
   name: string;
   left: { revision?: number; unitData: unknown };
   right: { revision?: number; unitData: unknown };
+  formulaPreview?: boolean;
   history?: { commonBaseRevision: number; leftChangesets: readonly unknown[]; rightChangesets: readonly unknown[] };
 }
 

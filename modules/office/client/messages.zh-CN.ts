@@ -2,6 +2,7 @@
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
   "office.comparison.title": "对比版本",
+  "office.comparison.draftFormulas": "草稿中显示公式，计算结果以合并后为准。",
   "office.comparison.method": "对比方式",
   "office.comparison.byHistory": "根据两个版本之间的编辑历史对齐变更。",
   "office.comparison.bySnapshot": "直接对比这两个版本的内容，不展示中间的编辑过程。",

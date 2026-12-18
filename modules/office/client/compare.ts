@@ -8,7 +8,7 @@ import type { OfficeKind } from "./kinds";
  * so the comparison costs no editor and works on a draft read back from the server.
  */
 
-interface Cell { v?: unknown; f?: string; si?: string; s?: unknown; p?: { body?: { dataStream?: string } } }
+interface Cell { v?: unknown; t?: number; f?: string; si?: string; s?: unknown; p?: { body?: { dataStream?: string } } }
 interface Sheet { name?: string; cellData?: Record<string, Record<string, Cell | null> | null> }
 interface Workbook { sheets?: Record<string, Sheet>; sheetOrder?: string[] }
 interface TextRun { st: number; ed: number; ts?: Record<string, unknown>; [key: string]: unknown }
@@ -113,6 +113,35 @@ export function comparisonOf(kind: OfficeKind): ((theirs: unknown, mine: unknown
   if (kind === "sheet") return (theirs, mine, limit) => compareSheets(isObject(theirs) ? theirs as Workbook : {}, isObject(mine) ? mine as Workbook : {}, limit);
   if (kind === "doc" || kind === "smartdoc") return (theirs, mine, limit) => compareDocuments(isObject(theirs) ? theirs as Document : {}, isObject(mine) ? mine as Document : {}, limit);
   return undefined;
+}
+
+/** A proposed merge has no committed formula results. Compare expressions on both sides so an
+ * old cached number is neither displayed as the proposal nor counted as a content change.
+ * Leave the original saved and submittable snapshots intact. */
+export function draftFormulaView(snapshot: unknown): Workbook | undefined {
+  if (!isObject(snapshot)) return;
+  const book = snapshot as Workbook;
+  let sheets: Workbook["sheets"];
+  for (const [id, sheet] of Object.entries(book.sheets ?? {})) {
+    let data: Sheet["cellData"];
+    for (const [row, cells] of Object.entries(sheet.cellData ?? {})) {
+      if (!cells) continue;
+      for (const [col, cell] of Object.entries(cells)) {
+        if (!cell?.f && !cell?.si) continue;
+        data ??= { ...sheet.cellData };
+        if (data[row] === cells) data[row] = { ...cells };
+        const expression = { ...cell };
+        delete expression.v;
+        delete expression.t;
+        data[row]![col] = expression;
+      }
+    }
+    if (data) {
+      sheets ??= { ...book.sheets };
+      sheets[id] = { ...sheet, cellData: data };
+    }
+  }
+  return sheets && { ...book, sheets };
 }
 
 /** Only offer partial rejection when the value writer in server/tools/restore.ts can reproduce the edit. */

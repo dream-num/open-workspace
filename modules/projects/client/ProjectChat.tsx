@@ -94,7 +94,7 @@ export function ProjectChat({ room, workspace, active, restricted, manage }: {
       })}
     {active && me && room.space.mayPost && messages && <form onSubmit={event => { event.preventDefault(); void send(); }}>
       <input aria-label={label} placeholder={label} value={draft} maxLength={4096} disabled={sending} onChange={event => setDraft(event.target.value)}/>
-      <button type="submit" aria-label={t("projects.summary.send")} disabled={!draft.trim() || sending}><ArrowUp size={17}/></button>
+      <button type="submit" aria-label={t("projects.summary.send")} disabled={!draft.trim() || sending}><ArrowUp size={16}/></button>
     </form>}
     {error && <p role="alert">{error}</p>}
   </section>;

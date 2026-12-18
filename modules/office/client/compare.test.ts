@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildSelectiveSnapshot, canSelectDraftChanges, columnName, comparisonOf } from "./compare.ts";
+import { buildSelectiveSnapshot, canSelectDraftChanges, columnName, comparisonOf, draftFormulaView } from "./compare.ts";
 
 /* A draft kept on a conflict is compared with the file before the person chooses what to keep (EN1, ENT-001). */
 const book = (cells: Record<number, Record<number, object>>, name = "Sheet1") => ({ sheetOrder: ["s1"], sheets: { s1: { id: "s1", name, cellData: cells } } });
@@ -31,6 +31,16 @@ test("a document's draft differs from the file by paragraph", () => {
     { place: "¶ 3", theirs: "", mine: "Three" },
   ]);
   assert.equal(comparisonOf("slide"), undefined);
+});
+
+test("draft comparisons ignore cached totals without editing the saved or merge snapshot", () => {
+  const before = book({ 0: { 0: { v: 2 }, 1: { f: "=A1*10", v: 20, t: 2, s: "currency" } } });
+  const after = book({ 0: { 0: { v: 3 }, 1: { f: "=A1*10", v: 10, t: 2, s: "currency" } } });
+  const view = draftFormulaView(after)!;
+  assert.deepEqual(view.sheets!.s1.cellData![0]![1], { f: "=A1*10", s: "currency" });
+  assert.deepEqual(comparisonOf("sheet")!(draftFormulaView(before), view, 10), [{ place: "Sheet1!A1", theirs: "2", mine: "3" }]);
+  assert.deepEqual(after.sheets.s1.cellData[0][1], { f: "=A1*10", v: 10, t: 2, s: "currency" });
+  assert.equal(draftFormulaView(book({ 0: { 0: { v: 3 } } })), undefined);
 });
 
 test("a partial review cannot promise edits that would be truncated or mapped to another sheet", () => {

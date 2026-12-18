@@ -4,6 +4,8 @@ Projects obtains `Comparison` from the file kind's `revisions()` contribution. T
 
 The Office merge reviewer already has a materialized preview. It gives `Draft` the saved revision used by the merge guard and that preview. Both readers feed `SnapshotComparison`. Its renderers are local, read-only and disposed on close. Selecting an item cannot approve a draft or modify a file. The separate selective merge summary only lists edits that can be rejected individually.
 
+Formula results in a draft can predate the agent edit or a reviewer exclusion. Draft comparisons ignore cached outputs on both sides and display expressions. Saved pairs still compare the stored results. The comparison never recalculates a historical workbook.
+
 The review toolbar delegates to the same handlers as the original review. Historical comparisons never receive those handlers. The draft comparison and confirmation share a single proposed snapshot after exclusions, with no unfiltered history attached. Only unchanged sheet identities and cell values supported by the bounded snapshot writer can be reviewed selectively. A rebased draft can be reviewed as a whole. An edited confirmation checks the preview revision before editing the draft and the merge checks the revision again before publishing.
 
 ## Sources

@@ -179,7 +179,7 @@ export function ProjectOverview({ goal, watches, files, select, materials, check
           {result && !requests.length && <p className="prj-muted">{t(approvals.length ? "projects.panel.unavailable" : "projects.summary.noRequests")}</p>}
           {!!requests.length && <small>{t("projects.summary.approvals")} · {displayNumber(pending.length)} · {t("projects.summary.approvalCount", { count: requests.filter(row => row.status === "approved").length })}</small>}
           {requests.slice(0, 4).map(request => <a key={request.id} className="po-line" href={"#/approvals/" + encodeURIComponent(request.id)}>
-            <span className="po-icon"><ClipboardList size={17}/></span>
+            <span className="po-icon"><ClipboardList size={16}/></span>
             <span className="po-copy"><bdi>{request.title}</bdi><small>{request.requesterName} · {formatWhen(request.updatedAt, locale)}</small></span>
             <small className="po-status" data-status={request.status}>{t(`projects.approval.state.${request.status}`)}</small>
           </a>)}

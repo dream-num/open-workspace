@@ -5,6 +5,7 @@ import { Button } from "@open-workspace/client-core/ui/Button";
 import { Check, Pencil, Send, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { draftFormulaView } from "../compare";
 import { CompareFrame, SnapshotComparison } from "./Compare";
 import type { ComparisonInput } from "./engine";
 import { historyFor } from "./history";
@@ -64,9 +65,12 @@ export default function CompareDraft({ file, snapshots, revision, worktree, revi
   const [input, setInput] = useState<ComparisonInput>();
   useEffect(() => {
     const controller = new AbortController();
+    const left = file.kind === "sheet" ? draftFormulaView(snapshots.theirs) : undefined;
+    const right = file.kind === "sheet" ? draftFormulaView(snapshots.mine) : undefined;
     const source = {
       fileId: file.id, name: file.name, kind: file.kind,
-      left: { revision, unitData: snapshots.theirs }, right: { unitData: snapshots.mine },
+      formulaPreview: !!(left || right),
+      left: { revision, unitData: left ?? snapshots.theirs }, right: { unitData: right ?? snapshots.mine },
     };
     if (!worktree) setInput(source);
     else void historyFor(source, controller.signal, worktree).then(history => {

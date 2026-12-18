@@ -52,6 +52,7 @@ export function SnapshotComparison({ input, left, right, children }: { input: Co
       {children}
       {details && <p id={info} className="oc-detail">
         {t(input.history ? "office.comparison.byHistory" : "office.comparison.bySnapshot")}
+        {input.formulaPreview && <> {t("office.comparison.draftFormulas")}</>}
       </p>}
     </>, toolbar)}
     <Viewer input={input} left={left} right={right}/>
@@ -73,5 +74,5 @@ function Viewer({ input, left, right }: { input: ComparisonInput; left: string; 
     right: { unitData: input.right.unitData, label: right },
   }) as UnitComparisonViewerValue, [input, left, right]);
   return <UnitComparisonViewer comparison={comparison} createUniver={createComparisonUniver}
-    locale={univerLocale(locale)} darkMode={darkMode}/>;
+    locale={univerLocale(locale)} darkMode={darkMode} formulaPreview={!!input.formulaPreview}/>;
 }

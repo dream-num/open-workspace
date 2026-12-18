@@ -2,6 +2,7 @@
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
   "office.comparison.title": "Compare versions",
+  "office.comparison.draftFormulas": "Drafts show formula expressions because calculated values may change at merge.",
   "office.comparison.method": "How versions are compared",
   "office.comparison.byHistory": "Changes are aligned using the edit history between these two versions.",
   "office.comparison.bySnapshot": "These two versions are compared directly. Intermediate edits are not shown.",

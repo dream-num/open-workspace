@@ -97,6 +97,10 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     const loaded = together && await together.loadUnit(univer, kind, file.id, !options.view) ? univerAPI.getDocument(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this document.");
     const initial = data ? rebindSnapshotUnitId(data as IDocumentData, file.id) : getDocsEmptySnapshot(file.id, type, file.name, flavor);
+    const template = !together && !data ? localTemplate(file.templateId, locale) : undefined;
+    if (template?.kind === kind && !template.lines) {
+      await (await import("./doc-starters")).startDocument(initial, template.id, kind === "smartdoc");
+    }
     const document = loaded || univerAPI.createDocument({
       ...initial,
       id: file.id, title: file.name,
@@ -104,7 +108,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     const model = univer.__getInjector().get(IUniverInstanceService).getUnit<DocumentDataModel>(file.id);
     // A template fills a new file once. A collaborated one starts with it on the server (Editor.tsx).
     if (!together && !data) {
-      const [title, ...lines] = localTemplate(file.templateId, locale)?.lines ?? [];
+      const [title, ...lines] = template?.lines ?? [];
       if (title) {
         document.insertText(0, title);
         document.findParagraphByText(title)?.setStyle({ namedStyleType: NamedStyleType.TITLE, textStyle: { fs: 28 } });

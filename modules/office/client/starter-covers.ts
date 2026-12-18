@@ -18,6 +18,46 @@ import shifts from "./covers/sheet/shifts.webp?no-inline";
 import reorder from "./covers/sheet/reorder.webp?no-inline";
 import pulse from "./covers/sheet/pulse.webp?no-inline";
 import buildcost from "./covers/sheet/buildcost.webp?no-inline";
+import annualreport from "./covers/doc/annualreport.webp?no-inline";
+import ceramics from "./covers/doc/ceramics.webp?no-inline";
+import campaign from "./covers/doc/campaign.webp?no-inline";
+import consult from "./covers/doc/consult.webp?no-inline";
+import inside from "./covers/doc/inside.webp?no-inline";
+import casebook from "./covers/doc/casebook.webp?no-inline";
+import progress from "./covers/doc/progress.webp?no-inline";
+import friday from "./covers/doc/friday.webp?no-inline";
+import formal from "./covers/doc/formal.webp?no-inline";
+import decision from "./covers/doc/decision.webp?no-inline";
+import forest from "./covers/doc/forest.webp?no-inline";
+import yearbook from "./covers/doc/yearbook.webp?no-inline";
+import encore from "./covers/doc/encore.webp?no-inline";
+import credits from "./covers/doc/credits.webp?no-inline";
+import neighbours from "./covers/doc/neighbours.webp?no-inline";
+import dispatch from "./covers/doc/dispatch.webp?no-inline";
+import operating from "./covers/doc/operating.webp?no-inline";
+import invitation from "./covers/doc/invitation.webp?no-inline";
+import graduatecv from "./covers/doc/graduatecv.webp?no-inline";
+import finance from "./covers/doc/finance.webp?no-inline";
+import teamroom from "./covers/smartdoc/teamroom.webp?no-inline";
+import clientroom from "./covers/smartdoc/clientroom.webp?no-inline";
+import oneonone from "./covers/smartdoc/oneonone.webp?no-inline";
+import bookshelf from "./covers/smartdoc/bookshelf.webp?no-inline";
+import weekplan from "./covers/smartdoc/weekplan.webp?no-inline";
+import handbook from "./covers/smartdoc/handbook.webp?no-inline";
+import teatime from "./covers/smartdoc/teatime.webp?no-inline";
+import studyroom from "./covers/smartdoc/studyroom.webp?no-inline";
+import palette from "./covers/smartdoc/palette.webp?no-inline";
+import storyboard from "./covers/smartdoc/storyboard.webp?no-inline";
+import focusday from "./covers/smartdoc/focusday.webp?no-inline";
+import petcare from "./covers/smartdoc/petcare.webp?no-inline";
+import folioindex from "./covers/smartdoc/folioindex.webp?no-inline";
+import responsibility from "./covers/smartdoc/responsibility.webp?no-inline";
+import validate from "./covers/smartdoc/validate.webp?no-inline";
+import balance from "./covers/smartdoc/balance.webp?no-inline";
+import reflection from "./covers/smartdoc/reflection.webp?no-inline";
+import intentions from "./covers/smartdoc/intentions.webp?no-inline";
+import outline from "./covers/smartdoc/outline.webp?no-inline";
+import timetable from "./covers/smartdoc/timetable.webp?no-inline";
 
 /** Only URLs ship with the gallery. The browser loads editor captures on demand. */
 export const starterCovers: Record<string, string> = {
@@ -41,4 +81,44 @@ export const starterCovers: Record<string, string> = {
   reorder,
   pulse,
   buildcost,
+  annualreport,
+  ceramics,
+  campaign,
+  consult,
+  inside,
+  casebook,
+  progress,
+  friday,
+  formal,
+  decision,
+  forest,
+  yearbook,
+  encore,
+  credits,
+  neighbours,
+  dispatch,
+  operating,
+  invitation,
+  graduatecv,
+  finance,
+  teamroom,
+  clientroom,
+  oneonone,
+  bookshelf,
+  weekplan,
+  handbook,
+  teatime,
+  studyroom,
+  palette,
+  storyboard,
+  focusday,
+  petcare,
+  folioindex,
+  responsibility,
+  validate,
+  balance,
+  reflection,
+  intentions,
+  outline,
+  timetable,
 };

@@ -18,10 +18,12 @@ test("Admin forms and tables fit beside the open navigation", async ({ page, req
   ]) {
     await test.step(id, async () => {
       await page.goto(`/#/admin/p/${id}`);
-      await expect(main.getByRole("table", { name: table, exact: true })).toBeVisible();
+      const records = main.getByRole("table", { name: table, exact: true });
+      await expect(records).toBeVisible();
       for (const width of [861, 768, 620]) {
         await page.setViewportSize({ width, height: 768 });
         await expectToFit(main);
+        await expectToFit(records.locator(".."));
       }
     });
   }

@@ -1,6 +1,6 @@
 import { openedPartnerPlace } from "../account";
 import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { FileSyncFreshness } from "@open-workspace/core/data-sync";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
@@ -12,7 +12,7 @@ import { declareMessages, getLocale, loadLocale, nounParams, translate, translat
 import { chooseInterfaceLocale } from "../localization";
 import { coverAfterEditing } from "../covers";
 import { appName, appOfKind, describe, editorFor, kindById, messagesOf, returnLabel, type FileViewProps } from "../apps";
-import { formFactor, type FormFactor } from "../formFactor";
+import { useFormFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
 import { can, formatActivity, portableSnapshot, type Kind, type WorkspaceFile } from "../model";
 import { session as whoIsHere, useSession } from "../account";
@@ -123,8 +123,12 @@ export default function EditorShell({ file, back, returnTo }: FileViewProps) {
   const locale = useLocale();
   const closing = useRef(Promise.resolve());
   const access = kindById(file.kind)?.mountCapabilities?.map(key => can(file, key)) ?? [];
-  const reviewOnPhone = formFactor() === "mobile" && hasReviewToolbar(file) && !can(file, "canEdit");
-  return <Editor key={JSON.stringify([locale, reviewOnPhone, ...access])} reviewOnPhone={reviewOnPhone} file={file} kind={file.kind} back={back} closing={closing} returnTo={returnTo}/>;
+  const viewport = useFormFactor();
+  const [dialogForm, setDialogForm] = useState<FormFactor>();
+  const form = dialogForm ?? viewport;
+  const reviewOnPhone = form === "mobile" && hasReviewToolbar(file) && !can(file, "canEdit");
+  return <Editor key={JSON.stringify([locale, form, reviewOnPhone, ...access])} form={form} setDialogForm={setDialogForm}
+    reviewOnPhone={reviewOnPhone} file={file} kind={file.kind} back={back} closing={closing} returnTo={returnTo}/>;
 }
 
 /** The module that edits a kind of file, as the kind's app declares it. */
@@ -139,10 +143,11 @@ async function loadEditor(kind: Kind, form: FormFactor) {
 }
 
 /** The frame around one open file: title bar, menu bar, toolbar, saving, and the editor's own canvas. */
-function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { reviewOnPhone: boolean; file: WorkspaceFile; kind: Kind; back: string; returnTo?: ReturnTarget; closing: RefObject<Promise<void>> }) {
+function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setDialogForm }: {
+  reviewOnPhone: boolean; file: WorkspaceFile; kind: Kind; back: string; returnTo?: ReturnTarget;
+  closing: RefObject<Promise<void>>; form: FormFactor; setDialogForm(form?: FormFactor): void;
+}) {
   const locale = useLocale();
-  // Read once: the page opens the file again when the form factor changes (workspace.tsx).
-  const [form] = useState(formFactor);
   const t = (text: string) => translate(text, locale);
   const shell = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -252,6 +257,12 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
   // On a workspace server the file's access is asked again every few seconds while it is open (AUTH-08): a change
   // reaches the page's list, and access taken away closes the document here.
   const [lost, setLost] = useState(false);
+  // A product dialog can hold unsent feedback and selections. Let it reflow while its editor stays mounted.
+  useLayoutEffect(() => {
+    if (!ProductDialog || lost) return;
+    setDialogForm(form);
+    return () => setDialogForm(undefined);
+  }, [ProductDialog, lost, form, setDialogForm]);
   useEffect(() => {
     if (!sharingHere()) return;
     let live = true;

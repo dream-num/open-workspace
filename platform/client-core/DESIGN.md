@@ -92,6 +92,8 @@ The embedded picker of `embed/Picker.tsx` is another thing: a host's page choosi
 
 ## Interface
 
+A shared editor mounts the SDK for one form factor at a time. While a product dialog is open, the dialog follows the viewport and the editor behind it keeps its current session. Closing the dialog applies the latest form factor. Changing file, locale or required access can still replace the session. Unsent input stays in the mounted dialog only.
+
 The shell follows Google Workspace: the header with search, the launcher of nine dots and the account picture, measured on Google Drive. The editor shell follows Google's editors. Recorded in `docs/ui/editor.md` and `docs/ui/home.md`; the frames and stylesheets that draw them (both entry and chunk-loaded component skins) are the pack `google`'s.
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).

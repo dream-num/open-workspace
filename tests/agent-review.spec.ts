@@ -376,7 +376,15 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
       await comparison.getByRole("button", { name: "Cancel" }).click();
       await comparison.getByRole("button", { name: "Ask for changes" }).click();
       await expect(comparison.getByRole("button", { name: "Send feedback" })).toBeDisabled();
-      await comparison.getByRole("textbox", { name: "Revision instructions" }).fill("Recheck the price");
+      const feedback = comparison.getByRole("textbox", { name: "Revision instructions" });
+      await feedback.fill("Recheck the price");
+      for (const size of [PHONE, DESKTOP]) {
+        await page.setViewportSize(size);
+        await expect(page.locator("html")).toHaveAttribute("data-form-factor", size === PHONE ? "mobile" : "desktop");
+        await expect(feedback).toHaveValue("Recheck the price");
+        await expect(comparison.getByText("Excluded changes · 1")).toBeVisible();
+        await expect(comparison.getByTestId("target-workbook-diff-fx-text")).toHaveText("Lamp");
+      }
       await expect(comparison.getByRole("button", { name: "Send feedback" })).toBeEnabled();
       await comparison.getByRole("button", { name: "Cancel" }).click();
       expect(await values()).not.toContain("Lamp");
@@ -414,8 +422,12 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
       await expect(list.getByText("Being written")).toBeVisible();
       await submit();
       await comparison.getByRole("button", { name: "Reject", exact: true }).click();
+      await page.setViewportSize(PHONE);
+      await expect(page.locator("html")).toHaveAttribute("data-form-factor", "mobile");
       await comparison.getByRole("button", { name: "Discard", exact: true }).click();
       await expect(list.getByText("Discarded", { exact: true })).toBeVisible();
+      await list.getByRole("button", { name: "Close", exact: true }).last().click();
+      await expect(page.getByRole("button", { name: "More actions", exact: true })).toBeVisible({ timeout: 30000 });
       expect(await values()).not.toContain("55");
       expect(errors).toEqual([]);
     });

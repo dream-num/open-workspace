@@ -400,12 +400,12 @@ function WorkspacePage({ route: requested }: { route: string }) {
     if (refused) return refused;
     const parents = ancestry(all, file);
     const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
-    // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
+    // The shared editor shell coordinates remounts with open dialogs and pending saves.
     const View = viewFor(kind, form) ?? EditorShell;
     return (
       <WorkspaceAppShell route={route} pending={pending} loading={kind.editor && t("workspace.loadingEditor")}
         fallbackMode="file" currentAppId={fileApp?.id} extraBanner={interfaceReloadBanner}>
-        <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
+        <View key={View === EditorShell ? file.id : `${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
       </WorkspaceAppShell>
     );
   }

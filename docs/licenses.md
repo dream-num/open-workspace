@@ -6,6 +6,8 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 ## Installed
 
+Copilot loads [refractor 5.0.0](https://www.npmjs.com/package/refractor/v/5.0.0) (MIT) for syntax highlighting in answers. It provides syntax trees without attaching a document-wide highlighter or rendering HTML strings. The browser fetches the selected grammars with the renderer on demand (21.82 kB gzip). The new transitive packages are hastscript 9.0.3, hast-util-parse-selector 4.0.0 and @types/prismjs 1.26.6 (all MIT).
+
 Office loads the [adapted UniverKit comparison viewer](../modules/office/client/comparison/README.md) from source (Apache-2.0) and reuses the installed Univer history adapters and Sheet plugins at the workspace SDK version. The lazy viewer uses [clsx 2.1.1](https://www.npmjs.com/package/clsx/v/2.1.1) (MIT, previously transitive) and [tailwind-merge 3.6.0](https://www.npmjs.com/package/tailwind-merge/v/3.6.0) (MIT) for conditional and conflicting utility classes. The build emits the viewer's license together with other notices.
 
 [mysql2 3.26.6](https://www.npmjs.com/package/mysql2/v/3.26.6) (MIT, about 653 KiB unpacked) provides prepared statements and TLS for MySQL connections. Only the automation server loads this JavaScript driver, on demand.

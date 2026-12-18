@@ -1,4 +1,4 @@
-import { agentDelegationSchema, delegationInForce, delegationRulings, type AgentDelegation, type ListedRuling } from "@open-workspace/core/agent-delegation";
+import { sharedSpaceAppointment, agentDelegationSchema, delegationInForce, delegationRulings, type AgentDelegation, type ListedRuling } from "@open-workspace/core/agent-delegation";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -58,7 +58,7 @@ export function delegationCapabilities(options: DelegationCapabilitiesOptions): 
     if (context.delegation || context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", `Only a person themselves can ${what}.`, { detail: { resolution: "sign_in" } });
     return context.actor.id;
   }
-  const mine = (delegation: AgentDelegation, person: string) => delegation.appointedBy === person || delegation.agent.person === person;
+  const mine = (delegation: AgentDelegation, person: string) => !sharedSpaceAppointment(delegation) && (delegation.appointedBy === person || delegation.agent.person === person);
 
   async function view(delegation: AgentDelegation, reader: ExecutionContext): Promise<AppointmentView> {
     const described = new Map(registry.definitions().map((definition: CapabilityDefinition) => [definition.id, definition.description]));
@@ -84,7 +84,7 @@ export function delegationCapabilities(options: DelegationCapabilitiesOptions): 
       run: async (_input, context) => {
         const person = personOnly(context, "see which appointments their agents hold");
         const listed = await repository.listed(context.workspace, person, now() - ENDED_LISTED_DAYS * 86_400_000, LISTED);
-        return { appointments: await Promise.all(listed.filter((each) => each.agent.kind !== "space").map((each) => view(each, context))) };
+        return { appointments: await Promise.all(listed.filter((each) => !sharedSpaceAppointment(each)).map((each) => view(each, context))) };
       },
     },
     {

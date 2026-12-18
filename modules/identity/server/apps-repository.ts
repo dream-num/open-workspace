@@ -173,6 +173,8 @@ export interface StoredSigningKey {
  * its own. It has no membership: it belongs to `workspace` by this row alone.
  */
 export interface StoredServiceAccount {
+  /** Absent for the organization root, including existing accounts. */
+  departmentId?: string;
   agentProfile?: OrganizationAgentProfile;
   id: string;
   workspace: string;

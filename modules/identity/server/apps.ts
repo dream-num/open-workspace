@@ -248,6 +248,7 @@ export function appsServer(options: AppsOptions) {
   }
   const services = serviceAccounts({
     repository, memberships, configuration, events: options.events, audit: options.audit,
+    authorization: options.authorization,
     audiences: [issuer, `${issuer}${routes.oauthToken}`], tokenEndpoint: `${issuer}${routes.oauthToken}`,
     requireEncrypted: options.requireEncrypted,
   });

@@ -83,7 +83,8 @@ export default function ServiceAccounts() {
       </tr></thead>
       <tbody>{accounts.map((account) => <tr key={account.id}>
         <td><strong>{account.name}</strong><br/><span className="id-note">{account.purpose}</span><br/><code className="id-code">{account.id}</code></td>
-        <td>{account.responsible.name}</td>
+        <td>{account.responsible.name}<br/>
+          <a className="id-link" href={`#/agents/shared/${encodeURIComponent(account.id)}`}>{t("identity.shared.people")}</a></td>
         <td>{scopes(account) || t("identity.sa.noScopes")}
           {account.scopes.includes("administer") && !account.administers && <><br/><span className="id-note">{t("identity.sa.administerClosed")}</span></>}
           <br/><button type="button" className="id-link" onClick={() => setReaching(account)}>{t("identity.sa.reachOf", { name: account.name })}</button></td>

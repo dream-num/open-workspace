@@ -3,7 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { agentPersonaIds, firstFace, type AgentPersona } from "@open-workspace/core/agent-face";
-import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
+import { sharedAgentCapabilities, type SharedAgent } from "@open-workspace/core/service-account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { FaceControls } from "./FaceControls";
@@ -12,20 +12,21 @@ interface Space { id: string; name: string }
 
 export function OrganizationAgents() {
   const t = useT();
-  const [accounts, setAccounts] = useState<ServiceAccount[]>([]);
-  const [editing, setEditing] = useState<ServiceAccount>();
+  const [accounts, setAccounts] = useState<SharedAgent[]>([]);
+  const [editing, setEditing] = useState<SharedAgent>();
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     let here = true;
-    void callCapability<{ accounts: ServiceAccount[] }>(serviceAccountCapabilities.list.id).then(found => {
-      if (here) { setAccounts(found.accounts); setError(""); }
+    void callCapability<{ accounts: SharedAgent[] }>(sharedAgentCapabilities.list.id).then(found => {
+      if (here) { setAccounts(found.accounts.filter(entry => entry.canManage)); setError(""); }
     }, failure => { if (here) setError(errorText(failure)); });
     return () => { here = false; };
   }, [reload]);
   return <section className="ad-section" aria-labelledby="cp-organization-agents">
     <h2 id="cp-organization-agents">{t("copilot.organizationAgents.title")}</h2>
+    <a href="#/agents/shared">{t("copilot.organizationAgents.manage")}</a>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {saved && <p role="status">{t("copilot.agent.saved")}</p>}
     {editing ? <Editor key={editing.id} account={editing} close={(updated) => {
@@ -39,7 +40,7 @@ export function OrganizationAgents() {
   </section>;
 }
 
-function Editor({ account, close }: { account: ServiceAccount; close(updated: boolean): void }) {
+function Editor({ account, close }: { account: SharedAgent; close(updated: boolean): void }) {
   const t = useT();
   const [name, setName] = useState(account.name);
   const first = firstFace(account.id);
@@ -62,7 +63,7 @@ function Editor({ account, close }: { account: ServiceAccount; close(updated: bo
     if (busy || !name.trim()) return;
     setBusy(true); setError("");
     try {
-      await callCapability(serviceAccountCapabilities.update.id, { id: account.id, expectedVersion: account.version, name: name.trim(),
+      await callCapability(sharedAgentCapabilities.update.id, { id: account.id, expectedVersion: account.version, name: name.trim(),
         agentProfile: { face, persona, ...(home && { homeSpace: home }) } });
       close(true);
     } catch (failure) { setError(errorText(failure)); setBusy(false); }

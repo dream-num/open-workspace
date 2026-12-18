@@ -18,6 +18,14 @@ Self-service profile editing, personal onboarding tracking, and CSV bulk account
 
 Members can also select one of 54 built-in office portraits. The organization sets `identity.defaultAvatarStyle` to `portraits` (default) or `initials` for people without a picture. The profile and personal onboarding share the same picker and avatar capabilities. [Account guide](../../docs/guides/accounts.md).
 
+## Shared agents
+
+Admin → Apps → Shared agents and My agents → Shared agents use the same profile and actions. A department administrator needs the explicit `identity.sharedagents.manage` privilege on the owning unit. An internal member with a direct maintenance grant uses My agents without admin access. The shared-agent page never requests the service's credentials. The separate security page can issue credentials to an external application.
+
+- `identity.sharedagent.list` lists visible profiles and creation scopes. Only managers receive the maintainer roster. `identity.sharedagent.create` provisions the service internally. `identity.sharedagent.update` uses the observed version for a profile edit, single assignment, transfer or enablement change. `identity.sharedagent.activity.list` shows audit activity without personal work notes.
+- Use the directory picker for cross-department assignments. A maintenance grant alone conveys no resource access or right to transfer, use a key, approve a task or change the service's scopes. Grant files, Chat spaces and automation access in their owning applications.
+- Identity contributes to membership changes and the existing bulk transfer. See [decision 0125](../../docs/decisions/0125-shared-agent-maintenance.md) and [the dual-database scenarios](../../apps/api/src/shared-agents.test.ts).
+
 ## Owns
 
 An administrator can set the organization agent's face, writing style and optional home space through the existing versioned `identity.serviceaccount.update`. The name is the service account's display name. Clearing `agentProfile` restores its id-based appearance. Chat checks space membership and the service account's workflow grants when offering the home entry.

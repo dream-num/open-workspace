@@ -14,6 +14,8 @@ import { isFeedbackChannel, type FeedbackChannel } from "@open-workspace/core/ai
 import { AI_FEEDBACK_PORT } from "@open-workspace/server-core/ai-feedback";
 import { ADMIN_PRIVILEGES, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/audit";
+import { HANDOVERS } from "@open-workspace/server-core/handovers";
+import { sharedAgents } from "./shared-agents.ts";
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
@@ -171,7 +173,7 @@ export const administratorStep: SetupStepDeclaration = {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, FEATURE_SUITES, MEMBERSHIPS, ADMIN_PRIVILEGES, { ...SCIM_DIRECTORY, lookup: "on-use" }, POSTURE_SIGNALS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [{ ...HANDOVERS, lookup: "on-use" }, CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, FEATURE_SUITES, MEMBERSHIPS, ADMIN_PRIVILEGES, { ...SCIM_DIRECTORY, lookup: "on-use" }, POSTURE_SIGNALS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, ACCOUNT_PROVISIONING, AGENT_DELEGATIONS, HOST_ACTS],
       configuration: translateSettings([chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...profileSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings, ...scimSettings], { "zh-CN": settingsZhCN }),
       setup: [administratorStep],
@@ -202,6 +204,14 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           resourceKinds: ["identity.scim.token"],
           settingPrefixes: ["identity.scim."],
           departmentScopable: false,
+        },
+        {
+          id: "identity.sharedagents.manage",
+          name: "Shared agents",
+          description: "Creates and manages shared agents and their maintainers in assigned units, without access to credentials.",
+          acts: ["read", "create", "edit"],
+          resourceKinds: ["identity.sharedagent"],
+          departmentScopable: true,
         },
         {
           id: "identity.serviceaccounts.manage",
@@ -251,6 +261,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         { resourceKind: "identity.ssoapp", label: "SSO relying party app", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
         { resourceKind: "identity.ssoprovider", label: "External SSO provider", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
         { resourceKind: "identity.scim.token", label: "SCIM provisioning token", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+        { resourceKind: "identity.sharedagent", label: "Shared agent", roles: [{ role: "maintainer", coreRole: "editor" }, { role: "responsible", coreRole: "manager" }] },
         { resourceKind: "identity.serviceaccount", label: "Service account", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
         { resourceKind: "identity.signingkey", label: "Identity signing key", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
         { resourceKind: "identity.grant", label: "Application grant", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
@@ -317,6 +328,12 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       const agents = agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS));
       services.provide(AGENT_ACCOUNTS, agents);
       const running = signIn.serve(context);
+      const members = services.find(MEMBERSHIPS);
+      const shared = apps && members && !installation ? sharedAgents(apps, members, services.find(ADMIN_PRIVILEGES), services.find(EVENTS)) : undefined;
+      if (shared) {
+        context.app.addHook("onReady", async () => shared.link(services.find(AUTHORIZATION), services.find(HANDOVERS)));
+        running.capabilities = [...running.capabilities ?? [], ...shared.capabilities];
+      }
       // Agents appointed to one place (AX1): kept beside the grants, ruled on in the pipeline, ended by what ends them.
       const kept = keepDelegations(context, services, { apps, agents, serviceAccounts: signIn.serviceAccounts });
       running.close = kept.close;
@@ -325,6 +342,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       // record kept here. Whoever runs the inside agent adds to it when asked, and is looked up only then.
       if (catalog) {
         running.capabilities = [...running.capabilities ?? [], ...myAgents({
+          checkSharedActivity: shared?.checkActivity,
           registry: catalog, audit: services.find(AUDIT_LOG), apps, agents, memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, serviceAccounts: signIn.serviceAccounts,
           tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED), mentionable: () => services.find(MENTIONABLE), configuration: services.find(CONFIGURATION),
           ...(kept.delegations ? { delegations: kept.delegations } : {}),

@@ -659,6 +659,7 @@ export default {
   "copilot.memory.remove": "删除",
   "copilot.memory.clear": "全部清除",
   "copilot.adminAgents.title": "工作区智能体",
+  "copilot.organizationAgents.manage": "管理公共智能体和维护人员",
   "copilot.organizationAgents.title": "组织智能体",
   "copilot.organizationAgents.account": "服务账号",
   "copilot.organizationAgents.select": "选择服务账号",

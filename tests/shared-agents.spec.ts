@@ -1,0 +1,104 @@
+import { expect, test } from "@playwright/test";
+import { call, closeAccounts, prepareAccounts, sessionUserId, visit, workTogetherInNewOrganization } from "./support/accounts";
+
+test("shared agents are separate from personal settings and access ends on revocation", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Grace Hopper");
+  const [admin, member] = pages;
+  try {
+    const name = `Claims ${Date.now()}`;
+    await workTogetherInNewOrganization(admin, member, name);
+    const actor = await sessionUserId(admin);
+    await visit(admin, "#/admin/p/identity.sharedagents");
+    const panel = admin.getByRole("region", { name: "Shared agents", exact: true });
+    await panel.getByRole("button", { name: "Create shared agent" }).click();
+    await panel.getByRole("combobox", { name: "Search organization members" }).fill("Hedy");
+    await panel.getByRole("option", { name: /Hedy Lamarr/ }).first().click();
+    await panel.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+    await panel.getByRole("textbox", { name: "What it is for" }).fill("Answer questions");
+    await panel.getByRole("button", { name: "Create shared agent" }).click();
+    await expect(panel.getByRole("heading", { name })).toBeVisible();
+    const result = await call<{ accounts: { id: string; name: string; responsible: { id: string } }[] }>(admin, "identity.sharedagent.list");
+    const account = result.accounts.find(entry => entry.name === name)!;
+    expect(account.responsible.id).toBe(actor);
+    await panel.getByRole("combobox", { name: "Search organization members" }).fill("Grace");
+    await panel.getByRole("option", { name: /Grace Hopper/ }).first().click();
+    await panel.getByRole("button", { name: "Add maintainer", exact: true }).click();
+    const remove = panel.getByRole("button", { name: "Remove Grace Hopper" });
+    await expect(remove).toBeVisible();
+    const avatar = panel.locator(".ow-agent-avatar").first();
+    await expect(avatar).toBeVisible();
+    const bounds = await avatar.boundingBox();
+    expect(bounds?.width).toBe(bounds?.height);
+    const nameEditor = panel.getByRole("textbox", { name: "Name", exact: true });
+    await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await nameEditor.fill("Unsaved name");
+    await expect(remove).toBeDisabled();
+    await panel.getByRole("button", { name: "All shared agents" }).click();
+    const discard = admin.getByRole("dialog", { name: "Discard changes?" });
+    await expect(discard).toBeVisible();
+    await discard.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(nameEditor).toHaveValue("Unsaved name");
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(nameEditor).toHaveValue(name);
+    const preferences = await call<{ preferences: { uiLocale: { version: number } } }>(member, "localization.preferences.get");
+    await call(member, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: preferences.preferences.uiLocale.version } } });
+    await visit(member, "#/agents");
+    await expect(member.getByText(name, { exact: true })).toHaveCount(0);
+    await member.getByRole("tab", { name: "公共智能体" }).click();
+    const mine = member.getByRole("region", { name: "公共智能体" });
+    await mine.getByRole("button", { name: new RegExp(name) }).click();
+    await expect(mine.getByRole("heading", { name })).toBeVisible();
+    await expect(mine.getByRole("button", { name: "移交负责人" })).toHaveCount(0);
+    await member.setViewportSize({ width: 390, height: 800 });
+    expect(await member.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+    await mine.getByRole("textbox", { name: "名称", exact: true }).fill(name + " v2");
+    await mine.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(mine.getByRole("heading", { name: name + " v2" })).toBeVisible();
+    await panel.getByRole("button", { name: "Refresh" }).click();
+    await expect(panel.getByRole("heading", { name: name + " v2" })).toBeVisible();
+    await remove.click();
+    const removal = admin.getByRole("dialog", { name: "Remove Grace Hopper" });
+    await expect(removal).toBeVisible();
+    await admin.keyboard.press("Escape");
+    await expect(removal).toBeHidden();
+    await remove.click();
+    await removal.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(remove).toHaveCount(0);
+    await mine.getByRole("textbox", { name: "名称", exact: true }).fill("Revoked edit");
+    await mine.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(mine.getByText("你已无法访问此智能体。")).toBeVisible();
+    await expect(mine.getByRole("textbox", { name: "名称", exact: true })).toHaveCount(0);
+    const department = await call<{ id: string }>(admin, "organization.department.create", { name: "Payroll" });
+    const scope = await call<{ id: string }>(admin, "organization.adminscope.assign", {
+      principalKind: "user", principalId: await sessionUserId(member), role: "payroll_agents",
+      privileges: ["identity.sharedagents.manage"], scopes: [{ departmentId: department.id, includeDescendants: false }],
+    });
+    await member.setViewportSize({ width: 1240, height: 800 });
+    await visit(member, "#/admin/p/identity.sharedagents");
+    await mine.getByRole("button", { name: "新建公共智能体" }).click();
+    const unit = mine.getByRole("combobox", { name: "所属组织或部门" });
+    await expect(unit).toHaveValue(department.id);
+    await expect(unit.getByRole("option")).toHaveCount(1);
+    await mine.getByRole("combobox", { name: "搜索组织成员" }).fill("Hedy");
+    await mine.getByRole("option", { name: /Hedy Lamarr/ }).first().click();
+    await mine.getByRole("textbox", { name: "名称", exact: true }).fill("Payroll helper");
+    await mine.getByRole("textbox", { name: "用途" }).fill("Statements");
+    await mine.getByRole("button", { name: "新建公共智能体" }).click();
+    await expect(mine.getByRole("heading", { name: "Payroll helper" })).toBeVisible();
+    await call(admin, "organization.adminscope.revoke", { id: scope.id });
+    await mine.getByRole("button", { name: "刷新" }).click();
+    await expect(mine.getByText("你已无法访问此智能体。")).toBeVisible();
+    await panel.getByRole("button", { name: "Transfer responsibility", exact: true }).click();
+    await panel.getByRole("combobox", { name: "Search organization members" }).fill("Grace");
+    await panel.getByRole("option", { name: /Grace Hopper/ }).first().click();
+    await panel.getByRole("button", { name: "Transfer responsibility", exact: true }).click();
+    await admin.getByRole("dialog", { name: "Transfer responsibility" })
+      .getByRole("button", { name: "Transfer responsibility", exact: true }).click();
+    await expect(panel.getByRole("button", { name: /Grace Hopper/ })).toBeVisible();
+    await visit(member, "#/agents/shared/" + account.id);
+    await expect(mine.getByRole("heading", { name: name + " v2" })).toBeVisible();
+    await expect(mine.getByRole("button", { name: "移交负责人", exact: true })).toBeVisible();
+  } finally {
+    await closeAccounts(pages);
+  }
+});

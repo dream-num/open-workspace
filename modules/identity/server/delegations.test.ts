@@ -133,6 +133,19 @@ test("the workspace's own reasons are said by the workspace alone; a person only
   assert.equal((await port.end(system, made.id, "place_ended")).ended, "place_ended");
 });
 
+test("a service appointment survives the appointer's departure but ends with the service grant", async () => {
+  let active = true;
+  const { port, as, space, onEvent } = keeper({
+    serviceAccounts: { of: async id => ({ id, name: "Support", workspace: "default", active }) },
+  });
+  const shared = await port.appoint(as("ada"), space("ada", { agent: { kind: "organization", id: "svc", name: "Support" } }));
+  assert.equal(await onEvent({ type: "organization.member.departed", workspace: "default", data: { userId: "ada" } }), 0);
+  assert.equal((await port.inForce("default", shared.place))[0]?.id, shared.id);
+  active = false;
+  assert.equal(await onEvent({ type: "identity.serviceaccount.changed", workspace: "default", subject: "svc", data: { fields: ["state"] } }), 1);
+  assert.equal((await port.inForce("default", shared.place)).length, 0);
+});
+
 test("an appointer made a guest, suspended or removed ends their appointments; others stand (AGH-004)", async () => {
   const { port, as, host, space, onEvent } = keeper();
   const call = await port.appoint(as("ada"), host("ada"));

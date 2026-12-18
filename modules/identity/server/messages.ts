@@ -1,4 +1,12 @@
 export default {
+  "identity.shared.forbidden": "You do not have permission to manage this shared agent.",
+  "identity.shared.missing": "This shared agent is unavailable.",
+  "identity.shared.invalid": "Choose an active internal member of this organization.",
+  "identity.shared.conflict": "Someone changed this service account after you opened it. Reload to see their change.",
+  "identity.shared.handover": "Transfer the service accounts this member is responsible for before removing them.",
+  "identity.shared.input": "Enter a name and purpose or make one management change at a time.",
+  "identity.shared.unavailable": "Shared agent management is unavailable.",
+  "identity.shared.inactive": "Assign an active responsible person before enabling this agent.",
   "identity.platform.revoked": "The bot token for {installation} on {platform} was revoked. The chat installation is off.",
   "identity.platformSchedule.summary": "Weekly report, {start}–{end}. Files added: {added}. Files changed: {changed}.",
   "identity.platformSchedule.quiet": "Weekly report, {start}–{end}. None of the files still here were added or changed that week.",

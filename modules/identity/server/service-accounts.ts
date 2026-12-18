@@ -8,7 +8,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  CLIENT_ASSERTION_TYPE, SERVICE_ACCOUNT_RESOURCE, serviceAccountCapabilities, serviceAccountEvents, serviceKeyAlgorithms, serviceScopes,
+  CLIENT_ASSERTION_TYPE, SERVICE_ACCOUNT_RESOURCE, SHARED_AGENT, serviceAccountCapabilities, serviceAccountEvents, serviceKeyAlgorithms, serviceScopes,
   type IssuedCredential, type ServiceAccount, type ServiceAccountIssue, type ServiceCredential, type ServiceKeyAlgorithm, type ServiceScope,
 } from "@open-workspace/core/service-account";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -168,6 +168,7 @@ export function basicCredentials(header: string | undefined): { id: string; secr
 }
 
 export interface ServiceAccountsOptions {
+  authorization?: () => import("@open-workspace/server-core/authorization").Authorization | undefined;
   repository: AppsRepository;
   memberships: Memberships;
   configuration?: ConfigurationService;
@@ -316,6 +317,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
   async function shown(account: ServiceAccountEntry, store: AppsRepository, now: number): Promise<ServiceAccount> {
     const credentials = (await store.serviceCredentials(account.id)).filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now);
     return {
+      ...(account.departmentId && { departmentId: account.departmentId }),
       id: account.id, name: account.name, purpose: account.purpose, responsible: { id: account.responsible, name: account.responsibleName },
       ...(account.agentProfile && { agentProfile: account.agentProfile }),
       scopes: serviceScopes.filter((scope) => account.scopes.includes(scope)),
@@ -341,6 +343,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
   const administering = (context: ExecutionContext) => {
     if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators manage its service accounts.");
     // A service account that could make, widen or re-key service accounts would hold whatever it chose to give itself.
+    if (context.actor.agent) throw new WorkspaceError("forbidden", "A personal agent cannot manage service accounts.");
     if (context.actor.kind === "service") throw new WorkspaceError("forbidden", "A service account cannot manage service accounts. An administrator does that.");
   };
   const scopesOf = (value: unknown, fallback: ServiceScope[]): ServiceScope[] => {
@@ -348,9 +351,11 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
     const asked = Array.isArray(value) ? value : [];
     return serviceScopes.filter((scope) => asked.includes(scope));
   };
-  async function answering(workspace: string, userId: string) {
-    if (await repository.serviceAccount(userId)) throw new WorkspaceError("invalid_input", "A person answers for a service account, not another service account.");
-    if (!(await memberships.of(userId)).some((entry) => entry.id === workspace)) {
+  async function answering(store: AppsRepository, workspace: string, userId: string) {
+    if (await store.serviceAccount(userId)) throw new WorkspaceError("invalid_input", "A person answers for a service account, not another service account.");
+    const read = () => memberships.of(userId);
+    const active = await (memberships.withTransactionReads?.(read) ?? read());
+    if (!active.some(entry => entry.id === workspace && entry.role !== "guest")) {
       throw new WorkspaceError("invalid_input", "Whoever answers for a service account must be an active member of this organization.");
     }
   }
@@ -379,7 +384,6 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
     }),
     capability<{ name: string; purpose: string; responsible: string; scopes?: string[]; publicKey?: unknown }>(serviceAccountCapabilities.create, async (input, context) => {
       administering(context);
-      await answering(context.workspace, input.responsible);
       const now = clock();
       const id = randomUUID();
       const { stored, issued } = minted(id, context.actor.id, now, input.publicKey);
@@ -389,6 +393,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
         scopes: scopesOf(input.scopes, ["read", "write"]), grantId: randomUUID(), state: "active", version: 1, createdBy: context.actor.id, createdAt: now,
       };
       return repository.atomically(async (store): Promise<ServiceAccountIssue> => {
+        await answering(store, context.workspace, input.responsible);
         await store.createServiceAccount(account);
         await store.putServiceCredential(stored);
         await publish(context, serviceAccountEvents.created.type, id, { credential: stored.id });
@@ -398,7 +403,6 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
     capability<{ id: string; expectedVersion: number; name?: string; purpose?: string; agentProfile?: OrganizationAgentProfile | null; responsible?: string; scopes?: string[]; state?: "active" | "disabled" }>(
       serviceAccountCapabilities.update, async (input, context) => {
         administering(context);
-        if (input.responsible !== undefined) await answering(context.workspace, input.responsible);
         const now = clock();
         return repository.atomically(async (store) => {
           const current = await owned(store, context, input.id);
@@ -408,6 +412,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
             purpose: input.purpose === undefined ? current.purpose : trimmed(input.purpose, "What it is for"),
             responsible: input.responsible ?? current.responsible, scopes: scopesOf(input.scopes, current.scopes as ServiceScope[]), state: input.state ?? current.state,
           };
+          if (input.responsible !== undefined || input.state === "active") await answering(store, context.workspace, next.responsible);
           const fields: string[] = (["name", "purpose", "responsible", "state"] as const).filter((field) => next[field] !== current[field]);
           if (!isDeepStrictEqual(next.agentProfile, current.agentProfile)) fields.push("agentProfile");
           const scoped = next.scopes.join(" ") !== serviceScopes.filter((scope) => current.scopes.includes(scope)).join(" ");
@@ -416,6 +421,11 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
             return shown(current, store, now);
           }
           if (!await store.updateServiceAccount(next, input.expectedVersion)) throw new WorkspaceError("conflict", "Someone changed this service account after you opened it. Reload to see their change.");
+          // Security can also transfer an existing service. A promoted maintainer must not
+          // regain their old editor grant after a later transfer.
+          if (next.responsible !== current.responsible) {
+            await options.authorization?.()?.withdrawAssignments?.(context, SHARED_AGENT, next.responsible, current.id);
+          }
           // Disabled, or given less: the tokens it holds were made for what it had, so they end and it asks again.
           if (next.state === "disabled" || scoped) await store.revokeTokensOf(current.grantId, now);
           await publish(context, serviceAccountEvents.changed.type, current.id, { fields: [...fields, ...(scoped ? ["scopes"] : [])] });

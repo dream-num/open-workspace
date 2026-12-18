@@ -22,6 +22,7 @@ import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ActivityList, type ReadTasks } from "./AgentActivity";
 import { Appointments } from "./Appointments";
 import "./connect.css";
+import { SharedAgentPanel } from "./SharedAgents";
 import "./agents.css";
 
 /*
@@ -425,7 +426,8 @@ export default function AgentsPage({ app, route }: AppPageProps) {
   const withAccounts = Boolean(who?.methods.some((method) => method.start));
   const current = who?.principal?.workspace;
   const [, , place = "", chosen = ""] = route.split("/");
-  const tab = place === "activity" ? "activity" : place === "pending" ? "pending" : "permissions";
+  const showShared = withAccounts && current && current.role !== "guest";
+  const tab = place === "shared" && showShared ? "shared" : place === "activity" ? "activity" : place === "pending" ? "pending" : "permissions";
   const agent = chosen ? decodeURIComponent(chosen) : "";
   const [answer, setAnswer] = useState<{ scope: string; list: AgentList; appDetails: Map<string, ConnectedAppDetail> }>();
   const list = answer?.scope === scope ? answer?.list : undefined;
@@ -435,7 +437,7 @@ export default function AgentsPage({ app, route }: AppPageProps) {
   const load = useCallback(() => setRevision(value => value + 1), []);
   useLiveEvents([agentProfileChanged], load, load);
   useEffect(() => {
-    if (!scope) return;
+    if (!scope || tab === "shared") return;
     let active = true;
     Promise.all([
       callCapability<AgentList>("identity.agent.list"),
@@ -448,7 +450,7 @@ export default function AgentsPage({ app, route }: AppPageProps) {
     }, (error: unknown) => { if (active) { setAnswer(undefined); setFailure(errorText(error)); } });
     window.addEventListener("focus", load);
     return () => { active = false; window.removeEventListener("focus", load); };
-  }, [scope, revision, load]);
+  }, [scope, revision, load, tab]);
   const attempt = (work: () => Promise<unknown>) => {
     setFailure("");
     void work().then(load, (error: unknown) => setFailure(errorText(error)));
@@ -461,16 +463,18 @@ export default function AgentsPage({ app, route }: AppPageProps) {
     <ProductBar app={app}/>
     <main className="ca-page ma-page">
       <h1>{t("identity.agents.title")}</h1>
-      <p className="ca-lead">{t("identity.agents.lead")}</p>
+      {tab !== "shared" && <p className="ca-lead">{t("identity.agents.lead")}</p>}
       {/* A workspace of one's own has no accounts: nothing signs in, so only the person's own agent is told apart. */}
       {!withAccounts && <p className="ma-note ma-local">{t("identity.agents.noAccounts")}</p>}
       <>
         <div className="ma-tabs" role="tablist" aria-label={t("identity.agents.tabs")}>
           <a role="tab" aria-selected={tab === "permissions"} className="ma-tab" href="#/agents">{t("identity.agents.tab.permissions")}</a>
+          {showShared && <a role="tab" aria-selected={tab === "shared"} className="ma-tab" href="#/agents/shared">{t("identity.shared.title")}</a>}
           <a role="tab" aria-selected={tab === "activity"} className="ma-tab" href="#/agents/activity">{t("identity.agents.tab.activity")}</a>
           <a role="tab" aria-selected={tab === "pending"} className="ma-tab" href="#/agents/pending">{t("identity.agents.tab.pending")}</a>
         </div>
-        {failure && <p className="ca-error" role="alert">{t(failure)}</p>}
+        {failure && tab !== "shared" && <p className="ca-error" role="alert">{t(failure)}</p>}
+        {tab === "shared" && <SharedAgentPanel key={scope} selected={agent}/>}
         {tab === "permissions" && <>
           {!list && !failure && <p className="ca-row" role="status">{t("identity.agents.loading")}</p>}
           {list && !agents.length && <p className="ca-row">{t("identity.agents.none")} {withAccounts && <a className="ma-link" href="#/connect">{t("identity.agents.connectOne")}</a>}</p>}

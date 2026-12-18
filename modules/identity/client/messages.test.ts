@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { agentPersonaIds } from "@open-workspace/core/agent-face";
 import { argumentsOf, compareCatalogs } from "@open-workspace/intl/messages";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
+
+test("Shared agents label each registered writing style and the admin page in both catalogs", () => {
+  for (const catalog of [english, chinese]) {
+    for (const persona of agentPersonaIds) assert.ok(catalog[`identity.shared.${persona}`]);
+    assert.ok(catalog["identity.admin.identity.sharedagents.name"]);
+  }
+});
 
 test("The identity pages' Chinese catalog has every message, with its English source's arguments (GLB-021)", async () => {
   const own = Object.fromEntries(Object.entries(chinese).filter(([id]) => id in english));

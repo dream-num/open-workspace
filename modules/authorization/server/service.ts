@@ -1120,7 +1120,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       }
       return { role: decision.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) };
     },
-    async reach(context, type, placements) {
+    async reach(context, type, placements, options) {
       const data = await loaded(context, type, placements, !transactionReads.getStore());
       const reached = new Map<string, Reach>();
       // An app the agent may not use shows it nothing.
@@ -1130,7 +1130,11 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
         if (!resolved.role) continue;
         const decision = decide(context, id, placement, data, resolved);
         if (placement.restrictions?.denyAll && !decision.answers.read.allowed) continue;
-        reached.set(id, { role: resolved.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) });
+        const reach: Reach = { role: resolved.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) };
+        if (options?.listDirectSubjects && decision.answers.list_access.allowed) {
+          reach.directSubjects = (data.grants.get(id) ?? []).map(grant => grant.subject);
+        }
+        reached.set(id, reach);
       }
       return reached;
     },
@@ -1207,6 +1211,19 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       for (const subject of subjects.values()) {
         if (!from.placement.boundary && subject.kind === "user" && subject.id === from.placement.owner) continue;
         await grantable(context, from.placement, subject);
+      }
+    },
+    async directAssignments(workspace, type, userId) {
+      const grants = await repository.grantsOf(workspace, { kind: "user", id: userId });
+      return grants.filter(grant => grant.type === type).map(grant => grant.resource);
+    },
+    async withdrawAssignments(context, type, userId, resourceId) {
+      // Join the membership change so a rapid reactivation cannot restore a withdrawn role.
+      const subject = { kind: "user", id: userId } as const;
+      for (const grant of await repository.grantsOf(context.workspace, subject)) {
+        if (grant.type !== type || resourceId !== undefined && grant.resource !== resourceId) continue;
+        await repository.removeGrant(context.workspace, type, grant.resource, subject);
+        await changed(context, { workspace: context.workspace, type, id: grant.resource }, { subject, removed: true });
       }
     },
     async grant(context, resource, subject, role) {

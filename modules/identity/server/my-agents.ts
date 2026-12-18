@@ -60,6 +60,7 @@ export const myAgentEvents: EventDefinition[] = [
 ];
 
 export interface MyAgentsOptions {
+  checkSharedActivity?: (context: ExecutionContext, id: string) => Promise<void>;
   registry: CapabilityRegistry;
   audit?: AuditRepository;
   apps?: AppsRepository;
@@ -565,6 +566,17 @@ export function myAgents(options: MyAgentsOptions) {
       input: { type: "object", additionalProperties: false, required: ["operation"], properties: { operation: { ...id, description: "The step's operation." } } },
       output: activityStepSchema,
     }, (input, context) => undo(context, input.operation)),
+    ...options.checkSharedActivity ? [define<{ account: string; task?: string; before?: string; limit?: number }>({
+      ...base, id: "identity.sharedagent.activity.list", kind: "query", effect: "none", idempotent: true,
+      channels: ["http", "mcp", "cli"], leftOut: { automation: personsOwn },
+      requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "identity.sharedagent", target: "account" }],
+      description: "Shows the current maintainers the service's audit activity, without personal work notes or the right to undo an operation.",
+      input: { type: "object", additionalProperties: false, required: ["account"], properties: { account: id, ...page } },
+      output: tasksOutput,
+    }, async (input, context) => {
+      await options.checkSharedActivity!(context, input.account);
+      return activity(context, { actor: input.account, agent: true, notes: false }, input);
+    })] : [],
     define<{ account: string; task?: string; before?: string; limit?: number }>({
       ...base, id: "identity.serviceaccount.activity.list", kind: "query", effect: "none", idempotent: true, administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
       requires: { scopes: ["read"] }, acts: [{ act: "read", resource: ACTIVITY_RESOURCE }],

@@ -1,4 +1,12 @@
 export default {
+  "identity.shared.forbidden": "你没有管理此公共智能体的权限。",
+  "identity.shared.missing": "此公共智能体不可用。",
+  "identity.shared.invalid": "请选择本组织的在职内部成员。",
+  "identity.shared.conflict": "公共智能体已更新，请刷新后重试。",
+  "identity.shared.handover": "请先移交该成员负责的服务号，再移除成员。",
+  "identity.shared.input": "请填写名称和用途，每次只能执行一项管理操作。",
+  "identity.shared.unavailable": "公共智能体管理暂不可用。",
+  "identity.shared.inactive": "请先指定有效的负责人再启用智能体。",
   "identity.platform.revoked": "{platform} 上 {installation} 的机器人令牌已撤销。该聊天平台连接已停用。",
   "identity.platformSchedule.summary": "每周报告（{start}至{end}）：新增 {added} 个文件，修改 {changed} 个文件。",
   "identity.platformSchedule.quiet": "每周报告（{start}至{end}）：现有文件中，没有在该周新增或修改的文件。",

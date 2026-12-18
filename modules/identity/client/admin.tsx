@@ -16,6 +16,9 @@ registerMessages("identity", { "en-US": () => import("./messages"), "zh-CN": () 
  * The capabilities behind them (modules/identity/server/apps.ts, openid.ts) decide what the caller may do.
  */
 export const identityPages: AdminPage[] = [
+  { id: "identity.sharedagents", section: "apps", name: "Shared agents", messages: "identity", order: 46,
+    privileges: { organization: [ids.identitySharedAgentsManage, ids.identityServiceAccountsManage], department: [ids.identitySharedAgentsManage] },
+    Page: lazy(() => import("./SharedAgents")) },
   // Security › Session control, for Google's "Google session control" and "Google Cloud session control" (BP18).
   // Security › Authentication, for Google's 2-Step Verification and security-key policy (BP18); it takes the console's
   // placeholder of the same id.

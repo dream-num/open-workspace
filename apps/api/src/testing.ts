@@ -49,13 +49,13 @@ export function kindGrant(kind: string, ...actions: string[]): AuthorizationDeta
  */
 export const almostNothing: { items: AuthorizationDetail[] } = { items: [kindGrant("identity.grant.item", "read")] };
 
-export async function accountsServerOn(context: TestContext, engine: "sqlite" | "postgres", variables: Record<string, string> = {}) {
-  if (engine === "sqlite") return accountsServer(context, variables);
+export async function accountsServerOn(context: TestContext, engine: "sqlite" | "postgres", variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1]) {
+  if (engine === "sqlite") return accountsServer(context, variables, available);
   const pg = await startTestPostgres();
   try {
     return await accountsServer(context, {
       WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database(), ...variables,
-    });
+    }, available);
   } finally {
     // Cleanup hooks run in registration order. Closing the server and its
     // pools still needs the primary, including after a failed assertion.

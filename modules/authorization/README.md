@@ -18,6 +18,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - The four questions: one check, many checks, capabilities, explanation
 - The registry of resource types, actions and resolvers that modules contribute
 
+Membership duty providers can read and withdraw direct assignments of their own resource kind within a membership change. Batch reach optionally returns direct subjects where the caller has `list_access`, so a management page need not resolve every resource twice. Shared agents use this for explicit maintenance grants ([decision 0125](../../docs/decisions/0125-shared-agent-maintenance.md)).
+
 ## Offers to others
 
 - For keyword search (SRC-004 to SRC-006), `indexTokensFor` projects a resource's possible audience and labels. `callerTokensFor` reads current memberships and blocked labels on every search. These tokens discard unlikely candidates. Each source still decides access to its current revision before disclosure.

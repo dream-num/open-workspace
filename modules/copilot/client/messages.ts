@@ -657,6 +657,7 @@ export default {
   "copilot.memory.remove": "Remove",
   "copilot.memory.clear": "Clear all",
   "copilot.adminAgents.title": "Workspace Agent",
+  "copilot.organizationAgents.manage": "Manage shared agents and maintainers",
   "copilot.organizationAgents.title": "Organization agents",
   "copilot.organizationAgents.account": "Service account",
   "copilot.organizationAgents.select": "Choose a service account",

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
@@ -721,6 +722,103 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
     await setting(hedy, "mail.native.mode", "off").catch(() => undefined);
+    await closeAccounts(accounts);
+  }
+});
+
+test("MAIL-051: resolve a directory address and send a Drive upload as an Excel attachment", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [admin, ada, grace] = accounts;
+  const bindings = [[await sessionUserId(ada), ALICE], [await sessionUserId(grace), BOB]];
+  const subject = "Quarterly price review";
+  const bytes = readFileSync("tests/fixtures/prices.xlsx");
+  let upload: string | undefined;
+  try {
+    await setting(admin, "mail.native.mode", "test");
+    await setting(admin, "mail.native.url", await startStandIn());
+    await setting(admin, "mail.native.secret", SECRET);
+    for (const [user, address] of bindings) await call(admin, "mail.admin.binding.set", { user, address, bound: true });
+    await visit(ada, "#/mail");
+    await ada.getByRole("button", { name: "Compose" }).click();
+    await ada.getByPlaceholder("Subject").fill(subject);
+    const composer = ada.getByRole("dialog", { name: subject });
+    const to = composer.getByRole("textbox", { name: "To", exact: true });
+    await to.fill("grace@example.com");
+    await composer.getByRole("button", { name: "Insert files using Drive" }).click();
+    const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
+    await picker.getByRole("tab", { name: "Upload" }).click();
+    await picker.locator('input[type="file"]').setInputFiles("tests/fixtures/prices.xlsx");
+    await expect(picker.getByRole("list", { name: "Uploads" })).toContainText("Uploaded");
+    await picker.getByRole("button", { name: "Insert" }).click();
+    const cards = composer.getByRole("list", { name: "Drive files in this message" });
+    await expect(cards).toContainText("grace@example.com can't open this file.");
+    await expect(cards.locator('use[href$="#file-sheet"]')).toHaveCount(1);
+    const mode = cards.getByRole("combobox", { name: "Send prices.xlsx as" });
+    await expect(mode).toHaveValue("link");
+    await to.fill(BOB);
+    await composer.getByRole("textbox", { name: "Message", exact: true }).fill("Hi Grace,\n\nPlease review the updated prices before Friday.");
+    await expect(cards).toContainText(`${BOB} can't open this file.`);
+    await composer.locator('input[type="file"]').setInputFiles({ name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4") });
+    const attachments = composer.getByRole("list", { name: "Attachments" });
+    await expect(attachments.locator('use[href$="#file-pdf"]')).toHaveCount(1);
+    await expect(attachments.getByText("Attachment", { exact: true })).toBeVisible();
+    await expect(cards.getByRole("button", { name: "Share in Drive" })).toBeInViewport({ ratio: 1 });
+    await test.info().attach("attachment-and-drive-link", { body: await composer.screenshot(), contentType: "image/png" });
+    await composer.getByRole("button", { name: "Save & close" }).click();
+    const drafts = await call<{ messages: { id: string }[] }>(ada, "mail.message.search", { mailbox: ALICE, folder: "drafts", subject });
+    const saved = await call<{ draft: { text: string } }>(ada, "mail.draft.get", { mailbox: ALICE, draft: drafts.messages[0].id });
+    upload = saved.draft.text.split("/#/file/")[1]?.trim();
+    expect(upload).toBeTruthy();
+
+    // A different tab restores the delivery control from the provider's title and URL alone.
+    const prefs = await call<LocalizationPreferencesView>(ada, "localization.preferences.get");
+    await call(ada, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: prefs.preferences.uiLocale.version } } });
+    await ada.reload();
+    const [tab] = await Promise.all([
+      ada.context().waitForEvent("page"),
+      ada.getByRole("link", { name: /^草稿/ }).click({ button: "middle" }),
+    ]);
+    await tab.getByRole("link", { name: subject }).click();
+    const reopened = tab.getByRole("dialog", { name: subject });
+    const restored = reopened.getByRole("combobox", { name: "prices.xlsx 的发送方式" });
+    await expect(restored).toHaveValue("link");
+    await reopened.getByRole("textbox", { name: "正文", exact: true }).focus();
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await expect(reopened).toContainText(`${BOB} 无法打开此文件`);
+    await expect(restored).toBeInViewport();
+    await test.info().attach("attachment-and-drive-link-zh", { body: await reopened.screenshot(), contentType: "image/png" });
+    await tab.route(api(`files/${upload}`), async route => {
+      const reply = await route.fetch();
+      await route.fulfill({ response: reply, json: { ...await reply.json(), size: 51 * 1024 * 1024 } });
+    }, { times: 1 });
+    await restored.selectOption("copy");
+    await expect(reopened.getByRole("alert")).toContainText("附件合计最多");
+    await expect(restored).toHaveValue("link");
+    await tab.route(api(`files/${upload}/content`), route => route.fulfill({ status: 403 }), { times: 1 });
+    await restored.selectOption("copy");
+    await expect(reopened.getByRole("alert")).toContainText("邮件中已保留云端硬盘链接");
+    await expect(restored).toHaveValue("link");
+    await restored.selectOption("copy");
+    await expect(restored).toHaveCount(0);
+    await expect(reopened.getByText("附件", { exact: true })).toHaveCount(2);
+    await expect(reopened.getByRole("alert")).toHaveCount(0);
+    await expect(reopened.getByText("prices.xlsx", { exact: true })).toBeVisible();
+    await reopened.getByRole("button", { name: "发送", exact: true }).click();
+    const inbox = async () => (await call<{ messages: { id: string }[] }>(grace, "mail.message.search", { mailbox: BOB, folder: "inbox", subject })).messages;
+    await expect.poll(async () => (await inbox()).length, { timeout: 35_000 }).toBe(1);
+    const message = (await inbox())[0].id;
+    const received = await call<{ messages: { text: string; attachments: { name: string; blobId: string }[] }[] }>(grace, "mail.thread.get", { mailbox: BOB, message });
+    expect(received.messages[0].text).not.toContain("/#/file/");
+    const copy = received.messages[0].attachments.find(file => file.name === "prices.xlsx")!;
+    const file = await call<{ content: string }>(grace, "mail.attachment.get", { mailbox: BOB, message, attachment: copy.blobId });
+    expect(Buffer.from(file.content, "base64").equals(bytes)).toBe(true);
+  } finally {
+    const prefs = await call<LocalizationPreferencesView>(ada, "localization.preferences.get");
+    if (prefs.preferences.uiLocale.own) await call(ada, "localization.preferences.reset", { expectedVersions: { uiLocale: prefs.preferences.uiLocale.version } });
+    if (upload) await remove(ada, upload).catch(() => undefined);
+    for (const [user, address] of bindings) await call(admin, "mail.admin.binding.set", { user, address, bound: false }).catch(() => undefined);
+    await setting(admin, "mail.native.mode", "off");
     await closeAccounts(accounts);
   }
 });

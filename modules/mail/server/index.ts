@@ -17,7 +17,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { FLOW_TASK_REVIEWERS, ORGANIZATION_SENDERS, SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
-import { ADDRESS_BOOK } from "@open-workspace/server-core/address-book";
+import { ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY } from "@open-workspace/server-core/address-book";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
@@ -81,7 +81,7 @@ export const mail = {
   manifest: {
     knowledge: { bindings: [{ type: "Mail", resource: "mail.message", events: ["mail.message.arrived", "mail.message.sent"] }] },
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS, INBOX_FORWARD, LOCAL_MAILBOXES],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...IDENTITY, lookup: "on-use" }, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...IDENTITY, lookup: "on-use" }, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     privileges: [
       {
         id: "mail.policy.manage",
@@ -252,6 +252,7 @@ export const mail = {
     const tasks = services.find(TASKS);
     const service = createMail({
       ...(tasks && { undo: { tasks, cipher: sealer(() => secretKey(context.config.secretKey, join(context.config.data, "secret.key"))) } }),
+      directory: () => services.find(ADDRESS_BOOK_DIRECTORY),
       memberships, adminPrivileges: services.find(ADMIN_PRIVILEGES), addressBook: () => services.find(ADDRESS_BOOK), trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
       settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions, storageQuota,
       get aiDisclosure() { return services.find(AI_DISCLOSURE_PORT); },

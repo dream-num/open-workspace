@@ -1,19 +1,15 @@
 import { kindById } from "@open-workspace/client-core/apps";
-import { File } from "@open-workspace/client-core/ui/icons";
+import { uploadIcon } from "@open-workspace/client-core/uploads";
 import type { FileAccessCheck, FileRecipientWithout } from "@open-workspace/core/file-sending";
 import type { MailCardCheck } from "@open-workspace/mail-contracts";
 
-/*
- * A Drive file's icon on its card in a message and in the composer (E4; MAIL-050, MAIL-051): the one its app declares
- * for its kind, and the plain file for a kind no app opens, such as an uploaded file.
- */
-export const kindIcon = (kind: string | undefined) => (kind ? kindById(kind)?.icon : undefined) ?? File;
+/** Native files use their app icon. Uploads use the same format marks as Drive and mail attachments. */
+export const cardIcon = (kind: string | undefined, name: string, mediaType?: string) =>
+  (kind && kind !== "upload" ? kindById(kind)?.icon : undefined) ?? uploadIcon({ name, mediaType });
 
 /**
  * What Mail found of who may open each card (MAIL-050), as the workspace's dialog of who cannot open a file reads it
- * (OD3): a person of the organization who may not can be given access through Drive where the file permits it. Whose an
- * address is that no mailbox here has, the workspace does not know: it says so, and offers them nothing. Those outside
- * the organization are people from outside as well.
+ * (OD3): offer sharing only for resolved users where the file permits it. An unresolved address gets a warning.
  */
 export function cardAccessOf(checks: readonly MailCardCheck[]): FileAccessCheck {
   let external = false;

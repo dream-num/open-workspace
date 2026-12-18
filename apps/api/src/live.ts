@@ -54,6 +54,7 @@ export async function serveLive(context: ServerContext, options: {
     ? Math.max(1, Math.floor(config.databasePool / 2)) : 1;
   const hub = createLiveHub({
     remoteReads: remote?.read,
+    gatewayPacing: true,
     source: options.events, history: options.events, definitions: () => options.events.definitions(), authorization: options.authorization,
     modulesOff: options.modulesOff, router: config.liveRouter, localBinding: options.localBinding,
     credentialPages,

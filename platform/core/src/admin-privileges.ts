@@ -63,6 +63,7 @@ export const adminPrivilegeIds = {
   modelsReleasePromote: "models.release.promote",
   modelsTraceRead: "models.trace.read",
   notificationsAttentionAdmin: "notifications.attention.admin",
+  officeLibraryManage: "office.library.manage",
   officeTemplatesManage: "office.templates.manage",
   organizationDirectoryManage: "organization.directory.manage",
   organizationGroupsManage: "organization.groups.manage",

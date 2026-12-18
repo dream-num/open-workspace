@@ -42,6 +42,8 @@ export interface DesiredBaseField {
   questionId: string;
   /** Existing bound Base field id when already mapped. */
   fieldId?: string;
+  /** Picked from the table. Validate the binding without changing the column. */
+  linkedField?: boolean;
   /** Display name of the field in the smart table. */
   name: string;
   /** Univer Base field type. */
@@ -68,6 +70,8 @@ export interface ScopedBaseRecordWrite {
   recordId?: string;
   /** Validated field values keyed by Univer Base field id (ONLY fields declared on the form). */
   valuesByFieldId: Record<string, unknown>;
+  /** Recheck selected columns against the current revision before writing answers. */
+  linkedFields?: DesiredBaseField[];
   /** Correlation/request context for publishing `files.file.saved` / `office.document.changed` events. */
   context: ExecutionContext;
 }
@@ -93,7 +97,13 @@ export interface LinkedSheetSyncRequest {
 
 export interface OfficeFormsPort {
   /** Reads the schema (tableId, tableName, fields) of an existing smart table (`base`) file the caller may read. */
-  readBaseSchema(caller: Caller, baseFileId: string, tableId?: string): Promise<{ tableId: string; tableName: string; fields: BaseTableFieldSummary[] }>;
+  readBaseSchema(caller: Caller, baseFileId: string, tableId?: string): Promise<{
+    name: string;
+    tables: { id: string; name: string }[];
+    tableId: string;
+    tableName: string;
+    fields: BaseTableFieldSummary[];
+  }>;
   /**
    * Ensures the bound smart table (`base`) has a table and fields matching `fields` 1:1 (adding missing fields,
    * renaming changed titles, and adding missing select options). Requires `edit` on `baseFileId`.

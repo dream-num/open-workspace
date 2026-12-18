@@ -12,8 +12,9 @@ export function answerBlock(source: string) {
   const start = lines[0].trimEnd();
   const body = lines.slice(1, -1).join("\n");
   if (!body.trim() || /^ *```/m.test(body)) return;
-  if (start === "```workspace-view") {
-    const view = visual(body);
+  const form = start === "```workspace-form";
+  if (start === "```workspace-view" || form) {
+    const view = visual(body, form ? "form" : undefined);
     return view && { kind: "visual" as const, view };
   }
   if (start === "```workspace-html" && body.length <= 48_000) return { kind: "page" as const, html: body };
@@ -29,9 +30,23 @@ export function answerBlock(source: string) {
   return { kind: "choices", options } as const;
 }
 
+/** Some compatible providers put a reasoning preface in the text channel.
+ * An orphan closing marker must be on a line of its own. Preserve code examples. */
+export function answerBody(source: string): string {
+  if (!source.includes("<think>") && !source.includes("</think>")) return source;
+  const start = source.trimStart();
+  if (start.startsWith("<think>")) {
+    const end = start.indexOf("</think>");
+    return end < 0 ? "" : start.slice(end + "</think>".length).trimStart();
+  }
+  const marker = /^[ \t]*<\/think>[ \t]*\r?$/m.exec(source);
+  if (!marker || /^[ \t]*(?:```|~~~)/m.test(source.slice(0, marker.index))) return source;
+  return source.slice(marker.index + marker[0].length).trimStart();
+}
+
 /** Keep ordinary code intact when copying, but omit it when speaking. Neither needs the local control tags. */
 export function answerText(markdown: string, omitCode = false): string {
-  return markdown.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*(?=\r?$)|(?![\s\S]))/gm, source => {
+  return answerBody(markdown).replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*(?=\r?$)|(?![\s\S]))/gm, source => {
     const block = answerBlock(source);
     if (block?.kind === "visual") return visualText(block.view);
     if (block?.kind === "page") return omitCode ? "" : block.html;

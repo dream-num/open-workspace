@@ -38,27 +38,34 @@ function item(value: unknown): value is Item {
 }
 
 /** Only return properties the renderer consumes. Invalid or oversized data stays a code example. */
-export function visual(source: string): Visual | undefined {
+export function visual(source: string, impliedKind?: "form"): Visual | undefined {
   if (source.length > 24_000) return;
   let value: unknown;
   try { value = JSON.parse(source); } catch { return; }
   if (!record(value) || !short(value.title)) return;
-  const { kind, title, items, fields, labels: axis, series, unit } = value;
-  switch (kind) {
-    case "line":
-    case "bar":
-    case "pie": {
-      if (!labels(axis, kind === "pie" ? 8 : 24) || !list(series, 6)) return;
-      if (unit !== undefined && (typeof unit !== "string" || unit.length > 20)) return;
-      const data: Series[] = [];
-      for (const row of series) {
-        if (!record(row) || !short(row.name, 60) || !Array.isArray(row.values) || row.values.length !== axis.length) return;
-        if (!row.values.every(n => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER)) return;
-        if (kind === "pie" && (row.values.some(n => n < 0) || !row.values.some(n => n > 0))) return;
-        data.push({ name: row.name, values: row.values });
-      }
-      return { kind, title, labels: axis, series: data, unit };
+  // Some providers put the form kind on the fence. Still require the same validated fields.
+  if (impliedKind && value.kind !== undefined && value.kind !== impliedKind) return;
+  const { kind = impliedKind, title, items, fields, labels: axis, series, unit } = value;
+  // Numeric comparisons sometimes arrive as a chart matrix. Validate the matrix
+  // before transposing it into one text column per option.
+  if (kind === "bar" || kind === "line" || kind === "pie" || (kind === "columns" && items === undefined)) {
+    if (!labels(axis, kind === "pie" ? 8 : kind === "columns" ? 12 : 24) || !list(series, 6)) return;
+    if (unit !== undefined && (typeof unit !== "string" || unit.length > 20)) return;
+    const data: Series[] = [];
+    for (const row of series) {
+      if (!record(row) || !short(row.name, 60) || !Array.isArray(row.values) || row.values.length !== axis.length) return;
+      if (!row.values.every(n => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER)) return;
+      if (kind === "pie" && (row.values.some(n => n < 0) || !row.values.some(n => n > 0))) return;
+      data.push({ name: row.name, values: row.values });
     }
+    if (kind === "columns") {
+      return { kind, title, items: axis.map((label, i) => ({
+        label, text: data.map(row => row.name + ": " + row.values[i] + (unit ?? "")).join("\n"),
+      })) };
+    }
+    return { kind, title, labels: axis, series: data, unit };
+  }
+  switch (kind) {
     case "form":
       if (list(fields, 8) && fields.every(field) && labels(fields.map(f => f.label), 8)) return { kind, title, fields };
       return;
@@ -67,8 +74,13 @@ export function visual(source: string): Visual | undefined {
     case "columns":
     case "tabs":
     case "details":
-    case "gallery":
-      if (list(items, 12) && items.every(item) && (kind !== "gallery" || items.every(i => i.image))) return { kind, title, items };
+    case "gallery": {
+      if (!list(items, 12)) return;
+      // Some timelines name the date field directly. Validate it as a label before display or copy.
+      const entries = kind === "timeline" ? items.map(entry =>
+        record(entry) && entry.label === undefined ? { ...entry, label: entry.date } : entry) : items;
+      if (entries.every(item) && (kind !== "gallery" || entries.every(i => i.image))) return { kind, title, items: entries };
+    }
   }
 }
 

@@ -21,6 +21,18 @@ export function requiresAdminAudit(prompt: string) {
   return /\b(?:admin_audit_list|audit (?:logs?|trails?))\b|\u5ba1\u8ba1\u65e5\u5fd7|\u5be9\u8a08\u65e5\u8a8c/iu.test(prompt);
 }
 
+/** Distinguish administering a list from searching it or sending a message to it. */
+export function groupMailPolicy(prompt: string) {
+  const list = /\b(?:group (?:e?mail(?:box)?|address)|(?:distribution|mailing) list)s?\b|\u7fa4(?:\u7ec4|\u7d44)?(?:[\u90ae\u90f5][\u7bb1\u4ef6]|\u5730\u5740)|[\u90ae\u90f5]\u4ef6\u5217\u8868/iu;
+  const policy = /\b(?:configure|set up|enable|disable|settings?|permissions?|polic(?:y|ies)|external (?:senders?|delivery|mail)|send as|reply-to)\b|\u914d[\u7f6e\u597d]|\u8bbe\u7f6e|[\u542f\u505c]\u7528|\u6743\u9650|\u7b56\u7565|\u89c4\u5219|\u4ee3\u53d1|\u5916\u90e8(?:\u6765\u4fe1|\u6536\u4fe1|\u53d1\u4ef6\u4eba)/iu;
+  return list.test(prompt) && policy.test(prompt);
+}
+
+/** A written preview must not turn into a pending execution request. */
+export function groupMailPreview(prompt: string) {
+  return /\b(?:preview only|(?:plan|proposal) first|wait for (?:my )?(?:approval|confirmation)|do not (?:apply|make changes|modify) (?:yet|anything))\b|\u7b49\u6211\u786e\u8ba4|\u5148[^.!?\u3002\uff01\uff1f\n]{0,24}\u65b9\u6848|(?:\u5148|\u73b0\u5728|\u6682\u65f6)\u4e0d\u8981(?:\u4fee\u6539|\u6539\u52a8)/iu.test(prompt);
+}
+
 /** Use the same bilingual search intents for catalog priority and model lookups. */
 export function requestedSearches(query: string) {
   const searches = new Set<string>();

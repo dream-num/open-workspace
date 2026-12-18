@@ -19,7 +19,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { AppliedSkill, OrganizationSkillSnapshot, RefusedSkill, ResolvedRoleSkill, Skills as SkillsPort } from "@open-workspace/server-core/skills";
-import { skillText, type ServerSkill, type ServerSkills } from "@open-workspace/server-core/server-skills";
+import { capabilitiesNamed, skillText, type ServerSkill, type ServerSkills } from "@open-workspace/server-core/server-skills";
 import type { CopilotRepository, StoredSkill } from "./repository.ts";
 import { resolveSkillTemplate, skillTemplates } from "./skill-templates.ts";
 
@@ -643,9 +643,17 @@ export const SERVER_SKILLS_PER_RUN = 2;
 const GENERIC_NAME = new Set(["admin", "works", "files"]);
 
 /** A server skill as a run is given it: in full, with its capabilities named as the run's tools. */
-export interface ServerSkillForRun { name: string; description: string; audience: ServerSkill["audience"]; text?: string; how?: "named" | "fits" }
+export interface ServerSkillForRun {
+  name: string;
+  description: string;
+  audience: ServerSkill["audience"];
+  text?: string;
+  how?: "named" | "fits";
+  /** Prioritize existing tools for discovery without inlining the runbook or granting any access. */
+  capabilities?: string[];
+}
 
-export function serverSkillsForRun(registry: Pick<ServerSkills, "for"> | undefined, context: ExecutionContext & { adminAccess?: boolean }, prompt: string): ServerSkillForRun[] {
+export function serverSkillsForRun(registry: Pick<ServerSkills, "for"> | undefined, context: ExecutionContext & { adminAccess?: boolean }, prompt: string, discover?: string): ServerSkillForRun[] {
   if (!registry) return [];
   const told = registry.for({
     scopes: context.scopes,
@@ -661,6 +669,7 @@ export function serverSkillsForRun(registry: Pick<ServerSkills, "for"> | undefin
     const read = chosen.includes(skill);
     return {
       name: skill.name, description: skill.description, audience: skill.audience,
+      ...(skill.name === discover && { capabilities: capabilitiesNamed(skill.text) }),
       ...(read ? { text: skillText(skill.text, "mcp"), how: named.has(skill.name) ? "named" as const : "fits" as const } : {}),
     };
   });

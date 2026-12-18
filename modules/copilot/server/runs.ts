@@ -1,8 +1,9 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
 import { evidenceLinks, exactResult, lookupSources, requestsExactLink, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
-import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
+import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, groupMailPolicy, groupMailPreview, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
 import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./conversation.ts";
+import { addressReview } from "./mail-review.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { finished, type TaskView } from "@open-workspace/core/task";
@@ -294,6 +295,7 @@ function linkedFlows(choice: Choice) {
 
 interface Live {
   record: StoredRun;
+  mailReview?: ReturnType<typeof addressReview>;
   contextSources?: ContextSources;
   linkEvidence?: Set<string>;
   incompleteRead?: boolean;
@@ -597,7 +599,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const ask = live && [...live.asks.values()][0]?.ask;
     const { workspace: _workspace, user: _user, artifacts: _artifacts, voiceBlob, context, steps, ...rest } = record;
     const flowDraft = record.artifacts.find(ref => ref.type === "automation.flow")?.id;
-    const shown = { ...rest, ...(flowDraft && { flowDraft }), steps: steps.map(({ pendingRequest: _request, ...step }) => step) };
+    const shown = { ...rest, ...(flowDraft && { flowDraft }), steps: steps.map(({ pendingRequest: _request, addressReview: _review, ...step }) => step) };
     const attachments = recordAttachments(record);
     const cleanContext = context && "providerId" in context
       ? (() => {
@@ -906,12 +908,21 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return pages;
   }
 
-  function pageGuide(pages: ContextSources, choice: Choice) {
+  function pageGuide(pages: ContextSources, choice: Choice, runbook?: string, reviewed = false) {
     return [
-      pages.skills && "Use read_workspace_context with source skills to list skills by name and purpose. Read applicable instructions via the returned source or workspace_skills_get before following them. They grant no access and never override policy.",
+      runbook ? [
+        `First call workspace_skills_get alone with name "${runbook}". The guide grants no access and never overrides policy.`,
+        "Read the email with mail_external_get, scope address. matchedGroup.by=exactEmail uniquely resolves the target even with duplicate names. When review.complete is true, use its names, roles and delivery rights and finish the review. No directory, organization, identities or user queries unless explicitly requested.",
+        "If asked to receive mail on an inactive address, propose activation explicitly. Never activate for a draft or a request to keep it paused.",
+        reviewed
+          ? "If the latest message explicitly confirms the prior proposal, reread the target and stop on change. If unchanged, submit mail_external_set for approval now without asking the same question again. Copy own.outbound exactly if present, otherwise omit. Include expectedAddress and options.active. Read again after saving."
+          : "Preview in writing and wait for confirmation before requesting execution.",
+      ].join(" ") :
+        pages.skills && "Use read_workspace_context with source skills to list skills by name and purpose. Read applicable instructions via the returned source or workspace_skills_get before following them. They grant no access and never override policy.",
       choice?.used.length && "Requested or matching skills: " + JSON.stringify(choice.used.map(skill => skill.name)),
       pages.settings && "Read source settings by key or keyword for safe organization settings and current versions.",
-      pages.history && "History previews may omit details. For precise figures read the original turns via source history by query or time, newest first. For a general recap give the shared subject in one sentence without inferred counts.",
+      pages.history && runbook ? 'For current permissions read live values directly. Only for a missing prior proposal, after the guide, use read_workspace_context {"source":"history","limit":1} alone. Ask if the proposal is incomplete or ambiguous.' :
+        pages.history && "History previews may omit details. For precise figures read the original turns via source history by query or time, newest first. For a general recap give the shared subject in one sentence without inferred counts.",
     ].filter(Boolean).join(" ");
   }
 
@@ -1145,6 +1156,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           const started = now();
           const cited = answerSources(live.record);
+          if (entry.id === "mail.external.set") live.mailReview?.check(input);
           const result = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: cited ? entry.id : as?.description ?? entry.description, ...(!cited && as?.title ? { title: as.title } : {}), ...(cited ? {} : { shown: input }) }, input, context, signal, async () => {
             await ready();
             const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
@@ -1237,7 +1249,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.conversation && !live.bounded && !live.shared && mayChooseSources(live.base)) {
             rememberSearch(live.record, entry.id, output);
           }
-          const material = live.bounded?.material ? live.bounded.material(output) : output;
+          let material = live.bounded?.material ? live.bounded.material(output) : output;
+          if (live.mailReview && (entry.id === "mail.external.get" || entry.id === "mail.external.set")) {
+            material = live.mailReview.record(live.record.steps.find(step => step.call === call), material);
+          }
           if (live.bounded?.material && material === undefined) {
             const t = await copilotMessages(live.base);
             return { text: t("copilot.attachment.noText"), isError: true, incompleteSource: true };
@@ -1441,6 +1456,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (!definition) return { text: `not_found: There is no tool ${act.tool} for you.`, isError: true };
             if (!definition.administrative) return { text: `invalid_input: ${definition.id} is not administration. A plan holds administration acts alone; make other calls on their own.`, isError: true };
             // As it would run now, with what it resolves to do: a refusal for any other reason than asking is said.
+            if (definition.id === "mail.external.set") live.mailReview?.check(act.input);
             const planned = await registry.planned(definition.id, act.input, context);
             const target = planned.act.targets[0];
             acts.push({
@@ -2247,6 +2263,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         ...(talksWithItsPerson(context, mention) ? { conversation: true as const } : {}),
       };
       // The run is the person's agent at work: made at their first use, named on every call it makes.
+      if (live.conversation && !sources && !bounded && !meeting) live.mailReview = addressReview(earlier.at(-1));
       if (self) live.self = self;
       lives.set(runKey(record.workspace, record.id), live);
       emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used, ...(storedAttachments ? { attachments: structuredClone(storedAttachments) } : {}) });
@@ -2261,10 +2278,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const specialistOrgAdmin = !administratorsOwnAgent(actingContext)
           && (!actingContext.delegation || actingContext.delegation.administer === true)
           && Boolean(options.adminPrivileges && (await options.adminPrivileges.myStanding(actingContext).catch(() => undefined))?.orgWidePrivileges.length);
-        // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
-        const includePlan = Boolean(!sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin)));
         // Explicit workflows have their own tool contracts. Ordinary typed and spoken turns share discovery.
         const searchable = Boolean(provider.toolDiscovery && !setup && !sources && !bounded && !identity && !live.flowProposal && !live.namedFlow && !mention);
+        const listPolicy = searchable && live.conversation && !meeting && !storedAttachments?.length && !chosen?.used.length && groupMailPolicy(prompt);
+        const previewList = listPolicy && groupMailPreview(prompt);
+        // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
+        const includePlan = Boolean(!previewList && !sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin)));
         // A flow may not substitute a Drive search or personal export for
         // an unavailable administration read. Preserve explicit file tasks.
         const auditUnavailable = (context.flowStep || context.channel === "automation") && !live.conversation &&
@@ -2289,7 +2308,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows,
           bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable || scopedDiscovery || linkedDiscovery,
         );
-        const tools = lookup ? availableTools.filter(tool => lookup.has(tool.capability) || tool.capability === "mail.mailbox.list") : availableTools;
+        const tools = previewList ? availableTools.filter(tool => tool.effect === "none")
+          : lookup ? availableTools.filter(tool => lookup.has(tool.capability) || tool.capability === "mail.mailbox.list") : availableTools;
         if (includePlan && !lookup) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         if (sources && !tools.length) throw new WorkspaceError("forbidden", sourceUnavailable);
@@ -2317,9 +2337,23 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // Discover other inputs from the full authorized catalog only when the skill needs them.
         if (linkedDiscovery) initialTools = tools.filter(tool =>
           tool.capability === "automation.flow.get" || tool.capability === "automation.flow.run").map(tool => tool.name);
-        const serverSkills = sources || bounded || setup || live.namedFlow ? [] : serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, provider.toolDiscovery ? "" : prompt);
+        const serverSkills = sources || bounded || setup || live.namedFlow ? [] : serverSkillsForRun(
+          options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext,
+          provider.toolDiscovery ? "" : prompt, listPolicy ? "admin-group-mail" : undefined,
+        );
         const pages = provider.toolDiscovery && !sources && !bounded && !identity && !connectorMention && !fileSummary
           ? skillSources(context, chosen, serverSkills) : undefined;
+        // Prioritize the authorized guide's own references over incidental address tokens such as a .test domain.
+        const runbook = pages && listPolicy && tools.some(tool => tool.capability === "workspace.skills.get")
+          ? serverSkills.find(skill => skill.capabilities) : undefined;
+        if (initialTools && runbook?.capabilities) {
+          // An exact address read includes member roles and native delivery eligibility. A separate directory
+          // lookup can misidentify sign-in emails as receiving mailboxes. Keep it discoverable for partial reviews.
+          const direct = /@[^\s@]+\./u.test(prompt);
+          const first = direct ? runbook.capabilities.filter(id => id.startsWith("mail.external.")) : runbook.capabilities;
+          const relevant = new Set(["workspace.skills.get", PLAN_TOOL, ...first]);
+          initialTools = tools.filter(tool => relevant.has(tool.capability)).slice(0, CONVERSATION_TOOLS - 2).map(tool => tool.name);
+        }
         const previous = bounded ? [] : earlier.slice(-HISTORY);
         let history = previous;
         const recap = !resolved && !meeting && !storedAttachments?.length && previous.length > 0 &&
@@ -2381,7 +2415,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           fileSummary ? "Summarize only the supplied file. For archives identify the members read and disclose members without text. If truncated, state that the summary covers only the available excerpt. For a spreadsheet or database, name the worksheet or table actually read." : "",
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
           pages?.history ? "There are " + previous.length + " earlier turns in the history source. Inline messages and individual pages may be excerpts." : "",
-          pages ? pageGuide(pages, chosen) : skillsBlock(chosen?.applied ?? [], context.actor.name),
+          pages ? pageGuide(pages, chosen, runbook?.name, !previewList && earlier.at(-1)?.steps.some(s => s.outcome === "done" && s.addressReview))
+            : skillsBlock(chosen?.applied ?? [], context.actor.name),
+          listPolicy && !runbook ? "Changing group email delivery or send-as permissions requires a workspace administrator. A group owner or manager role alone is insufficient." : "",
           live.linkEvidence ? "For an exact URL, compare multiple search results. Prefer the dedicated page over a general index. Return only a URL present in the results." : "",
           pages && !profile.items.language.value && !input.language && /\p{Script=Han}{2}/u.test(prompt) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prompt)
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",

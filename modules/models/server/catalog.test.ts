@@ -105,6 +105,12 @@ test("supportsReasoningEffort and reasoningProviderOptions target supported fami
   assert.deepEqual(reasoningProviderOptions({ family: "google" }, "gemini-2.5-pro", "low"), { google: { thinkingConfig: { thinkingBudget: 2048 } } });
   assert.deepEqual(reasoningProviderOptions({ family: "google" }, "gemini-2.5-pro", "medium"), { google: { thinkingConfig: { thinkingBudget: 8192 } } });
   assert.deepEqual(reasoningProviderOptions({ family: "google" }, "gemini-2.5-pro", "high"), { google: { thinkingConfig: { thinkingBudget: 24576 } } });
+  const bailian = { family: "openai-compatible", preset: "qwen" } as const;
+  assert.deepEqual(reasoningProviderOptions(bailian, "qwen3.7-plus", "off"), { connection: { enable_thinking: false } });
+  assert.equal(reasoningProviderOptions(bailian, "qwen3.7-plus"), undefined);
+  assert.equal(reasoningProviderOptions(bailian, "qwen3.7-plus", "high"), undefined);
+  assert.equal(reasoningProviderOptions(bailian, "unlisted", "off"), undefined);
+  assert.equal(reasoningProviderOptions({ family: "openai-compatible" }, "qwen3.7-plus", "off"), undefined);
   assert.equal(reasoningProviderOptions({ family: "openai-compatible", preset: "deepseek" }, "deepseek-reasoner", "high"), undefined);
   assert.equal(reasoningProviderOptions({ family: "openai-compatible", preset: "openrouter" }, "openai/o3", "high"), undefined);
   assert.equal(reasoningProviderOptions({ family: "deepl" }, "deepl-translation", "high"), undefined);

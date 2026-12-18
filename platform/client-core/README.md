@@ -25,6 +25,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+The optional file revision comparison accepts fixed labels for an exact revision pair. The file provider owns rendering and checks access to each revision.
+
 Apps can contribute `AgentIdentityFields` beside `AgentFace` (CA12). The host owns form state and saving. The controls load on demand.
 
 - The public client SDK that apps and modules' client packages build on

@@ -116,6 +116,8 @@ export interface FileRevisions {
     kind: string;
     left: number;
     right: number;
+    /** An attributed edit compares an exact pair. Do not offer other targets or imply either side is current. */
+    fixedLabels?: { left: string; right: string };
     leftSnapshot?: { fileId: string; kind: string; nativeRevision: number; snapshot: unknown };
     onClose(): void;
   }>;

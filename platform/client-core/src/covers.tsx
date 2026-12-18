@@ -1,6 +1,8 @@
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { kindById } from "./apps";
-import { contentRevision, type Kind, type WorkspaceFile } from "./model";
+import { Miniature } from "./Miniature";
+import { uploadTone } from "./uploads";
+import { contentRevision, isDocument, type Kind, type WorkspaceFile } from "./model";
 import { COVER_CROP, coverTargetFor, routes, serverStatus } from "./server";
 import { readContent, readCover, readFile, saveCover } from "./storage";
 
@@ -241,6 +243,24 @@ export function useCover(file: WorkspaceFile) {
   // The file object is new on every catalog read; only its identity, name, and content version matter here.
   }, [file.id, file.name, file.mediaType, revision, supported]);
   return supported ? shown.get(file.id) : undefined;
+}
+
+/** The same inset for native sheets and their uploaded counterparts on every file card. */
+export function coverMargins(file: WorkspaceFile) {
+  return kindById(file.kind)?.margins || (file.kind === "upload" && uploadTone(file) === "sheet");
+}
+
+/** Drive's catalog preview. Keep protected content out of both the renderer and the inline image path. */
+export function CatalogThumbnail({ file, children }: { file: WorkspaceFile; children: ReactNode }) {
+  if (isDocument(file.kind)) {
+    if (file.protected) return <Miniature kind={file.kind} templateId={file.templateId}/>;
+    return <Cover file={file}>{file.preview || file.templateId
+      ? <Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/>
+      : children}</Cover>;
+  }
+  if (file.protected) return <>{children}</>;
+  if (file.preview?.startsWith("data:image/")) return <img src={file.preview} alt="" loading="lazy" draggable={false}/>;
+  return hasCover(file) ? <Cover file={file}>{children}</Cover> : <>{children}</>;
 }
 
 /** Use the file kind's icon or fallback children until a saved file has a rendered image. */

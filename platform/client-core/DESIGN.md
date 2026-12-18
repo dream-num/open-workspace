@@ -12,6 +12,8 @@ The session's live channel owns one optional resource hint. Send it separately f
 
 ## Contracts
 
+A caller may provide fixed side labels for a version comparison when reviewing a specific change. The provider then compares the exact pair without retargeting either side.
+
 A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
 
 ```ts

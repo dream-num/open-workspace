@@ -99,6 +99,8 @@ Leaves for OD4: the other apps, Office's Insert › Image from Drive, and mentio
 
 ## Every step
 
+- [x] A registered file comparison can identify an exact change with fixed side labels. See the [agent review scenarios](../../tests/agent-review.spec.ts).
+
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.

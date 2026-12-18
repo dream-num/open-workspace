@@ -163,6 +163,8 @@ Copilot asks identity for one thing, as before: the agent's account. The account
 
 For COP-09 a successful Office creation or export can include `outputFile` on its step and `tool.ended` event. For a queued export this is the saved copy returned when its task finishes. The panel, full page and private conversation use this ID to resolve the current Drive file. An answer link alone cannot create a card. A standalone link to the same file yields to the card while references inside sentences remain in place. Older turns without an ID keep their links.
 
+Within one private answer, a creation reserves its folder, kind and trimmed name until failure or the end of the answer. A repeat after success points the model to the saved ID for corrections. Before creating a workbook the agent rejects simple range totals that include their own cell. The Office engine still owns formula evaluation.
+
 The card opens the file in another tab. Its actions start an unsent Mail or Chat draft. The destination composer owns recipient access checks and sending. Neither file bytes nor access grants are part of the handoff.
 
 ### Interactive answers and private notices (COP-08, COP-11, WSA-025)

@@ -63,6 +63,7 @@ import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
 import { copilotMessages } from "./run-messages.ts";
+import { reserveOfficeOutput } from "./office-output.ts";
 import { answerFormat, attachmentsBlock, instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
 import { attachmentReadCapability, enrichRunAttachments, isRasterImageType, loadAttachmentImages, recordAttachments, resolveTurnAttachments, selectedAttachment, titleUploads, uploadFolderOf, type AttachmentDocuments } from "./attachments.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
@@ -1050,6 +1051,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const personalMailbox = discover && !sources && !localOnly && !connector && searches.has("mail.message.search")
       && offered.some(entry => entry.id === "mail.mailbox.list");
     const filename = discover && (filenameQuery(live.record.prompt) ?? filenamePrefix(live.record.prompt));
+    const created = live.conversation && !live.bounded && !live.shared && !sources ? new Map<string, string>() : undefined;
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
       // Only the runtime has the private review hash. Keep the shared HTTP and MCP schema intact.
@@ -1102,6 +1104,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const supplied = as ? as.request(given) : given;
         // The audit's record of the call carries this request id: the note of it names the same, for My agents.
         let request: string | undefined;
+        let finishCreation: ReturnType<typeof reserveOfficeOutput>;
         try {
           if (entry.id === "chat.link.read") {
             const url = (given as { url?: unknown } | undefined)?.url;
@@ -1195,6 +1198,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const started = now();
           const cited = answerSources(live.record);
           if (entry.id === "mail.external.set" && live.mailReview) input = live.mailReview.check(input);
+          if (created && entry.id === "office.document.create") finishCreation = reserveOfficeOutput(created, input);
           const result = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: cited ? entry.id : as?.description ?? entry.description, ...(!cited && as?.title ? { title: as.title } : {}), ...(cited ? {} : { shown: input }) }, input, context, signal, async () => {
             const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
             if (refusal && !refusal.allow) {
@@ -1249,6 +1253,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const copy = task?.state === "done" && live.pendingExports?.delete(task.id) ? task.output : undefined;
           const file = copy ?? (entry.kind === "command" ? output : undefined);
           const made = flow ?? fileIn(file, live.record.workspace);
+          finishCreation?.(made?.id);
+          finishCreation = undefined;
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
           if (made && (copy || entry.id === "office.document.create" || entry.id === "office.document.export")) {
             if (live.conversation && !live.shared && !live.bounded && !sources) {
@@ -1382,6 +1388,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "failed", source: live.background.source, run: live.record.id, ...(request ? { request } : {}), reason: text }).catch(() => undefined);
           }
           return { text, isError: true };
+        } finally {
+          finishCreation?.();
         }
       },
     });

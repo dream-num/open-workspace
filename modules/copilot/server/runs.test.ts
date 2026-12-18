@@ -926,6 +926,46 @@ test("Office requests keep native creation and readback, with a separate path fo
   }
 });
 
+test("a private answer can retry a bad total but cannot create a second file over the same destination", async () => {
+  const catalog = registry([catalogTool("office.document.create", "office", "command")]);
+  const saved: string[] = [];
+  catalog.execute = async (_, input) => {
+    const { name, kind, folder } = input as { name: string; kind: string; folder?: string };
+    const id = "file-" + saved.length;
+    saved.push(id);
+    return { id, name, kind, parentId: folder ?? null };
+  };
+  const repository = memoryCopilot();
+  const runs = createRuns({
+    repository, registry: catalog, contexts, profiles, settings,
+    provider: {
+      ...scripted(async () => ({ answer: "Done.", state: "done" })),
+      start(_task, tools, hooks) {
+        return scripted(async () => {
+          const create = tools.find(tool => tool.capability === "office.document.create")!;
+          const signal = AbortSignal.timeout(5000);
+          const input = { name: "Stock", kind: "sheet", rows: [["Counts"], [3], [4], ["=SUM(A2:A3)"]] };
+          const bad = await create.execute("cycle", { ...input, rows: [[1], ["=SUM($A$1:$A$2)"]] }, signal);
+          const pair = await Promise.all(["first", "parallel"].map(call => create.execute(call, input, signal)));
+          const repeat = await create.execute("retry", { ...input, name: " Stock " }, signal);
+          const other = await create.execute("separate", { ...input, folder: "archive" }, signal);
+          return { answer: JSON.stringify([bad.text, pair.filter(result => !result.isError).length, repeat.text, other.isError]), state: "done" };
+        }).start(_task, tools, hooks);
+      },
+    },
+  });
+  try {
+    const started = await runs.start({ prompt: "Make a spreadsheet for each folder." }, ada);
+    for await (const _event of runs.follow(started.id, 0, ada, AbortSignal.timeout(5000))) { /* to its end */ }
+    const [bad, count, repeat, other] = JSON.parse((await repository.run("default", started.id))!.answer);
+    assert.match(bad, /includes itself/);
+    assert.equal(count, 1);
+    assert.match(repeat, /Already saved as file file-0/);
+    assert.equal(other, false);
+    assert.deepEqual(saved, ["file-0", "file-1"]);
+  } finally { runs.close(); }
+});
+
 test("a later task query records the completed Office copy, never an unrelated task's file", async () => {
   const catalog = registry([
     { ...catalogTool("office.document.export", "office", "command"), acts: [{ act: "export", resource: "drive.file", target: "id" }] },

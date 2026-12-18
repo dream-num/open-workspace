@@ -1,3 +1,4 @@
+import type { SkillToken } from "./PromptDraft";
 import { useSyncExternalStore } from "react";
 import { currentSession, session as whoIsHere } from "@open-workspace/client-core/account";
 import { callCapability, capabilityLabelKey, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -102,7 +103,7 @@ export const running = (conversation: Conversation) => conversation.turns.find((
 export function createConversationStore(mode: "regular" | "setup" | "identity" | "private") {
   const voiceOwner = Symbol(mode);
   // The panel and full page take turns editing the same unsent question in this tab.
-  const draft: { current?: { scope: string; text: string; dictated: boolean; selected: RunSourceSelection[] } } = {};
+  const draft: { current?: { scope: string; text: string; tokens?: SkillToken[]; dictated: boolean; selected: RunSourceSelection[] } } = {};
   let generation = 0;
   let state: Conversation = { turns: [] };
   // The id of the conversation the first message will begin, once a file was uploaded for it: both go to one place.

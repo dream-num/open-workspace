@@ -5,7 +5,7 @@ import { Button } from "@open-workspace/client-core/ui/Button";
 import { Card } from "@open-workspace/client-core/ui/Card";
 import { appById, appName } from "@open-workspace/client-core/apps";
 import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
-import { UserText } from "@open-workspace/client-core/text";
+import { composing, UserText } from "@open-workspace/client-core/text";
 import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
@@ -15,7 +15,7 @@ import { ADMIN_CONTEXT_PROVIDER, clearSecretaryFocus, consumeSecretaryPrompt, de
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
-import { ArrowUp, AtSign, Build, CircleAlert, CircleCheck, Clock3, CloudUpload, FileText, HardDrive, Layers, MessageSquare, Mic, Pencil, Pin, PinOff, Plus, Presentation, ProgressActivity, RefreshCw, ShieldCheck, SpellCheck, Stop, StopCircle, TriangleAlert, Upload, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowUp, Build, CircleAlert, CircleCheck, Clock3, CloudUpload, FileText, FolderOpen, Layers, MessageSquare, Mic, Paperclip, Pencil, Pin, PinOff, Plus, Presentation, ProgressActivity, RefreshCw, ShieldCheck, SpellCheck, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { MAX_COPILOT_ATTACHMENTS, PendingAttachmentTray, TurnAttachments, type PendingAttachment } from "./AttachmentCards";
@@ -45,10 +45,12 @@ import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
 import { NoticeCard } from "./NoticeCard";
 import { DocumentSources } from "./DocumentSources";
-import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
+import { PromptField, usePromptDraft } from "./PromptDraft";
+import { PromptText, SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
+import { SkillIcon } from "./SkillChip";
 import { useSkills } from "./skill-store";
 import { TimeNote } from "./TimeNote";
-import { SelectedSources, SourceCitations, SourcePicker, SourceTrigger } from "./TurnSources";
+import { SelectedSources, SourceCitations, SourcePicker } from "./TurnSources";
 import { saveSourceDraft, sourceKey, takeSourceDraft, useSourceRefresh, useTurnSources, type SourceOption } from "./turn-sources";
 
 /*
@@ -93,12 +95,10 @@ function useActiveContext(enabled: boolean) {
   return { resolved: enabled && checked?.generation === generation ? checked.resolved : undefined, selection, generation, provider };
 }
 
-function SourceBar({ active, binding, disabled, store }: {
-  active: ReturnType<typeof useActiveContext>; binding?: Binding; disabled: boolean; store: typeof conversationStore;
+function SourceBar({ active, source, binding, disabled, store }: {
+  active: ReturnType<typeof useActiveContext>; source: Binding; binding?: Binding; disabled: boolean; store: typeof conversationStore;
 }) {
   const t = useT();
-  const source = binding ?? (active.resolved && pinPage(active.resolved));
-  if (!source) return <ContextChip {...active}/>;
   const thread = source.surface.surfaceId === "chat:thread";
   const name = thread ? t("copilot.context.thread", { name: source.name }) : source.name;
   const label = binding ? t("copilot.context.pinned", { name }) : t("copilot.context.follows", { name });
@@ -122,10 +122,6 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
   const app = resolved ? appById(resolved.moduleId) : undefined;
   const appLabel = (app ? appName(app) : resolved?.moduleId ?? "").trim();
   const fallbackSight = () => appLabel ? t("copilot.sight.app", { app: appLabel }) : t("copilot.sight.page");
-  if (resolved && hasDriveDocuments(resolved)) return <details className="cp-context cp-source-list">
-    <summary>{t("copilot.sight.driveDocuments", { count: resolved.resources.length })}</summary>
-    <ul>{resolved.resources.map(({ ref, name }) => <li key={ref.id}>{name ?? ref.id}</li>)}</ul>
-  </details>;
   const adminCtx = resolved?.adminContext;
   if (resolved && (adminCtx || resolved.providerId === ADMIN_CONTEXT_PROVIDER)) {
     const label = adminCtx?.openIncidentId ? t("copilot.sight.adminIncident", { id: adminCtx.openIncidentId })
@@ -330,7 +326,7 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
     <TurnAttachments attachments={run.attachments}/>
     <p className="cp-prompt" data-input={run.input ?? "text"}>
       {run.input === "voice" && <span className="cp-spoken" role="img" aria-label={t("copilot.spoken")} title={t("copilot.spoken")}><Mic size={16} aria-hidden="true"/></span>}
-      {run.prompt}
+      <PromptText run={run}/>
     </p>
     {run.voiceMessage && <AgentVoicePlayer run={run}/>}
     {working && target && run.target?.name && <p className="cp-target" role="status">{t("copilot.workingOn", { name: run.target.name })}</p>}
@@ -430,7 +426,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const conversation = useConversation();
   const available = useAvailability();
   const setupNeeded = available?.state === "not_enabled" || available?.state === "not_configured";
-  const [draft, setDraft] = useState("");
+  const prompt = usePromptDraft(edited);
+  const { text: draft, tokens, field } = prompt;
   const [picking, setPicking] = useState(false);
   const identity = sessionScope(who);
   const scope = !setupStore && identity && who?.principal?.workspace?.role !== "guest"
@@ -555,7 +552,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     if (!saved) {
       const pending = store.draft.current;
       if (pending?.scope === scope) {
-        setDraft(pending.text);
+        prompt.reset(pending.text, pending.tokens);
         setDictated(pending.dictated);
         setSelected(pending.selected);
       }
@@ -565,14 +562,14 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       void store.open(saved.session);
       previousGeneration.current = store.generation;
     }
-    setDraft(saved.text);
+    prompt.reset(saved.text, saved.tokens);
     setDictated(saved.dictated);
     setSelected(saved.selected);
     setPicking(true);
   }, [scope, setSelected, store]);
   const beforeAuthorize = () => {
     if (!scope) throw new Error(t("copilot.source.saveFailed"));
-    try { saveSourceDraft({ scope, session: privateThread ? undefined : conversation.session, text: draft, dictated, selected: turnSources.selected }); }
+    try { saveSourceDraft({ scope, session: privateThread ? undefined : conversation.session, text: draft, tokens, dictated, selected: turnSources.selected }); }
     catch { throw new Error(t("copilot.source.saveFailed")); }
   };
   // A tidied transcript waiting to be sent or undone, and whether the model is still at it (VOI-013).
@@ -601,7 +598,6 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   }, [plusOpen]);
   const end = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
-  const field = useRef<HTMLTextAreaElement>(null);
   const going = running(conversation);
   const { agent } = useAgent();
   const { skills: loadedSkills } = useSkills();
@@ -657,7 +653,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   }
   function resetComposer(text: string) {
     settleVoice();
-    setDraft(text);
+    prompt.reset(text);
     setDictated(false);
     setSelected([]);
     setSources(undefined);
@@ -676,14 +672,14 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   useEffect(() => {
     if (setupStore || privateThread || !sessionReady) return;
     const take = () => {
-      const prompt = consumeSecretaryPrompt();
-      if (prompt !== undefined) {
-        if (typeof prompt === "object" && "summarize" in prompt) {
+      const requested = consumeSecretaryPrompt();
+      if (requested !== undefined) {
+        if (typeof requested === "object" && "summarize" in requested) {
           atEnd.current = true;
-          void say(prompt.prompt, "text", undefined, undefined, { attachments: [prompt.summarize], summarizeAttachment: true });
-        } else if (typeof prompt === "object") setDraft(current => current || prompt.starter);
-        else if (prompt) resetComposer(prompt);
-        requestAnimationFrame(() => field.current?.focus());
+          void say(requested.prompt, "text", undefined, undefined, { attachments: [requested.summarize], summarizeAttachment: true });
+        } else if (typeof requested === "object") prompt.fillIfEmpty(requested.starter);
+        else if (requested) resetComposer(requested);
+        requestAnimationFrame(prompt.focus);
       }
     };
     take();
@@ -717,8 +713,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     if (!scope || privateThread || previousGeneration.current !== store.generation) return;
     // Never offer an in-flight question twice or silently drop a file it depends on.
     store.draft.current = !submitting && !attachments.length && !documents.length && (draft || limited)
-      ? { scope, text: draft, dictated, selected: turnSources.selected } : undefined;
-  }, [store, scope, privateThread, submitting, draft, dictated, limited, turnSources.selected, attachments.length, documents.length]);
+      ? { scope, text: draft, tokens, dictated, selected: turnSources.selected } : undefined;
+  }, [store, scope, privateThread, submitting, draft, tokens, dictated, limited, turnSources.selected, attachments.length, documents.length]);
   const hasUploadingAttachments = attachments.some((item) => item.uploading);
   const readyAttachments: RunAttachment[] = useMemo(
     () => attachments
@@ -860,7 +856,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     setDragActive(false);
     if (event.dataTransfer.files?.length) void uploadLocalFiles(event.dataTransfer.files);
   };
-  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+  const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
     if (!canAttach) return;
     const dt = event.clipboardData;
     if (!dt) return;
@@ -895,12 +891,12 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       setSubmitting(true);
       void say(effectiveText, input, undefined, undefined, { sourceSelection: turnSources.selected }).then(accepted => {
         if (accepted) resetComposer("");
-      }).finally(() => { setSubmitting(false); requestAnimationFrame(() => field.current?.focus()); });
+      }).finally(() => { setSubmitting(false); requestAnimationFrame(prompt.focus); });
       return true;
     }
     // Sending settles a proposal: what stands in the composer goes, and the words as said are let go.
     settleVoice();
-    setDraft("");
+    prompt.reset("");
     setDictated(false);
     clearAttachments();
     if (!action && !going && driveSelection) {
@@ -911,26 +907,25 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     } else {
       void say(effectiveText, input, action, action ? active.generation : undefined, outgoingAttachments ? { attachments: outgoingAttachments } : undefined);
     }
-    field.current?.focus();
+    requestAnimationFrame(prompt.focus);
     return true;
   };
-  const send = (text = draft, input: PromptInput = dictated ? "voice" : "text", action?: SurfaceAction) => {
+  const send = (text = prompt.serialize(), input: PromptInput = dictated ? "voice" : "text", action?: SurfaceAction) => {
     // The voice input keeps its last word, "Transcript ready to review", until it is used again. Once the composer
     // has sent that text the word is no longer true, and the component has no way to be told: it starts afresh.
     if (deliver(text, input, action)) setSends((count) => count + 1);
   };
-  const write = (text: string) => {
-    setDraft(text);
+  function edited(text: string) {
     // The person's own edit stands: an answer of the tidying model that is still on its way is not put over it.
     if (tidying) { settled.current += 1; setTidying(false); }
     if (!text.trim()) { setDictated(false); setProposal(undefined); }
-  };
+  }
   /** Goes back to the words as they were said. Nothing is sent: the person sends them, or edits them first. */
   const undoTidy = () => {
     if (!proposal) return;
-    setDraft(proposal.spoken);
+    prompt.update(proposal.spoken);
     setProposal(undefined);
-    field.current?.focus();
+    prompt.focus();
   };
   /**
    * What the voice input hands back: the composer's whole text, to send now or to keep for review. Where the
@@ -938,10 +933,10 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
    * is a proposal: it waits in the composer, with the words as said beside it, until the person sends or undoes it,
    * whatever the ending. When it changes nothing, or cannot be had, the words go as they would without tidying.
    */
-  const heard = (text: string, ending: VoiceEnding, _cursor?: number, said?: VoiceHeard) => {
+  const heard = (text: string, ending: VoiceEnding, cursor: number, said: VoiceHeard) => {
     const land = () => {
-      if (ending === "send") return void deliver(text, "voice");
-      setDraft(text);
+      if (ending === "send") return void deliver(prompt.serialize(text), "voice");
+      prompt.update(text, cursor);
       setDictated(true);
     };
     settled.current += 1;
@@ -951,7 +946,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     // The words as said are in the composer while the model works. Ended with Send, the voice input's own last
     // word, "Sent", would not be true of them, so it starts afresh; ended with Stop, at its limit or by a failure,
     // its word is why the words are there to review, and stays.
-    setDraft(text);
+    prompt.update(text, cursor);
     setDictated(true);
     setTidying(true);
     if (ending === "send") setSends((count) => count + 1);
@@ -961,12 +956,12 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
         if (mine !== settled.current) return;
         setTidying(false);
         if (!made) return land();
-        setDraft(made.tidied);
+        prompt.update(made.tidied);
         setProposal(made);
-        field.current?.focus();
+        prompt.focus();
       });
   };
-  const mention = useSkillMention(draft, field, offerSources && !sourceConflict && !picking ? {
+  const mention = useSkillMention(prompt, offerSources && !sourceConflict && !picking ? {
     onlySources: limited,
     options: (turnSources.catalog?.entries ?? []).filter(option => !turnSources.chosen.has(sourceKey(option.selection)) && turnSources.canAdd(option)),
     add: turnSources.add,
@@ -976,25 +971,13 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     const el = field.current;
     const pos = el?.selectionStart ?? draft.length;
     const before = draft.slice(0, pos);
-    const after = draft.slice(el?.selectionEnd ?? pos);
     const prefix = before && !/\s$/.test(before) ? " " : "";
-    const next = `${before}${prefix}@${after}`;
-    const caret = before.length + prefix.length + 1;
-    write(next);
-    requestAnimationFrame(() => {
-      const target = field.current;
-      if (!target) return;
-      target.focus();
-      target.setSelectionRange(caret, caret);
-      mention.follow();
-    });
+    prompt.replace(pos, el?.selectionEnd ?? pos, prefix + "@");
   };
-  const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // While the microphone listens, Enter ends the listening and is the voice input's: it has taken the key already.
-    if (event.defaultPrevented) return;
-    const taken = mention.keys(event);
-    if (taken !== false) { if (taken !== undefined) write(taken); return; }
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
+  const keys = (event: KeyboardEvent<HTMLElement>) => {
+    // The microphone owns Enter while it listens.
+    if (event.defaultPrevented || composing(event) || prompt.keys(event) || mention.keys(event)) return;
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); }
   };
   // Names likely to be said, for engines that take hints: what is open (VOI-009).
   const hints = conversation.binding ? [conversation.binding.name.slice(0, VOICE_LIMITS.hintLength)] : (active.resolved?.resources ?? []).flatMap((entry) => entry.name ? [entry.name.slice(0, VOICE_LIMITS.hintLength)] : []).slice(0, VOICE_LIMITS.hints);
@@ -1086,6 +1069,12 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
               ? <SlideNarration deck={planning.deck} onClose={() => setPlanning(undefined)}/>
               : <SlideDraft deck={planning.deck} onClose={() => setPlanning(undefined)}/>}</div>;
   if (conversation.opening) return <p className="cp-history-empty" role="status">{t("copilot.loading")}</p>;
+  // Keep actions above the field. Read-only context shares the notice below it.
+  const searchOnly = limited && !going;
+  const removeSources = searchOnly ? t("copilot.source.removeSources") : undefined;
+  const showPage = !privateThread && !searchOnly;
+  const source = showPage ? conversation.binding ?? (active.resolved && pinPage(active.resolved)) : undefined;
+  const files = showPage && !source && active.resolved && hasDriveDocuments(active.resolved) ? active.resolved.resources : undefined;
   return <div
     className={`cp-conversation ${wide ? "cp-wide" : ""}`}
     onDragEnter={handleDragEnter}
@@ -1197,25 +1186,19 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
               className="cp-chip cp-chip-skill"
               title={skill.description}
               onClick={() => {
-                write(`@${skill.name} `);
-                requestAnimationFrame(() => {
-                  const el = field.current;
-                  if (!el) return;
-                  el.focus();
-                  const pos = el.value.length;
-                  el.setSelectionRange(pos, pos);
-                });
+                const start = field.current?.selectionStart ?? draft.length;
+                const prefix = start && !/\s/.test(draft[start - 1]) ? " " : "";
+                prompt.replace(start, field.current?.selectionEnd ?? start, prefix + `@${skill.name} `, true);
               }}
             >
-              <AtSign size={14} aria-hidden="true"/>
+              <SkillIcon size={14}/>
               <span>{skill.name}</span>
             </button>)}
           </div>
         </div>}
       </div>}
       <InsertReply.Provider value={blocked || submitting ? undefined : reply => {
-        write(draft ? draft + "\n" + reply : reply);
-        requestAnimationFrame(() => field.current?.focus());
+        prompt.replace(draft.length, draft.length, draft ? "\n" + reply : reply);
       }}>
         {entries.map(entry => entry.node)}
       </InsertReply.Provider>
@@ -1250,9 +1233,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     {mailbox && !blocked && !going && <MailboxQuestion key={mailbox} mailbox={mailbox}/>}
     {currentDoc && !blocked && !going && <DocumentSources key={currentDoc} current={currentDoc} selected={documents}
       onChange={ids => setSources({ generation: active.generation, ids })}/>}
-    {offerSources && picking && <SourcePicker sources={turnSources} returnHash={privateThread ? location.hash : "#/copilot"} close={() => { setPicking(false); requestAnimationFrame(() => field.current?.focus()); }} beforeAuthorize={beforeAuthorize}/>}
-    {!picking && <SkillMenu mention={mention} onPick={write}/>}
-    {offerSources && <SelectedSources sources={turnSources} disabled={submitting}/>}
+    {offerSources && picking && <SourcePicker sources={turnSources} returnHash={privateThread ? location.hash : "#/copilot"} close={() => { setPicking(false); requestAnimationFrame(prompt.focus); }} beforeAuthorize={beforeAuthorize}/>}
     {offerSources && turnSources.catalog && !turnSources.ready && <p role="status" className="cp-source-status">{t("copilot.source.reselect")}</p>}
     {/* The workspace's one picker (OD3): files Copilot may read, not protected ones, up to the turn's limit. */}
     {drivePickerOpen && <FilePicker
@@ -1262,12 +1243,16 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       limit={MAX_COPILOT_ATTACHMENTS}
       already={[...existingAttachmentIds]}
       uploadFolder={uploadFolder}
-      onPick={({ files }) => { addDriveFiles(files); setDrivePickerOpen(false); requestAnimationFrame(() => field.current?.focus()); }}
-      onClose={() => { setDrivePickerOpen(false); requestAnimationFrame(() => field.current?.focus()); }}
+      onPick={({ files }) => { addDriveFiles(files); setDrivePickerOpen(false); requestAnimationFrame(prompt.focus); }}
+      onClose={() => { setDrivePickerOpen(false); requestAnimationFrame(prompt.focus); }}
     />}
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <div className="cp-dock">
-      {limited && !going ? <p className="cp-context" role="status" data-sight="content">{t("copilot.source.only")}</p> : !privateThread && <SourceBar active={active} binding={conversation.binding} disabled={blocked || Boolean(going) || submitting} store={store}/>}
+      {source && <SourceBar active={active} source={source} binding={conversation.binding} disabled={blocked || Boolean(going) || submitting} store={store}/>}
+      {files && <details className="cp-context cp-source-list">
+        <summary>{t("copilot.sight.driveDocuments", { count: files.length })}</summary>
+        <ul>{files.map(({ ref, name }) => <li key={ref.id}>{name ?? ref.id}</li>)}</ul>
+      </details>}
       <input
         ref={fileInputRef}
         type="file"
@@ -1281,59 +1266,65 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
         }}
       />
       <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
+        {!picking && <SkillMenu mention={mention}/>}
+        {offerSources && <SelectedSources sources={turnSources} disabled={submitting}/>}
         <PendingAttachmentTray items={attachments} onRemove={removeAttachment} disabled={submitting}/>
-        <textarea ref={field} rows={1} value={draft} disabled={unavailable || submitting} aria-label={promptLabel}
-          aria-autocomplete="list" aria-controls={mention.options.length ? mention.id : undefined}
-          aria-activedescendant={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
-          placeholder={promptLabel} onChange={(event) => write(event.target.value)} onKeyDown={keys} onPaste={handlePaste} onSelect={mention.follow}/>
+        <PromptField draft={prompt} label={promptLabel} disabled={unavailable || submitting}
+          controls={mention.options.length ? mention.id : undefined} selected={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
+          onKeyDown={keys} onPaste={handlePaste} onBlur={mention.close}/>
         <div className="cp-composer-bar">
-          <div className="cp-composer-start">
-            {!limited && <div className="cp-menu-wrap" ref={plusRef}>
-              <button
-                type="button"
-                className="cp-plus-trigger"
-                disabled={blocked || submitting}
-                aria-label={t("copilot.composer.add")}
-                title={t("copilot.composer.add")}
-                aria-haspopup="menu"
-                aria-expanded={plusOpen}
-                onClick={() => setPlusOpen((open) => !open)}
-              >
-                <Plus size={18} aria-hidden/>
-              </button>
-              {plusOpen && <div className="cp-popover-menu cp-composer-menu" role="menu" aria-label={t("copilot.composer.add")}>
-                {canAttach && <>
-                  <button type="button" role="menuitem" className="cp-menu-item" onClick={() => { setPlusOpen(false); fileInputRef.current?.click(); }}>
-                    <Upload size={16} aria-hidden/>
-                    <span>{t("copilot.composer.uploadFromComputer")}</span>
-                  </button>
-                  <button type="button" role="menuitem" className="cp-menu-item" onClick={() => { setPlusOpen(false); setDrivePickerOpen(true); }}>
-                    <HardDrive size={16} aria-hidden/>
-                    <span>{t("copilot.composer.addFromDrive")}</span>
-                  </button>
-                  <hr className="cp-menu-divider"/>
-                </>}
-                <button type="button" role="menuitem" className="cp-menu-item" onClick={insertSkillMention}>
-                  <AtSign size={16} aria-hidden/>
-                  <span>{t("copilot.composer.skills")}</span>
+          <div className="cp-composer-start cp-menu-wrap" ref={plusRef}>
+            <button
+              type="button"
+              className="cp-plus-trigger"
+              disabled={blocked || submitting}
+              aria-label={t("copilot.composer.add")}
+              title={t("copilot.composer.add")}
+              aria-haspopup="menu"
+              aria-expanded={plusOpen}
+              onClick={() => setPlusOpen(open => !open)}
+            >
+              <Plus size={24} aria-hidden/>
+            </button>
+            {plusOpen && <div className="cp-popover-menu cp-composer-menu" role="menu" aria-label={t("copilot.composer.add")}>
+              {(canAttach || searchOnly) && <>
+                <button type="button" role="menuitem" className="cp-menu-item" disabled={!canAttach} title={removeSources}
+                  onClick={() => { setPlusOpen(false); fileInputRef.current?.click(); }}>
+                  <Paperclip size={20} aria-hidden/>
+                  <span>{t("copilot.composer.uploadFromComputer")}</span>
                 </button>
-                {offerSources && <button type="button" role="menuitem" className="cp-menu-item" disabled={Boolean(sourceConflict)} title={sourceConflict} onClick={() => { setPlusOpen(false); setPicking(true); }}>
-                  <Layers size={16} aria-hidden/>
-                  <span>{t("copilot.sources")}</span>
-                </button>}
-              </div>}
+                <button type="button" role="menuitem" className="cp-menu-item" disabled={!canAttach} title={removeSources}
+                  onClick={() => { setPlusOpen(false); setDrivePickerOpen(true); }}>
+                  <FolderOpen size={20} aria-hidden/>
+                  <span>{t("copilot.composer.addFromDrive")}</span>
+                </button>
+                <hr className="cp-menu-divider"/>
+              </>}
+              <button type="button" role="menuitem" className="cp-menu-item" disabled={searchOnly} title={removeSources} onClick={insertSkillMention}>
+                <SkillIcon size={20}/>
+                <span>{t("copilot.composer.skills")}</span>
+              </button>
+              {offerSources && <button type="button" role="menuitem" className="cp-menu-item" aria-haspopup="dialog"
+                disabled={Boolean(sourceConflict)} title={sourceConflict} onClick={() => { setPlusOpen(false); setPicking(true); }}>
+                <Layers size={20} aria-hidden/>
+                <span>{t("copilot.composer.sources")}</span>
+              </button>}
             </div>}
-            {offerSources && (limited || (wide && !currentDoc)) && <SourceTrigger open={picking} onOpen={() => setPicking(true)} disabled={submitting} conflict={sourceConflict}/>}
           </div>
           {!blocked && (privateThread ? privateRecorder : <Suspense fallback={null}>
-            <VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} showSettings={false} {...(hints.length ? { hints } : {})}/>
+            <VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} richEditor={prompt.editor} onText={heard} showSettings={false} {...(hints.length ? { hints } : {})}/>
           </Suspense>)}
           {going && !draft.trim()
             ? <button type="button" className="cp-round cp-stop" aria-label={t("copilot.stop")} title={t("copilot.stop")} onClick={() => void stop()}><StopCircle size={20} aria-hidden/></button>
             : <button type="submit" className="cp-round cp-send" aria-label={t("copilot.send")} title={t("copilot.send")} disabled={!canSubmit}><ArrowUp size={18} aria-hidden/></button>}
         </div>
       </form>
-      <p className="cp-notice">{t("copilot.notice")}</p>
+      <div className="cp-notice">
+        {searchOnly ? <p className="cp-context" role="status" data-sight="content">{t(tokens.length ? "copilot.source.skipSkills" : "copilot.source.only")}</p> : <>
+          {showPage && !source && !files && <ContextChip {...active}/>}
+          <p>{t("copilot.notice")}</p>
+        </>}
+      </div>
     </div>
   </div>;
 }

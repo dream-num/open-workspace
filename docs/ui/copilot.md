@@ -138,13 +138,13 @@ At 1440×900, light theme. Where a value is Gemini's, it is the measure above; w
 | Secretary and AI actions | The same static star at the size of the action icon (12–24 px). In Admin, “Ask the secretary” uses a 16 px star with an 8 px gap in a 36 px button. Agent portraits identify people’s agents in conversations. | OWS extension using the header artwork and existing button sizes |
 | Panel | 360 px wide, the full height on the right, `#ffffff`, a 1 px `#e0e3e7` border on its left; the page narrows by its width | Chosen for the shared layout before the desktop Docs comparison. Google publishes 300 px for add-on sidebars, and Gemini's is visibly wider |
 | Panel header | 64 px high, the title 16px/24px/500 Google Sans, icon buttons 40 px | Gemini's page's heading row (16px/24px/500) |
-| What Copilot sees | A chip 12px/16px, 1 px border, radius 8 px, dashed where the app gives no context | Chosen |
+| What Copilot sees | Read-only context appears in the notice below the composer. Pin, refresh and expandable document controls stay above it. | Chosen |
 | Greeting | 24px/32px/500 Google Sans in `#0b57d0`, then "How can I help?" 16px/24px/500 `#444746` | Gemini's greeting (24px/32px/500) |
 | Suggestions | Chips 14px/20px/500 Google Sans `#444746`, 1 px border, radius 8 px, stacked | Gemini's chips are 16px/20px/500 on its full page; 14px at the panel's width |
 | A turn | The person's words in a bubble `#e9eef6`, radius 18 px with the top right corner 4 px; the answer as Markdown 14px/20px; each call a row `#f8fafd` with its title, its capability and how it ended | Chosen |
 | A question | A card with a 1 px border, radius 12 px, "Don't allow" and "Allow" | Chosen |
 | Composer | Pill `#f0f4f9`, radius 28 px, text 16px/24px; the send button turns into stop while Copilot works | Gemini's input (16px/24px) |
-| Notice | 11px/16px/500 `#747775`, centred | Gemini's notice (11px/16px/500 `#747775`) |
+| Notice | One centred footer in muted 12px/16px regular text, 8px below the composer. When sources are selected, the notice combines search scope, access limits and the reminder to verify important details. | Shared by the panel, full page and private Chat |
 | Page `#/copilot` | Chrome at 1440×900 measured a 288 px navigation column and a 1112 px conversation panel with 16 px corners, 14 px below the product bar. The 680 px composer sits below the greeting until the conversation starts. At 390×844 the column opens as a dialog and the composer measures 358 px. | Workspace measurements, 2026-12-18. The Drive reference above informs the layout. |
 
 ## Voice
@@ -223,11 +223,14 @@ The reference is Workspace Studio's Skills page, as [flows.md](flows.md#what-stu
 | Skills | **Personal settings** links to the Studio skill library when Studio is available. Otherwise the same settings dialog offers the skill editor. Enabled skills remain available through @ in the composer. | WSA-006 |
 | Templates | Cards in a grid of columns at least 247 px wide, radius 12 px, a 1 px outline, the name 22px/28px/400 in the display family, the line in on-surface-variant, and Customize | flows.md, Studio's template cards |
 | A skill | Its name 22px/28px; whose it is; a switch On or Off; the reason when it is not used; "In Copilot, type @name or ask for this kind of work" while on; the name, "When it applies" and the instructions as fields; Make a copy for one the person may not edit, Share with a people picker, Publish to the organization for administrators, Save | Studio's editor, WSA-006 |
-| @ in the composer | A list above the composer, radius 12 px and the pack's level-2 shadow, of the skills used now, each with its name and its line; arrows move, Enter or Tab takes one, Escape closes | WSA-006; Gemini's @ menu is not compared |
+| @ in the composer | A floating list groups skills, manual flows, apps and connected accounts. Each row has an icon. Arrow keys move between choices, Enter or Tab selects one and Escape closes the list. | WSA-006, AGF-033 |
 | Under an answer | "Skill used: …" or "Skills used: …" in 13 px on-surface-variant | WSA-006 |
 | Admin › Apps › Skills | A table of the organization's published skills with their line, who published them and Unpublish, and a link to Copilot's settings, where `copilot.personalSkills` is | WSA-006 |
 
-Held by `tests/skills.spec.ts`, written and not run in the batch that built it.
+On 2026-12-18, the list in Open Workspace measured 680 × 320 px in Chrome at 1440 × 900 and 358 × 320 px at 390 × 844. It aligns with the composer and scrolls within the space above it. Opening the list leaves the greeting and composer in place. These are local measurements. Gemini's @ menu has not been compared.
+
+Selecting a skill inserts a chip at the caret. The draft and the sent message show the skill icon and name. The prompt keeps the @ prefix for the agent. Backspace and Delete remove it in one step. Undo and Redo act on the whole chip. App and account choices appear at the top of the composer as removable search sources for the current question. If the draft contains a skill, the context strip explains that it will only run after the sources are removed. Covered by `tests/skills.spec.ts` and `tests/private-secretary-sources.spec.ts`.
+
 With flows (WA4, 2026-11-25), on the same page and with the same tokens, **not measured** either:
 
 | Part | Copilot | From |
@@ -257,7 +260,7 @@ Desktop Chrome qualification used the production build at 1440 × 900 CSS pixels
 
 ## Sources for a private secretary question
 
-In private Chat and on the full Copilot page, open **Sources** next to the prompt. In the docked panel, use **+ → Sources**. Typing `@` also finds a source in all three places. The panel closes and its header button disappears on the full Copilot page and in personal agent Chat. Ordinary Chat conversations keep the panel.
+In private Chat, on the full Copilot page and in the side panel, open **+ → Choose search sources** to select several sources or manage connections. Type `@` to add a source directly. Both paths update the same chips. The **+** stays in place when sources are selected. Remove them to enable file uploads and skills again. The panel closes and its header button disappears on the full Copilot page and in personal agent Chat. Ordinary Chat conversations keep the panel.
 
 [Google Workspace search settings](https://support.google.com/mail/answer/16813283?hl=en) let people choose which apps Gemini searches. Workspace applies a selection to one question (AGF-033). The picker groups workspace sources and connected accounts, counts selections across searches and offers **Clear all**. Closing it returns focus to the question. Selected sources appear as removable chips. The composer tells the person when only those sources will be searched. Remove attachments and selected documents before switching to this mode.
 
@@ -267,7 +270,7 @@ In **Assistant tasks**, the overview prioritizes decisions and problems, followe
 
 The panel and full page share regular conversations. **Open full page** in the panel header opens `#/copilot` in the same tab. Use **Return to side panel** to reopen the conversation alongside the original app after switching tools. A direct visit without a host page returns to the workspace home. The app launcher and navigation rail omit this page. Existing links still work. Opening the full page carries over a draft and its source choices when there are no files attached or selected. Signing in to an account from the panel returns to the full page. Private Chat retains its own conversation and returns there after sign-in.
 
-On 2026-12-15, Chrome at the 1440 × 747 px viewport used for the [Google Drive comparison](#ask-gemini-in-drive) showed a 680 × 88 px private composer with a 101 × 32 px Sources button. The shared picker measured 440 × 640 px, its search field 392 × 42 px and a single-line choice 392 × 38 px. At 800 × 480 px the choices scroll while the search and action buttons stay in place.
+The private composer uses the same 32 px **+** button as Chat. On 2026-12-15, Chrome at the 1440 × 747 px viewport used for the [Google Drive comparison](#ask-gemini-in-drive) showed a 680 × 88 px private composer. The shared picker measured 440 × 640 px, its search field 392 × 42 px and a single-line choice 392 × 38 px. At 800 × 480 px the choices scroll while the search and action buttons stay in place.
 
 The cited answer identifies the connection and record. For a connection that returns a record URL, the employee can open it from **Sources used**. The Chromium scenario attaches the picker, restored chips, and both forms of citation for SQLite and PostgreSQL. [Private secretary browser scenario](../../tests/private-secretary-sources.spec.ts)
 
@@ -314,7 +317,7 @@ The Copilot side panel uses the calm Option A layout across apps and desktop edi
 | Panel header | 56px single row with 24px live agent face, agent name, **New conversation**, **Conversations**, **Tools** overflow menu, **Personal settings**, **Open full page**, **Dock to side** (when expanded), and **Close** (34×34px icon buttons; 32×32px in desktop editors) | **Tools** lists **Gems**, **Research**, **Daily briefing** (when models are configured), **Connectors**, and **Expand panel in place**; `.cp-bp-quickbar` pills are removed |
 | Drag-to-resize & expand | Default 360px width with a 9px left-edge resize handle (`role="separator"`, 340–760px up to 72% viewport width, saved in session storage, double-click resets); **Tools → Expand panel in place** sets `data-panel-expanded="true"` (100vw with a centered 680px column) and `Escape` collapses back to docked without closing | In desktop editors (`>= 1024px`), the docked panel keeps its 8px side/bottom inset and 16px corners while narrowing the toolbar and canvas |
 | Personal settings modal | 860×600 px dialog with a 224 px category column and horizontal tabs below 720 px. Open it from the side panel header or the bottom of the full page navigation. | **You** groups agent identity, instructions and style, and skill management. **Input & access** groups voice, connected apps and security. |
-| Context strip & 2-tier composer | Bottom-docked context chip (with status dot and `"Sees {app}"` fallback when no resource name is available) over a 24px-radius rounded card with single-layer focus elevation (and suppressed inner textarea outline): pending attachment tray (when files are staged), auto-growing textarea, and a 32px action bar with tonal `+` (**Add to prompt** › **Upload from computer**, **Add from Drive**, **Skills**), 32×32px microphone (no inline `.ow-voice-settings` gear), and 32×32px round **Send** / **Stop** | Voice listening renders a compact capsule with a 5-bar waveform meter (3px bars in a 22px meter), elapsed timer, Cancel, Stop, and Send |
+| Context and composer | A 24px-radius card with a single focus outline contains pending attachments, the auto-growing field and a 32px action bar with a tonal `+` (**Add to prompt** › **Upload from computer**, **Add from Drive**, **Skills**, **Choose search sources**), 32×32px microphone (no inline `.ow-voice-settings` gear), and 32×32px round **Send** / **Stop** | Voice listening renders a compact capsule with a 5-bar waveform meter (3px bars in a 22px meter), elapsed timer, Cancel, Stop, and Send |
 
 ### Private Agent conversation polish (M3 / Ask Gemini alignment)
 

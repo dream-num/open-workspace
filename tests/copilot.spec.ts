@@ -939,6 +939,39 @@ test.describe("voice input in the composer (V2)", () => {
     await expect(side.locator(".cp-prompt").first().getByRole("img", { name: "Spoken" })).toBeVisible();
   });
 
+  test("voice shortcuts cancel and send while a skill chip owns focus (VAT-01)", async ({ page, request }) => {
+    await speechModel(request);
+    const name = `Voice recap ${Date.now()}`;
+    const skill = await ok(request)("copilot.skill.create", { markdown: `---\nname: ${name}\ndescription: Summarize progress.\n---\n\nList the highlights.` });
+    await ok(request)("copilot.skill.turnon", { id: skill.id });
+    try {
+      await page.goto("/");
+      const side = await openPanel(page);
+      const field = composer(page);
+      await expect(mic(page)).toHaveAttribute("aria-disabled", "false");
+      await field.fill("@Voice recap");
+      await side.getByRole("option", { name: new RegExp(name) }).click();
+      await expect(field.locator(".cp-skill-token")).toHaveText(name);
+      await hears("Discard this.");
+      await field.press("Control+Shift+s");
+      await expect(status(page)).toHaveText("Listening");
+      await field.press("Escape");
+      await expect(status(page)).toHaveText("Voice input cancelled");
+      await expect(side.locator(".cp-turn")).toHaveCount(0);
+      await script([{ text: "The release is ready." }]);
+      await hears("Summarize the release.");
+      await field.press("Control+Shift+s");
+      await expect(side.locator(".ow-voice-words")).not.toBeEmpty({ timeout: 15_000 });
+      await field.press("Enter");
+      const sent = side.locator(".cp-prompt");
+      await expect(sent).toHaveAttribute("data-input", "voice");
+      await expect(sent.locator(".cp-skill-token")).toHaveText(name);
+      await expect(sent).toHaveText(`${name} Summarize the release.`);
+    } finally {
+      await ok(request)("copilot.skill.turnoff", { id: skill.id });
+    }
+  });
+
   test("Stop leaves what was said in the composer; speaking again adds at the cursor, it is edited, and nothing is sent until Send (VAT-02)", async ({ page, request }) => {
     await speechModel(request);
     await page.goto("/");
@@ -964,6 +997,7 @@ test.describe("voice input in the composer (V2)", () => {
     await expect(composer(page)).toHaveValue("Plan very carefully the team offsite");
     // The cursor is after what was said, so typing goes on from there.
     await expect(composer(page)).toBeFocused();
+    expect(await composer(page).evaluate((input: HTMLTextAreaElement) => input.selectionStart)).toBe("Plan very carefully".length);
     await composer(page).pressSequentially(" and kindly");
     await expect(composer(page)).toHaveValue("Plan very carefully and kindly the team offsite");
     // To the end of the text, wherever its lines break.

@@ -2,13 +2,24 @@ import { Suspense, useId, useRef, useState } from "react";
 import { appById } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PassageLinks } from "@open-workspace/client-core/knowledge";
-import { Modal } from "@open-workspace/client-core/shell";
-import { BookOpen, Layers, Link, Search, X } from "@open-workspace/client-core/ui/icons";
+import { Modal, ProductIcon } from "@open-workspace/client-core/shell";
+import { ClipboardList, ExternalLink, FileAudio, Layers, Link, Search, X } from "@open-workspace/client-core/ui/icons";
 import { externalRecordLocator } from "@open-workspace/core/resource";
 import type { RunSourceCitation } from "@open-workspace/copilot-contracts";
 import { sourceKey, sourceName, type SourceOption, type useTurnSources } from "./turn-sources";
 
 type Sources = ReturnType<typeof useTurnSources>;
+
+export function SourceIcon({ option, size = 20 }: { option?: SourceOption; size?: number }) {
+  if (option?.app) return <ProductIcon kind={option.app} size={size} menu/>;
+  if (option?.selection.kind === "connection") return <Link size={size}/>;
+  switch (option?.selection.type) {
+    case "minutes.summary": return <ClipboardList size={size}/>;
+    case "transcription.transcript": return <FileAudio size={size}/>;
+    case "automation.externalRef": return <ExternalLink size={size}/>;
+    default: return <Layers size={size}/>;
+  }
+}
 
 export function SelectedSources({ sources, disabled }: { sources: Sources; disabled: boolean }) {
   const t = useT();
@@ -19,16 +30,10 @@ export function SelectedSources({ sources, disabled }: { sources: Sources; disab
       const name = option ? sourceName(option) : t(sources.catalog ? "copilot.source.unavailable" : "copilot.loading");
       return <button type="button" className="cp-selected-source" key={key} disabled={disabled}
         title={t("copilot.source.remove", { name })} aria-label={t("copilot.source.remove", { name })} onClick={() => sources.remove(selection)}>
-        {selection.kind === "workspace" ? <BookOpen size={16}/> : <Link size={16}/>}<span>{name}</span><X size={14}/>
+        <SourceIcon option={option} size={16}/><span className="cp-source-name">{name}</span><X size={14}/>
       </button>;
     })}
   </div>;
-}
-
-export function SourceTrigger({ open, onOpen, disabled, conflict }: { open: boolean; onOpen(): void; disabled: boolean; conflict?: string }) {
-  const t = useT();
-  return <button type="button" className="cp-source-trigger" onClick={onOpen} disabled={disabled || Boolean(conflict)} title={conflict}
-    aria-haspopup="dialog" aria-expanded={open}><Layers size={18}/>{t("copilot.sources")}</button>;
 }
 
 export function SourcePicker({ sources, close, beforeAuthorize, returnHash }: {
@@ -64,7 +69,7 @@ export function SourcePicker({ sources, close, beforeAuthorize, returnHash }: {
             return <label key={key} className="ph-check cp-source-option"><input type="checkbox" checked={checked}
               disabled={!checked && !sources.canAdd(option)}
               onChange={event => event.target.checked ? sources.add(option) : sources.remove(option.selection)}/>
-              <span>{option.name}{option.detail && <small>{option.detail}</small>}</span></label>;
+              <SourceIcon option={option}/><span>{option.name}{option.detail && <small>{option.detail}</small>}</span></label>;
           })}
         </fieldset>;
       })}

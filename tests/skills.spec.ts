@@ -94,11 +94,30 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
   const offered = page.getByRole("listbox", { name: "Skills" });
   await expect(offered.getByRole("option", { name: new RegExp(name) })).toBeVisible();
   await composer.press("Enter");
-  await expect(composer).toHaveValue(`@${name} `);
+  const chip = composer.locator('[contenteditable="false"]');
+  await expect(chip.locator("svg")).toBeVisible();
+  await expect(chip).toHaveText(name);
+  await composer.press("ControlOrMeta+z");
+  await expect(composer).toHaveValue("@Weekly");
+  await composer.press("ControlOrMeta+Shift+z");
+  await expect(chip).toHaveText(name);
+  await composer.press("Backspace");
+  await expect(composer).toHaveValue("");
+  await composer.press("ControlOrMeta+z");
+  await expect(chip).toHaveText(name);
+  // A prefix typed against the chip must still leave a named skill in the submitted prompt.
+  await composer.press("ArrowLeft");
+  await page.keyboard.insertText("Use");
+  await composer.press("ArrowRight");
   await composer.pressSequentially("we shipped the importer and wait on legal.");
+  await expect(composer).toHaveText(`Use${name} we shipped the importer and wait on legal.`);
   await script([{ text: "- Done: the importer\n- Next: launch\n- Blocked: legal" }]);
   await composer.press("Enter");
   await expect(page.getByRole("note").filter({ hasText: `Skill used: ${name}` })).toBeVisible();
+  const sent = page.locator(".cp-prompt .cp-skill-token");
+  await expect(sent).toHaveText(name);
+  await expect(sent.locator("svg")).toBeVisible();
+  await expect(page.locator(".cp-prompt")).toHaveText(`Use ${name} we shipped the importer and wait on legal.`);
 
   // Turned off, @ no longer offers it.
   await openSkills(page);
@@ -107,6 +126,102 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
   await page.goto("/#/copilot");
   await composer.fill("@Weekly");
   await expect(page.getByRole("listbox", { name: "Skills" })).toHaveCount(0);
+});
+
+test("the @ list floats above the composer and distinguishes skills from app sources", async ({ page, request, browserName }) => {
+  const name = `巡店汇总 ${Date.now()}`;
+  const skill = await capability<Skill>(request, "copilot.skill.create", { markdown: `---\nname: ${name}\ndescription: 汇总门店巡检记录。\n---\n\n按区域整理巡检记录。` });
+  await capability(request, "copilot.skill.turnon", { id: skill.id });
+  await setLanguage(request, "zh-CN");
+  try {
+    await page.goto("/#/copilot");
+    const card = page.locator(".cp-composer");
+    const field = card.getByRole("textbox");
+    const list = page.getByRole("listbox");
+    const starter = page.locator(".cp-chip-skill").filter({ hasText: name });
+    await expect(starter).toBeVisible();
+    await field.focus();
+    const before = await card.boundingBox();
+    const greeting = await starter.boundingBox();
+    await field.fill("@");
+    const apps = list.getByRole("group", { name: "应用" });
+    const drive = apps.getByRole("option", { name: /云端硬盘文件/ });
+    await expect(drive.locator("svg")).toBeVisible();
+    await expect(apps.getByRole("option", { name: /日历活动/ }).locator("svg")).toBeVisible();
+    await expect(list.getByRole("group", { name: "技能" }).getByRole("option", { name: /巡店汇总/ }).locator("svg")).toBeVisible();
+    expect(await card.boundingBox()).toEqual(before);
+    expect(await starter.boundingBox()).toEqual(greeting);
+    const box = (await list.boundingBox())!;
+    expect(box.y + box.height).toBeLessThan(before!.y);
+    await field.press("Escape");
+    await expect(list).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await field.fill("请 @巡店");
+    await list.getByRole("option", { name: /巡店汇总/ }).click();
+    const chip = field.locator(".cp-skill-token");
+    await expect(chip).toHaveText(name);
+    await field.press("ArrowLeft");
+    await field.press("Delete");
+    await expect(field).toHaveValue("请 ");
+    await field.press("ControlOrMeta+z");
+    await expect(chip).toHaveText(name);
+    if (browserName === "chromium") {
+      const input = await page.context().newCDPSession(page);
+      await input.send("Input.imeSetComposition", { text: "zhongwen", selectionStart: 8, selectionEnd: 8 });
+      await input.send("Input.insertText", { text: "中文" });
+      await input.detach();
+      await expect(field).toHaveText(`请 ${name} 中文`);
+    }
+    await field.press("ControlOrMeta+a");
+    await field.press("Backspace");
+    await field.fill("请整理");
+    await starter.click();
+    await expect(chip).toHaveText(name);
+    await field.press("Backspace");
+    await expect(field).toHaveValue("请整理");
+    await field.press("ControlOrMeta+z");
+    await page.keyboard.insertText("@云盘");
+    await expect(drive).toBeVisible();
+    expect((await list.boundingBox())!.width).toBeLessThanOrEqual((await card.boundingBox())!.width);
+    await drive.click();
+    await expect(card.getByRole("button", { name: /移除云端硬盘文件/ }).locator(".product-icon")).toBeVisible();
+    const notice = page.locator(".cp-composer + .cp-notice");
+    await expect(notice.getByRole("status")).toContainText("要使用技能，请先移除来源");
+    await expect(chip).toHaveText(name);
+    await expect(field).toBeFocused();
+    await card.getByRole("button", { name: /移除云端硬盘文件/ }).click();
+    await expect(card.locator(".cp-selected-source")).toHaveCount(0);
+    await expect(notice).not.toContainText("移除来源");
+    await field.press("ControlOrMeta+a");
+    await field.press("Backspace");
+    await field.fill("下周有哪些重要会议？ @日历");
+    await list.getByRole("option", { name: /日历活动/ }).click();
+    await expect(notice).toHaveText("仅在你的权限内搜索所选来源。请核实重要信息。");
+    await expect(page.locator(".cp-dock > .cp-context")).toHaveCount(0);
+    expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+
+    // The same + opens the full picker, including sources chosen with @.
+    const add = card.getByRole("button", { name: "添加到提问" });
+    const menu = card.getByRole("menu", { name: "添加到提问" });
+    await expect(card.getByRole("button", { name: "来源", exact: true })).toHaveCount(0);
+    await add.click();
+    await expect(menu.getByRole("menuitem", { name: "技能" })).toBeDisabled();
+    await expect(menu.getByRole("menuitem", { name: "从设备上传" })).toBeDisabled();
+    await menu.getByRole("menuitem", { name: "选择搜索来源" }).click();
+    const picker = page.getByRole("dialog", { name: "来源", exact: true });
+    await expect(picker.getByRole("checkbox", { name: "日历活动" })).toBeChecked();
+    await picker.getByRole("button", { name: "清空选择" }).click();
+    await picker.getByRole("button", { name: "完成" }).click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("下周有哪些重要会议？ ");
+    await add.click();
+    await expect(menu.getByRole("menuitem", { name: "技能" })).toBeEnabled();
+    await expect(menu.getByRole("menuitem", { name: "从设备上传" })).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  } finally {
+    await resetPreferences({ request });
+  }
 });
 
 test("Studio localizes all six sections and the skill flow picker in both packs on a phone", async ({ page, request }) => {

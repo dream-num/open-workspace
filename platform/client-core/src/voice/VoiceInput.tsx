@@ -21,6 +21,8 @@ export interface VoiceHeard { said: string; start: number; end: number; language
 export interface VoiceInputProps {
   use: string;
   editor: RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
+  /** Composers with a rich editor manage focus and place the returned cursor in either editing mode. */
+  richEditor?: RefObject<HTMLElement | null>;
   /** The composer sends or keeps the complete edited input through its ordinary path. */
   onText(text: string, ending: VoiceEnding, cursor: number, heard: VoiceHeard): void;
   language?: string;
@@ -58,7 +60,7 @@ export function useVoiceMeter(mode: "history" | "compact") {
   return { measure, bars, reset: () => setLevels(initial) };
 }
 
-export function VoiceInput({ use, editor, onText, language, hints, encrypted, showSettings = true, children, dictation }: VoiceInputProps) {
+export function VoiceInput({ use, editor, richEditor, onText, language, hints, encrypted, showSettings = true, children, dictation }: VoiceInputProps) {
   const t = useT();
   const [settings, setSettings] = useState<VoiceState>();
   const [phase, setPhase] = useState<VoicePhase>();
@@ -146,7 +148,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
     const said = spoken.trim();
     const spokenIn = lang ?? language;
     resume.current(result.text, ending, result.cursor, { said, start: result.cursor - said.length, end: result.cursor, ...(spokenIn ? { language: spokenIn } : {}), tidy: tidies.current });
-    if (ending === "review" && !dictation?.editor.current) requestAnimationFrame(() => { input.focus(); input.setSelectionRange(result.cursor, result.cursor); });
+    if (ending === "review" && !richEditor && !dictation?.editor.current) requestAnimationFrame(() => { input.focus(); input.setSelectionRange(result.cursor, result.cursor); });
   }
   function reset() {
     active.current = undefined;
@@ -216,7 +218,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
     // Chrome can return focus to the document after its microphone notification. Keep the active
     // composer's Stop and Cancel shortcuts until another control receives focus.
     const owner = active.current && focused === document.body ? lastFocused.current : focused;
-    const inEditor = owner === editor.current || owner === dictation?.editor.current;
+    const inEditor = owner === editor.current || owner === richEditor?.current || owner === dictation?.editor.current;
     if (!owner || !root.current || (!inEditor && !root.current.contains(owner))) return;
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyS") {
       // Another composer action, such as recording an audio message, may have taken over the row.

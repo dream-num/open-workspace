@@ -17,7 +17,8 @@ export const SUPPORT = "support@openworkspace.test";
 // Keep all reservations open until the OS has assigned distinct ports.
 // Exercise the SMTP DATA decision with the original wire headers, not an
 // administrative import (which deliberately skips public SMTP checks).
-export async function inbound(port: number, from: string, to: string, subject: string, original?: string, author = from) {
+export async function inbound(port: number, from: string, to: string, subject: string, original?: string, author = from,
+  messageId = randomUUID() + "@remote-peer.test") {
   const socket = createConnection(port, "127.0.0.1");
   socket.setTimeout(10_000, () => socket.destroy());
   const lines = createInterface({ input: socket, crlfDelay: Infinity })[Symbol.asyncIterator]();
@@ -38,7 +39,7 @@ export async function inbound(port: number, from: string, to: string, subject: s
     assert.match(await command("DATA"), /^354/);
     return await command([
       "From: " + author, "To: " + to, "Subject: " + subject,
-      "Date: " + new Date().toUTCString(), "Message-ID: <" + randomUUID() + "@remote-peer.test>",
+      "Date: " + new Date().toUTCString(), "Message-ID: <" + messageId + ">",
       ...(original ? ["In-Reply-To: <" + original + ">"] : []),
       "", "Response from the test SMTP peer.", ".",
     ].join("\r\n"));
@@ -170,7 +171,7 @@ async function startPeerSmtp(context: TestContext) {
 }
 
 /** Both mail matrices use the real accounts gateway, app passwords and loopback SMTP peer. */
-export async function nativeMailServer(t: TestContext, mode: "sqlite" | "postgres" | "cluster") {
+export async function nativeMailServer(t: TestContext, mode: "sqlite" | "postgres" | "cluster", options: { assistant?: boolean } = {}) {
   const cluster = mode === "cluster";
   const engine = cluster ? "postgres" : mode;
   const { discoverMailBinary, waitForNativeMailTest } = await import(new URL("../../server/bin/mail.mjs", import.meta.url).href) as {
@@ -216,7 +217,8 @@ export async function nativeMailServer(t: TestContext, mode: "sqlite" | "postgre
 
     srv = await accountsServer(t, {
       WORKSPACE_TESTING: "1",
-      WORKSPACE_MODULES: "organization,authorization,admin,localization,notifications,outbound,calendar,todos,rtc,meet,files,drive,mail",
+      WORKSPACE_MODULES: "organization,authorization,admin,localization,notifications,outbound,calendar,todos,rtc,meet,files,drive,mail" +
+        (options.assistant ? ",models,copilot,automation,chat" : ""),
       WORKSPACE_WORKER: "embedded",
       WORKSPACE_WORKER_INTERVAL: "80",
       WORKSPACE_MAIL_ENGINE: "native",

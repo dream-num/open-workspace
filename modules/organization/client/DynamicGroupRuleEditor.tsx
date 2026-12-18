@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { Bolt, Eye, Plus, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Department } from "@open-workspace/core/departments";
@@ -14,6 +15,7 @@ import {
   type DynamicGroupRule,
 } from "@open-workspace/core/dynamic-groups";
 import type { Group, Member } from "@open-workspace/core/organization";
+import { GroupPerson } from "./GroupRoster";
 import { capability, Failure, useAnswer, useRefusal } from "./shared";
 
 export interface DynamicGroupPreviewMember {
@@ -153,6 +155,7 @@ export function DynamicGroupDialog({
   const departments = useAnswer<{ departments: Department[] }>("organization.department.list");
   const groups = useAnswer<Group[]>("organization.group.list");
   const members = useAnswer<Member[]>("organization.member.list");
+  const pictures = useMemo(() => new Map(members.answer?.map(member => [member.userId, member.picture])), [members.answer]);
 
   const [name, setName] = useState(group?.name ?? "");
   const [policyOnly, setPolicyOnly] = useState(group?.policyOnly ?? policy ?? false);
@@ -186,7 +189,7 @@ export function DynamicGroupDialog({
 
   const builtRule = useMemo<DynamicGroupRule | undefined>(() => {
     const parsed = rows.map(rowToRule).filter((item): item is DynamicGroupRule => Boolean(item));
-    if (parsed.length === 0) return undefined;
+    if (!parsed.length || parsed.length !== rows.length) return undefined;
     const combined: DynamicGroupRule = parsed.length === 1 ? parsed[0]! : { op: combinator, rules: parsed };
     return negated ? { op: "not", rule: combined } : combined;
   }, [rows, combinator, negated]);
@@ -211,6 +214,8 @@ export function DynamicGroupDialog({
 
   const switchMode = (next: "visual" | "cel") => {
     setFailure("");
+    if (mode === next) return;
+    setPreview(undefined);
     if (next === "cel") {
       if (visualExpression) setCelText(visualExpression);
       setMode("cel");
@@ -243,11 +248,13 @@ export function DynamicGroupDialog({
   };
 
   const runPreview = async () => {
+    if (previewBusy || saving) return;
     const rulePayload = payloadForRule();
     if (!rulePayload) {
       setFailure(t("organization.dynamic.ruleRequired"));
       return;
     }
+    setPreview(undefined);
     setPreviewBusy(true);
     setFailure("");
     try {
@@ -266,6 +273,7 @@ export function DynamicGroupDialog({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (previewBusy || saving) return;
     const rulePayload = payloadForRule();
     if (!name.trim() || !rulePayload) {
       setFailure(t("organization.dynamic.ruleRequired"));
@@ -381,7 +389,7 @@ export function DynamicGroupDialog({
           <input value={name} onChange={(e) => setName(e.target.value)} required/>
         </label>
         <div className="og-attr-grid">
-          {!group && <label className="og-check"><input type="checkbox" checked={policyOnly} onChange={e => setPolicyOnly(e.target.checked)}/>{t("organization.groups.policyOnly")}</label>}
+          {!group && <label className="og-check"><Checkbox checked={policyOnly} onChange={e => setPolicyOnly(e.target.checked)}/>{t("organization.groups.policyOnly")}</label>}
           {!policyOnly && <label className="og-field">
             {t("organization.groups.address")}
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}/>
@@ -392,139 +400,139 @@ export function DynamicGroupDialog({
           </label>
         </div>
 
-        <div className="og-dynamic-mode-bar">
-          <span className="og-dynamic-section-label">{t("organization.dynamic.ruleHeading")}</span>
-          <div className="og-inline">
-            <button
-              type="button"
-              className={`ad-button ${mode === "visual" ? "primary" : ""}`}
-              onClick={() => switchMode("visual")}
-            >
-              {t("organization.dynamic.modeVisual")}
-            </button>
-            <button
-              type="button"
-              className={`ad-button ${mode === "cel" ? "primary" : ""}`}
-              onClick={() => switchMode("cel")}
-            >
-              {t("organization.dynamic.modeCel")}
-            </button>
-          </div>
-        </div>
-
-        {mode === "visual" ? (
-          <div className="og-dynamic-builder">
-            <div className="og-dynamic-combinator">
-              <label className="og-field">
-                {t("organization.dynamic.matchLogic")}
-                <SelectControl
-                  className="ad-input"
-                  value={combinator}
-                  onChange={(e) => { setCombinator(e.target.value as "and" | "or"); setPreview(undefined); }}
-                >
-                  <option value="and">{t("organization.dynamic.matchAll")}</option>
-                  <option value="or">{t("organization.dynamic.matchAny")}</option>
-                </SelectControl>
-              </label>
-              <label className="og-check og-dynamic-negate">
-                <input
-                  type="checkbox"
-                  checked={negated}
-                  onChange={(e) => { setNegated(e.target.checked); setPreview(undefined); }}
-                />
-                <span>{t("organization.dynamic.negateRule")}</span>
-              </label>
-            </div>
-
-            <div className="og-dynamic-rows">
-              {rows.map((row) => (
-                <div key={row.id} className="og-dynamic-row">
-                  <SelectControl
-                    className="ad-input"
-                    aria-label={t("organization.dynamic.attribute")}
-                    value={row.attribute}
-                    onChange={(e) => updateRow(row.id, { attribute: e.target.value, value: "" })}
-                  >
-                    {dynamicGroupBuiltInAttributes.map((attr: DynamicGroupBuiltInAttribute) => (
-                      <option key={attr} value={attr}>{t(`organization.dynamic.attr.${attr}`)}</option>
-                    ))}
-                    <option value={CUSTOM_ATTR_SENTINEL}>{t("organization.dynamic.attr.custom")}</option>
-                  </SelectControl>
-                  {row.attribute === CUSTOM_ATTR_SENTINEL && (
-                    <input
-                      className="ad-input"
-                      aria-label={t("organization.dynamic.customKey")}
-                      placeholder={t("organization.dynamic.customKeyPlaceholder")}
-                      value={row.customKey}
-                      onChange={(e) => updateRow(row.id, { customKey: e.target.value })}
-                    />
-                  )}
-                  <SelectControl
-                    className="ad-input"
-                    aria-label={t("organization.dynamic.operator")}
-                    value={row.op}
-                    onChange={(e) => updateRow(row.id, { op: e.target.value as DynamicGroupLeafOperator })}
-                  >
-                    {dynamicGroupLeafOperators.map((op) => (
-                      <option key={op} value={op}>{t(`organization.dynamic.op.${op}`)}</option>
-                    ))}
-                  </SelectControl>
-                  {renderValueControl(row)}
-                  {rows.length > 1 && (
-                    <button
-                      type="button"
-                      className="ad-button og-icon"
-                      aria-label={t("organization.dynamic.removeCondition")}
-                      onClick={() => removeRow(row.id)}
-                    >
-                      <Trash2 size={16}/>
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-
+        <fieldset className="og-dynamic-controls" disabled={previewBusy || saving} aria-busy={previewBusy}>
+          <div className="og-dynamic-mode-bar">
+            <span className="og-dynamic-section-label">{t("organization.dynamic.ruleHeading")}</span>
             <div className="og-inline">
               <button
                 type="button"
-                className="ad-button"
-                onClick={() => setRows((current) => [...current, makeRow(current.length + 1)])}
+                className={`ad-button ${mode === "visual" ? "primary" : ""}`}
+                aria-pressed={mode === "visual"} onClick={() => switchMode("visual")}
               >
-                <Plus size={16}/>{t("organization.dynamic.addCondition")}
+                {t("organization.dynamic.modeVisual")}
+              </button>
+              <button
+                type="button"
+                className={`ad-button ${mode === "cel" ? "primary" : ""}`}
+                aria-pressed={mode === "cel"} onClick={() => switchMode("cel")}
+              >
+                {t("organization.dynamic.modeCel")}
               </button>
             </div>
-
-            {visualExpression && (
-              <div className="og-dynamic-expr">
-                <span className="og-hint">{t("organization.dynamic.expressionPreview")}</span>
-                <code className="ad-code">{visualExpression}</code>
-              </div>
-            )}
           </div>
-        ) : (
-          <label className="og-field">
-            {t("organization.dynamic.celLabel")}
-            <textarea
-              rows={3}
-              value={celText}
-              placeholder='title == "Sales manager" && department_and_below == "dept-sales"'
-              onChange={(e) => { setCelText(e.target.value); setPreview(undefined); }}
-            />
-            <span className="og-hint">{t("organization.dynamic.celHint")}</span>
-          </label>
-        )}
 
-        <div className="og-dynamic-preview-actions">
-          <button
-            type="button"
-            className="ad-button"
-            disabled={previewBusy || !payloadForRule()}
-            onClick={() => void runPreview()}
-          >
-            <Eye size={16}/>{previewBusy ? t("organization.loading") : t("organization.dynamic.previewAction")}
-          </button>
-        </div>
+          {mode === "visual" ? (
+            <div className="og-dynamic-builder">
+              <div className="og-dynamic-combinator">
+                <label className="og-field">
+                  {t("organization.dynamic.matchLogic")}
+                  <SelectControl
+                    className="ad-input"
+                    value={combinator}
+                    onChange={(e) => { setCombinator(e.target.value as "and" | "or"); setPreview(undefined); }}
+                  >
+                    <option value="and">{t("organization.dynamic.matchAll")}</option>
+                    <option value="or">{t("organization.dynamic.matchAny")}</option>
+                  </SelectControl>
+                </label>
+                <label className="og-check og-dynamic-negate">
+                  <Checkbox
+                    checked={negated}
+                    onChange={(e) => { setNegated(e.target.checked); setPreview(undefined); }}
+                  />
+                  <span>{t("organization.dynamic.negateRule")}</span>
+                </label>
+              </div>
 
+              <div className="og-dynamic-rows">
+                {rows.map((row) => (
+                  <div key={row.id} className="og-dynamic-row">
+                    <SelectControl
+                      className="ad-input"
+                      aria-label={t("organization.dynamic.attribute")}
+                      value={row.attribute}
+                      onChange={(e) => updateRow(row.id, { attribute: e.target.value, value: "" })}
+                    >
+                      {dynamicGroupBuiltInAttributes.map((attr: DynamicGroupBuiltInAttribute) => (
+                        <option key={attr} value={attr}>{t(`organization.dynamic.attr.${attr}`)}</option>
+                      ))}
+                      <option value={CUSTOM_ATTR_SENTINEL}>{t("organization.dynamic.attr.custom")}</option>
+                    </SelectControl>
+                    {row.attribute === CUSTOM_ATTR_SENTINEL && (
+                      <input
+                        className="ad-input"
+                        aria-label={t("organization.dynamic.customKey")}
+                        placeholder={t("organization.dynamic.customKeyPlaceholder")}
+                        value={row.customKey}
+                        onChange={(e) => updateRow(row.id, { customKey: e.target.value })}
+                      />
+                    )}
+                    <SelectControl
+                      className="ad-input"
+                      aria-label={t("organization.dynamic.operator")}
+                      value={row.op}
+                      onChange={(e) => updateRow(row.id, { op: e.target.value as DynamicGroupLeafOperator })}
+                    >
+                      {dynamicGroupLeafOperators.map((op) => (
+                        <option key={op} value={op}>{t(`organization.dynamic.op.${op}`)}</option>
+                      ))}
+                    </SelectControl>
+                    {renderValueControl(row)}
+                    {rows.length > 1 && (
+                      <button
+                        type="button"
+                        className="ad-button og-icon"
+                        aria-label={t("organization.dynamic.removeCondition")}
+                        onClick={() => removeRow(row.id)}
+                      >
+                        <Trash2 size={16}/>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="og-inline">
+                <button
+                  type="button"
+                  className="ad-button"
+                  onClick={() => { setPreview(undefined); setRows(current => [...current, makeRow(current.length + 1)]); }}
+                >
+                  <Plus size={16}/>{t("organization.dynamic.addCondition")}
+                </button>
+              </div>
+
+              {visualExpression && (
+                <div className="og-dynamic-expr">
+                  <span className="og-hint">{t("organization.dynamic.expressionPreview")}</span>
+                  <code className="ad-code">{visualExpression}</code>
+                </div>
+              )}
+            </div>
+          ) : (
+            <label className="og-field">
+              {t("organization.dynamic.celLabel")}
+              <textarea
+                rows={3}
+                value={celText}
+                placeholder='title == "Sales manager" && department_and_below == "dept-sales"'
+                onChange={(e) => { setCelText(e.target.value); setPreview(undefined); }}
+              />
+              <span className="og-hint">{t("organization.dynamic.celHint")}</span>
+            </label>
+          )}
+
+          <div className="og-dynamic-preview-actions">
+            <button
+              type="button"
+              className="ad-button"
+              disabled={previewBusy || !payloadForRule()}
+              onClick={() => void runPreview()}
+            >
+              <Eye size={16}/>{previewBusy ? t("organization.loading") : t("organization.dynamic.previewAction")}
+            </button>
+          </div>
+        </fieldset>
         {preview && (
           <div className="og-csv-preview" role="region" aria-label={t("organization.dynamic.previewResultHeading")}>
             <p className="og-csv-summary">
@@ -535,7 +543,7 @@ export function DynamicGroupDialog({
               <p className="og-hint">{t("organization.dynamic.previewEmpty")}</p>
             ) : (
               <div className="og-csv-table-wrap">
-                <table className="ad-table og-table">
+                <table className="ad-table ad-records og-table">
                   <thead>
                     <tr>
                       <th>{t("organization.name")}</th>
@@ -547,10 +555,10 @@ export function DynamicGroupDialog({
                   <tbody>
                     {preview.members.map((member) => (
                       <tr key={member.userId}>
-                        <td>{member.name}</td>
-                        <td>{member.email ?? "—"}</td>
-                        <td>{member.title ?? "—"}</td>
-                        <td>{member.departmentPath ?? "—"}</td>
+                        <td className="ad-record-title"><GroupPerson id={member.userId} name={member.name} picture={pictures.get(member.userId)} size={28}/></td>
+                        <td data-label={t("organization.email")}>{member.email ?? "—"}</td>
+                        <td data-label={t("organization.dirAdmin.field.title")}>{member.title ?? "—"}</td>
+                        <td data-label={t("organization.orgRoles.department")}>{member.departmentPath ?? "—"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -565,7 +573,7 @@ export function DynamicGroupDialog({
           <button
             type="submit"
             className="text-button primary"
-            disabled={saving || !name.trim() || !payloadForRule()}
+            disabled={previewBusy || saving || !name.trim() || !payloadForRule()}
           >
             {group ? t("organization.save") : t("organization.create")}
           </button>

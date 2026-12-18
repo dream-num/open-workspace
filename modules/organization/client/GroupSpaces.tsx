@@ -7,6 +7,7 @@ import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { ExternalLink, MessageSquare, Plus } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { GroupSpaceOption, GroupSpacePlan, GroupSpacePreview } from "@open-workspace/core/groups";
+import { GroupPerson, useGroupPictures } from "./GroupRoster";
 import "./group-spaces.css";
 
 export type ChatChoice = "none" | "new" | "existing";
@@ -42,6 +43,7 @@ function Impact({ preview, unlink, confirmed, change }: {
   preview: GroupSpacePreview; unlink: boolean; confirmed: boolean; change: (value: boolean) => void;
 }) {
   const t = useT();
+  const pictures = useGroupPictures(preview.removing.map(user => user.id));
   const counts: [string, number][] = [
     [t("organization.spaces.matched"), preview.existing],
     [t(preview.invite ? "organization.spaces.inviting" : "organization.spaces.adding"), preview.adding],
@@ -52,7 +54,7 @@ function Impact({ preview, unlink, confirmed, change }: {
     {!unlink && <p>{t("organization.spaces.history")}</p>}
     {preview.removing.length > 0 && <div className="og-space-warning">
       <strong>{t("organization.spaces.reviewRemoval")}</strong>
-      <ul>{preview.removing.map(user => <li key={user.id}>{user.name}</li>)}</ul>
+      <ul>{preview.removing.map(user => <li key={user.id}><GroupPerson id={user.id} name={user.name} picture={pictures.get(user.id)} size={24}/></li>)}</ul>
       <label><Checkbox checked={confirmed} onChange={event => change(event.target.checked)}/>{t("organization.spaces.confirmRemoval")}</label>
     </div>}
   </div>;
@@ -137,6 +139,7 @@ function SpaceLinks({ group, initial }: { group: Group; initial?: string }) {
       {!plan && rooms && <button type="button" onClick={() => edit(draft(group))}><Plus size={18}/>{t("organization.spaces.link")}</button>}
       {!rooms && error && <button type="button" onClick={() => { edit(); setReload(value => value + 1); }}>{t("organization.spaces.retry")}</button>}
     </div>
+    {!rooms && !error && <p role="status">{t("organization.loading")}</p>}
     {notice && <p role="status">{notice}</p>}
     {!plan && rooms?.filter(room => room.link).map(room => <div key={room.id} className="og-space-row og-space-linked">
       <div className="og-space-text"><a href={`#/chat/c/${encodeURIComponent(room.id)}`}>{room.name}<ExternalLink size={16}/></a>

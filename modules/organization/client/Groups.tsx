@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
+import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
-import { ArrowLeft, Bolt, Building, Lock, RefreshCw, Search, ShieldCheck, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Bolt, Building, Lock, RefreshCw, Search, ShieldCheck, Users as GroupIcon } from "@open-workspace/client-core/ui/icons";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { collaborationGroup, type ExpandedGroupMember } from "@open-workspace/core/groups";
 import type { Group, GroupMember } from "@open-workspace/core/organization";
+import { GroupError } from "./GroupActions";
+import { GroupPreview, GroupRoster, MembershipView } from "./GroupRoster";
 import { GroupSpaces } from "./GroupSpaces";
 import { DynamicGroupDialog, type DynamicGroupDetail } from "./DynamicGroupRuleEditor";
 import { capability, Failure, FormDialog, Heading, useAnswer, useReader, useRefusal } from "./shared";
@@ -73,17 +76,24 @@ function GroupList() {
         <option value="standard">{t("organization.groups.manual")}</option>
         <option value="dynamic">{t("organization.groups.rule")}</option>
       </SelectControl>}
+      {filtered && <span className="og-hint" role="status">{t("organization.groups.resultCount", { count: filtered.length })}</span>}
     </div>
-    <Failure text={groups.failure}/>
+    <GroupError message={groups.failure} retry={groups.reload}/>
     {!groups.answer && !groups.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
-    {filtered && (filtered.length === 0 ? <p className="ad-message">{t("organization.groups.none")}</p>
+    {filtered && (filtered.length === 0 ? <div className="og-groups-empty" role="status">
+        <GroupIcon size={36}/>
+        {query.trim() || source ? <>
+          <span>{t("organization.groups.app.empty")}</span>
+          <button className="ad-button" onClick={() => { setQuery(""); setSource(""); }}>{t("organization.groups.resetFilters")}</button>
+        </> : t("organization.groups.none")}
+      </div>
       : <div className="ad-scroll"><table className="ad-table ad-records og-table og-group-table" aria-label={t("organization.groups.title")}>
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.groups.members")}</th><th>{t("organization.groups.source")}</th><th>{t("organization.description")}</th></tr></thead>
         <tbody>{filtered.map((group) => <tr key={group.id}>
           <td className="ad-record-title">
             <div className="og-review-item">
-              <span className="og-resource-icon">{group.kind === "department" ? <Building size={20}/> :
-                group.policyOnly ? <ShieldCheck size={20}/> : <GroupIcon size={20}/>}</span>
+              {group.policyOnly ? <span className="og-resource-icon"><ShieldCheck size={20}/></span> :
+                <GroupPreview group={group} size={36}/>}
               <div>
                 <a className="og-link" href={`${here}/${encodeURIComponent(group.id)}`}>{group.name}</a>
                 {group.email && <span className="og-reading">{group.email}</span>}
@@ -120,7 +130,7 @@ function GroupDialog({ group, onClose, onSaved, policy }: { policy?: boolean; gr
       ...(group ? { id: group.id } : { policyOnly }), name: name.trim(), ...(!policyOnly && email.trim() ? { email: email.trim() } : {}), ...(description.trim() ? { description: description.trim() } : {}),
     }).then(onSaved)}>
     <label className="og-field">{t("organization.name")}<input value={name} onChange={(event) => setName(event.target.value)} autoFocus required/></label>
-    {!group && <label className="og-check"><input type="checkbox" checked={policyOnly} onChange={e => setPolicyOnly(e.target.checked)}/>{t("organization.groups.policyOnly")}</label>}
+    {!group && <label className="og-check"><Checkbox checked={policyOnly} onChange={e => setPolicyOnly(e.target.checked)}/>{t("organization.groups.policyOnly")}</label>}
     {!policyOnly && <label className="og-field">{t("organization.groups.address")}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)}/></label>}
     <label className="og-field">{t("organization.description")}<textarea rows={3} value={description} onChange={(event) => setDescription(event.target.value)}/></label>
   </FormDialog>;
@@ -132,8 +142,13 @@ function GroupPage({ id }: { id: string }) {
   const refusal = useRefusal();
   const groups = useAnswer<Group[]>("organization.group.list");
   const members = useAnswer<GroupMember[]>("organization.group.members", { id });
-  const expanded = useAnswer<{ effectiveCount: number; members: ExpandedGroupMember[] }>("organization.group.members.expanded", { id });
   const [showExpanded, setShowExpanded] = useState(false);
+  const expanded = useAnswer<{ effectiveCount: number; members: ExpandedGroupMember[] }>(
+    showExpanded ? "organization.group.members.expanded" : undefined, { id });
+  const current = showExpanded ? expanded : members;
+  const [busy, setBusy] = useState(false);
+  const picker = useId();
+  const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
   const [editingDynamic, setEditingDynamic] = useState<DynamicGroupDetail | undefined>();
   const [deleting, setDeleting] = useState(false);
@@ -147,10 +162,14 @@ function GroupPage({ id }: { id: string }) {
   const isDepartmentGroup = group?.kind === "department";
   const isDynamicGroup = group?.kind === "dynamic";
   const isAutomaticGroup = isDepartmentGroup || isDynamicGroup;
-  const reload = () => { groups.reload(); members.reload(); expanded.reload(); };
+  const reload = () => { forgetCards(); groups.reload(); members.reload(); expanded.reload(); };
   // The shared picker offers people and groups from the directory; those already in, and the group itself, are left out.
   const inside = [id, ...(members.answer ?? []).map((member) => member.id)];
-  const act = (work: Promise<unknown>) => { setFailure(""); work.then(reload).catch((error: unknown) => setFailure(refusal(error))); };
+  const act = (work: Promise<unknown>) => {
+    setFailure("");
+    setBusy(true);
+    void work.then(reload).catch((error: unknown) => setFailure(refusal(error))).finally(() => setBusy(false));
+  };
   const openDynamicEditor = () => {
     setFailure("");
     capability<DynamicGroupDetail>("organization.group.dynamic.get", { id })
@@ -174,7 +193,7 @@ function GroupPage({ id }: { id: string }) {
       {group && collaborationGroup(group) && <a className="ad-button" href={`#/groups/${encodeURIComponent(group.id)}`}>{t("organization.groups.openInGroups")}</a>}
       {reader.administers && group && isDynamicGroup && <>
         <button type="button" className="ad-button" onClick={openDynamicEditor}><Bolt size={16}/>{t("organization.dynamic.editAction")}</button>
-        <button type="button" className="ad-button" onClick={() => act(capability("organization.group.dynamic.recompute", { id }))}><RefreshCw size={16}/>{t("organization.dynamic.recomputeAction")}</button>
+        <button type="button" className="ad-button" disabled={busy} onClick={() => act(capability("organization.group.dynamic.recompute", { id }))}><RefreshCw size={16}/>{t("organization.dynamic.recomputeAction")}</button>
         <button type="button" className="ad-button" onClick={() => setDeleting(true)}>{t("organization.groups.delete")}</button>
       </>}
       {reader.administers && group && !isAutomaticGroup && <>
@@ -182,7 +201,8 @@ function GroupPage({ id }: { id: string }) {
         <button type="button" className="ad-button" onClick={() => setDeleting(true)}>{t("organization.groups.delete")}</button>
       </>}
     </Heading>
-    <Failure text={groups.failure || members.failure || failure}/>
+    <GroupError message={groups.failure} retry={groups.reload}/>
+    <Failure text={failure}/>
     {group && <p className="og-hint">{t("organization.groups.purpose")} · {t(group.policyOnly ? "organization.groups.policy" : isDepartmentGroup ? "organization.groups.departments" : "organization.groups.collaboration")}</p>}
     {reader.administers && group && !isDepartmentGroup && !group.policyOnly && <GroupSpaces group={group}/>}
     {reader.administers && group?.kind === "department" && group.includeDescendants && <DepartmentMail key={group.email} group={group} saved={reload}/>}
@@ -201,42 +221,31 @@ function GroupPage({ id }: { id: string }) {
       <Lock size={16}/>
       <span>{t("organization.groups.membershipLocked", { settings: (group.membershipLockSettings ?? []).join(", ") })}</span>
     </div>}
-    {reader.administers && !isAutomaticGroup && <div className="og-inline">
-      <PeoplePicker label={t("organization.groups.addWho")} placeholder={t("organization.groups.choose")} kinds={["person", "group"]} exclude={inside}
-        onPick={(entry) => act(capability("organization.group.add", { id, kind: entry.kind === "group" ? "group" : "user", member: entry.id }))}/>
-    </div>}
-    <div className="og-inline">
-      <button type="button" className={`ad-button ${!showExpanded ? "primary" : ""}`} onClick={() => setShowExpanded(false)}>{t("organization.groups.app.directMembers")}</button>
-      <button type="button" className={`ad-button ${showExpanded ? "primary" : ""}`} onClick={() => setShowExpanded(true)}>
-        {t("organization.groups.app.expandedMembers")}{expanded.answer ? ` (${expanded.answer.effectiveCount})` : ""}
-      </button>
+    <div className="og-group-members">
+      <h2>{t("organization.groups.members")}</h2>
+      {group && reader.administers && !isAutomaticGroup && <div className="og-inline">
+        <label htmlFor={picker}>{t("organization.groups.addMembers")}</label>
+        <PeoplePicker inputId={picker} label={t("organization.groups.addWho")} placeholder={t("organization.groups.choose")} kinds={["person", "group"]} exclude={inside}
+          disabled={busy || !members.answer || Boolean(members.failure)}
+          onPick={(entry) => act(capability("organization.group.add", { id, kind: entry.kind === "group" ? "group" : "user", member: entry.id }))}/>
+      </div>}
+      <div className="og-group-search">
+        <label>
+          <Search size={18}/>
+          <input className="ad-input" type="search" aria-label={t("organization.groups.searchMembers")}
+            placeholder={t("organization.groups.searchMembers")} value={query} onChange={event => setQuery(event.target.value)}/>
+        </label>
+        <MembershipView expanded={showExpanded} count={expanded.answer?.effectiveCount} change={setShowExpanded}/>
+      </div>
+      <GroupError message={current.failure} retry={current.reload}/>
+      {!current.answer && !current.failure && <p role="status" className="ad-message">{t("organization.loading")}</p>}
+      {group && showExpanded && expanded.answer && !expanded.failure && <GroupRoster expanded members={expanded.answer.members}
+        groupPath={here + "/"} groupName={group.name} query={query}/>}
+      {group && !showExpanded && members.answer && !members.failure && <GroupRoster expanded={false} members={members.answer}
+        groupPath={here + "/"} groupName={group.name} query={query}
+        disabled={() => busy} remove={reader.administers && !isAutomaticGroup ? member =>
+          capability("organization.group.remove", { id, kind: member.kind, member: member.id }).then(reload) : undefined}/>}
     </div>
-    {showExpanded && expanded.answer && (expanded.answer.members.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
-      : <div className="ad-scroll"><table className="ad-table ad-records og-table" aria-label={t("organization.groups.app.expandedMembers")}>
-        <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.app.membershipSource")}</th></tr></thead>
-        <tbody>{expanded.answer.members.map((m) => <tr key={m.userId}>
-          <td className="ad-record-title">{m.name}</td>
-          <td data-label={t("organization.email")}>{m.email ?? "—"}</td>
-          <td data-label={t("organization.groups.app.membershipSource")}><div className="og-chip-list">
-            {m.direct && <span className="og-dept-badge primary">{t("organization.groups.app.direct")}</span>}
-            {m.viaGroups.map((via) => <span key={via.id} className="og-dept-badge">{t("organization.groups.app.viaGroup", { name: via.name })}</span>)}
-          </div></td>
-        </tr>)}</tbody>
-      </table></div>)}
-    {!showExpanded && members.answer && (members.answer.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
-      : <div className="ad-scroll"><table className="ad-table ad-records og-table" aria-label={t("organization.groups.members")}>
-        <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.kind")}</th>
-          {reader.administers && !isAutomaticGroup && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
-        <tbody>{members.answer.map((member) => <tr key={`${member.kind}:${member.id}`}>
-          <td className="ad-record-title">{member.kind === "group" ? <a className="og-link" href={`${here}/${encodeURIComponent(member.id)}`}>{member.name}</a> : <PersonName id={member.id} entry={member}/>}</td>
-          <td data-label={t("organization.email")}>{member.email ?? "—"}</td>
-          <td data-label={t("organization.groups.kind")}>{t(`organization.groups.kind.${member.kind}`)}</td>
-          {reader.administers && !isAutomaticGroup && <td className="og-row-actions ad-record-status">
-            <button type="button" className="ad-button og-icon" aria-label={t("organization.groups.removeName", { name: member.name })} title={t("organization.groups.remove")}
-              onClick={() => act(capability("organization.group.remove", { id, kind: member.kind, member: member.id }))}><UserMinus size={16}/></button>
-          </td>}
-        </tr>)}</tbody>
-      </table></div>)}
     {editing && group && <GroupDialog group={group} onClose={() => setEditing(false)} onSaved={reload}/>}
     {editingDynamic && group && (
       <DynamicGroupDialog
@@ -247,7 +256,7 @@ function GroupPage({ id }: { id: string }) {
       />
     )}
     {deleting && group && <FormDialog title={t("organization.groups.deleteTitle", { name: group.name })} action={t("organization.groups.delete")} destructive
-      onClose={() => setDeleting(false)} onSubmit={() => capability("organization.group.delete", { id }).then(() => { location.hash = here; })}>
+      onClose={() => setDeleting(false)} onSubmit={() => capability("organization.group.delete", { id }).then(() => { forgetCards(); location.hash = here; })}>
       <p>{t("organization.groups.deleteLead")}</p>
     </FormDialog>}
   </>;

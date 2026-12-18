@@ -39,6 +39,7 @@ function GroupList() {
   const [purpose, setPurpose] = useState("collaboration");
   const [query, setQuery] = useState("");
   const [source, setSource] = useState("");
+  const filtering = Boolean(query.trim() || source);
   const filtered = groups.answer?.filter(group => {
     if (purpose === "departments" ? group.kind !== "department" : group.kind === "department") return false;
     if (Boolean(group.policyOnly) !== (purpose === "policy")) return false;
@@ -76,13 +77,15 @@ function GroupList() {
         <option value="standard">{t("organization.groups.manual")}</option>
         <option value="dynamic">{t("organization.groups.rule")}</option>
       </SelectControl>}
-      {filtered && <span className="og-hint" role="status">{t("organization.groups.resultCount", { count: filtered.length })}</span>}
+      {filtered && filtered.length > 0 && <span className="og-hint" role={filtering ? "status" : undefined}>
+        {t("organization.groups.resultCount", { count: filtered.length })}
+      </span>}
     </div>
     <GroupError message={groups.failure} retry={groups.reload}/>
     {!groups.answer && !groups.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
-    {filtered && (filtered.length === 0 ? <div className="og-groups-empty" role="status">
-        <GroupIcon size={36}/>
-        {query.trim() || source ? <>
+    {filtered && (filtered.length === 0 ? <div className="og-groups-empty" role={filtering ? "status" : undefined}>
+        <GroupIcon size={48}/>
+        {filtering ? <>
           <span>{t("organization.groups.app.empty")}</span>
           <button className="ad-button" onClick={() => { setQuery(""); setSource(""); }}>{t("organization.groups.resetFilters")}</button>
         </> : t("organization.groups.none")}

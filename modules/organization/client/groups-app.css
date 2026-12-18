@@ -727,7 +727,6 @@ article.grp-record[data-selected] { background: var(--ow-color-primary-container
 }
 @media (max-width: 540px) {
   .grp-progress li { flex-direction: column; text-align: center; }
-  .grp-create .grp-row-end { gap: 4px; }
   .grp-create .grp-row-end .ow-ui-btn { padding-inline: 12px; }
   .grp-invite > .og-group-person { flex-basis: 100%; }
   .grp-create-dialog.app-dialog, .grp-write.app-dialog { padding: 16px; }

@@ -69,7 +69,14 @@ test("empty directories and mailbox setup keep the next action reachable on a ph
   await expect(page.getByRole("heading", { name: "所有群组" })).toBeVisible();
   await filters.selectOption("my_groups");
   await expect(page.getByRole("heading", { name: "我的群组" })).toBeVisible();
+  const empty = page.getByRole("status").filter({ hasText: "你还没有加入任何群组" });
+  await expect(empty).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "搜索群组" });
+  await search.fill("sample");
   await expect(page.getByRole("status").filter({ hasText: "没有匹配的群组" })).toBeVisible();
+  await page.getByRole("button", { name: "清除搜索和筛选条件" }).click();
+  await expect(search).toHaveValue("");
+  await expect(empty).toBeVisible();
   await create.click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");

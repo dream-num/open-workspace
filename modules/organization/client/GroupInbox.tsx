@@ -63,7 +63,7 @@ function AssigneePicker({ topic, assign }: { topic: GroupTopic; assign: (id: str
     trigger={<>
       {topic.assigneeId
         ? <Avatar entry={{ kind: "person", id: topic.assigneeId, name: topic.assigneeName ?? "", picture: pictures.get(topic.assigneeId) }} size={22}/>
-        : <UserPlus size={17}/>}
+        : <UserPlus size={16}/>}
       <span>{topic.assigneeName ?? t("organization.groups.app.unassigned")}</span><ChevronDown size={16}/>
     </>}>
     <input ref={search} autoFocus type="search" onKeyDown={navigate}
@@ -143,7 +143,7 @@ export function InboxControls({ topic, manages, draft, edit, changed }: {
         <Button size="sm" variant="filled" type="submit" disabled={busy || note.trim() === currentNote}>{t("organization.save")}</Button>
       </div>
     </form> : currentNote && <div className="grp-note">
-      <StickyNote size={17}/><span className="grp-post-body">{currentNote}</span>
+      <StickyNote size={16}/><span className="grp-post-body">{currentNote}</span>
     </div>}
     <GroupError message={updateError}/>
   </div>;

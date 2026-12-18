@@ -236,8 +236,8 @@ function AllGroupsView({ query, view, clear, browse }: { query: string; view: Vi
   const pageStars = shownStars.slice(start, end);
   const pictures = useGroupPictures(pageStars.map(topic => topic.authorId));
   const searching = Boolean(query.trim() || managed);
-  const emptyIcon = searching ? <Search size={40}/> : view === "recent" ? <Clock3 size={40}/> :
-    view === "stars" || view === "favorite" ? <Star size={40}/> : <Users size={40}/>;
+  const emptyIcon = searching ? <Search size={48}/> : view === "recent" ? <Clock3 size={48}/> :
+    view === "stars" || view === "favorite" ? <Star size={48}/> : <Users size={48}/>;
 
   return <>
     <div className="grp-toolbar grp-browse">

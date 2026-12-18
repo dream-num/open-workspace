@@ -155,11 +155,11 @@ export function ConversationsTab({ group, conversations, search, clearSearch, st
     {composing && <Compose group={group} close={() => setComposing(false)} posted={post}/>}
     {notice && <Banner tone="success">{notice}</Banner>}
     {!canPost && canRead && <p className="grp-meta grp-readonly"><Lock size={16}/>{t("organization.groups.readOnly")}</p>}
-    {!canRead ? <GroupEmpty icon={<Lock size={36}/>} title={t("organization.groups.privateArchive")}>
+    {!canRead ? <GroupEmpty icon={<Lock size={48}/>} title={t("organization.groups.privateArchive")}>
       <span>{t(`organization.groups.archiveVisibility.${group.settings.archiveVisibility}`)}</span>
     </GroupEmpty> : topics.failure ? <GroupError message={topics.failure} retry={topics.reload}/>
       : !visible ? <p role="status">{t("organization.loading")}</p>
-      : !visible.length ? <GroupEmpty icon={filtered ? <Search size={36}/> : <MessageSquare size={36}/>}
+      : !visible.length ? <GroupEmpty icon={filtered ? <Search size={48}/> : <MessageSquare size={48}/>}
         title={t(filtered ? "organization.groups.noMatchingTopics" : "organization.groups.app.noTopics")}>
         {filtered && <Button onClick={reset}>{t("organization.groups.resetFilters")}</Button>}
       </GroupEmpty>
@@ -197,7 +197,7 @@ export function ConversationsTab({ group, conversations, search, clearSearch, st
             open();
             requestAnimationFrame(() => button?.focus());
           }} reload={reload}/> : <div className="grp-placeholder">
-          <MessageSquare size={32}/>{t("organization.groups.app.selectTopic")}
+          <MessageSquare size={48}/>{t("organization.groups.app.selectTopic")}
         </div>}
       </div>}
   </section>;
@@ -250,7 +250,7 @@ function Conversation({ group, summary, manages, canPost, draft, edit, revision,
     <Button ref={backButton} className="grp-thread-back" icon={ArrowLeft} onClick={back}>{t("organization.groups.backToTopics")}</Button>
     <div className="grp-thread-title">
       <h2 ref={heading} tabIndex={-1}>{summary.subject}</h2>
-      <span className="grp-meta"><MessageSquare size={15}/>{t("organization.groups.app.postCount", { count: (topic ?? summary).postCount })}</span>
+      <span className="grp-meta"><MessageSquare size={16}/>{t("organization.groups.app.postCount", { count: (topic ?? summary).postCount })}</span>
     </div>
     {thread.failure ? <GroupError message={thread.failure} retry={thread.reload}/> : !topic ? <p role="status">{t("organization.loading")}</p> : <>
       {group.settings.collaborativeInbox && topic.moderationState === "approved" &&
@@ -347,7 +347,7 @@ export function ModerationTab({ group, search, onChanged, clearSearch }: {
   return <section className="grp-panel">
     {topics.failure ? <GroupError message={topics.failure} retry={topics.reload}/> :
       !visible ? <p role="status">{t("organization.loading")}</p> :
-      !visible.length ? <GroupEmpty icon={search.trim() ? <Search size={36}/> : <CircleCheck size={36}/>}
+      !visible.length ? <GroupEmpty icon={search.trim() ? <Search size={48}/> : <CircleCheck size={48}/>}
         title={t(search.trim() ? "organization.groups.noMatchingTopics" : "organization.groups.app.noPendingModeration")}>
         {search.trim() && <Button onClick={clearSearch}>{t("organization.groups.resetFilters")}</Button>}
       </GroupEmpty> :

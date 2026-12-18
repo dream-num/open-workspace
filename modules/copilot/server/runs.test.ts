@@ -1275,11 +1275,12 @@ test("BP25: a concurrent address edit stops the current turn before approval, th
 test("BP25: group mail administration discovers the authorized guide and policy reads in a crowded catalog", async t => {
   const skills = serverSkills("1.0.0");
   skills.add("mail", new URL("../../mail/skills/", import.meta.url));
-  const entries = [
+  const fields = { version: { type: "string" }, expectedReview: { type: "string" } };
+  const entries: Partial<CatalogEntry>[] = [
     catalogTool("workspace.skills.get", "workspace"),
     catalogTool("organization.group.members.expanded", "organization"),
     { ...catalogTool("mail.external.get", "mail"), administrative: true },
-    { ...catalogTool("mail.external.set", "mail", "command"), administrative: true },
+    { ...catalogTool("mail.external.set", "mail", "command"), administrative: true, input: { type: "object", properties: fields } },
     ...Array.from({ length: 20 }, (_, i) => catalogTool("mail.message.read" + i, "mail")),
   ];
   const provider = scripted(async () => ({ state: "done", answer: "Done." }));
@@ -1289,6 +1290,9 @@ test("BP25: group mail administration discovers the authorized guide and policy 
     provider: {
       ...provider, toolDiscovery: true,
       start(task, tools, hooks) {
+        const update = tools.find(tool => tool.capability === "mail.external.set");
+        if (update) assert.deepEqual(update.input.properties, { version: fields.version });
+        assert.ok(fields.expectedReview);
         offered.push({ system: task.system, names: task.initialTools ?? [], available: tools.map(tool => tool.name) });
         return provider.start(task, tools, hooks);
       },

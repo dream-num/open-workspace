@@ -1025,6 +1025,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const filename = discover && (filenameQuery(live.record.prompt) ?? filenamePrefix(live.record.prompt));
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
+      // Only the runtime has the private review hash. Keep the shared HTTP and MCP schema intact.
+      ...(live.mailReview && entry.id === "mail.external.set" && { input: {
+        ...entry.input, properties: Object.fromEntries(Object.entries(entry.input.properties ?? {}).filter(([key]) => key !== "expectedReview")),
+      } }),
       // Drive combines both fields. Adding a translation as a second constraint can hide a real hit.
       ...(discover && entry.id === "drive.file.search" && {
         description: 'For a filename search use only {"query":"<original words>"} in the original language. Omit q, type, source and other filters unless explicitly requested. ' + entry.description,

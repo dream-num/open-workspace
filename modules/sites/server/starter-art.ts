@@ -19,6 +19,14 @@ const artwork = {
 const originals = new WeakSet<SiteFileInput>();
 export const isStarterPhoto = (file: SiteFileInput) => originals.has(file);
 
+/** Recreate the trusted object only for a verified bundled file recovered from a saved Site. */
+export function savedPhoto(path: string, content: string) {
+  const name = path.slice(0, -5);
+  if (!path.endsWith(".webp") || !Object.hasOwn(artwork, name)) return undefined;
+  const [photo] = photos(name as keyof typeof artwork);
+  return photo.content === content ? photo : undefined;
+}
+
 export function photos(...names: (keyof typeof artwork)[]): SiteFileInput[] {
   return names.map((name) => {
     const photo = Object.freeze({ path: `${name}.webp`, encoding: "base64", content: readFileSync(artwork[name], "base64") });

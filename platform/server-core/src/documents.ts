@@ -322,6 +322,7 @@ export interface FormCoverPages extends FileCoverPages<FormCoverContent> {
 export const FORM_COVER_PAGES = token<FormCoverPages>("forms.cover-pages", "the authorized form content for the shared cover renderer");
 /** Sites owns its draft format. The library stores an opaque, self-contained copy with no grants. */
 export interface SiteTemplateProvider {
+  enabled(workspace: string): Promise<boolean>;
   capture(context: ExecutionContext, id: string): Promise<unknown>;
   prepare(context: ExecutionContext, files: { path: string; content: string }[]): Promise<unknown>;
   create(context: ExecutionContext, snapshot: unknown, name: string, folder: string | null): Promise<WorkspaceFile>;

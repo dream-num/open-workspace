@@ -110,6 +110,8 @@ test("DRV-BP-AT-01..04: Drive AI side panel answers PDF questions with citations
     await expect(answerCard).toContainText("November 12", { timeout: 20_000 });
     await expect(answerCard).toContainText("Page 1");
     await expect(answerCard).toContainText("Page 2");
+    await expect(answerCard.locator(".cp-answer")).toContainText("November 12");
+    await test.info().attach("pdf-answer", { body: await panel.screenshot(), contentType: "image/png" });
 
     // 3. Turn on drive.spokenPdf, generate spoken PDF summary, verify playable WAV & saved file!
     await turnOnWithDefaults(call, ["drive.spokenPdf"]);
@@ -141,6 +143,7 @@ test("DRV-BP-AT-01..04: Drive AI side panel answers PDF questions with citations
     const audioEl = spokenCard.locator("audio");
     await expect(audioEl).toBeVisible();
     await expect.poll(async () => audioEl.evaluate((el: HTMLAudioElement) => Number.isFinite(el.duration) ? el.duration : 0), { timeout: 15_000 }).toBeGreaterThan(0.5);
+    await test.info().attach("pdf-audio", { body: await panel.screenshot(), contentType: "image/png" });
     await spokenRegion.getByRole("button", { name: "Done" }).click();
 
     // 4. AI-assisted Drive organization: preview-before-apply confirmation!
@@ -173,6 +176,8 @@ test("DRV-BP-AT-01..04: Drive AI side panel answers PDF questions with citations
     await expect(previewCard).toContainText("Finance Reports", { timeout: 20_000 });
     await expect(previewCard).toContainText("Q4 Budget Summary");
     await expect(previewCard).toContainText("Apply label: Finance");
+
+    await test.info().attach("organization-preview", { body: await panel.screenshot(), contentType: "image/png" });
 
     // Verify preview made ZERO changes before confirmation
     await expect(row(page, "Finance Reports")).toHaveCount(0);

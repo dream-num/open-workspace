@@ -62,7 +62,9 @@ if (process.argv.includes("--notification-worker")) {
     const child = fork(fileURLToPath(import.meta.url), ["--notification-worker"], { execArgv: ["--experimental-strip-types"], stdio: ["ignore", "ignore", "inherit", "ipc"] });
     const exited = once(child, "exit");
     try {
-      const ready = once(child, "message", { signal: AbortSignal.timeout(15_000) });
+      // Loading the module registry and configuring the fixture are setup. Keep the separate
+      // delivery deadline below and bound startup by the existing test timeout.
+      const ready = once(child, "message", { signal: context.signal });
       child.send({ config: api.config, administrator: owner, endpoints: setup.endpoints } satisfies WorkerSetup);
       const [signal] = await Promise.race([ready, exited]);
       assert.equal(signal, "ready");

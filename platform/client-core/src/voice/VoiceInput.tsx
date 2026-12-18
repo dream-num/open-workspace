@@ -21,7 +21,7 @@ export interface VoiceHeard { said: string; start: number; end: number; language
 export interface VoiceInputProps {
   use: string;
   editor: RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
-  /** The visible editor that owns keyboard focus when the plain input mirrors its selection. */
+  /** Composers with a rich editor manage focus and place the returned cursor in either editing mode. */
   richEditor?: RefObject<HTMLElement | null>;
   /** The composer sends or keeps the complete edited input through its ordinary path. */
   onText(text: string, ending: VoiceEnding, cursor: number, heard: VoiceHeard): void;
@@ -148,7 +148,7 @@ export function VoiceInput({ use, editor, richEditor, onText, language, hints, e
     const said = spoken.trim();
     const spokenIn = lang ?? language;
     resume.current(result.text, ending, result.cursor, { said, start: result.cursor - said.length, end: result.cursor, ...(spokenIn ? { language: spokenIn } : {}), tidy: tidies.current });
-    if (ending === "review" && !richEditor?.current && !dictation?.editor.current) requestAnimationFrame(() => { input.focus(); input.setSelectionRange(result.cursor, result.cursor); });
+    if (ending === "review" && !richEditor && !dictation?.editor.current) requestAnimationFrame(() => { input.focus(); input.setSelectionRange(result.cursor, result.cursor); });
   }
   function reset() {
     active.current = undefined;

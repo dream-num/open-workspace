@@ -1938,7 +1938,7 @@ export default {
   "admin.feedback.refresh": "Refresh",
   "admin.feedback.loading": "Loading feedback issues…",
   "admin.feedback.empty": "No product feedback issues have been submitted yet.",
-  "admin.feedback.selectPrompt": "Select a feedback issue on the left to inspect its details and screenshot.",
+  "admin.feedback.selectPrompt": "Select a feedback issue to view its details and screenshot.",
   "admin.feedback.screenshotAttached": "Screenshot",
   "admin.feedback.screenshotEdited": "Edited screenshot",
   "admin.feedback.screenshotAlt": "Submitted feedback screenshot",

@@ -1981,7 +1981,7 @@ export default {
   "admin.feedback.refresh": "刷新",
   "admin.feedback.loading": "正在加载产品反馈…",
   "admin.feedback.empty": "目前尚未收到产品反馈。",
-  "admin.feedback.selectPrompt": "点击左侧反馈条目以查看详细说明与截图。",
+  "admin.feedback.selectPrompt": "选择一条反馈，查看详细说明与截图。",
   "admin.feedback.screenshotAttached": "含截图",
   "admin.feedback.screenshotEdited": "含编辑截图",
   "admin.feedback.screenshotAlt": "提交的反馈截图",

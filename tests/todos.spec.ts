@@ -135,21 +135,23 @@ for (const pack of ["google", "slack"]) {
   });
 }
 
-test("An active project leaves the Calendar and Tasks controls reachable on a phone (CAL-001)", async ({ page, request }) => {
+test("An active project leaves the Calendar and Tasks controls reachable on phones and laptops (CAL-001)", async ({ page, request }) => {
   const project = await capability<{ id: string }>(request, "projects.project.create", { title: "Customer support renewal and contract review" });
   try {
-    await page.setViewportSize({ width: 320, height: 844 });
     await page.goto("/?pack=google#/calendar/tasks");
     const indicator = page.getByTestId("shell-goal-indicator");
     const modes = page.getByRole("group", { name: "Calendar and Tasks" });
-    for (const destination of ["Calendar", "Tasks"]) {
-      await expect(indicator).toBeInViewport({ ratio: 1 });
-      await expect(modes).toBeInViewport({ ratio: 1 });
-      await page.getByRole("button", { name: "Main menu", exact: true }).click({ trial: true });
-      await page.getByRole("button", { name: /^Account:/ }).click({ trial: true });
-      const link = modes.getByRole("link", { name: destination });
-      await link.click();
-      await expect(link).toHaveAttribute("aria-current", "page");
+    for (const width of [320, 1160, 1400]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const destination of ["Calendar", "Tasks"]) {
+        await expect(indicator).toBeInViewport({ ratio: 1 });
+        await expect(modes).toBeInViewport({ ratio: 1 });
+        await page.getByRole("button", { name: "Main menu", exact: true }).click({ trial: true });
+        await page.getByRole("button", { name: /^Account:/ }).click({ trial: true });
+        const link = modes.getByRole("link", { name: destination });
+        await link.click();
+        await expect(link).toHaveAttribute("aria-current", "page");
+      }
     }
   } finally {
     await capability(request, "projects.project.archive", { projectId: project.id });

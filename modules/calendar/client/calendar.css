@@ -700,6 +700,11 @@
 @media (min-width: 1160px) {
   .cal-page > .ph-bar { grid-template-columns: 230px minmax(0, 1fr) auto; column-gap: 8px; }
 }
+/* A project can take another 228px beside the account actions. Keep the switch on its own row until both fit. */
+@media (min-width: 1160px) and (max-width: 1399px) {
+  .cal-page > .ph-bar:has(.ow-goal-indicator) { grid-template-columns: 1fr auto; grid-template-rows: 48px 48px; height: 108px; padding-block: 4px; }
+  .cal-page > .ph-bar:has(.ow-goal-indicator) .ph-bar-navigation { grid-column: 1 / -1; grid-row: 2; }
+}
 .cal-drawer-button { width: 48px; height: 48px; }
 .cal-app-switch { display: inline-flex; flex: none; margin-inline-start: 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); overflow: hidden; }
 .cal-app-switch > :is(a, button) { display: inline-grid; place-items: center; width: 52px; height: 38px; padding: 0; border: 0; background: transparent; color: var(--ow-color-on-surface-variant); }

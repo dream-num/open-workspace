@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
@@ -558,10 +558,11 @@ test("nativeClient & nativeProvider over HTTP support full mailbox CRUD, SSE wat
   assert.equal((await dynOut.state("ws-unconfigured")).ready, false);
 });
 
-test("nativeClient communicates cleanly over Unix Domain Socket (unix://)", async (t) => {
+test("nativeClient uses the local socket transport (unix://)", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ow-native-uds-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const sockPath = join(dir, "mail.sock");
+  // Node uses named pipes for socketPath on Windows and Unix domain sockets elsewhere.
+  const sockPath = process.platform === "win32" ? `\\\\.\\pipe\\${basename(dir)}` : join(dir, "mail.sock");
   const mock = await createMockNativeServer(t, { listen: { path: sockPath } });
   assert.ok(mock.url.startsWith("unix://"));
 

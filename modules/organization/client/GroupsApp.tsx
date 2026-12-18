@@ -24,7 +24,7 @@ import {
 } from "@open-workspace/core/groups";
 import { administers, type GroupMember } from "@open-workspace/core/organization";
 import { Favorite, GroupEmpty, GroupError, Subscription, updatePreference } from "./GroupActions";
-import { ConversationsTab, ModerationTab, matchesTopic } from "./GroupConversations";
+import { ConversationsTab, ModerationTab, matchesTopic, useConversationDrafts } from "./GroupConversations";
 import { AvatarEditor, GroupPolicies, SettingsTab } from "./GroupSettings";
 import { ChatChoiceField, GroupSpaces, type ChatChoice } from "./GroupSpaces";
 import { GroupPerson, GroupPreview, GroupRoster, MembershipView, useGroupPictures } from "./GroupRoster";
@@ -194,7 +194,13 @@ function AllGroupsView({ query, view, clear, browse }: { query: string; view: Vi
     if (patch.topicId) setStars(current => current.filter(topic => topic.id !== patch.topicId));
     if (view === "favorite" && patch.favorite === false) setSelected(current => current.filter(key => key !== id));
   };
-  const subscribe = (ids: string[], subscription: GroupSubscription) => act(async () => {
+  const subscribe = (subscription: GroupSubscription, singleId?: string) => act(async () => {
+    if (singleId) {
+      await change(singleId, { subscription });
+      setNotice(t("organization.groups.subscribed", { count: 1 }));
+      return;
+    }
+    const ids = selected;
     const remaining = [...ids];
     for (const id of ids) {
       try {
@@ -259,7 +265,7 @@ function AllGroupsView({ query, view, clear, browse }: { query: string; view: Vi
       <IconButton icon={X} size="sm" label={t("organization.groups.clearSelection")} disabled={busy} onClick={() => setSelected([])}/>
       <strong role="status">{t("organization.groups.selected", { count: selected.length })}</strong>
       <SelectControl aria-label={t("organization.groups.bulk")} value="" disabled={busy}
-        onChange={event => void subscribe(selected, event.target.value as GroupSubscription)}>
+        onChange={event => void subscribe(event.target.value as GroupSubscription)}>
         <option disabled value="">{t("organization.groups.bulk")}</option>
         {groupSubscriptions.map(option => <option key={option} value={option}>{t(`organization.groups.subscription.${option}`)}</option>)}
       </SelectControl>
@@ -298,7 +304,7 @@ function AllGroupsView({ query, view, clear, browse }: { query: string; view: Vi
           <span className="grp-date">{date(view === "recent" ? group.preference?.lastVisit : group.joinedAt)}</span>
           <div className="grp-choice">
             {selectable.includes(group.id) ? <Subscription value={group.preference?.subscription} disabled={busy}
-              change={subscription => void subscribe([group.id], subscription)}/>
+              change={subscription => void subscribe(subscription, group.id)}/>
               : !group.isMember && !group.membershipLocked && !group.automatic && group.settings.joinPolicy !== "invited_only"
                 ? <Button variant="outlined" size="sm" disabled={busy || group.hasPendingJoinRequest} onClick={() => void join(group)}>
                   {t(group.hasPendingJoinRequest ? "organization.groups.app.pendingRequest" : group.settings.joinPolicy === "open" ? "organization.groups.app.join" : "organization.groups.app.requestJoin")}
@@ -424,6 +430,7 @@ function GroupDetailView({ id, tab, setTab, topic, search, clearSearch, view }: 
   const session = useSession();
   const isOrgAdmin = administers(session?.principal?.workspace?.role) || Boolean(session?.principal?.scopes.includes("admin"));
   const [group, setGroup] = useState<GroupDetail>();
+  const conversations = useConversationDrafts(topic);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -534,6 +541,7 @@ function GroupDetailView({ id, tab, setTab, topic, search, clearSearch, view }: 
 
       {leaving && <LeaveGroupDialog group={group} onClose={() => setLeaving(false)} onLeft={() => {
         refreshPortrait();
+        setGroup(undefined);
         setNotice(t("organization.groups.app.leftNotice", { name: group.name }));
         setTab("conversations");
         setRefresh(n => n + 1);
@@ -570,7 +578,7 @@ function GroupDetailView({ id, tab, setTab, topic, search, clearSearch, view }: 
         </label>
         <span className="grp-meta">{t("organization.groups.subscriptionHint")}</span>
       </section>}
-      {tab === "conversations" && <ConversationsTab group={group} initial={topic} search={search} clearSearch={clearSearch}
+      {tab === "conversations" && <ConversationsTab group={group} conversations={conversations} search={search} clearSearch={clearSearch}
         manages={manages} canRead={canRead} canPost={canPost} saving={saving} star={(topicId, starred) => save({ topicId, starred })}
         onChanged={() => setRefresh(n => n + 1)}/>}
       {tab === "moderation" && manages && canRead && <ModerationTab group={group} search={search} clearSearch={clearSearch} onChanged={() => setRefresh(n => n + 1)}/>}

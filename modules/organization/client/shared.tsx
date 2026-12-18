@@ -20,7 +20,7 @@ export function useRefusal() {
 }
 
 /** A capability's answer, read when the page opens and again on `reload`. Without an id nothing is asked. */
-export function useAnswer<T>(id: string | undefined, input: object = {}) {
+export function useAnswer<T>(id: string | undefined, input: object = {}, revision = 0) {
   const refusal = useRefusal();
   const [answer, setAnswer] = useState<T>();
   const [failure, setFailure] = useState("");
@@ -34,7 +34,7 @@ export function useAnswer<T>(id: string | undefined, input: object = {}) {
       .catch((error: unknown) => { if (pass.current === version) setFailure(refusal(error)); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, key]);
-  useEffect(reload, [reload]);
+  useEffect(reload, [reload, revision]);
   return { answer, failure, reload };
 }
 

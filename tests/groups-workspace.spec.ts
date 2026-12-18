@@ -116,12 +116,15 @@ test("Group purposes, subscriptions, departmental mail and effective policy prev
     await expect(page.locator(".grp-topics")).toBeHidden();
     await capture(page, "62-mobile-thread");
     await page.locator(".grp-reply textarea").fill("A draft for this topic");
+    await button("Add note").click();
+    await page.getByLabel("Resolution note").fill("Unfinished note");
     await button("Back to conversations").click();
     await expect(page.locator(".grp-topics")).toBeVisible();
     await expect(page.locator(".grp-topic-item").first()).toBeFocused();
     await page.locator(".grp-topic-item").first().press("Enter");
     await expect(button("Back to conversations")).toBeFocused();
     await expect(page.locator(".grp-reply textarea")).toHaveValue("A draft for this topic");
+    await expect(page.getByLabel("Resolution note")).toHaveValue("Unfinished note");
     await button("Back to conversations").click();
     await button("Resolved").click();
     await expect(page.getByText("No conversations match your search.")).toBeVisible();
@@ -377,6 +380,65 @@ test("Administrator group creation, priority, audience scope and approval templa
   }
 });
 
+test("Inbox keeps drafts and pending replies with their topic across tabs and long lists", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const [page] = pages;
+  const pending = Promise.withResolvers<void>();
+  try {
+    await page.setViewportSize({ width: 1440, height: 720 });
+    const org = await call<{ id: string }>(page, "organization.organization.create", { name: "Help desk" });
+    await workIn(page, org.id);
+    const group = await call<{ id: string }>(page, "organization.group.create", {
+      name: "Requests", email: "requests@example.com", settings: { collaborativeInbox: true },
+    });
+    for (let i = 1; i <= 12; i++) {
+      await call(page, "organization.group.topic.create", {
+        groupId: group.id, subject: "Request " + i, body: "Please review ticket " + i, distribute: false,
+      });
+    }
+    await visit(page, "#/groups/" + encodeURIComponent(group.id));
+    const topics = page.locator(".grp-topic-item");
+    const reply = page.getByLabel("Reply", { exact: true });
+    const note = page.getByLabel("Resolution note");
+    const send = page.getByRole("button", { name: "Send reply" });
+    await topics.last().click();
+    await expect(page.locator(".grp-thread-title h2")).toBeFocused();
+    await expect(page.locator(".grp-post-body")).toBeInViewport();
+    await page.getByRole("button", { name: "Add note" }).click();
+    await note.fill("Check with support");
+    await reply.fill("Following up");
+    await page.getByRole("tab", { name: "Members" }).click();
+    await page.getByRole("tab", { name: "Collaborative inbox" }).click();
+    await expect(reply).toHaveValue("Following up");
+    await expect(note).toHaveValue("Check with support");
+
+    // Delay the real request until the reader has opened another topic and returned.
+    await page.route("**/capabilities/organization.group.post.create", async route => {
+      await pending.promise;
+      await route.continue();
+    });
+    await send.click();
+    await expect(send).toBeDisabled();
+    const other = await topics.first().locator("strong").innerText();
+    await topics.first().click();
+    await expect(note).toHaveCount(0);
+    await expect(reply).toHaveValue("");
+    await reply.fill("Another draft");
+    await topics.last().click();
+    await expect(reply).toBeDisabled();
+    await expect(send).toBeDisabled();
+    await expect(note).toHaveValue("Check with support");
+    pending.resolve();
+    await expect(page.locator(".grp-post-body").filter({ hasText: "Following up" })).toHaveCount(1);
+    await expect(reply).toHaveValue("");
+    await topics.getByText(other, { exact: true }).click();
+    await expect(reply).toHaveValue("Another draft");
+  } finally {
+    pending.resolve();
+    await closeAccounts(pages);
+  }
+});
+
 test("Group pagination clears the selection and subscription retries keep only unfinished groups", async ({ browser }) => {
   test.setTimeout(120_000);
   const pages = await prepareAccounts(browser);
@@ -409,6 +471,9 @@ test("Group pagination clears the selection and subscription retries keep only u
     await choose("Lab 1");
     await choose("Lab 2");
     await choose("Lab 3");
+    await rows.nth(3).getByRole("combobox").selectOption("digest");
+    await expect(rows.nth(3).getByRole("combobox")).toHaveValue("digest");
+    await expect(selected).toHaveCount(3);
 
     // The second group loses its mailing address after the page loads.
     await call(page, "organization.group.settings.update", { id: ids[1], email: null });

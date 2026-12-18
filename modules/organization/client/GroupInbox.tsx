@@ -85,28 +85,31 @@ function AssigneePicker({ topic, assign }: { topic: GroupTopic; assign: (id: str
   </Popover>;
 }
 
-export function InboxControls({ topic, manages, changed }: { topic: GroupTopic; manages: boolean; changed: () => void }) {
+export type InboxDraft = { note?: string; updating?: boolean; updateError?: string };
+
+export function InboxControls({ topic, manages, draft, edit, changed }: {
+  topic: GroupTopic; manages: boolean; draft: InboxDraft; edit: (patch: InboxDraft) => void; changed: () => void;
+}) {
   const t = useT();
   const user = useSession()?.principal?.user.id;
-  const [note, setNote] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { note, updating: busy, updateError = "" } = draft;
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const setNote = (value?: string) => edit({ note: value, updateError: "" });
   const editable = manages || Boolean(user && topic.assigneeId === user);
   const pictures = useGroupPictures(!manages && topic.assigneeId ? [topic.assigneeId] : []);
   const currentNote = topic.resolutionNote ?? "";
 
   async function update(patch: { status?: GroupTopicStatus; assigneeId?: string | null; resolutionNote?: string | null }) {
     if (busy) return;
-    setBusy(true);
-    setError("");
+    edit({ updating: true, updateError: "" });
     try {
       await callCapability("organization.group.topic.manage", { groupId: topic.groupId, topicId: topic.id, ...patch });
-      if (patch.resolutionNote !== undefined) setNote(undefined);
+      if (patch.resolutionNote !== undefined) setNote();
       changed();
     } catch (cause) {
-      setError(errorText(cause));
+      edit({ updateError: errorText(cause) });
     } finally {
-      setBusy(false);
+      edit({ updating: false });
     }
   }
 
@@ -121,24 +124,27 @@ export function InboxControls({ topic, manages, changed }: { topic: GroupTopic; 
       {manages ? <AssigneePicker topic={topic} assign={assigneeId => void update({ assigneeId })}/> :
         topic.assigneeId && topic.assigneeName && <GroupPerson id={topic.assigneeId} name={topic.assigneeName}
           picture={pictures.get(topic.assigneeId)} size={24}/>}
-      {editable && note === undefined && <Button size="sm" icon={currentNote ? Pencil : StickyNote} onClick={() => setNote(currentNote)}>
+      {editable && note === undefined && <Button size="sm" icon={currentNote ? Pencil : StickyNote} onClick={() => {
+        setNote(currentNote);
+        requestAnimationFrame(() => editor.current?.focus());
+      }}>
         {t(currentNote ? "organization.groups.editNote" : "organization.groups.addNote")}
       </Button>}
     </fieldset>
-    {note !== undefined ? <form className="grp-note-edit" onSubmit={event => {
+    {editable && note !== undefined ? <form className="grp-note-edit" onSubmit={event => {
       event.preventDefault();
       void update({ resolutionNote: note.trim() || null });
     }}>
-      <textarea autoFocus rows={2} maxLength={2000} aria-label={t("organization.groups.app.resolutionNote")}
+      <textarea ref={editor} rows={2} maxLength={2000} aria-label={t("organization.groups.app.resolutionNote")}
         placeholder={t("organization.groups.app.resolutionNote")} value={note} disabled={busy}
         onChange={event => setNote(event.target.value)}/>
       <div className="grp-row-end">
-        <Button size="sm" disabled={busy} onClick={() => setNote(undefined)}>{t("organization.cancel")}</Button>
+        <Button size="sm" disabled={busy} onClick={() => setNote()}>{t("organization.cancel")}</Button>
         <Button size="sm" variant="filled" type="submit" disabled={busy || note.trim() === currentNote}>{t("organization.save")}</Button>
       </div>
     </form> : currentNote && <div className="grp-note">
       <StickyNote size={17}/><span className="grp-post-body">{currentNote}</span>
     </div>}
-    <GroupError message={error}/>
+    <GroupError message={updateError}/>
   </div>;
 }

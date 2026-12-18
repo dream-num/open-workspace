@@ -356,7 +356,9 @@ select.grp-section { display: none; }
 .ow-slack-root .grp-post .grp-meta { margin-inline-start: 0; padding-block-start: 2px; }
 @container (width > 740px) {
   /* Let the portrait span the first line of the message, even when the author or time wraps. */
-  .ow-slack-root .grp-post .pp-avatar { position: relative; margin-block-end: -16px; align-self: flex-start; }
+  .ow-slack-root .grp-post :is(.og-group-person > .pc-trigger, .og-external-author) > .pp-avatar {
+    position: relative; margin-block-end: -16px; align-self: flex-start;
+  }
   .ow-slack-root .grp-post .grp-post-body { margin-block-start: 3px; }
 }
 .ow-slack-root .grp-reply { border-radius: var(--ow-radius-md); border-color: var(--ow-color-outline); gap: 10px; padding: 0; box-shadow: none; }

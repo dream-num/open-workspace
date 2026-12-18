@@ -15,7 +15,7 @@ import {
   groupTopicStatuses, type GroupDetail, type GroupPost, type GroupTopic,
 } from "@open-workspace/core/groups";
 import { Favorite, GroupEmpty, GroupError } from "./GroupActions";
-import { InboxControls, TopicStatus } from "./GroupInbox";
+import { InboxControls, TopicStatus, type InboxDraft } from "./GroupInbox";
 import { GroupPerson, useGroupPictures } from "./GroupRoster";
 import { FormDialog, useAnswer } from "./shared";
 
@@ -90,21 +90,36 @@ function Compose({ group, close, posted }: {
   </Modal>;
 }
 
+type TopicDraft = InboxDraft & { reply?: string; sending?: boolean; error?: string; notice?: string };
+type Edit = TopicDraft | ((previous: TopicDraft) => TopicDraft);
+
+/** A topic may be closed or the inbox unmounted while a save is in flight. Keep edits with this group. */
+export function useConversationDrafts(initial?: string) {
+  const [selected, setSelected] = useState(initial);
+  const [drafts, setDrafts] = useState<Record<string, TopicDraft>>({});
+  const [revision, setRevision] = useState(0);
+  const edit = (id: string, patch: Edit) => setDrafts(current => {
+    const previous = current[id] ?? {};
+    const changes = typeof patch === "function" ? patch(previous) : patch;
+    return { ...current, [id]: { ...previous, ...changes } };
+  });
+  return { selected, setSelected, drafts, edit, revision, reload: () => setRevision(value => value + 1) };
+}
+
 type ConversationProps = Access & {
-  group: GroupDetail; initial?: string; search: string; clearSearch: () => void;
+  group: GroupDetail; conversations: ReturnType<typeof useConversationDrafts>; search: string; clearSearch: () => void;
   star: (id: string, active: boolean) => void; saving: boolean; onChanged: () => void;
 };
 
-export function ConversationsTab({ group, initial, search, clearSearch, star, saving, onChanged, canRead, canPost, manages }: ConversationProps) {
+export function ConversationsTab({ group, conversations, search, clearSearch, star, saving, onChanged, canRead, canPost, manages }: ConversationProps) {
   const t = useT();
   const user = useSession()?.principal?.user.id;
   const [status, setStatus] = useState("all");
-  const [selected, setSelected] = useState(initial);
+  const { selected, setSelected, drafts, edit, revision, reload } = conversations;
   const opener = useRef<HTMLButtonElement>(null);
-  const [replies, setReplies] = useState<Record<string, string>>({});
   const [composing, setComposing] = useState(false);
   const [notice, setNotice] = useState("");
-  const topics = useAnswer<GroupTopic[]>(canRead ? "organization.group.topic.list" : undefined, { groupId: group.id });
+  const topics = useAnswer<GroupTopic[]>(canRead ? "organization.group.topic.list" : undefined, { groupId: group.id }, revision);
   const pictures = useGroupPictures((topics.answer ?? []).flatMap(topic => topic.assigneeId ? [topic.authorId, topic.assigneeId] : [topic.authorId]));
   const visible = topics.answer?.filter(topic => {
     if (!matchesTopic(topic, search)) return false;
@@ -156,7 +171,7 @@ export function ConversationsTab({ group, initial, search, clearSearch, star, sa
               <Favorite topic active={starred} disabled={saving} select={() => star(topic.id, !starred)}/>
               <div>
                 <button type="button" className="grp-topic-item" aria-pressed={selected === topic.id}
-                  onClick={event => { opener.current = event.currentTarget; open(topic.id); }}>
+                  ref={selected === topic.id ? opener : undefined} onClick={() => open(topic.id)}>
                   <strong>{topic.subject}</strong>
                   {topic.moderationState !== "approved" && <span className="grp-badge warning">{t(`organization.groups.moderation.${topic.moderationState}`)}</span>}
                   {inbox && <TopicStatus value={topic.status}/>}
@@ -175,66 +190,69 @@ export function ConversationsTab({ group, initial, search, clearSearch, star, sa
             </div>;
           })}
         </div>
-        {active ? <Conversation key={active.id} topicId={active.id} group={group} manages={manages} canPost={canPost}
-          reply={replies[active.id] ?? ""} setReply={value => setReplies(drafts => ({ ...drafts, [active.id]: value }))}
+        {active ? <Conversation key={active.id} summary={active} group={group} manages={manages} canPost={canPost}
+          draft={drafts[active.id] ?? {}} edit={patch => edit(active.id, patch)} revision={revision}
           back={() => {
+            const button = opener.current;
             open();
-            requestAnimationFrame(() => opener.current?.focus());
-          }} changed={topics.reload}/> : <div className="grp-placeholder">
+            requestAnimationFrame(() => button?.focus());
+          }} reload={reload}/> : <div className="grp-placeholder">
           <MessageSquare size={32}/>{t("organization.groups.app.selectTopic")}
         </div>}
       </div>}
   </section>;
 }
 
-function Conversation({ group, topicId, manages, canPost, reply, setReply, back, changed }: {
-  reply: string; setReply: (value: string) => void;
-  group: GroupDetail; topicId: string; manages: boolean; canPost: boolean; back: () => void; changed: () => void;
+function Conversation({ group, summary, manages, canPost, draft, edit, revision, back, reload }: {
+  draft: TopicDraft; edit: (patch: Edit) => void; revision: number;
+  group: GroupDetail; summary: GroupTopic; manages: boolean; canPost: boolean; back: () => void; reload: () => void;
 }) {
   const t = useT();
-  const thread = useAnswer<Thread>("organization.group.topic.get", { groupId: group.id, topicId });
+  const topicId = summary.id;
+  const thread = useAnswer<Thread>("organization.group.topic.get", { groupId: group.id, topicId }, revision);
   const pictures = useGroupPictures((thread.answer?.posts ?? []).map(post => post.authorId));
   const editor = useRef<HTMLTextAreaElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
-  // On narrow screens the list (and the button that opened the thread) is hidden.
-  useEffect(() => { backButton.current?.focus(); }, []);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    // The desktop reader can start above the viewport when a topic far down the list opens.
+    if (backButton.current?.getClientRects().length) backButton.current.focus();
+    else heading.current?.focus();
+  }, []);
   const trigger = useRef<HTMLButtonElement>(null);
   const [emoji, setEmoji] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const reload = () => { thread.reload(); changed(); };
+  const { reply = "", sending: busy, error = "", notice } = draft;
+  const setReply = (value: string) => edit({ reply: value, notice: "", error: "" });
 
   async function send(event: FormEvent) {
     event.preventDefault();
     if (!reply.trim() || busy) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
+    edit({ sending: true, error: "", notice: "" });
     try {
       const { post } = await callCapability<{ post: GroupPost }>("organization.group.post.create", {
         groupId: group.id, topicId, body: reply.trim(),
       });
-      setReply("");
-      setNotice(t(post.moderationState === "pending" ? "organization.groups.app.pendingModerationNotice" : "organization.groups.replySent"));
+      edit(previous => ({
+        reply: previous.reply === reply ? "" : previous.reply,
+        sending: false,
+        notice: t(post.moderationState === "pending" ? "organization.groups.app.pendingModerationNotice" : "organization.groups.replySent"),
+      }));
       reload();
     } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy(false);
+      edit({ sending: false, error: errorText(cause) });
     }
   }
 
   const topic = thread.answer?.topic;
   return <div className="grp-thread">
     <Button ref={backButton} className="grp-thread-back" icon={ArrowLeft} onClick={back}>{t("organization.groups.backToTopics")}</Button>
+    <div className="grp-thread-title">
+      <h2 ref={heading} tabIndex={-1}>{summary.subject}</h2>
+      <span className="grp-meta"><MessageSquare size={15}/>{t("organization.groups.app.postCount", { count: (topic ?? summary).postCount })}</span>
+    </div>
     {thread.failure ? <GroupError message={thread.failure} retry={thread.reload}/> : !topic ? <p role="status">{t("organization.loading")}</p> : <>
-      <div className="grp-thread-title">
-        <h2>{topic.subject}</h2>
-        <span className="grp-meta"><MessageSquare size={15}/>{t("organization.groups.app.postCount", { count: topic.postCount })}</span>
-      </div>
       {group.settings.collaborativeInbox && topic.moderationState === "approved" &&
-        <InboxControls topic={topic} manages={manages} changed={reload}/>}
+        <InboxControls topic={topic} manages={manages} draft={draft} edit={edit} changed={reload}/>}
       <div className="grp-posts">
         {thread.answer?.posts.map(post => <article key={post.id} className="grp-post">
           <div className="grp-card-title">

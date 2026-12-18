@@ -1,6 +1,12 @@
 // The editors' messages in Simplified Chinese: app, file and template names, template content, and what the editors say.
 // Written by the catalog generator of G3.1; kept by hand from now on.
+import { officeStarters } from "./templates.ts";
+
 export default {
+  ...Object.fromEntries(officeStarters.flatMap(({ id, kind, name, subtitle }) => [
+    [`office.template.${kind}.${id}.name`, name],
+    [`office.template.${kind}.${id}.subtitle`, subtitle],
+  ])),
   "office.comparison.title": "对比版本",
   "office.comparison.draftFormulas": "草稿中显示公式，计算结果以合并后为准。",
   "office.comparison.method": "对比方式",

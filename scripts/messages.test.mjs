@@ -9,7 +9,8 @@ import { flowTemplates } from "../modules/automation/server/draft.ts";
 import flows from "../modules/automation/client/messages.zh-CN.ts";
 import { formTemplates } from "../modules/forms/contracts/templates.ts";
 import forms from "../modules/forms/client/messages.zh-CN.ts";
-import { localTemplate, templates } from "../modules/office/client/templates.ts";
+import { localTemplate, officeStarters, templates } from "../modules/office/client/templates.ts";
+import { siteStarters } from "../modules/sites/client/starter-titles.ts";
 import { applyLocale, getLocale, missingMessages, registerMessages, translateText } from "../platform/client-core/src/i18n/index.ts";
 import { approvalStarterTemplates } from "../platform/core/src/approvals.ts";
 import { brandImages } from "../platform/server-core/src/config/brand.ts";
@@ -98,6 +99,24 @@ test("every approval starter translates labels without changing stored choices o
     }
     checkNodes(starterChain(slug, chainSpec, "zh-CN").nodes, chainSpec.nodes);
     assert.deepEqual({ formSchema, chainSpec }, before);
+  }
+});
+
+test("the new gallery keeps the same English titles and subtitles in both catalogs", async () => {
+  const office = (await import("../modules/office/client/messages.zh-CN.ts")).default;
+  const sites = (await import("../modules/sites/client/messages.zh-CN.ts")).default;
+  function check(catalog, module, kind, { id, name, subtitle }) {
+    for (const [key, value] of Object.entries({ name, subtitle })) {
+      const message = `${module}.template.${kind}.${id}.${key}`;
+      assert.equal(catalog[message], value, message);
+      assert.doesNotMatch(value, /\p{Script=Han}/u, message);
+    }
+  }
+  for (const entry of officeStarters) check(office, "office", entry.kind, entry);
+  for (const entry of siteStarters) check(sites, "sites", "site", entry);
+  assert.ok(siteStarters.length >= 20);
+  for (const kind of ["doc", "smartdoc", "sheet", "slide", "board", "base", "pdf"]) {
+    assert.ok(officeStarters.filter(entry => entry.kind === kind).length >= 20, kind);
   }
 });
 

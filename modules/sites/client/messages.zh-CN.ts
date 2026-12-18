@@ -1,5 +1,11 @@
 // Sites's messages in Simplified Chinese.
+import { siteStarters } from "./starter-titles.ts";
+
 export default {
+  ...Object.fromEntries(siteStarters.flatMap(({ id, name, subtitle }) => [
+    [`sites.template.site.${id}.name`, name],
+    [`sites.template.site.${id}.subtitle`, subtitle],
+  ])),
   "sites.dashboard.create": "创建并关联示例表格",
   "sites.dashboard.retry": "重新关联已创建的表格",
   "sites.dashboard.growth": "选择日期（YYYY-MM-DD）、渠道、访问量和激活量。数值请使用非负数。仪表盘按日汇总。",

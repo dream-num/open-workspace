@@ -1187,11 +1187,10 @@ export function createDepartments(options: {
     {
       definition: departmentCapabilities.setChatSpace,
       async run(rawInput, context): Promise<Department> {
-        const input = rawInput as { id: string; enabled: boolean; includeDescendants?: boolean; name?: string };
-        const includeDescendants = input.includeDescendants ?? true;
+        const input = rawInput as { id: string; enabled: boolean; includeDescendants?: boolean; name?: string; appointHeads?: boolean; managerIds?: string[]; ownerId?: string };
         const now = clock();
 
-        await requireOrgOrDepartmentAdmin(
+        const scope = await requireOrgOrDepartmentAdmin(
           repository, context, input.id, "groups.department",
           "Only organization administrators or department administrators with groups.department over this department can manage its Chat space.",
         );
@@ -1201,6 +1200,11 @@ export function createDepartments(options: {
           throw new WorkspaceError("conflict", "Archived departments cannot have an active Chat space.");
         }
 
+        const includeDescendants = input.includeDescendants ?? target.chatSpaceIncludeDescendants ?? !scope;
+        if (scope && (includeDescendants || target.chatSpaceIncludeDescendants) &&
+          !await matchDepartmentAdmin(repository, context.workspace, context.actor.id, target.id, "groups.department", { requireDescendants: true })) {
+          throw new WorkspaceError("forbidden", "Managing a space that includes sub-departments requires access to the whole subtree.");
+        }
         if (!input.enabled) {
           return repository.atomically(async (store) => {
             const current = await store.department(context.workspace, input.id);
@@ -1221,8 +1225,13 @@ export function createDepartments(options: {
 
         const [memberIds, heads] = await Promise.all([
           activeDepartmentMemberIds(repository, context.workspace, target.id, includeDescendants),
-          repository.departmentHeads(context.workspace, target.id),
+          input.appointHeads ? repository.departmentHeads(context.workspace, target.id) : [],
         ]);
+        const managers = new Set(input.managerIds ?? []);
+        if ((input.ownerId && !memberIds.includes(input.ownerId)) || [...managers].some(id => !memberIds.includes(id))) {
+          throw new WorkspaceError("invalid_input", "Select only active members of the department space.");
+        }
+        for (const head of heads) if (memberIds.includes(head.memberId)) managers.add(head.memberId);
         const spaceName = input.name?.trim() || target.name;
         const ensured = await port.ensureSpace(context, {
           departmentId: target.id,
@@ -1230,7 +1239,8 @@ export function createDepartments(options: {
           description: `Department space for ${target.name}`,
           ...(target.chatSpaceId ? { existingSpaceId: target.chatSpaceId } : {}),
           memberIds,
-          managerIds: heads.map((head) => head.memberId),
+          ownerId: input.ownerId,
+          managerIds: [...managers],
         });
 
         return repository.atomically(async (store) => {

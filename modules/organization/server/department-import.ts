@@ -17,7 +17,7 @@ import {
   activeAdminScopesFor, isOrgAdmin, matchDepartmentAdmin, matchDepartmentMoveAdmin, matchMemberAdmin,
   privilegesOnDepartment,
 } from "./admin-scopes.ts";
-import { displayPathsMap, syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
+import { departmentRoster, displayPathsMap, syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import { syncDynamicGroups } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
@@ -183,11 +183,7 @@ export async function runCsvDepartmentImport(options: {
     touchedDeptIds: string[];
     notifyKeys: string[];
   }> => {
-    const [existingDepts, allMembers, memberDeptMap] = await Promise.all([
-      store.departments(context.workspace, { includeArchived: true }),
-      store.members(context.workspace),
-      store.allMemberDepartments(context.workspace),
-    ]);
+    const { allDepartments: existingDepts, allMembers, memberDeptMap } = await departmentRoster(store, context.workspace);
 
     const working = new Map<string, WorkingDept>(
       existingDepts.map((dept) => [dept.id, {

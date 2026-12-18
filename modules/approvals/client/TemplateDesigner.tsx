@@ -911,6 +911,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                               stopRule: { kind: "until_approval_limit", source: "manager_chain", currency: draft.formSchema.defaultCurrency || "USD" },
                             });
                           else if (kind === "group") updateTarget(idx, { kind: "group", groupId: "" });
+                          else if (kind === "organization_head") updateTarget(idx, { kind: "organization_head" });
                           else if (kind === "department_head") updateTarget(idx, { kind: "department_head" });
                           else if (kind === "role") updateTarget(idx, { kind: "role", roleId: roles[0]?.id ?? "finance-head" });
                           else if (kind === "template_admins") updateTarget(idx, { kind: "template_admins" });
@@ -922,6 +923,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                         {(departments.length > 0 || node.target.kind === "department_head") && <option value="department_head">{t("approvals.target.department_head")}</option>}
                         <option value="group">{t("approvals.target.group")}</option>
                         <option value="role">{t("approvals.target.role")}</option>
+                        <option value="organization_head">{t("approvals.target.organization_head")}</option>
                         <option value="template_admins">{t("approvals.target.template_admins")}</option>
                       </SelectControl>
                     </label>

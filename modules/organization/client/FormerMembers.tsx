@@ -5,7 +5,7 @@ import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { workspaceRoles, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
-import { capability, Failure, FormDialog, useDate, useReader, useRefusal, useRoleName } from "./shared";
+import { capability, Failure, FormDialog, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
 
 /*
  * Admin › Directory › Former members (OFF1):
@@ -32,6 +32,34 @@ interface OrgSettingEntry {
   own?: { version: number };
 }
 
+export function useHandover(member: Member, transferring = false) {
+  const t = useT();
+  const { whole } = useReader();
+  const { answer, failure } = useAnswer<Member[]>(whole ? "organization.member.list" : undefined, { responsibilitiesFor: member.userId });
+  const responsibilities = answer?.find(person => person.userId === member.userId)?.responsibilities;
+  if (!whole || !responsibilities) return { blocked: whole, summary: <Failure text={failure}/> };
+  const { organizationHead, departments, groups, assets = [] } = responsibilities;
+  const needsTransfer = !transferring && assets.some(asset => asset.role === "responsible");
+  const blocked = groups.some(group => group.lastOwner);
+  const summary = organizationHead || departments.length || groups.length || assets.length ? <fieldset className="og-transfer">
+    <legend>{t("organization.users.handover")}</legend>
+    {organizationHead && <a href="#/admin/p/organization.account">{t("organization.account.heads")}</a>}
+    {departments.map(department => <p key={department.id}>
+      <a href={`#/admin/p/organization.units/${encodeURIComponent(department.id)}`}>{department.name}</a> · {t("organization.departments.heads")}
+    </p>)}
+    {groups.map(group => <p key={group.id}>
+      <a href={`#/groups/${encodeURIComponent(group.id)}/members`}>{group.name}</a> · {t(group.role === "owner" ? "organization.groups.role.owner" : "organization.groups.role.manager")}
+      {group.lastOwner && <strong> · {t("organization.users.lastOwner")}</strong>}
+    </p>)}
+    {assets.map(asset => <p key={asset.id}>
+      <a href={`#/agents/shared/${encodeURIComponent(asset.id)}`}>{asset.name}</a> · {t(asset.role === "responsible" ? "organization.users.serviceOwner" : "organization.users.serviceMaintainer")}
+    </p>)}
+    {needsTransfer && <p role="alert">{t("organization.users.serviceTransfer")}</p>}
+    {blocked && <p role="alert">{t("organization.users.handoverRequired")}</p>}
+  </fieldset> : null;
+  return { blocked: blocked || needsTransfer, summary };
+}
+
 export function OffboardDialog({ member, onClose, onDone }: {
   member: Member;
   onClose: () => void;
@@ -39,7 +67,9 @@ export function OffboardDialog({ member, onClose, onDone }: {
 }) {
   const t = useT();
   const [reason, setReason] = useState("");
+  const handover = useHandover(member);
   return <FormDialog
+    disabled={handover.blocked}
     title={t("organization.users.offboardTitle", { name: member.name })}
     action={t("organization.users.markDeparted")}
     destructive
@@ -52,6 +82,7 @@ export function OffboardDialog({ member, onClose, onDone }: {
       onDone();
     })}>
     <p>{t("organization.users.offboardLead")}</p>
+    {handover.summary}
     <label className="og-field">
       {t("organization.users.offboardReason")}
       <input

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { delegatableAdminPrivileges } from "@open-workspace/core/departments";
 import { actions } from "@open-workspace/core/access";
 import { accessReviewViaKinds, publicationActions } from "@open-workspace/core/access-review";
 import {
@@ -10,6 +11,13 @@ import { argumentsOf, compareCatalogs } from "@open-workspace/intl/messages";
 import { reviewResources } from "./reviewResources.ts";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
+
+test("Every optional department responsibility has a localized name", () => {
+  for (const privilege of delegatableAdminPrivileges) {
+    const key = `organization.adminscopes.priv.${privilege}`;
+    for (const catalog of [english, chinese]) assert.ok(Object.hasOwn(catalog, key), key);
+  }
+});
 
 test("The organization pages' Chinese catalog has every message, with its English source's arguments (GLB-021)", async () => {
   const own = Object.fromEntries(Object.entries(chinese).filter(([id]) => id in english));

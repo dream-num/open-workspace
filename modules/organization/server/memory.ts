@@ -43,6 +43,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     targetAudiences: new Map<string, TargetAudience>(),
     departments: new Map<string, Omit<Department, "displayPath" | "heads" | "directMemberCount">>(),
     departmentMembers: new Map<string, { workspace: string; departmentId: string; memberId: string; isPrimary: boolean; addedAt: number }>(),
+    organizationHeads: new Map<string, string[]>(),
     departmentHeads: new Map<string, { workspace: string; departmentId: string; memberId: string; sortOrder: number }>(),
     adminScopes: new Map<string, Omit<AdminScope, "principalName" | "principalEmail">>(),
     adminRoles: new Map<string, AdminRole>(),
@@ -171,6 +172,9 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     },
     putMember: async (workspace, userId, role, memberState, source, joinedAt, destination) => {
       const there = state.members.get(key(workspace, userId));
+      if (role === "guest" || memberState !== "active") {
+        state.organizationHeads.set(workspace, (state.organizationHeads.get(workspace) ?? []).filter(id => id !== userId));
+      }
       if (!there && destination) state.arrivals.set(key(workspace, userId), structuredClone(destination));
       state.members.set(key(workspace, userId), there ? { ...there, role, state: memberState } : { workspace, userId, role, state: memberState, source, joinedAt });
     },
@@ -186,6 +190,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       return true;
     },
     removeMember: async (workspace, userId) => {
+      state.organizationHeads.set(workspace, (state.organizationHeads.get(workspace) ?? []).filter(id => id !== userId));
       state.members.delete(key(workspace, userId));
       state.arrivals.delete(key(workspace, userId));
       for (const entry of state.members.values()) {
@@ -202,6 +207,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     offboardMember: async (workspace, userId, departedBy, departedAt, snapshot) => {
       const there = state.members.get(key(workspace, userId));
       if (!there || there.state === "departed") return false;
+      state.organizationHeads.set(workspace, (state.organizationHeads.get(workspace) ?? []).filter(id => id !== userId));
       const { erasedAt: _erasedAt, erased: _erased, ...rest } = there;
       state.members.set(key(workspace, userId), {
         ...rest,
@@ -380,6 +386,22 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       if (!existing || existing.workspace !== workspace) return false;
       state.groupMembers.set(key(id, "user", userId), { ...existing, role });
       return true;
+    },
+    groupResponsibilities: async (workspace, userId, groupId) => {
+      const others = new Set<string>();
+      const duties = [];
+      for (const entry of state.groupMembers.values()) {
+        if (entry.workspace !== workspace || entry.kind !== "user" || groupId && groupId !== entry.group) continue;
+        const { id, group, role } = entry;
+        if (role !== "owner" && role !== "manager") continue;
+        if (id === userId) {
+          duties.push({ id: group, name: state.groups.get(group)!.name, role });
+        } else if (role === "owner") {
+          const member = state.members.get(key(workspace, id));
+          if (member?.state === "active" && member.role !== "guest") others.add(group);
+        }
+      }
+      return duties.sort(byName).map(duty => ({ ...duty, lastOwner: duty.role === "owner" && !others.has(duty.id) }));
     },
     groupMemberRole: async (workspace, id, userId) => {
       const existing = state.groupMembers.get(key(id, "user", userId));
@@ -621,6 +643,8 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       }
       return affected.map((entry) => entry.id);
     },
+    organizationHeads: async workspace => [...(state.organizationHeads.get(workspace) ?? [])],
+    setOrganizationHeads: async (workspace, ids) => { state.organizationHeads.set(workspace, [...ids]); },
     departmentHeads: async (workspace, departmentId) => [...state.departmentHeads.values()]
       .filter((entry) => entry.workspace === workspace && (departmentId === undefined || entry.departmentId === departmentId))
       .sort((left, right) => left.departmentId.localeCompare(right.departmentId) || left.sortOrder - right.sortOrder || left.memberId.localeCompare(right.memberId))

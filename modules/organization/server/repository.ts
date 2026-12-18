@@ -4,7 +4,7 @@ import type { DynamicGroupRuleRecord, MemberCustomAttribute } from "@open-worksp
 import type { GroupPreference, GroupJoinRequest, GroupJoinRequestState, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type { OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder } from "@open-workspace/core/org-roles";
 import type {
-  Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
+  Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MemberResponsibilities, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
 import type { AppliedStarterPack, StarterPackId } from "@open-workspace/core/starter-packs";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
@@ -137,6 +137,8 @@ export interface OrganizationRepository extends AdminRoleRepository {
   addGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string, role?: GroupRole): Promise<void>;
   setGroupMemberRole(workspace: string, group: string, userId: string, role: GroupRole): Promise<boolean>;
   groupMemberRole(workspace: string, group: string, userId: string): Promise<GroupRole | undefined>;
+  /** Only direct appointments carry management duties, even in nested groups. */
+  groupResponsibilities(workspace: string, userId: string, groupId?: string): Promise<MemberResponsibilities["groups"]>;
   removeGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;
   /** Atomically replaces all direct user members of a system-managed department or dynamic group (DEP-022; BP57 Step C). */
   setGroupUserMembers(workspace: string, group: string, userIds: string[]): Promise<void>;
@@ -202,6 +204,9 @@ export interface OrganizationRepository extends AdminRoleRepository {
   moveDepartmentSubtree(workspace: string, id: string, newParentId: string | null, newSortOrder: number, oldPath: string, newPath: string, now: number): Promise<string[]>;
   /** Lists ordered heads of one department, or all departments in a workspace when departmentId is omitted. */
   departmentHeads(workspace: string, departmentId?: string): Promise<DepartmentHead[]>;
+  /** Organization business heads in approval order. No administrative role is implied. */
+  organizationHeads(workspace: string): Promise<string[]>;
+  setOrganizationHeads(workspace: string, memberIds: readonly string[]): Promise<void>;
   /** Replaces the ordered heads of a department. */
   setDepartmentHeads(workspace: string, departmentId: string, memberIds: string[]): Promise<void>;
   /** Counts direct primary and secondary members of a department. */

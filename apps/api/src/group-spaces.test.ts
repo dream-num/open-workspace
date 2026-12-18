@@ -105,7 +105,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await ids(), ["other", "owner"]);
     const department = await call<Department>(departmentCapabilities.create.id, { name: "Engineering", code: "ENG", headIds: ["owner"] });
     await call(departmentCapabilities.setMemberDepartments.id, { userId: "owner", primaryDepartmentId: department.id });
-    const reserved = await call<Department>(departmentCapabilities.setChatSpace.id, { id: department.id, enabled: true });
+    const reserved = await call<Department>(departmentCapabilities.setChatSpace.id, { id: department.id, enabled: true, ownerId: "owner" });
     assert.ok(reserved.chatSpaceId);
     assert.equal((await ws.capability("chat.spacegroup.list", { groupId: department.groupId }, owner)).status, 403);
     assert.equal((await ws.capability("chat.spacegroup.preview", { ...plan, conversation: reserved.chatSpaceId }, owner)).status, 403);

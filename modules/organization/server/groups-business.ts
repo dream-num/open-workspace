@@ -1,3 +1,4 @@
+import { requireGroupHandover } from "./responsibilities.ts";
 import { randomUUID } from "node:crypto";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
@@ -23,7 +24,7 @@ import { decodePngRgba } from "@open-workspace/server-core/ai-disclosure";
 import type { Events } from "@open-workspace/server-core/events";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import {
-  assertCanModifyRoleAssignedGroup, groupTreeAdminRoleIneligibility, isOrgAdmin, transitiveAdminAssignmentsForGroup,
+  assertCanModifyRoleAssignedGroup, groupTreeAdminRoleIneligibility, isOrgAdmin, matchDepartmentAdmin, transitiveAdminAssignmentsForGroup,
 } from "./admin-scopes.ts";
 import {
   assertNoGroupNestingDynamicCycle, findSelfJoinGroupInSubtree, isGroupReferencedByDynamicRule,
@@ -358,8 +359,6 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     await requireNotItLocked(store, workspace, groupId, context);
     await assertCanModifyRoleAssignedGroup(store, context, groupId, adminPrivileges);
   };
-  const roleRank = (role: GroupRole | undefined) => role === "owner" ? 3 : role === "manager" ? 2 : role === "member" ? 1 : 0;
-
   async function callerGroupStanding(store: OrganizationRepository, context: ExecutionContext, groupId: string) {
     const orgAdmin = isOrgAdmin(context);
     const directRole = await store.groupMemberRole(context.workspace, groupId, context.actor.id);
@@ -897,44 +896,39 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: groupDetailSchema,
     }, async (input, context) => {
       requireMember(context);
-      const found = await requireGroup(repository, context, input.id, "directory");
-      const standing = await callerGroupStanding(repository, context, found.id);
-      if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can change its settings.");
-      if (found.kind === "department") {
-        if (input.email !== undefined && (!isOrgAdmin(context) || !found.includeDescendants)) {
-          throw new WorkspaceError("forbidden", "Only administrators can enable email on the department-wide group.");
+      await repository.atomically(async store => {
+        const found = await requireGroup(store, context, input.id, "directory");
+        const standing = await callerGroupStanding(store, context, found.id);
+        // Delegated department mail management never confers archive or roster access.
+        const departmentMail = found.kind === "department" && found.departmentId && found.includeDescendants
+          && input.email !== undefined && !input.settings && input.avatarPng === undefined && input.name === undefined && input.description === undefined
+          && await matchDepartmentAdmin(store, context.workspace, context.actor.id, found.departmentId, "groups.department", { requireDescendants: true });
+        if (!standing.manages && !departmentMail) throw new WorkspaceError("forbidden", "Only managers may change these group settings.");
+        if (found.kind === "department") {
+          if (input.email !== undefined && (!isOrgAdmin(context) && !departmentMail || !found.includeDescendants)) {
+            throw new WorkspaceError("forbidden", "Only administrators can enable email on the department-wide group.");
+          }
+          if (input.name !== undefined && named(input.name) !== found.name) {
+            throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be renamed manually.");
+          }
+          if (input.settings?.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
+            throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be opened for manual joining.");
+          }
         }
-        if (input.name !== undefined && named(input.name) !== found.name) {
-          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be renamed manually.");
+        if (found.kind === "dynamic" && input.settings?.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
+          throw new WorkspaceError("conflict", "Dynamic group membership is computed automatically from its rule and cannot be opened for manual joining.");
         }
-        if (input.settings?.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
-          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be opened for manual joining.");
+        const locks = await transitiveGroupLockSettings(store, configuration, context.workspace, found.id);
+        if (!standing.orgAdmin && locks.length > 0 && input.settings?.joinPolicy === "open") {
+          throw new WorkspaceError("forbidden", `Cannot set open self-joining while this group's membership is locked by IT policy exceptions.`);
         }
-      }
-      if (found.kind === "dynamic" && input.settings?.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
-        throw new WorkspaceError("conflict", "Dynamic group membership is computed automatically from its rule and cannot be opened for manual joining.");
-      }
-      const locks = await transitiveGroupLockSettings(repository, configuration, context.workspace, found.id);
-      if (!standing.orgAdmin && locks.length > 0 && input.settings?.joinPolicy === "open") {
-        throw new WorkspaceError("forbidden", `Cannot set open self-joining while this group's membership is locked by IT policy exceptions.`);
-      }
-      if (input.settings?.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
-        const roleLocks = await transitiveAdminAssignmentsForGroup(repository, context.workspace, found.id);
-        if (roleLocks.length > 0) {
-          throw new WorkspaceError("forbidden", "Cannot enable self-joining or join requests on a group holding administrator role assignments.");
-        }
-        if (await isGroupReferencedByDynamicRule(repository, context.workspace, found.id)) {
-          throw new WorkspaceError("conflict", "Cannot enable self-joining or join requests on a group referenced by a dynamic group's memberOf rule.");
-        }
-      }
-      if (typeof input.avatarPng === "string") checkGroupAvatar(input.avatarPng);
-      const nextEmail = input.email === undefined ? found.email : (input.email === null || !input.email.trim() ? undefined : input.email.trim().toLowerCase());
-      if (nextEmail && !EMAIL.test(nextEmail)) throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
-      const nextName = input.name === undefined ? found.name : named(input.name);
-      const nextDescription = input.description === undefined ? found.description : (input.description?.trim() || undefined);
-      const now = Date.now();
-      const fields: string[] = [];
-      await repository.atomically(async (store) => {
+        if (typeof input.avatarPng === "string") checkGroupAvatar(input.avatarPng);
+        const nextEmail = input.email === undefined ? found.email : (input.email === null || !input.email.trim() ? undefined : input.email.trim().toLowerCase());
+        if (nextEmail && !EMAIL.test(nextEmail)) throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
+        const nextName = input.name === undefined ? found.name : named(input.name);
+        const nextDescription = input.description === undefined ? found.description : (input.description?.trim() || undefined);
+        const now = Date.now();
+        const fields: string[] = [];
         if (nextEmail && nextEmail !== found.email?.toLowerCase()) {
           const conflict = await store.groupByEmail(context.workspace, nextEmail);
           if (conflict && conflict.id !== found.id) throw new WorkspaceError("conflict", `Another group already uses the address ${nextEmail}.`);
@@ -977,7 +971,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           await events?.publish(context, groupBusinessEvents.groupSettingsChanged.type, { groupId: found.id, fields }, { subject: found.id });
         }
       });
-      return buildDetail(repository, context, await requireGroup(repository, context, found.id, "directory"));
+      return buildDetail(repository, context, await requireGroup(repository, context, input.id, "directory"));
     }),
 
     // 5. Business-role member add (honors IT lock & cycle detection)
@@ -1009,13 +1003,16 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         requireNotDynamicGroup(found);
         const standing = await callerGroupStanding(store, context, id);
         if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can add members.");
-        if (kind === "user" && role === "owner" && !standing.owns) {
-          throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can add another owner.");
+        if (kind === "user" && role && role !== "member" && !standing.owns) {
+          throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can appoint owners or managers.");
         }
         await requireMembershipMutable(store, context.workspace, id, context);
         if (kind === "user") {
           const targetMember = await store.member(context.workspace, member);
           if (!targetMember) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+          if (targetMember.state !== "active" || (targetMember.role === "guest" && role && role !== "member")) {
+            throw new WorkspaceError("invalid_input", "Choose an active internal member for management.");
+          }
           const existingRole = await store.groupMemberRole(context.workspace, id, member);
           if (existingRole !== undefined) {
             if (role === undefined || role === existingRole) return store.groupMembers(context.workspace, id);
@@ -1095,13 +1092,10 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         await requireMembershipMutable(store, context.workspace, id, context);
         if (kind === "user") {
           const targetRole = await store.groupMemberRole(context.workspace, id, member);
-          if (targetRole === "owner" && !standing.owns) {
-            throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can remove a group owner.");
+          if (!selfLeave && !standing.owns && (targetRole === "owner" || targetRole === "manager")) {
+            throw new WorkspaceError("forbidden", "Only owners can remove other managers.");
           }
-          if (!standing.orgAdmin && targetRole === "owner") {
-            const owners = (await store.groupMembers(context.workspace, id)).filter((m) => m.kind === "user" && m.role === "owner");
-            if (owners.length <= 1) throw new WorkspaceError("conflict", "A member-managed group must keep at least one owner.");
-          }
+          if (targetRole === "owner") await requireGroupHandover(store, context.workspace, member, id);
         }
         await store.removeGroupMember(context.workspace, id, kind, member);
         await syncDynamicGroups(store, context.workspace);
@@ -1133,12 +1127,16 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         requireNotDynamicGroup(found);
         const standing = await callerGroupStanding(store, context, id);
         if (!standing.owns) throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can change group roles.");
+        await requireMembershipMutable(store, context.workspace, id, context);
         const currentRole = await store.groupMemberRole(context.workspace, id, userId);
         if (!currentRole) throw new WorkspaceError("not_found", "That person is not a direct member of this group.");
-        if (!standing.orgAdmin && currentRole === "owner" && role !== "owner") {
-          const owners = (await store.groupMembers(context.workspace, id)).filter((m) => m.kind === "user" && m.role === "owner");
-          if (owners.length <= 1) throw new WorkspaceError("conflict", "A member-managed group must keep at least one owner.");
+        if (role !== "member") {
+          const member = await store.member(context.workspace, userId);
+          if (!member || member.state !== "active" || member.role === "guest") {
+            throw new WorkspaceError("invalid_input", "Choose an active internal member for management.");
+          }
         }
+        if (currentRole === "owner" && role !== "owner") await requireGroupHandover(store, context.workspace, userId, id);
         await store.setGroupMemberRole(context.workspace, id, userId, role);
         await events?.publish(context, groupBusinessEvents.groupMemberChanged.type, {
           groupId: id, action: "role_changed", kind: "user", memberId: userId, role,
@@ -1259,10 +1257,7 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           throw new WorkspaceError("forbidden", "Cannot self-leave a group referenced by a dynamic group rule.");
         }
         const myRole = await store.groupMemberRole(context.workspace, id, context.actor.id);
-        if (!isOrgAdmin(context) && myRole === "owner") {
-          const owners = (await store.groupMembers(context.workspace, id)).filter((m) => m.kind === "user" && m.role === "owner");
-          if (owners.length <= 1) throw new WorkspaceError("conflict", "A member-managed group must keep at least one owner.");
-        }
+        if (myRole === "owner") await requireGroupHandover(store, context.workspace, context.actor.id, id);
         await store.removeGroupMember(context.workspace, id, "user", context.actor.id);
         await syncDynamicGroups(store, context.workspace);
         await events?.publish(context, groupBusinessEvents.groupMemberChanged.type, {

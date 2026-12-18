@@ -22,6 +22,8 @@ Communication, stakeholders, progress and approvals are direct tabs. More opens 
 
 When a linked Office file changes, **Compare versions** opens the linked revision beside the latest version. If additional revisions are available, use **Compare with** to choose another one. The project keeps its original link. Opening and closing the comparison leaves the file unchanged.
 
+A department administrator with `projects.policies.draft` may prepare their own policy drafts for the assigned departments. The service checks the old and new scope on edits. This grant leaves other authors' drafts, Drive permissions and the separate publication check unchanged.
+
 ## Ownership
 
 [Project operations](server/project-capabilities.ts) expose the same checks to the page and programs. See the [project contract](../../platform/core/src/projects.ts) and [record contract](../../platform/core/src/project-records.ts). [Authorization](../authorization/README.md) controls initiation and sharing. Groups and project access are independent. [Approvals](../approvals/README.md) owns templates and routing. [Calendar](../calendar/README.md) owns event edits. [Knowledge](../knowledge/README.md) stores schedule history when installed. [Studio](../automation/README.md) runs automations. Every operation runs as the acting person or delegated agent.

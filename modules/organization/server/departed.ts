@@ -15,6 +15,7 @@ import type { MemberDisplayInfo } from "@open-workspace/server-core/memberships"
 import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { AccountProvisioning } from "@open-workspace/server-core/scim";
 import { syncDepartmentGroups, syncLinkedChatSpaces } from "./departments.ts";
+import { requireGroupHandover } from "./responsibilities.ts";
 import { syncDynamicGroups } from "./dynamic-groups.ts";
 import { consumesSeat, type SeatManagement } from "./seats.ts";
 import type { MemberDepartureSnapshot, OrganizationRepository } from "./repository.ts";
@@ -131,6 +132,7 @@ const formerMemberSchema: JsonSchema = {
 };
 
 export interface DepartedMembersOptions {
+  duties?: import("@open-workspace/server-core/memberships").MemberDuties[];
   repository: OrganizationRepository;
   configuration?: ConfigurationService;
   events?: Events;
@@ -302,6 +304,8 @@ export function createDepartedMembers(options: DepartedMembersOptions) {
           ...(departmentPath ? { departmentPath } : {}),
         };
 
+        await requireGroupHandover(store, context.workspace, target);
+        for (const provider of options.duties ?? []) await provider.release(context, target, "leaving");
         const ok = await store.offboardMember(context.workspace, target, context.actor.id, at, snapshot);
         if (!ok) throw new WorkspaceError("conflict", "That member is already marked as departed.");
 

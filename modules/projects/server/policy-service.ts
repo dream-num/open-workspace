@@ -35,6 +35,8 @@ import { ADMIN_PROJECT_GOVERNANCE_PRIVILEGE } from "./types-service.ts";
  *      plus `PROJECT_RECORDS_PORT.listPoliciesInForce` wiring for BP75 Decision Briefs.
  */
 
+export const POLICY_DRAFT_PRIVILEGE = "projects.policies.draft";
+
 export const POLICY_EVENTS = {
   policyApproved: "projects.policy.approved",
   policyPinned: "projects.policy.pinned",
@@ -471,6 +473,23 @@ export function createPoliciesService(options: PolicyServiceOptions) {
     }
   }
 
+  // A delegated author can work on their own drafts in the assigned scope. This never
+  // expands read access to another author's drafts or confers approval authority.
+  async function mayDraftFor(context: ExecutionContext, departments: string[], own: Set<string>): Promise<boolean> {
+    if (!departments.length) return false;
+    if (departments.every(id => own.has(id))) return true;
+    if (context.delegation && !context.delegation.administer) return false;
+    const scope = await options.adminPrivileges?.()?.scopeForPrivileges(context, [POLICY_DRAFT_PRIVILEGE]).catch(() => undefined);
+    if (!scope || !memberships?.departmentChain) return false;
+    for (const department of departments) {
+      const chain: readonly string[] = await memberships.departmentChain(context.workspace, { department }).catch(() => []);
+      if (!chain.includes(department)) return false;
+      if (scope.mode !== "organization" && !scope.targets.some(target =>
+        target.departmentId === department || target.includeDescendants && chain.includes(target.departmentId))) return false;
+    }
+    return true;
+  }
+
   async function userDepartmentSet(workspaceId: string, userId: string): Promise<Set<string>> {
     const result = new Set<string>();
     if (!memberships) return result;
@@ -613,8 +632,8 @@ export function createPoliciesService(options: PolicyServiceOptions) {
       if (departmentIds.length === 0) {
         throw new WorkspaceError("forbidden", "Only a policy administrator may create an organization-wide policy draft.");
       }
-      if (departmentIds.some((d) => !userDepts!.has(d))) {
-        throw new WorkspaceError("forbidden", "You can only create department policy drafts for your own departments.");
+      if (!await mayDraftFor(context, departmentIds, userDepts!)) {
+        throw new WorkspaceError("forbidden", "Choose departments within your policy drafting scope.");
       }
     }
 
@@ -710,13 +729,16 @@ export function createPoliciesService(options: PolicyServiceOptions) {
       );
     }
 
+    if (!isAdmin && !await mayDraftFor(context, existing.departmentIds, userDepts!)) {
+      throw new WorkspaceError("forbidden", "This draft is outside your current department scope.");
+    }
     if (input.departmentIds !== undefined && !isAdmin) {
       const nextDepts = cleanIdList(input.departmentIds);
       if (nextDepts.length === 0) {
         throw new WorkspaceError("forbidden", "Only a policy administrator may assign a policy to organization-wide scope.");
       }
-      if (nextDepts.some((d) => !userDepts!.has(d))) {
-        throw new WorkspaceError("forbidden", "You can only assign department policy drafts to your own departments.");
+      if (!await mayDraftFor(context, nextDepts, userDepts!)) {
+        throw new WorkspaceError("forbidden", "Choose departments within your policy drafting scope.");
       }
     }
 

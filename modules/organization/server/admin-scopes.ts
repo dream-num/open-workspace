@@ -442,7 +442,7 @@ function normalizeTargets(rawTargets: readonly { departmentId: string; includeDe
   for (const item of rawTargets) {
     const departmentId = item.departmentId.trim();
     if (!departmentId) continue;
-    const includeDescendants = item.includeDescendants ?? true;
+    const includeDescendants = item.includeDescendants ?? false;
     const existing = byDept.get(departmentId);
     if (!existing) {
       byDept.set(departmentId, { departmentId, includeDescendants });
@@ -454,7 +454,7 @@ function normalizeTargets(rawTargets: readonly { departmentId: string; includeDe
 }
 
 function normalizePrivileges(rawPrivileges?: readonly string[]): DelegatableAdminPrivilege[] {
-  if (!rawPrivileges || rawPrivileges.length === 0) return [...delegatableAdminPrivileges];
+  if (!rawPrivileges?.length) throw new WorkspaceError("invalid_input", "Choose at least one department privilege.");
   const unique: DelegatableAdminPrivilege[] = [];
   const seen = new Set<string>();
   for (const priv of rawPrivileges) {

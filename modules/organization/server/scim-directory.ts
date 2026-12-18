@@ -16,6 +16,7 @@ import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts
 import { syncDynamicGroups, transitiveGroupIdsAffectingLocks } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
+import { requireGroupHandover, retireGroupRoles } from "./responsibilities.ts";
 import { consumesSeat, type SeatManagement } from "./seats.ts";
 
 /*
@@ -188,6 +189,27 @@ export function createScimDirectory(options: {
     }
   }
 
+  // PUT and PATCH change membership only. Keep the roles and join dates of
+  // retained people and validate the last active owner within the transaction.
+  async function syncGroupUsers(store: OrganizationRepository, workspace: string, groupId: string,
+    input: { replace?: readonly string[]; add?: readonly string[]; remove?: readonly string[] }) {
+    const current = (await store.groupMembers(workspace, groupId)).filter(entry => entry.kind === "user");
+    const present = new Set(current.map(entry => entry.id));
+    const next = new Set(input.replace ?? present);
+    for (const id of input.add ?? []) next.add(id);
+    for (const id of input.remove ?? []) next.delete(id);
+    const added = [...next].filter(id => !present.has(id));
+    if (added.length && (await store.activeRoles(workspace, added)).length !== added.length) {
+      throw new WorkspaceError("invalid_input", "Choose an active member of this organization.");
+    }
+    for (const id of added) await store.addGroupMember(workspace, groupId, "user", id);
+    for (const entry of current) {
+      if (next.has(entry.id)) continue;
+      if (entry.role === "owner") await requireGroupHandover(store, workspace, entry.id, groupId);
+      await store.removeGroupMember(workspace, groupId, "user", entry.id);
+    }
+  }
+
   async function enrichMember(workspace: string, member: Member): Promise<ScimUserRecord> {
     const [depts, memberDepts] = await Promise.all([
       repository.departments(workspace, { includeArchived: false }),
@@ -253,6 +275,7 @@ export function createScimDirectory(options: {
         if (!wasSeat && willBeSeat && seats) {
           await seats.assertSeatAvailable(store, context.workspace, 1);
         }
+        if (current && nextRole === "guest" && current.role !== "guest") await retireGroupRoles(store, context, input.userId, events);
         await store.putMember(context.workspace, input.userId, nextRole, nextState, current?.source ?? input.source, current?.joinedAt ?? now);
 
         const profileUpdate: { title?: string | null; managerId?: string | null; employeeId?: string | null; costCenter?: string | null; employeeType?: string | null } = {};
@@ -384,12 +407,7 @@ export function createScimDirectory(options: {
       const id = randomUUID();
       await repository.atomically(async (store) => {
         await store.putGroup({ id, workspace, name: input.name.trim(), ...(input.description ? { description: input.description } : {}), createdAt: now });
-        for (const memberId of new Set(input.memberIds ?? [])) {
-          if (!await store.member(workspace, memberId)) {
-            throw new WorkspaceError("invalid_input", `User "${memberId}" is not a member of this organization.`);
-          }
-          await store.addGroupMember(workspace, id, "user", memberId);
-        }
+        await syncGroupUsers(store, workspace, id, { replace: input.memberIds });
         await syncDynamicGroups(store, workspace, now);
       });
       return (await enrichGroup(workspace, id))!;
@@ -416,20 +434,7 @@ export function createScimDirectory(options: {
           ...(existing.includeDescendants !== undefined ? { includeDescendants: existing.includeDescendants } : {}),
         });
         if (input.memberIds !== undefined) {
-          const current = (await store.groupMembers(workspace, groupId)).filter((entry) => entry.kind === "user");
-          const next = new Set(input.memberIds);
-          for (const memberId of next) {
-            if (!await store.member(workspace, memberId)) {
-              throw new WorkspaceError("invalid_input", `User "${memberId}" is not a member of this organization.`);
-            }
-          }
-          for (const entry of current) {
-            if (!next.has(entry.id)) await store.removeGroupMember(workspace, groupId, "user", entry.id);
-          }
-          const existingSet = new Set(current.map((entry) => entry.id));
-          for (const memberId of next) {
-            if (!existingSet.has(memberId)) await store.addGroupMember(workspace, groupId, "user", memberId);
-          }
+          await syncGroupUsers(store, workspace, groupId, { replace: input.memberIds });
           await syncDynamicGroups(store, workspace);
         }
       });
@@ -443,25 +448,7 @@ export function createScimDirectory(options: {
         assertGroupNotDepartmentManaged(existing);
         assertGroupNotDynamicManaged(existing);
         await assertGroupNotItLocked(workspace, groupId, store);
-        if (input.replace !== undefined) {
-          const current = (await store.groupMembers(workspace, groupId)).filter((entry) => entry.kind === "user");
-          for (const entry of current) await store.removeGroupMember(workspace, groupId, "user", entry.id);
-          for (const memberId of new Set(input.replace)) {
-            if (!await store.member(workspace, memberId)) {
-              throw new WorkspaceError("invalid_input", `User "${memberId}" is not a member of this organization.`);
-            }
-            await store.addGroupMember(workspace, groupId, "user", memberId);
-          }
-        }
-        for (const memberId of new Set(input.add ?? [])) {
-          if (!await store.member(workspace, memberId)) {
-            throw new WorkspaceError("invalid_input", `User "${memberId}" is not a member of this organization.`);
-          }
-          await store.addGroupMember(workspace, groupId, "user", memberId);
-        }
-        for (const memberId of new Set(input.remove ?? [])) {
-          await store.removeGroupMember(workspace, groupId, "user", memberId);
-        }
+        await syncGroupUsers(store, workspace, groupId, input);
         await syncDynamicGroups(store, workspace);
       });
       adminPrivileges?.invalidate(workspace);

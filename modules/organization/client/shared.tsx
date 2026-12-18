@@ -1,4 +1,5 @@
 import { displayDate } from "@open-workspace/client-core/model";
+import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { holdsPrivilege, isSuperAdministrator, useAdminGrants } from "@open-workspace/client-core/admin";
@@ -6,10 +7,51 @@ import { CapabilityRefusal, callCapability as capability } from "@open-workspace
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import type { AdminPrivilegeId } from "@open-workspace/core/admin-privileges";
-import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
+import { administers, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import "./organization.css";
 
 export { capability };
+
+export function HeadsDialog({ title, lead, headIds, members, onClose, save }: {
+  title: string;
+  lead: string;
+  headIds: string[];
+  members: readonly Member[];
+  onClose: () => void;
+  save: (selected: string[]) => Promise<void>;
+}) {
+  const t = useT();
+  const eligible = members.filter((entry) => entry.state === "active" && entry.role !== "guest");
+  const [selected, setSelected] = useState(headIds);
+  const toggle = (userId: string) => {
+    setSelected((current) => current.includes(userId) ? current.filter((id) => id !== userId) : [...current, userId]);
+  };
+  const [query, setQuery] = useState("");
+  const filter = query.trim().toLowerCase();
+  const visible = eligible.filter(entry => !filter || [entry.name, entry.email].some(value => value?.toLowerCase().includes(filter)));
+  const byId = new Map(eligible.map(entry => [entry.userId, entry]));
+  const changed = selected.length !== headIds.length || selected.some((id, index) => headIds[index] !== id);
+  return <FormDialog title={title} action={t("organization.save")} disabled={!changed} onClose={onClose} onSubmit={() => save(selected)}>
+    <p>{lead}</p>
+    <input type="search" className="ad-input og-heads-filter" value={query} onChange={event => setQuery(event.target.value)}
+      placeholder={t("organization.groups.searchMembers")} aria-label={t("organization.groups.searchMembers")}/>
+    {selected.length > 0 && <div className="og-dept-heads">
+      {selected.map(id => {
+        const name = byId.get(id)?.name ?? id;
+        return <button type="button" className="og-dept-head-chip" key={id} onClick={() => toggle(id)}
+          aria-label={t("organization.account.removeHead", { name })}><bdi>{name}</bdi><span aria-hidden="true">×</span></button>;
+      })}
+    </div>}
+    <div className="og-dept-checklist og-heads-list">
+      {!visible.length && <span role="status">{t("organization.groups.noMatchingMembers")}</span>}
+      {visible.map(member => <label key={member.userId} className="og-check">
+        <input type="checkbox" checked={selected.includes(member.userId)} onChange={() => toggle(member.userId)}/>
+        <Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
+        <span><bdi>{member.name}</bdi>{member.email && <small>{member.email}</small>}</span>
+      </label>)}
+    </div>
+  </FormDialog>;
+}
 
 /** What a refusal says to the reader: the server's reason, or, for a refusal of who is asking, the page's own words. */
 export function useRefusal() {
@@ -88,16 +130,17 @@ export function FormDialog({ title, action, onClose, onSubmit, disabled, destruc
   const [failure, setFailure] = useState("");
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy || disabled) return;
     setBusy(true);
     try { await onSubmit(); onClose(); } catch (error) { setFailure(refusal(error)); setBusy(false); }
   };
-  return <Modal className="file-dialog og-dialog" labelledBy="og-dialog-title" onClose={onClose}>
+  return <Modal className="file-dialog og-dialog" labelledBy="og-dialog-title" onClose={() => { if (!busy) onClose(); }}>
     <form onSubmit={(event) => void submit(event)}>
       <h2 id="og-dialog-title">{title}</h2>
       {children}
       {failure && <p className="error" role="alert">{failure}</p>}
       <div className="dialog-actions">
-        <button type="button" className="text-button" onClick={onClose}>{t("organization.cancel")}</button>
+        <button type="button" className="text-button" disabled={busy} onClick={onClose}>{t("organization.cancel")}</button>
         <button className={`text-button${destructive ? " destructive" : ""}`} disabled={busy || disabled}>{action}</button>
       </div>
     </form>

@@ -49,6 +49,7 @@ interface MockPerson {
 function makeFixture(
   people: MockPerson[],
   options: {
+    businessHeads?: string[];
     deptHeads?: Record<string, string[]>;
     roleHolders?: Record<string, { roleName: string; limit?: { amount: number; currency: string }; userIds: string[] }>;
     sodConflicts?: { roleAId: string; roleBId: string; reason: string }[];
@@ -86,6 +87,10 @@ function makeFixture(
         return [target.department];
       }
       return [];
+    },
+    async organizationHeadsOf() { return options.businessHeads ?? []; },
+    async roles(_workspace, users) {
+      return new Map(users.filter(id => byId.has(id)).map(id => [id, "member" as const]));
     },
     async departmentHeadsOf(_ws, departmentId) {
       return options.deptHeads?.[departmentId] ?? [];
@@ -554,6 +559,28 @@ test("all 6 special cases: no self-approval, duplicate auto-pass, no-approver fa
   assert.ok(!sod.steps[1].approvers.some((a) => a.userId === "u-mgr"), "conflicting user must be excluded from step 2");
   assert.ok(sod.warnings.some((w) => /separation of duties/i.test(w)));
   assert.ok(sod.blockingErrors.length > 0, "stop_with_reason blocks when SoD leaves no eligible approver");
+});
+
+test("organization signatories are independent of department heads and technical administrators", async () => {
+  const people = [
+    { id: "requester", name: "Applicant", managerId: "admin" }, { id: "business", name: "Signatory" },
+    { id: "admin", name: "Administrator" }, { id: "other", name: "Second signatory" },
+  ];
+  const route = (businessHeads: string[]) => resolveApprovalChain(
+    makeFixture(people, { businessHeads }).deps, WORKSPACE, "requester",
+    makeRules(
+      { nodes: [{ id: "sign", kind: "step", label: "Business approval", mode: "all", target: { kind: "organization_head" } }] },
+      { specialCases: { approverIsSubmitter: "escalate_next_level", noApproverFound: "route_to_template_admins" }, templateAdminIds: ["admin"] },
+    ),
+    { title: "Review" },
+  );
+  const result = await route(["business", "requester", "other"]);
+  assert.deepEqual(result.steps[0].approvers.map(person => person.userId), ["business", "other"]);
+  for (const heads of [[], ["requester"], ["departed"]]) {
+    const blocked = await route(heads);
+    assert.ok(blocked.blockingErrors.length);
+    assert.deepEqual(blocked.steps.flatMap(step => step.approvers), []);
+  }
 });
 
 test("per-department route override matches nearest ancestor with includeDescendants", () => {

@@ -16,11 +16,10 @@ import { APPROVAL_CARD_ACTIONS, type ApprovalCardActionsPort } from "@open-works
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ServerModule } from "@open-workspace/server-core/module";
-import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { softwareAuthenticator } from "@open-workspace/identity-server/authenticator";
 import { nameFirstAdministrator } from "./first-administrator.ts";
 import { installed } from "./modules.ts";
-import { accountsServer, PAGE, type Headers } from "./testing.ts";
+import { accountsServerOn, PAGE, type Headers } from "./testing.ts";
 
 /*
  * BP55 Step 2 — Approvals Hub, Templates, Conditional & DoA Chains, Record-Level READ Visibility,
@@ -35,8 +34,6 @@ const page: Headers = { origin: PAGE };
 const madePassword = () => `${randomBytes(24).toString("base64url")}A1!`;
 
 async function setup(context: TestContext, engine: Engine) {
-  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) context.after(() => pg.stop());
 
   let registry!: CapabilityRegistry;
   let cardActions!: ApprovalCardActionsPort;
@@ -74,12 +71,11 @@ async function setup(context: TestContext, engine: Engine) {
   };
 
   const modules: ServerModule[] = [...installed, observerWithPorts];
-  const server = await accountsServer(context, {
+  const server = await accountsServerOn(context, engine, {
     WORKSPACE_AUTH: "accounts",
     WORKSPACE_OIDC_ISSUER: "",
     WORKSPACE_OIDC_CLIENT_ID: "",
     WORKSPACE_WORKER: "embedded",
-    ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
   }, modules);
   cardActions = servicesRef!.find<ApprovalCardActionsPort>(APPROVAL_CARD_ACTIONS)!;
   agentAccounts = servicesRef!.find<AgentAccounts>(AGENT_ACCOUNTS)!;
@@ -251,6 +247,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
       templateId: expenseTemplate.id,
       formValues: draftValues,
     }, grace.headers);
+    const executiveTemplate = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "business-signoff", name: "Business sign-off", category: "finance",
+      formSchema: expenseStarter.formSchema, templateAdminIds: [adaId], publish: true,
+      chainSpec: { nodes: [{ id: "sign", kind: "step", label: "Sign-off", mode: "any_one", target: { kind: "organization_head" } }] },
+    }, ada);
+    const executivePreview = () => ok<ApprovalRoutePreview>("approvals.request.preview", {
+      templateId: executiveTemplate.id, formValues: draftValues,
+    }, grace.headers);
+    const missingHead = await executivePreview();
+    assert.ok(missingHead.blockingErrors.length);
+    assert.deepEqual(missingHead.steps.flatMap(step => step.approvers), []);
+    await ok("organization.organization.update", { headIds: [carol.id, grace.id] }, ada);
+    const appointed = await executivePreview();
+    assert.deepEqual(appointed.blockingErrors, []);
+    assert.deepEqual(appointed.steps.flatMap(step => step.approvers.map(person => person.userId)), [carol.id]);
+    await ok("organization.organization.update", { headIds: [] }, ada);
+
     assert.equal(preview.amount, 12500);
     assert.equal(preview.computedValues.totalAmount, 12500);
     assert.deepEqual(preview.blockingErrors, []);

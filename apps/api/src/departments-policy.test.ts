@@ -58,6 +58,21 @@ for (const engine of engines) test(`${engine}: department policy inheritance, lo
   // Enable MCP administration for testing MCP paths too.
   await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, ada);
 
+  // Technical control and the root business approval chain are independent.
+  const signatories = async () => (await ok<{ headIds?: string[] }>("organization.organization.get", {}, ada)).headIds;
+  assert.deepEqual(await signatories(), []);
+  await ok("organization.organization.update", { headIds: ["grace", "lee"], expectedHeadIds: [] }, ada);
+  assert.deepEqual(await signatories(), ["grace", "lee"]);
+  assert.equal((await capability("organization.organization.update", { headIds: ["kai"] }, grace)).status, 403);
+  assert.equal((await capability("organization.organization.update", { headIds: ["kai"], expectedHeadIds: [] }, ada)).status, 409);
+  assert.equal((await capability("organization.organization.update", { headIds: ["unknown"] }, ada)).status, 400);
+  assert.deepEqual(await signatories(), ["grace", "lee"]);
+  await ok("organization.member.update", { userId: "lee", state: "suspended" }, ada);
+  assert.deepEqual(await signatories(), ["grace"]);
+  await ok("organization.member.update", { userId: "lee", state: "active" }, ada);
+  assert.deepEqual(await signatories(), ["grace"]);
+  await ok("organization.organization.update", { headIds: [] }, ada);
+
   // Build 3-level tree: Sales -> EMEA -> Enterprise, plus sibling Engineering.
   const sales = await ok<Department>("organization.department.create", { name: "Sales", code: "SLS" }, ada);
   const emea = await ok<Department>("organization.department.create", { name: "EMEA", parentId: sales.id }, ada);

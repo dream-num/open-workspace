@@ -256,6 +256,7 @@ export default {
   "approvals.designer.versionsHeading": "已发布版本历史",
   "approvals.target.manager": "直属主管",
   "approvals.target.manager_chain": "逐级主管审批链（层级 / DoA）",
+  "approvals.target.organization_head": "组织业务负责人",
   "approvals.target.department_head": "部门负责人",
   "approvals.target.role": "组织角色",
   "approvals.target.template_admins": "模板管理员",

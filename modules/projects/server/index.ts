@@ -136,7 +136,7 @@ import {
   POLICY_RESOURCE,
   POLICY_UPDATED_ATTENTION_KIND,
 } from "./policy-repository.ts";
-import { createPoliciesService, POLICY_EVENTS, type PoliciesService } from "./policy-service.ts";
+import { createPoliciesService, POLICY_DRAFT_PRIVILEGE, POLICY_EVENTS, type PoliciesService } from "./policy-service.ts";
 import { createDecisionPolicyCapabilities, decisionPolicyEvents } from "./policy-capabilities.ts";
 import { registerPolicyRoutes } from "./policy-routes.ts";
 import { PROJECTS_REPOSITORY, memoryProjectsRepository } from "./project-repository.ts";
@@ -538,6 +538,14 @@ export const projects: ServerModule = {
       },
     }),
     privileges: [
+      {
+        id: POLICY_DRAFT_PRIVILEGE,
+        name: "Department policy drafts",
+        description: "Prepares the assignee's own drafts for selected departments without publishing them or reading private drafts.",
+        acts: ["create", "edit"],
+        resourceKinds: [POLICY_RESOURCE],
+        departmentScopable: true,
+      },
       {
         id: ADMIN_PROJECT_GOVERNANCE_PRIVILEGE,
         name: "Projects configuration, measures & legal holds",

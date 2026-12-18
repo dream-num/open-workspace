@@ -641,7 +641,7 @@ function MembersTab({ group, manages, owns, membershipBlocked, search, onChanged
         </div>
         <label className="grp-field">{t("organization.role")}
           <SelectControl value={addRole} disabled={busy} onChange={e => setAddRole(e.target.value as GroupRole)}>
-            {groupRoles.filter(r => r !== "owner" || owns).map(r => <option key={r} value={r}>{t(`organization.groups.role.${r}`)}</option>)}
+            {groupRoles.filter(r => r === "member" || owns).map(r => <option key={r} value={r}>{t(`organization.groups.role.${r}`)}</option>)}
           </SelectControl>
         </label>
       </div>}
@@ -678,7 +678,7 @@ function MembersTab({ group, manages, owns, membershipBlocked, search, onChanged
           {groupRoles.map(r => <option key={r} value={r}>{t(`organization.groups.role.${r}`)}</option>)}
         </SelectControl>
       ) : t(`organization.groups.role.${member.role ?? "member"}`)}
-      disabled={member => busy || membershipBlocked || (!owns && member.role === "owner")}
+      disabled={member => busy || membershipBlocked || (!owns && (member.role === "owner" || member.role === "manager"))}
       remove={manages ? member => callCapability("organization.group.member.remove", { id, kind: member.kind, member: member.id }).then(reload) : undefined}/>}
     {showExpanded && expanded.answer && !expanded.failure && <GroupRoster expanded members={expanded.answer.members}
       query={search} groupPath="#/groups/" groupName={group.name}/>}

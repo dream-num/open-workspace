@@ -254,6 +254,7 @@ export default {
   "approvals.designer.versionsHeading": "Published versions",
   "approvals.target.manager": "Direct manager",
   "approvals.target.manager_chain": "Manager chain (escalation / DoA)",
+  "approvals.target.organization_head": "Organization business head",
   "approvals.target.department_head": "Department head",
   "approvals.target.role": "Organization role",
   "approvals.target.template_admins": "Template administrators",

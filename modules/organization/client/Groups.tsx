@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
+import { DepartmentMail } from "./DepartmentMail";
 import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
@@ -263,24 +264,4 @@ function GroupPage({ id }: { id: string }) {
       <p>{t("organization.groups.deleteLead")}</p>
     </FormDialog>}
   </>;
-}
-
-function DepartmentMail({ group, saved }: { group: Group; saved: () => void }) {
-  const t = useT();
-  const [address, setAddress] = useState(group.email ?? "");
-  const [error, setError] = useState("");
-  const refusal = useRefusal();
-  return <form className="og-inline" onSubmit={event => {
-    event.preventDefault();
-    setError("");
-    void capability("organization.group.settings.update", { id: group.id, email: address.trim() || null })
-      .then(saved, cause => setError(refusal(cause)));
-  }}>
-    <label className="og-field">{t("organization.groups.departmentMail")}
-      <input type="email" value={address} onChange={e => setAddress(e.target.value)}/>
-    </label>
-    <button className="ad-button" disabled={address.trim() === (group.email ?? "")}>{t("organization.save")}</button>
-    <p className="og-hint">{t("organization.groups.departmentHelp")}</p>
-    <Failure text={error}/>
-  </form>;
 }

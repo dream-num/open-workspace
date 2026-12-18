@@ -25,6 +25,7 @@ import { syncDynamicGroups } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import { checkCandidateHolderSod } from "./org-roles.ts";
 import type { OrganizationRepository } from "./repository.ts";
+import { retireGroupRoles } from "./responsibilities.ts";
 import { checkManagerNoCycle, ensureDepartmentPath, normalizeDepartmentPathInput } from "./scim-directory.ts";
 import { consumesSeat, type SeatManagement } from "./seats.ts";
 
@@ -807,6 +808,7 @@ export function memberCsvImportCapabilities(options: {
                 await seats.assertSeatAvailable(store, context.workspace, 1);
                 rowConsumedSeat = true;
               }
+              if (live && nextRole === "guest" && live.role !== "guest") await retireGroupRoles(store, context, userId, events);
               await store.putMember(context.workspace, userId, nextRole, nextState, live?.source ?? existing?.source ?? "csv", live?.joinedAt ?? existing?.joinedAt ?? now);
               const profile: { title?: string; employeeId?: string; costCenter?: string } = {};
               if (item.title !== undefined) profile.title = item.title;

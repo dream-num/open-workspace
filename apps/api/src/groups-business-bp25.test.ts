@@ -206,8 +206,16 @@ for (const engine of engines) {
     // Grace adds Carol as member, promotes Bob to manager.
     await ok("organization.group.member.add", { id: product.id, kind: "user", member: "carol", role: "member" }, grace);
     await ok("organization.group.member.role.set", { id: product.id, userId: "bob", role: "manager" }, grace);
+    const preview = await ok<{ responsibilities: { groups: { id: string; lastOwner: boolean }[] } }[]>("organization.member.list", { responsibilitiesFor: "grace" }, ada);
+    assert.equal(preview.length, 1);
+    assert.ok(preview[0].responsibilities.groups.some(group => group.id === product.id && group.lastOwner));
+    await failStatus("organization.member.list", { responsibilitiesFor: "grace" }, bob, 403, "managers cannot inspect private handover information");
+    await failStatus("organization.member.offboard", { userId: "grace" }, ada, 409, "transfer the last group ownership before offboarding");
+    await failStatus("organization.member.remove", { userId: "grace" }, ada, 409, "direct removal also checks handover");
     // Manager (Bob) cannot remove owner (Grace) or promote someone to owner!
     await failStatus("organization.group.member.remove", { id: product.id, kind: "user", member: "grace" }, bob, 403, "manager cannot remove owner");
+    await failStatus("organization.group.member.add", { id: product.id, kind: "user", member: "ada", role: "manager" }, bob, 403, "manager cannot appoint another manager");
+    await failStatus("organization.group.member.role.set", { id: product.id, userId: "grace", role: "member" }, ada, 409, "administrator must preserve a live owner");
     await failStatus("organization.group.member.role.set", { id: product.id, userId: "carol", role: "owner" }, bob, 403, "manager cannot change roles");
 
     // === 4. Discussions, moderation queue & collaborative inbox ===

@@ -22,7 +22,7 @@ import { peopleCapabilities } from "@open-workspace/core/people";
 import type { DirectoryAttributeDefinition, DirectoryAttributeValue, SeatOverview } from "@open-workspace/core/directory-admin";
 import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
-import { FormerMembersPanel, OffboardDialog } from "./FormerMembers";
+import { FormerMembersPanel, OffboardDialog, useHandover } from "./FormerMembers";
 import {
   BatchActivationDialog,
   MemberActivationDialog,
@@ -724,6 +724,7 @@ function Reading({ member, self, onClose, onDone }: { member: Member; self: bool
 function Remove({ mayTransfer, member, members, onClose, onDone }: { mayTransfer: boolean; member: Member; members: Member[]; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const [transfer, setTransfer] = useState(mayTransfer);
+  const handover = useHandover(member, transfer);
   const [successor, setSuccessor] = useState("");
   const others = members.filter((candidate) => candidate.userId !== member.userId && candidate.state === "active" && candidate.role !== "guest");
   const [handed, setHanded] = useState<{ files: number; drives: number; kept: number; more: number }>();
@@ -736,8 +737,9 @@ function Remove({ mayTransfer, member, members, onClose, onDone }: { mayTransfer
     onDone();
   };
   return <FormDialog title={t("organization.users.removeTitle", { name: member.name })} action={t("organization.users.remove")} destructive
-    disabled={transfer && !successor} onClose={onClose} onSubmit={remove}>
+    disabled={handover.blocked || transfer && !successor} onClose={onClose} onSubmit={remove}>
     <p>{t("organization.users.removeLead")}</p>
+    {handover.summary}
     {!mayTransfer ? <p className="og-hint">{t("organization.users.transferNotYours")}</p> : <fieldset className="og-transfer">
       <legend>{t("organization.users.transferTitle")}</legend>
       <label className="og-check"><input type="checkbox" checked={transfer} onChange={(event) => setTransfer(event.target.checked)}/>

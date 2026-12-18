@@ -51,6 +51,22 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
     extraContexts.push(grace.context);
     invitedIds.push(grace.id);
 
+    // Business responsibility is explicit, independent of the initial administrator.
+    await visit(hedy, "#/admin/p/organization.account");
+    const heads = hedy.getByRole("region", { name: "Organization business heads" });
+    await expect(heads).toContainText("No business heads assigned");
+    await heads.getByRole("button", { name: "Manage heads" }).click();
+    const headDialog = hedy.getByRole("dialog", { name: "Organization business heads" });
+    await expect(headDialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await headDialog.getByRole("searchbox").fill("grace.bp51b");
+    await expect(headDialog.getByRole("checkbox")).toHaveCount(1);
+    await headDialog.getByRole("checkbox", { name: /Grace DeptAdmin/ }).check();
+    await headDialog.getByRole("searchbox").fill("Hedy");
+    await expect(headDialog.getByRole("button", { name: /Grace DeptAdmin/ })).toBeVisible();
+    await headDialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(heads).toContainText("Grace DeptAdmin");
+    expect((await call<{ headIds: string[] }>(hedy, "organization.organization.get", {})).headIds).toEqual([grace.id]);
+
     // Seed department tree (Sales -> EMEA) and groups (VIP, Pilot) via API
     const sales = await call<{ id: string }>(hedy, "organization.department.create", { name: "Sales", code: "SLS" });
     const emea = await call<{ id: string }>(hedy, "organization.department.create", { name: "EMEA", parentId: sales.id });
@@ -117,6 +133,14 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
     const dialog = hedy.getByRole("dialog", { name: "Assign department admin" });
     await dialog.getByLabel("Administrator").selectOption(grace.id);
     await dialog.getByLabel("Department scope").selectOption(sales.id);
+    await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expect(dialog.getByLabel("Include sub-departments")).not.toBeChecked();
+    await dialog.getByLabel("Include sub-departments").check();
+    await dialog.getByLabel("Manage sub-departments").check();
+    await dialog.getByLabel("Department policies").check();
+    await expect(dialog.getByLabel("Manage department approval templates")).not.toBeChecked();
+    await expect(dialog.getByLabel("Prepare department policy drafts")).not.toBeChecked();
+    await dialog.getByLabel("Department groups & spaces").check();
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toBeHidden();
     await expect(scopesSection.getByRole("table", { name: "Delegated department administrators" })).toContainText("Grace DeptAdmin");
@@ -136,6 +160,52 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
     await expect(subDialog).toBeHidden();
     await expect(grace.page.getByText("/Sales/EMEA/DACH")).toBeVisible();
 
+    // Explicit appointments work in the scope without making the head a manager by default.
+    const directory = await call<{ userId: string; role: string }[]>(hedy, "organization.member.list", {});
+    const owner = directory.find(member => member.role === "owner")!;
+    for (const userId of [grace.id, owner.userId]) {
+      await call(hedy, "organization.member.departments.set", { userId, primaryDepartmentId: emea.id });
+    }
+    await call(hedy, "organization.department.update", { id: emea.id, headIds: [owner.userId] });
+    await visit(grace.page, `#/admin/p/organization.units/${encodeURIComponent(emea.id)}`);
+    const appoint = grace.page.getByRole("checkbox", { name: /make current department heads/ });
+    await expect(appoint).toBeVisible();
+    await expect(appoint).not.toBeChecked();
+    await grace.page.getByRole("combobox", { name: "Owner", exact: true }).selectOption(grace.id);
+    await grace.page.getByRole("button", { name: "Enable Chat space" }).click();
+    await expect(grace.page.getByRole("button", { name: "Sync members" })).toBeVisible();
+    const list = await call<{ departments: { id: string; chatSpaceId?: string }[] }>(hedy, "organization.department.list", {});
+    const conversation = list.departments.find(entry => entry.id === emea.id)!.chatSpaceId!;
+    const members = () => call<{ id: string; role: string; isOwner?: boolean }[]>(grace.page, "chat.member.list", { conversation });
+    expect((await members()).find(member => member.isOwner)?.id).toBe(grace.id);
+    expect((await members()).find(member => member.id === owner.userId)?.role).toBe("member");
+    await appoint.check();
+    await grace.page.getByRole("button", { name: "Sync members" }).click();
+    await expect(appoint).not.toBeChecked();
+    expect((await members()).find(member => member.id === owner.userId)?.role).toBe("manager");
+
+    // The scoped department administrator can change the mailing address, independently of Chat.
+    const mail = grace.page.locator(".og-department-mail");
+    const address = mail.getByRole("textbox", { name: "Department mailing list" });
+    const saveMail = mail.getByRole("button", { name: "Save", exact: true });
+    await expect(saveMail).toBeDisabled();
+    const email = `emea.${stamp}@example.com`;
+    await address.fill(email);
+    await saveMail.click();
+    await expect(mail.getByRole("status")).toHaveText("Mailing list updated");
+    await grace.page.reload();
+    await expect(address).toHaveValue(email);
+    await address.clear();
+    await saveMail.click();
+    const disable = grace.page.getByRole("dialog", { name: "Turn off the mailing list?" });
+    await expect(disable).toContainText(email);
+    await disable.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(disable).toBeHidden();
+    await expect(mail.getByRole("status")).toHaveText("Mailing list updated");
+    await grace.page.reload();
+    await expect(address).toHaveValue("");
+    expect((await members()).find(member => member.isOwner)?.id).toBe(grace.id);
+
     // Revoke Grace's scope and verify immediate loss of Admin console access
     await visit(hedy, "#/admin/p/console.roles");
     const revokeBtn = hedy.getByRole("region", { name: "Delegated department administrators" }).getByRole("button", { name: "Revoke" }).first();
@@ -146,6 +216,24 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
 
     await visit(grace.page, "#/admin");
     await expect(grace.page.getByRole("alert")).toContainText("You do not have permission to open this Admin page.");
+
+    // A single active group owner must hand over before removal.
+    const group = await call<{ id: string }>(grace.page, "organization.group.create", { name: "Delivery leads" });
+    await visit(hedy, "#/admin/p/organization.users");
+    await hedy.getByRole("button", { name: "Remove Grace DeptAdmin from the organization" }).click();
+    const remove = hedy.getByRole("dialog", { name: "Remove Grace DeptAdmin?" });
+    await expect(remove.getByRole("link", { name: "Delivery leads" })).toBeVisible();
+    await expect(remove.getByText(/Only active owner/)).toBeVisible();
+    const confirmRemoval = remove.getByRole("button", { name: "Remove from organization", exact: true });
+    const transferDrive = remove.getByRole("checkbox", { name: /Drive and Docs/ });
+    await transferDrive.uncheck();
+    await expect(confirmRemoval).toBeDisabled();
+    await remove.getByRole("button", { name: "Cancel" }).click();
+    await call(hedy, "organization.group.member.add", { id: group.id, kind: "user", member: owner.userId, role: "owner" });
+    await hedy.getByRole("button", { name: "Remove Grace DeptAdmin from the organization" }).click();
+    await transferDrive.uncheck();
+    await expect(confirmRemoval).toBeEnabled();
+    await remove.getByRole("button", { name: "Cancel" }).click();
   } finally {
     for (const ctx of extraContexts) await ctx.close().catch(() => undefined);
     await workIn(hedy, "default").catch(() => undefined);

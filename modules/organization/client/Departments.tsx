@@ -16,8 +16,9 @@ import {
 } from "@open-workspace/core/departments";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import type { AdminRoleAssignment } from "@open-workspace/core/admin-roles";
-import type { Member } from "@open-workspace/core/organization";
-import { capability, Failure, FormDialog, Heading, useReader, useRefusal } from "./shared";
+import { DepartmentMail } from "./DepartmentMail";
+import type { Group, Member } from "@open-workspace/core/organization";
+import { capability, Failure, FormDialog, HeadsDialog, Heading, useAnswer, useReader, useRefusal } from "./shared";
 
 /*
  * Directory › Departments (BP51 Step A; DEP-030): manages the organization's rooted department tree,
@@ -78,13 +79,14 @@ function hasDelegatedPrivilege(
   department: Department | undefined,
   departmentsById: ReadonlyMap<string, Department>,
   privilege: DelegatableAdminPrivilege,
+  requireDescendants = false,
 ): boolean {
   if (!scopes?.length || !department) return false;
   return scopes.some((scope) =>
     scope.privileges.includes(privilege)
     && scope.scopes.some((target) => {
       const root = departmentsById.get(target.departmentId);
-      if (!root || root.state !== "active") return false;
+      if (!root || root.state !== "active" || requireDescendants && !target.includeDescendants) return false;
       return target.includeDescendants ? isDescendantPath(department.path, root.path) : department.id === root.id;
     }),
   );
@@ -110,7 +112,10 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
   const [dragOverId, setDragOverId] = useState<string | "root" | undefined>();
   const [search, setSearch] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const [deptMembers, setDeptMembers] = useState<DepartmentMember[]>();
+  const [roster, setRoster] = useState<{ id: string; members: DepartmentMember[] }>();
+  const membersRequest = useRef(0);
+  const allMembers = roster?.id === selectedId ? roster?.members : undefined;
+  const deptMembers = useMemo(() => includeDescendants ? allMembers : allMembers?.filter(member => member.departmentId === selectedId), [allMembers, includeDescendants, selectedId]);
   const [failure, setFailure] = useState("");
   const [membersFailure, setMembersFailure] = useState("");
 
@@ -139,6 +144,20 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
   const [assigningMember, setAssigningMember] = useState<{ member?: Member; defaultPrimary?: string }>();
   const [editingProfile, setEditingProfile] = useState<Member>();
   const [importingCsv, setImportingCsv] = useState(false);
+  const [appointHeads, setAppointHeads] = useState(false);
+  const [spaceOwner, setSpaceOwner] = useState("");
+  const [spaceManagers, setSpaceManagers] = useState<string[]>([]);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [managerSearch, setManagerSearch] = useState("");
+  const resetAppointments = () => {
+    setAppointHeads(false);
+    setSpaceOwner("");
+    setSpaceManagers([]);
+    setManagerSearch("");
+    setDisconnecting(false);
+    setSpaceFailure("");
+  };
+  useEffect(resetAppointments, [selectedId]);
   const [spaceBusy, setSpaceBusy] = useState(false);
   const [spaceFailure, setSpaceFailure] = useState("");
 
@@ -165,20 +184,25 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
   }, [loadTree]);
 
   const loadMembers = useCallback(async () => {
+    const revision = ++membersRequest.current;
     if (!selectedId) {
-      setDeptMembers(undefined);
+      setRoster(undefined);
       return;
     }
     try {
       const answer = await capability<{ members: DepartmentMember[] }>(departmentCapabilities.members.id, {
-        id: selectedId, includeDescendants,
+        // The member table's filter must never change who can manage a linked space.
+        id: selectedId, includeDescendants: true,
       });
-      setDeptMembers(answer.members);
+      if (revision !== membersRequest.current) return;
+      setRoster({ id: selectedId, members: answer.members });
       setMembersFailure("");
     } catch (error) {
+      if (revision !== membersRequest.current) return;
+      setRoster(undefined);
       setMembersFailure(refusalRef.current(error));
     }
-  }, [selectedId, includeDescendants]);
+  }, [selectedId]);
 
   useEffect(() => {
     void loadMembers();
@@ -204,6 +228,17 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
   );
   const tree = useMemo(() => filterTree(buildTree(allDepartments), search), [allDepartments, search]);
   const selected = allDepartments.find((entry) => entry.id === selectedId);
+  const spaceTree = selected?.chatSpaceIncludeDescendants ?? reader.administrator;
+  const candidates = [...new Map((allMembers ?? []).filter(member =>
+    (spaceTree || member.departmentId === selectedId) && membersById.get(member.memberId)?.state === "active" && membersById.get(member.memberId)?.role !== "guest",
+  ).map(member => [member.memberId, member])).values()];
+  const managerOptions = candidates.filter(person => person.memberId !== spaceOwner &&
+    [person.name, membersById.get(person.memberId)?.email].some(value => value?.toLowerCase().includes(managerSearch.trim().toLowerCase())));
+  const canManageSpace = reader.holds(adminPrivilegeIds.groupsDepartment) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "groups.department", spaceTree);
+  const canManageMail = reader.holds(adminPrivilegeIds.groupsDepartment) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "groups.department", true);
+  const showDepartmentMail = canManageMail && !!selected?.groupId;
+  const mailGroups = useAnswer<Group[]>(showDepartmentMail ? "organization.group.list" : undefined);
+  const departmentGroup = mailGroups.answer?.find(group => group.id === selected?.groupId);
   const canManageSelected = reader.administers || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "departments.manage");
   const canManageMembership = reader.holds(adminPrivilegeIds.departmentsMembership) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "departments.membership");
   const canManagePeople = reader.holds(adminPrivilegeIds.peopleManage) || hasDelegatedPrivilege(delegatedScopes, selected, departmentsById, "people.manage");
@@ -261,16 +296,20 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
 
   const toggleChatSpace = async (enabled: boolean) => {
     if (!selected) return;
+    if (spaceBusy) return;
     setSpaceBusy(true);
     setSpaceFailure("");
     try {
       await capability<Department>(departmentCapabilities.setChatSpace.id, {
         id: selected.id,
         enabled,
-        includeDescendants: selected.chatSpaceIncludeDescendants ?? true,
+        includeDescendants: spaceTree,
+        ...(enabled && { appointHeads, managerIds: spaceManagers, ...(spaceOwner ? { ownerId: spaceOwner } : {}) }),
       });
+      resetAppointments();
       await reloadAll();
     } catch (error) {
+      if (!enabled) throw error;
       setSpaceFailure(refusalRef.current(error));
     } finally {
       setSpaceBusy(false);
@@ -454,16 +493,18 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                       <p className="og-hint">{t("organization.departments.autoGroupsLead")}</p>
                       <div className="og-dept-group-links">
                         {selected.groupId && (
-                          <a className="ad-button" href={`#/admin/p/organization.groups/${encodeURIComponent(selected.groupId)}`}>
+                          <a className="ad-button" href={`${reader.holds(adminPrivilegeIds.organizationGroupsManage) ? "#/admin/p/organization.groups" : "#/groups"}/${encodeURIComponent(selected.groupId)}`}>
                             <UsersIcon size={16}/>{t("organization.departments.groupSubtree")}
                           </a>
                         )}
                         {selected.directGroupId && (
-                          <a className="ad-button" href={`#/admin/p/organization.groups/${encodeURIComponent(selected.directGroupId)}`}>
+                          <a className="ad-button" href={`${reader.holds(adminPrivilegeIds.organizationGroupsManage) ? "#/admin/p/organization.groups" : "#/groups"}/${encodeURIComponent(selected.directGroupId)}`}>
                             <UsersIcon size={16}/>{t("organization.departments.groupDirect")}
                           </a>
                         )}
                       </div>
+                      {canManageMail && <Failure text={mailGroups.failure}/>}
+                      {canManageMail && departmentGroup && <DepartmentMail key={departmentGroup.id} group={departmentGroup} saved={mailGroups.reload}/>}
                     </div>
                   )}
 
@@ -471,12 +512,12 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                     <div className="og-dept-card">
                       <div className="og-dept-subhead">
                         <h3><MessageSquare size={16}/> {t("organization.departments.chatSpace")}</h3>
-                        {canManageSelected && <div className="og-dept-actions">
+                        {canManageSpace && <div className="og-dept-actions">
                           {selected.chatSpaceId ? <>
                             <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(true)}>
                               <RefreshCw size={16}/>{t("organization.departments.chatSpaceSync")}
                             </button>
-                            <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => void toggleChatSpace(false)}>
+                            <button type="button" className="ad-button" disabled={spaceBusy} onClick={() => setDisconnecting(true)}>
                               {t("organization.departments.chatSpaceDisable")}
                             </button>
                           </> : (
@@ -487,12 +528,46 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                         </div>}
                       </div>
                       <p className="og-hint">{t("organization.departments.chatSpaceLead")}</p>
+                      {canManageSpace && candidates.length > 0 && <details className="og-space-roles" key={selected.id} open={!selected.chatSpaceId}>
+                        <summary>{t("organization.departments.spaceRoles")}</summary>
+                        <p className="og-hint">{t(selected.chatSpaceId ? "organization.departments.rolesHelp" : "organization.departments.spaceRolesLead")}</p>
+                        <label className="og-field">{t("organization.groups.role.owner")}
+                          <SelectControl aria-label={t("organization.groups.role.owner")} disabled={spaceBusy} value={spaceOwner} onChange={event => {
+                            const owner = event.target.value;
+                            setSpaceOwner(owner);
+                            setSpaceManagers(current => current.filter(id => id !== owner));
+                          }}>
+                            <option value="">{t(selected.chatSpaceId ? "organization.departments.keepOwner" : "organization.departments.chooseOwner")}</option>
+                            {candidates.map(person => <option key={person.memberId} value={person.memberId}>{person.name}</option>)}
+                          </SelectControl>
+                        </label>
+                        <fieldset className="og-dept-checklist">
+                          <legend>{t(selected.chatSpaceId ? "organization.departments.addManagers" : "organization.groups.role.manager")}</legend>
+                          <input type="search" className="ad-input" placeholder={t("organization.groups.searchMembers")}
+                            aria-label={t("organization.groups.searchMembers")} value={managerSearch} onChange={event => setManagerSearch(event.target.value)}/>
+                          {managerOptions.length === 0 && <p className="og-hint">{t("organization.groups.noMatchingMembers")}</p>}
+                          {managerOptions.map(({ memberId, name }) => <label className="og-check" key={memberId}>
+                            <input type="checkbox" disabled={spaceBusy} checked={spaceManagers.includes(memberId)} onChange={() =>
+                              setSpaceManagers(current => current.includes(memberId) ? current.filter(id => id !== memberId) : [...current, memberId])}/>
+                            <span><bdi>{name}</bdi> <small>{membersById.get(memberId)?.email}</small></span>
+                          </label>)}
+                        </fieldset>
+                        {selected.chatSpaceId && spaceOwner && <p className="og-hint">{t("organization.departments.changeOwner")}</p>}
+                      </details>}
+                      {canManageSpace && selected.heads?.some(head => candidates.some(candidate => candidate.memberId === head.memberId)) && <label className="og-check">
+                        <input type="checkbox" checked={appointHeads} onChange={event => setAppointHeads(event.target.checked)}/>
+                        <span>{t("organization.departments.appointHeads")}</span>
+                      </label>}
                       {selected.chatSpaceId
                         ? <p className="og-dept-meta">
                             <span className="og-dept-badge primary">{t("organization.departments.chatSpaceActive")}</span>
-                            {" · "}<code>{selected.chatSpaceId}</code>
                           </p>
                         : <p className="og-hint">{t("organization.departments.chatSpaceOff")}</p>}
+                      {canManageSpace && allMembers && !candidates.length && <p className="og-hint">{t("organization.departments.noSpaceMembers")}</p>}
+                      {disconnecting && <FormDialog title={t("organization.departments.chatSpaceDisable")} action={t("organization.departments.chatSpaceDisable")}
+                        destructive onClose={() => setDisconnecting(false)} onSubmit={() => toggleChatSpace(false)}>
+                        <p>{t("organization.departments.disconnectHelp", { name: selected.name })}</p>
+                      </FormDialog>}
                       <Failure text={spaceFailure}/>
                     </div>
                   )}
@@ -639,10 +714,15 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
     </FormDialog>}
 
     {editingHeads && <HeadsDialog
-      department={editingHeads}
+      title={t("organization.departments.headsTitle", { name: editingHeads.name })}
+      lead={t("organization.departments.headsLead")}
+      headIds={(editingHeads.heads ?? []).map(head => head.memberId)}
       members={members}
       onClose={() => setEditingHeads(undefined)}
-      onSaved={reloadAll}
+      save={async headIds => {
+        await capability(departmentCapabilities.update.id, { id: editingHeads.id, headIds, expectedVersion: editingHeads.version });
+        await reloadAll();
+      }}
     />}
 
     {assigningMember && <MemberDepartmentsDialog canReview={reader.administrator}
@@ -782,40 +862,6 @@ function MoveDepartmentDialog({ department, activeDepartments, onClose, onMoved 
         </option>)}
       </SelectControl>
     </label>
-  </FormDialog>;
-}
-
-function HeadsDialog({ department, members, onClose, onSaved }: {
-  department: Department;
-  members: readonly Member[];
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-}) {
-  const t = useT();
-  const eligible = members.filter((entry) => entry.state === "active" && entry.role !== "guest");
-  const [selected, setSelected] = useState<string[]>(() => (department.heads ?? []).map((head) => head.memberId));
-  const toggle = (userId: string) => {
-    setSelected((current) => current.includes(userId) ? current.filter((id) => id !== userId) : [...current, userId]);
-  };
-  return <FormDialog
-    title={t("organization.departments.headsTitle", { name: department.name })}
-    action={t("organization.save")}
-    onClose={onClose}
-    onSubmit={async () => {
-      await capability(departmentCapabilities.update.id, {
-        id: department.id,
-        headIds: selected,
-        expectedVersion: department.version,
-      });
-      await onSaved();
-    }}>
-    <p>{t("organization.departments.headsLead")}</p>
-    <div className="og-dept-checklist">
-      {eligible.map((member) => <label key={member.userId} className="og-check">
-        <input type="checkbox" checked={selected.includes(member.userId)} onChange={() => toggle(member.userId)}/>
-        <span>{member.name}{member.email ? ` (${member.email})` : ""}</span>
-      </label>)}
-    </div>
   </FormDialog>;
 }
 

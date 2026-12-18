@@ -333,6 +333,7 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
     </FormDialog>}
 
     {assigning && <AssignScopeDialog
+      catalog={privilegeById}
       members={activeMembers}
       groups={groups.answer ?? []}
       departments={activeDepartments}
@@ -450,7 +451,7 @@ function AssignAdminRoleDialog({ roles, members, groups, departments, onClose, o
   const [principalId, setPrincipalId] = useState("");
   const [scopeKind, setScopeKind] = useState<AdminRoleScopeKind>("organization");
   const [departmentId, setDepartmentId] = useState(departments[0]?.id ?? "");
-  const [includeDescendants, setIncludeDescendants] = useState(true);
+  const [includeDescendants, setIncludeDescendants] = useState(false);
 
   const chosenRole = roles.find((r) => r.id === roleId);
   const effectiveScopeKind: AdminRoleScopeKind = chosenRole?.departmentScopable ? scopeKind : "organization";
@@ -518,7 +519,8 @@ function AssignAdminRoleDialog({ roles, members, groups, departments, onClose, o
   </FormDialog>;
 }
 
-function AssignScopeDialog({ members, groups, departments, onClose, onSaved }: {
+function AssignScopeDialog({ catalog, members, groups, departments, onClose, onSaved }: {
+  catalog: ReadonlyMap<string, AdminPrivilegeDefinition>;
   members: Member[];
   groups: Group[];
   departments: Department[];
@@ -530,8 +532,8 @@ function AssignScopeDialog({ members, groups, departments, onClose, onSaved }: {
   const [principalId, setPrincipalId] = useState("");
   const [role, setRole] = useState(DEFAULT_DEPARTMENT_ADMIN_ROLE);
   const [departmentId, setDepartmentId] = useState(departments[0]?.id ?? "");
-  const [includeDescendants, setIncludeDescendants] = useState(true);
-  const [privileges, setPrivileges] = useState<DelegatableAdminPrivilege[]>([...delegatableAdminPrivileges]);
+  const [includeDescendants, setIncludeDescendants] = useState(false);
+  const [privileges, setPrivileges] = useState<DelegatableAdminPrivilege[]>([]);
 
   const togglePrivilege = (priv: DelegatableAdminPrivilege) => {
     setPrivileges((current) => current.includes(priv) ? current.filter((p) => p !== priv) : [...current, priv]);
@@ -583,7 +585,7 @@ function AssignScopeDialog({ members, groups, departments, onClose, onSaved }: {
     <fieldset className="og-dept-fieldset">
       <legend>{t("organization.adminscopes.privileges")}</legend>
       <div className="og-dept-checklist">
-        {delegatableAdminPrivileges.map((priv) => <label key={priv} className="og-check">
+        {delegatableAdminPrivileges.filter(priv => catalog.get(priv)?.departmentScopable).map((priv) => <label key={priv} className="og-check">
           <input type="checkbox" checked={privileges.includes(priv)} onChange={() => togglePrivilege(priv)}/>
           <span>{t(`organization.adminscopes.priv.${priv}`)}</span>
         </label>)}

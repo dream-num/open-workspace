@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
+import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
   MAX_SEAT_LIMIT, MAX_SEAT_WARNING_PERCENT, MIN_SEAT_LIMIT, MIN_SEAT_WARNING_PERCENT,
   seatEnforcements, type SeatEnforcement, type SeatOverview,
 } from "@open-workspace/core/directory-admin";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
-import { groupMembersVisibilities, joinPolicies, type GroupMembersVisibility, type JoinPolicy, type Organization } from "@open-workspace/core/organization";
-import { capability, Failure, Heading, useAnswer, useDate, useReader, useRefusal } from "./shared";
+import { groupMembersVisibilities, joinPolicies, type GroupMembersVisibility, type JoinPolicy, type Member, type Organization } from "@open-workspace/core/organization";
+import { capability, Failure, HeadsDialog, Heading, useAnswer, useDate, useReader, useRefusal } from "./shared";
 
 /**
  * Account › Account settings: the organization's name, who may join it without being invited, and who sees a group's
@@ -97,6 +98,8 @@ export default function Account() {
       </div>}
     </form>}
 
+    {organization.answer?.headIds && <BusinessHeads ids={organization.answer.headIds} onSaved={organization.reload}/>}
+
     {seats.answer && <section className="og-section" aria-labelledby="og-seats-heading">
       <h2 id="og-seats-heading">{t("organization.seats.title")}</h2>
       <p className="ad-hint">{t("organization.seats.lead")}</p>
@@ -180,4 +183,33 @@ export default function Account() {
       </form>
     </section>}
   </>;
+}
+
+function BusinessHeads({ ids, onSaved }: { ids: string[]; onSaved: () => void }) {
+  const t = useT();
+  const { answer: members, failure } = useAnswer<Member[]>("organization.member.list");
+  const [editing, setEditing] = useState(false);
+  const people = new Map(members?.map(member => [member.userId, member]));
+  return <section className="og-section" aria-labelledby="og-business-heads">
+    <h2 id="og-business-heads">{t("organization.account.heads")}</h2>
+    <p className="ad-hint">{t("organization.account.headsLead")}</p>
+    <Failure text={failure}/>
+    {members && <div className="og-card ad-setting og-business-heads">
+      <div className="ad-setting-head">{ids.length ? <ul className="og-dept-heads">
+        {ids.map(id => {
+          const person = people.get(id);
+          return <li key={id} className="og-dept-head-chip">
+            <Avatar user={{ id, name: person?.name ?? id, picture: person?.picture }} size={24}/>
+            <bdi>{person?.name ?? id}</bdi>
+          </li>;
+        })}
+      </ul> : t("organization.account.noHeads")}</div>
+      <button type="button" className="ad-button" onClick={() => setEditing(true)}>{t("organization.departments.manageHeads")}</button>
+    </div>}
+    {editing && members && <HeadsDialog title={t("organization.account.heads")} lead={t("organization.account.headsLead")}
+      headIds={ids} members={members} onClose={() => setEditing(false)} save={async headIds => {
+        await capability("organization.organization.update", { headIds, expectedHeadIds: ids });
+        onSaved();
+      }}/>}
+  </section>;
 }

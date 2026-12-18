@@ -5,7 +5,6 @@ import { API, type Session } from "@open-workspace/core/api";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { DecisionRecord } from "@open-workspace/core/project-records";
-import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import type {
   DecisionPolicyPinView,
   PolicyAnswerResult,
@@ -15,7 +14,7 @@ import { PROJECT_RECORDS_PORT, type ProjectRecordsPort } from "@open-workspace/s
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServerOn, type Headers } from "./testing.ts";
 
 /*
  * BP84-Lite — Policies in Force Lite (DEC-BP-080 to 083, DEC-BP-AT-26 to 29).
@@ -40,8 +39,6 @@ import { accountsServer, type Headers } from "./testing.ts";
  */
 
 async function setupServer(context: TestContext, engine: "sqlite" | "postgres") {
-  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) context.after(() => pg.stop());
 
   let projectRecordsPort: ProjectRecordsPort | undefined;
   const observedEvents: Array<{ type: string; data: Record<string, unknown> }> = [];
@@ -75,13 +72,12 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
     },
   };
 
-  const harness = await accountsServer(
-    context,
+  const harness = await accountsServerOn(
+    context, engine,
     {
       WORKSPACE_TESTING: "1",
       WORKSPACE_WORKER: "embedded",
       WORKSPACE_WORKER_INTERVAL: "50",
-      ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     },
     [...installed, probe],
   );
@@ -235,6 +231,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
       departmentIds: [engDept.id],
     }, salesMember);
     assert.equal(bobCrossDeptDraft.status, 403);
+
+    // Preparing a draft for another department does not confer publishing or organization-wide access.
+    const drafting = await okHttp<{ id: string }>("organization.adminscope.assign", {
+      principalKind: "user", principalId: salesId, scopes: [{ departmentId: engDept.id, includeDescendants: false }],
+      privileges: ["projects.policies.draft", "approvals.templates.manage"],
+    }, admin);
+    const delegatedDraft = await okHttp<{ id: string }>("projects.policy.createDraft", {
+      departmentIds: [engDept.id], title: "Engineering draft", rulesText: "Review release notes.",
+    }, salesMember);
+    assert.equal((await call("POST", `${API}/projects/policies/${delegatedDraft.id}/approve-lock`, { effectiveFrom: "2026-01-01" }, salesMember)).status, 403);
+    assert.equal((await call("POST", `${API}/projects/policies/drafts`, {
+      departmentIds: [], title: "Global draft", rulesText: "Too broad.",
+    }, salesMember)).status, 403);
+    await okHttp("organization.adminscope.revoke", { id: drafting.id }, admin);
+    assert.equal((await call("PATCH", `${API}/projects/policies/${delegatedDraft.id}/draft`, { title: "After revocation" }, salesMember)).status, 403);
 
     // Security check: Bob cannot create a draft policy linked to Admin's unreadable Drive file!
     const badFileDraft = await call("POST", `${API}/projects/policies/drafts`, {

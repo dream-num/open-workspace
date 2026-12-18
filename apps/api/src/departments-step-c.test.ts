@@ -196,14 +196,21 @@ for (const engine of engines) {
     // 2. DAT-11: Optional department Chat space (create, auto-add, auto-remove,
     //    and Chat policy respect)
     // -------------------------------------------------------------------------
+    assert.equal((await capability(departmentCapabilities.setChatSpace.id, {
+      id: sales.id, enabled: true, includeDescendants: true, ownerId: "dave",
+    }, ada)).status, 400);
+    assert.equal((await capability(departmentCapabilities.setChatSpace.id, { id: sales.id, enabled: true }, ada)).status, 400);
     const salesWithSpace = await ok<Department>(departmentCapabilities.setChatSpace.id, {
-      id: sales.id, enabled: true, includeDescendants: true,
+      id: sales.id, enabled: true, includeDescendants: true, ownerId: "carol", managerIds: ["bob"],
     }, ada);
     assert.ok(salesWithSpace.chatSpaceId, "Sales department should have a linked Chat space id");
     const spaceId = salesWithSpace.chatSpaceId!;
 
     // Bob and Carol (members of Sales and below) are automatically in the Chat space!
-    const spaceMembersBefore = await ok<{ id: string }[]>("chat.member.list", { conversation: spaceId }, bob);
+    const spaceMembersBefore = await ok<{ id: string; role: string; isOwner?: boolean }[]>("chat.member.list", { conversation: spaceId }, bob);
+    assert.equal(spaceMembersBefore.find(member => member.isOwner)?.id, "carol");
+    assert.equal(spaceMembersBefore.find(member => member.id === "bob")?.role, "manager");
+    assert.equal((await capability("chat.member.update", { conversation: spaceId, user: "carol", role: "member" }, bob)).status, 403);
     assert.deepEqual(spaceMembersBefore.map((m) => m.id).sort(), ["bob", "carol"]);
 
     // Adding Dave to East adds Dave to Sales's Chat space automatically!
@@ -211,9 +218,23 @@ for (const engine of engines) {
     const spaceMembersWithDave = await ok<{ id: string }[]>("chat.member.list", { conversation: spaceId }, bob);
     assert.deepEqual(spaceMembersWithDave.map((m) => m.id).sort(), ["bob", "carol", "dave"]);
 
+    // A head has no implicit management authority, even after the roster is refreshed.
+    await ok(departmentCapabilities.update.id, { id: sales.id, headIds: ["ada", "dave"] }, ada);
+    const daveRole = async () => (await ok<{ id: string; role: string }[]>("chat.member.list", { conversation: spaceId }, bob))
+      .find(member => member.id === "dave")?.role;
+    await ok(departmentCapabilities.setChatSpace.id, { id: sales.id, enabled: true }, ada);
+    assert.equal(await daveRole(), "member");
+    await ok(departmentCapabilities.setChatSpace.id, { id: sales.id, enabled: true, appointHeads: true }, ada);
+    assert.equal(await daveRole(), "manager");
+    await ok("chat.member.update", { conversation: spaceId, user: "dave", role: "member" }, carol);
+    await ok(departmentCapabilities.setChatSpace.id, { id: sales.id, enabled: true }, ada);
+    assert.equal(await daveRole(), "member");
+    await ok(departmentCapabilities.update.id, { id: sales.id, headIds: ["ada"] }, ada);
+
     // Removing Carol from East removes Carol from Sales's Chat space automatically (DAT-11)!
     await ok(departmentCapabilities.setMemberDepartments.id, { userId: "carol", primaryDepartmentId: eng.id }, ada);
-    const spaceMembersAfterRemoval = await ok<{ id: string }[]>("chat.member.list", { conversation: spaceId }, bob);
+    const spaceMembersAfterRemoval = await ok<{ id: string; isOwner?: boolean }[]>("chat.member.list", { conversation: spaceId }, bob);
+    assert.equal(spaceMembersAfterRemoval.find(member => member.isOwner)?.id, "bob");
     assert.deepEqual(spaceMembersAfterRemoval.map((m) => m.id).sort(), ["bob", "dave"]);
     assert.equal((await capability("chat.member.list", { conversation: spaceId }, carol)).status, 404);
 
@@ -473,7 +494,11 @@ for (const engine of engines) {
       scopes: [{ departmentId: eng.id, includeDescendants: true }],
       privileges: ["groups.department"],
     }, ada);
-    const engWithSpace = await ok<Department>(departmentCapabilities.setChatSpace.id, { id: eng.id, enabled: true, includeDescendants: true }, dave);
+    await ok("organization.group.settings.update", { id: eng.groupId, email: "engineering@example.com" }, dave);
+    assert.equal((await capability("organization.group.settings.update", { id: sales.groupId, email: "other@example.com" }, dave)).status, 403);
+    assert.equal((await capability("organization.group.settings.update", { id: eng.groupId, email: null, description: "Hidden change" }, dave)).status, 403);
+    await ok("organization.group.settings.update", { id: eng.groupId, email: null }, dave);
+    const engWithSpace = await ok<Department>(departmentCapabilities.setChatSpace.id, { id: eng.id, enabled: true, includeDescendants: true, ownerId: "dave" }, dave);
     assert.ok(engWithSpace.chatSpaceId, "Delegated admin with groups.department can enable department Chat space");
     const engSpaceId = engWithSpace.chatSpaceId!;
 
@@ -495,6 +520,15 @@ for (const engine of engines) {
     const tempDept = await ok<Department>(departmentCapabilities.create.id, { name: "TempLab" }, ada);
     const tempWithSpace = await ok<Department>(departmentCapabilities.setChatSpace.id, { id: tempDept.id, enabled: true }, ada);
     assert.ok(tempWithSpace.chatSpaceId);
+    await ok(departmentCapabilities.update.id, { id: tempDept.id, headIds: ["ada"] }, ada);
+    await ok(departmentCapabilities.setMemberDepartments.id, { userId: "ada", primaryDepartmentId: sales.id, secondaryDepartmentIds: [tempDept.id] }, ada);
+    const firstHead = await ok<{ role: string; isOwner?: boolean }[]>("chat.member.list", { conversation: tempWithSpace.chatSpaceId }, ada);
+    assert.equal(firstHead[0].role, "member");
+    assert.equal(Boolean(firstHead[0].isOwner), false);
+    await ok(departmentCapabilities.setChatSpace.id, { id: tempDept.id, enabled: true, ownerId: "ada" }, ada);
+    assert.ok((await ok<{ isOwner?: boolean }[]>("chat.member.list", { conversation: tempWithSpace.chatSpaceId }, ada))[0].isOwner);
+    await ok(departmentCapabilities.setMemberDepartments.id, { userId: "ada", primaryDepartmentId: sales.id, secondaryDepartmentIds: [] }, ada);
+    await ok(departmentCapabilities.update.id, { id: tempDept.id, headIds: [] }, ada);
     const tempArchived = await ok<Department>(departmentCapabilities.archive.id, { id: tempDept.id }, ada);
     assert.equal(tempArchived.state, "archived");
     assert.equal(tempArchived.chatSpaceId, null, "Archiving a department must clear its linked chatSpaceId");

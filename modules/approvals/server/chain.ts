@@ -320,6 +320,12 @@ export async function resolveApprovalChain(
         candidates: current ? [{ userId: current }] : [],
         notes: [],
       });
+    } else if (target.kind === "organization_head") {
+      const heads = await activeNonGuest(await memberships?.organizationHeadsOf?.(workspaceId) ?? []);
+      rawSteps.push({
+        stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target,
+        candidates: heads.map(userId => ({ userId })), notes: [],
+      });
     } else if (target.kind === "department_head") {
       const targetDeptId = target.departmentId ?? primaryDeptId;
       if (target.walkToDepth !== undefined && deptChain.length > 0) {
@@ -840,7 +846,7 @@ export async function resolveApprovalChain(
     // Special Case 1: Approver is submitter (NEVER allow requesterId to approve their own request!)
     for (const c of raw.candidates) {
       if (c.userId === requesterId) {
-        if (rules.specialCases.approverIsSubmitter === "escalate_next_level") {
+        if (raw.target.kind !== "organization_head" && rules.specialCases.approverIsSubmitter === "escalate_next_level") {
           const nextMgr = await managerOf(requesterId);
           if (nextMgr && nextMgr !== requesterId) {
             candidates.push({ userId: nextMgr });
@@ -894,7 +900,10 @@ export async function resolveApprovalChain(
     // Special Case 3: No approver found
     let skippedReason: string | undefined;
     if (candidates.length === 0) {
-      if (raw.candidates.some((c) => c.userId === requesterId) && rules.specialCases.approverIsSubmitter === "skip") {
+      // Missing business signatories must never silently route a request to technical administrators.
+      if (raw.target.kind === "organization_head") {
+        blockingErrors.push(t("approvals.route.missing", { step: raw.label }));
+      } else if (raw.candidates.some((c) => c.userId === requesterId) && rules.specialCases.approverIsSubmitter === "skip") {
         skippedReason = t("approvals.route.skipped");
       } else if (rules.specialCases.noApproverFound === "stop_with_reason") {
         blockingErrors.push(

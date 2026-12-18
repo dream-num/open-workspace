@@ -144,7 +144,20 @@ export function usePromptDraft(onEdit: (text: string) => void) {
     onEdit(input.value);
   }
   function update(text: string) { apply(changed(draft, text)); }
-  return { ...draft, field, editor, caret, setCaret, focus, reset, update, replace, history, keys, typed };
+  function serialize(text = draft.text) {
+    // Typing or dictating directly before a chip must not turn it into an email-like string.
+    // Add the boundary only when sending so it never moves the caret or enters undo history.
+    const { tokens } = text === draft.text ? draft : changed(draft, text);
+    let result = "", from = 0;
+    for (const { start } of tokens) {
+      if (start && text[start] === "@" && !/\s/.test(text[start - 1])) {
+        result += text.slice(from, start) + " ";
+        from = start;
+      }
+    }
+    return result + text.slice(from);
+  }
+  return { ...draft, field, editor, caret, setCaret, focus, reset, update, serialize, replace, history, keys, typed };
 }
 
 /** Keep the plain textarea as the shared voice input's selection mirror, as in the Chat composer. */

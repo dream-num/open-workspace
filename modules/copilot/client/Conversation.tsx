@@ -910,7 +910,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     requestAnimationFrame(prompt.focus);
     return true;
   };
-  const send = (text = draft, input: PromptInput = dictated ? "voice" : "text", action?: SurfaceAction) => {
+  const send = (text = prompt.serialize(), input: PromptInput = dictated ? "voice" : "text", action?: SurfaceAction) => {
     // The voice input keeps its last word, "Transcript ready to review", until it is used again. Once the composer
     // has sent that text the word is no longer true, and the component has no way to be told: it starts afresh.
     if (deliver(text, input, action)) setSends((count) => count + 1);
@@ -935,7 +935,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
    */
   const heard = (text: string, ending: VoiceEnding, _cursor?: number, said?: VoiceHeard) => {
     const land = () => {
-      if (ending === "send") return void deliver(text, "voice");
+      if (ending === "send") return void deliver(prompt.serialize(text), "voice");
       prompt.update(text);
       setDictated(true);
     };

@@ -105,14 +105,19 @@ test("WAT-29: Ada describes a skill, reads the draft, names it and turns it on; 
   await expect(composer).toHaveValue("");
   await composer.press("ControlOrMeta+z");
   await expect(chip).toHaveText(name);
+  // A prefix typed against the chip must still leave a named skill in the submitted prompt.
+  await composer.press("ArrowLeft");
+  await page.keyboard.insertText("Use");
+  await composer.press("ArrowRight");
   await composer.pressSequentially("we shipped the importer and wait on legal.");
-  await expect(composer).toHaveText(`${name} we shipped the importer and wait on legal.`);
+  await expect(composer).toHaveText(`Use${name} we shipped the importer and wait on legal.`);
   await script([{ text: "- Done: the importer\n- Next: launch\n- Blocked: legal" }]);
   await composer.press("Enter");
   await expect(page.getByRole("note").filter({ hasText: `Skill used: ${name}` })).toBeVisible();
   const sent = page.locator(".cp-prompt .cp-skill-token");
   await expect(sent).toHaveText(name);
   await expect(sent.locator("svg")).toBeVisible();
+  await expect(page.locator(".cp-prompt")).toHaveText(`Use ${name} we shipped the importer and wait on legal.`);
 
   // Turned off, @ no longer offers it.
   await openSkills(page);

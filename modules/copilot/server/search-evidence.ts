@@ -50,7 +50,7 @@ export function isSourceSearch(name: string) {
 
 /** The model chooses the query and sources together. Each read still runs through its own validation and gates. */
 export function searchPlan(names: string[]) {
-  const sources = names.filter(name => searchFields.has(name));
+  const sources = names.filter(isSourceSearch).map(name => name.split("_")[0]);
   if (sources.length < 2) return;
   return {
     name: "search_workspace_sources",
@@ -68,11 +68,15 @@ export function searchPlan(names: string[]) {
 export function searchCalls(input: unknown, allowed: readonly string[]) {
   const { query, sources } = (input ?? {}) as Record<string, unknown>;
   if (typeof query !== "string" || !query.trim() || query.length > 200 || !Array.isArray(sources)
-    || !sources.length || sources.length > allowed.length || new Set(sources).size !== sources.length
-    || !sources.every(name => typeof name === "string" && allowed.includes(name) && searchFields.has(name))) {
-    throw new Error("Invalid workspace search selection.");
+    || !sources.length || sources.length > allowed.length) throw new Error("Invalid workspace search selection.");
+  // Accept previous full names too, but authorize and deduplicate after expansion.
+  const names = new Set<string>();
+  for (const source of sources) {
+    const name = [...searchFields.keys()].find(key => key === source || key.split("_")[0] === source);
+    if (!name || !allowed.includes(name.split("_")[0]) || names.has(name)) throw new Error("Invalid workspace search selection.");
+    names.add(name);
   }
-  return sources.map(name => ({
+  return [...names].map(name => ({
     name, input: { [searchFields.get(name)!]: query, ...(name === "mail_message_search" && { folder: "all" }) },
   }));
 }

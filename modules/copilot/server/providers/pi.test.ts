@@ -50,6 +50,45 @@ function recorder(gate: (tool: AgentTool, input: unknown) => GateAnswer = () => 
   return { hooks, events, after };
 }
 
+test("a skill directory keeps its retrieval instructions without advertising unavailable history", async () => {
+  const { models, asked } = scriptedModels([{ text: "OK" }]);
+  await piProvider(models).start({
+    system: "S", history: [], prompt: "Hello", use: "copilot.chat", maxTurns: 2, context,
+    contextSources: { skills: async () => [] },
+  }, [], recorder().hooks).done;
+  const reader = asked[0].tools!.find(tool => tool.name === "read_workspace_context")!;
+  assert.match(reader.description, /exact source/);
+  assert.doesNotMatch(reader.description, /UTC/);
+});
+
+test("a selected worksheet binds identifiers before checks and never accepts a different target", async () => {
+  const selectedSheet = { id: "book", sheet: "Sales", sheetId: "native" };
+  const tool: AgentTool = {
+    ...sheetRead,
+    input: { ...sheetRead.input, properties: {
+      ...sheetRead.input.properties as Record<string, unknown>, sheet: { type: "string" }, sheetId: { type: "string" },
+      includeSheets: { type: "boolean" },
+    } },
+    execute: async () => ({ text: "value", readback: "checked", isError: false }),
+  };
+  for (const input of [{ range: "C5" }, { id: "other" }, { sheet: "Other" }, { sheetId: "other" }, "malformed"]) {
+    const { models, asked } = scriptedModels([{ toolCalls: [{ id: "read", name: tool.name, input }] }]);
+    const gated: unknown[] = [];
+    const { hooks } = recorder((_, args) => { gated.push(args); return { allow: true }; });
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Read C5", use: "copilot.chat", maxTurns: 2, context, requireReadback: true, selectedSheet,
+    }, [tool], hooks).done;
+    assert.deepEqual(Object.keys(asked[0].tools![0].input.properties!), ["range", "includeSheets"]);
+    if (typeof input === "object" && input.range) {
+      assert.deepEqual(gated, [{ ...selectedSheet, range: "C5" }]);
+      assert.equal(result.answer, "checked");
+    } else {
+      assert.deepEqual(gated, []);
+      assert.equal(result.state, "failed");
+    }
+  }
+});
+
 test("a direct lookup without a successful read cannot publish a guessed answer, even while streaming", async () => {
   const { models } = scriptedModels([{ text: "Invented cell contents." }]);
   const { hooks, events } = recorder();

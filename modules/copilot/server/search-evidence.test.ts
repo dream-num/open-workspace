@@ -8,13 +8,15 @@ test("only plain multi-source lookups can return quotes and a plan cannot introd
   assert.equal(lookupSources("Find notes in Drive and mail then send the summary"), undefined);
   const sources = ["drive_file_search", "mail_message_search"];
   const plan = searchPlan([...sources, "drive_file_delete"]);
-  assert.deepEqual(plan?.input.properties.sources.items.enum, sources);
-  assert.deepEqual(searchCalls({ sources, query: "estimates" }, sources), [
+  const allowed = ["drive", "mail"];
+  assert.deepEqual(plan?.input.properties.sources.items.enum, allowed);
+  assert.deepEqual(searchCalls({ sources: allowed, query: "estimates" }, allowed), searchCalls({ sources, query: "estimates" }, allowed));
+  assert.deepEqual(searchCalls({ sources, query: "estimates" }, allowed), [
     { name: sources[0], input: { query: "estimates" } },
     { name: sources[1], input: { text: "estimates", folder: "all" } },
   ]);
-  for (const selected of [[], ["drive_file_delete"], ["chat_message_search"], [sources[0], sources[0]]]) {
-    assert.throws(() => searchCalls({ sources: selected, query: "estimates" }, sources));
+  for (const selected of [[], ["drive_file_delete"], ["chat_message_search"], ["drive", sources[0]], ["chat"], [sources[0], sources[0]]]) {
+    assert.throws(() => searchCalls({ sources: selected, query: "estimates" }, allowed));
   }
 });
 

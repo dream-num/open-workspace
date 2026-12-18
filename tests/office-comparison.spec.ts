@@ -75,6 +75,13 @@ for (const kind of ["sheet", "doc", "smartdoc", "slide", "board", "base"]) {
       await expect(panes).toHaveCount(2);
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(dialog.getByPlaceholder("Search changes")).toBeInViewport();
+      const stacked = await panes.evaluateAll(elements => elements.map(element => {
+        const { width, top, height } = element.getBoundingClientRect();
+        return { width, top, height };
+      }));
+      expect(stacked[0].width).toBeGreaterThan(300);
+      expect(stacked[1].width).toBeGreaterThan(300);
+      expect(stacked[1].top).toBeGreaterThan(stacked[0].top + stacked[0].height);
       await dialog.locator("aside header button[aria-expanded=true]").click();
       await dialog.locator(".oc-layout > button[aria-expanded=false]").click();
       await expect(dialog.getByPlaceholder("Search changes")).toBeInViewport();

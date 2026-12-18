@@ -187,7 +187,10 @@ for (const [form, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
           await expect(hedy.getByRole("dialog").filter({ hasText: "you do not have edit permission" })).toHaveCount(0);
         }
         const changes = review.getByRole("table", { name: "What merging changes" });
-        await expect(changes.getByRole("row", { name: /A3/ })).toContainText("Lamp");
+        const lamp = changes.getByRole("row", { name: /A3/ });
+        await expect(lamp).toContainText("Lamp");
+        await lamp.scrollIntoViewIfNeeded();
+        await expect(lamp).toBeInViewport({ ratio: 0.6 });
         await expect(changes.getByRole("row", { name: /B3/ })).toContainText("40");
         await expect(changes.getByRole("row", { name: /A4/ })).toHaveCount(0);
         expect(await values()).not.toContain("Lamp");

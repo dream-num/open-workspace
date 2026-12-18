@@ -149,13 +149,13 @@
 .office-merge-result { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-block-size: 0; min-inline-size: 0; }
 .office-merge h3 { font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); margin-block: 0; }
 .office-merge-editor { position: relative; min-block-size: 280px; overflow: hidden; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); }
-.office-merge-side { display: grid; align-content: start; gap: 12px; min-block-size: 0; min-inline-size: 0; overflow: auto; }
+.office-merge-side { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; gap: 12px; min-block-size: 0; min-inline-size: 0; overflow: auto; }
 .office-merge-side .office-review-list th[scope="row"] { color: var(--ow-color-on-surface); font-weight: var(--ow-font-weight-medium); white-space: nowrap; }
 .office-merge .dialog-actions { margin-block-start: 16px; padding-block-start: 12px; border-block-start: 1px solid var(--ow-color-divider-soft); }
 /* On a phone the result stands above the list, and the dialog takes the window. */
 @media (max-width: 599px) {
   .app-dialog.office-merge { inline-size: calc(100vw - 16px); block-size: calc(100dvh - 16px); padding: 16px; }
-  .office-merge-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, 1fr) auto; gap: 16px; overflow: auto; }
+  .office-merge-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) max-content; gap: 16px; overflow: auto; }
   .office-merge-side { overflow: visible; }
 }
 @media (prefers-reduced-motion: reduce) {

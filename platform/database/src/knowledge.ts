@@ -493,16 +493,16 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   const candidates: string[] = [];
   const words = [...new Set(query.words.filter(word => word.trim()))];
   // One lexical match per passage needs no score aggregation. Filter and rank its IDs before fetching any passage JSON.
-  const lexicalOnly = engine === "postgres" && !usableVector(query.vector);
+  const lexicalOnly = !usableVector(query.vector);
+  const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key,p.field,p.passage," : "";
   if (words.length && engine === "sqlite") {
     const expression = sqliteMatch(words);
-    candidates.push(`SELECT p.id, 0.5 + 0.5 * (-rank)/(1-rank) AS score FROM knowledge_fts
+    candidates.push(`SELECT ${metadata}p.id, 0.5 + 0.5 * (-rank)/(1-rank) AS score FROM knowledge_fts
       JOIN knowledge_passages p ON p.rowid=knowledge_fts.rowid
       WHERE p.workspace_id=${workspace} AND knowledge_fts MATCH ${bind(expression)}`);
   } else if (words.length) {
     // Build the OR directly from pre-tokenized words so punctuation is never tsquery syntax and CJK never depends on LC_CTYPE.
     const tsquery = postgresWordsQuery(bind(JSON.stringify(words)));
-    const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key,p.field,p.passage," : "";
     candidates.push(`SELECT ${metadata}p.id, 0.5 + 0.5 * ts_rank_cd(knowledge_words_vector(p.words),q.words,32) AS score
       FROM knowledge_passages p CROSS JOIN (SELECT ${tsquery} AS words) q
       WHERE p.workspace_id=${workspace} AND knowledge_words_vector(p.words) @@ q.words`);

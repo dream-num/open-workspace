@@ -2,7 +2,7 @@ import { findParameters, readParameters, readPage, READ_CONTEXT, toolPage, type 
 import { verifiedLink } from "../search-evidence.ts";
 import { copilotMessages } from "../run-messages.ts";
 import { pageResults } from "../context-pages.ts";
-import { materialBudget, preservesFigures, textCost } from "@open-workspace/server-core/models";
+import { materialBudget, preservesFigures, requestCost, textCost } from "@open-workspace/server-core/models";
 import { randomUUID } from "node:crypto";
 import { documentRoute } from "@open-workspace/core/navigation";
 import { Agent, type AgentMessage, type AgentTool as PiTool, type StreamFn } from "@earendil-works/pi-agent-core";
@@ -187,6 +187,14 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
             schemaRoom -= cost;
             return true;
           });
+        // The first request also pays for earlier turns and image parts. Leave less relevant schemas
+        // discoverable instead of exhausting the broker's input budget before the model can answer.
+        if (!modelCalls && visible?.has(FIND_TOOLS) && !task.sourceRead && !task.linkedFlow) {
+          for (let i = tools.length - 1; i >= 0 && requestCost({ messages, tools }) > 2 * materialBudget; i--) {
+            const name = tools[i].name;
+            if (name !== FIND_TOOLS && name !== READ_CONTEXT && name !== task.initialRead?.name) tools.splice(i, 1);
+          }
+        }
         const source = task.sourceRead;
         const reads = source ? transcript.messages.flatMap(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError ? [entry.toolCallId] : []) : [];
         const documents = source?.documents;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { requestCost } from "@open-workspace/server-core/models";
 import type { GenerateInput, GenerateResult, ModelService } from "@open-workspace/server-core/models";
 import type { AgentHooks, AgentTool, GateAnswer, ProviderEvent } from "../agent.ts";
 import { piProvider } from "./pi.ts";
@@ -746,6 +747,20 @@ test("a search readback with newly acquired evidence reauthorizes before publica
     assert.equal(result.state, revoked ? "failed" : "done");
     assert.equal(result.answer, revoked ? "" : "verified");
   }
+});
+
+test("a rich conversation can still discover tools when the initial schemas exceed the remaining budget", async () => {
+  const { models, asked } = scriptedModels([{ text: "Ready" }]);
+  const tools = Array.from({ length: 5 }, (_, i) => ({
+    ...sheetRead, name: "sheet_" + i, description: "A".repeat(2800),
+  }));
+  await piProvider(models).start({
+    context, use: "copilot.chat", system: "S".repeat(23_000), history: [], prompt: "Show this report.",
+    maxTurns: 2, initialTools: tools.map(tool => tool.name),
+  }, tools, recorder().hooks).done;
+  assert.ok(requestCost(asked[0]) <= 12_288);
+  assert.ok(asked[0].tools?.some(tool => tool.name === "find_workspace_tools"));
+  assert.ok(asked[0].tools?.some(tool => tool.name === "sheet_0"));
 });
 
 test("schema paging skips a tool that cannot fit and keeps the next scoped operation reachable", async () => {

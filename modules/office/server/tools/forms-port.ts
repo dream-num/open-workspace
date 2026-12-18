@@ -1,4 +1,4 @@
-import { BaseFieldType, getBasesEmptySnapshot, type BaseCellValue, type IBaseSnapshot } from "@univerjs/core";
+import { BaseFieldType, createDefaultBaseTableSnapshot, getBasesEmptySnapshot, type BaseCellValue, type IBaseSnapshot } from "@univerjs/core";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, type WorkspaceFile } from "@open-workspace/core/files";
@@ -54,18 +54,27 @@ const BASE_TYPE_MAP: Record<BaseFieldKind, BaseFieldType> = {
   phone: BaseFieldType.Phone,
 };
 
+/** Drive can hold an empty file without content. Keep its primary field stable until the first save. */
+function initialFormBase(fileId: string, snapshot: unknown): IBaseSnapshot {
+  if (snapshot) return snapshot as IBaseSnapshot;
+  const base = getBasesEmptySnapshot(fileId);
+  const id = base.tableOrder[0];
+  base.tables[id] = createDefaultBaseTableSnapshot({ id, name: base.tables[id].name, primaryFieldId: "field-1" });
+  return base;
+}
+
 /** Never fall back to another table or a same-named column after a concurrent schema change. */
 function checkLinkedFields(table: Table | null | undefined, tableId: string | undefined, linked: DesiredBaseField[]) {
+  const changed = () => new WorkspaceError("conflict", "A linked field has changed. The form editor needs to select it again.", {
+    detail: { reason: "linked_field_changed" },
+  });
+  if (!table || table.getId() !== tableId) throw changed();
   for (const item of linked) {
-    const field = item.fieldId && table?.getFieldById(item.fieldId);
-    if (table && table.getId() === tableId && field && field.getType() === BASE_TYPE_MAP[item.type]) {
-      if (!item.options?.length) continue;
-      const labels = new Set(fieldView(table, field).options);
-      if (item.options.every((label) => labels.has(label))) continue;
-    }
-    throw new WorkspaceError("conflict", "A linked field has changed. The form editor needs to select it again.", {
-      detail: { reason: "linked_field_changed" },
-    });
+    const field = item.fieldId && table.getFieldById(item.fieldId);
+    if (!field || field.getType() !== BASE_TYPE_MAP[item.type]) throw changed();
+    if (!item.options?.length) continue;
+    const labels = new Set(fieldView(table, field).options);
+    if (!item.options.every((label) => labels.has(label))) throw changed();
   }
 }
 
@@ -141,7 +150,8 @@ function toBaseCellValue(
   const resolveOption = (given: unknown): string | null => {
     const text = String(given).trim();
     if (!text) return null;
-    const found = options.find((o) => o.id === text || o.name.toLowerCase() === text.toLowerCase());
+    const found = options.find((o) => o.name === text)
+      ?? options.find((o) => o.id === text || o.name.toLowerCase() === text.toLowerCase());
     return found ? found.id : text;
   };
   switch (type) {
@@ -271,7 +281,7 @@ export function createOfficeFormsPort(options: {
       if (file.kind !== "base") throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file; forms bind to smart tables (base).`);
       const { snapshot } = await readSnapshot(caller, file.id);
       return withUniver(license, { id: file.id, type: kinds.base }, (_api) => {
-        const base = openBase(_api, file.id, file.name, snapshot);
+        const base = openBase(_api, file.id, file.name, initialFormBase(file.id, snapshot));
         const tables = base.getTables();
         const table = tableId ? base.getTableById(tableId) : tables[0];
         if (!table) throw new WorkspaceError("not_found", "The selected table is unavailable.");
@@ -284,7 +294,7 @@ export function createOfficeFormsPort(options: {
       });
     },
 
-    async syncBaseFields(caller, baseFileId, tableId, desired): Promise<BaseSchemaSyncResult> {
+    async syncBaseFields(caller, baseFileId, tableId, desired, mappedFieldsOnly): Promise<BaseSchemaSyncResult> {
       const file = await documents.find(caller, baseFileId);
       if (!file) throw new WorkspaceError("not_found", "Bound smart table not found.");
       if (file.kind !== "base") throw new WorkspaceError("invalid_input", `${file.name} is not a smart table (base).`);
@@ -297,12 +307,12 @@ export function createOfficeFormsPort(options: {
         revision: number,
         useCollab: boolean,
       ): Promise<BaseSchemaSyncResult> => {
-        const initial = (before as IBaseSnapshot | undefined) ?? getBasesEmptySnapshot(file.id);
+        const initial = initialFormBase(file.id, before);
         const base = openBase(api, file.id, file.name, initial);
         const applyWork = () => {
           let table = tableId ? (base.getTableById(tableId) ?? base.getTableByName(tableId)) : base.getTables()[0];
           const linked = desired.filter((item) => item.linkedField);
-          checkLinkedFields(table, tableId, linked);
+          if (mappedFieldsOnly) checkLinkedFields(table, tableId, linked);
           if (!table) table = base.insertTable("Responses");
 
           const fieldIds: Record<string, string> = {};
@@ -315,7 +325,7 @@ export function createOfficeFormsPort(options: {
               continue;
             }
             let field = item.fieldId ? table.getFieldById(item.fieldId) : undefined;
-            if (!field && !linked.length) {
+            if (!field && !mappedFieldsOnly) {
               const byName = table.getFields().find(
                 (f) => !usedFieldIds.has(f.getId()) && f.getName().toLowerCase() === item.name.trim().toLowerCase(),
               );
@@ -375,7 +385,7 @@ export function createOfficeFormsPort(options: {
           return result;
         }
         const result = applyWork();
-        if (desired.length && desired.every((item) => item.linkedField)) return result;
+        if (before && desired.length && desired.every((item) => item.linkedField)) return result;
         const savedSnap = keepResources(base.save(), before);
         await saveSnapshot(caller, file, savedSnap, basePreview(base), revision, "office.base.reshape", caller.context);
         return result;
@@ -409,7 +419,7 @@ export function createOfficeFormsPort(options: {
         const table = base.getTableById(input.tableId) ?? base.getTableByName(input.tableId) ?? base.getTables()[0];
         if (!table) throw new WorkspaceError("not_found", "Bound smart table has no target table.");
         const linked = input.linkedFields ?? [];
-        checkLinkedFields(table, input.tableId, linked);
+        if (input.linkedFields) checkLinkedFields(table, input.tableId, linked);
         const linkedIds = new Set(linked.map((field) => field.fieldId));
 
         if (input.recordId) {
@@ -443,7 +453,7 @@ export function createOfficeFormsPort(options: {
           }
 
           const primaryFieldId = table.getPrimaryFieldId();
-          if (!linked.length && primaryFieldId && !(primaryFieldId in cellValues)) {
+          if (!input.linkedFields && primaryFieldId && !(primaryFieldId in cellValues)) {
             const primaryField = table.getFieldById(primaryFieldId);
             if (primaryField && primaryField.getType() === BaseFieldType.Text) {
               const firstSummary = Object.values(input.valuesByFieldId)

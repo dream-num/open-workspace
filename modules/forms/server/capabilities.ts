@@ -118,6 +118,7 @@ const publishingSchema: JsonSchema = {
   type: "object",
   properties: {
     audience: audienceSchema,
+    mappedFieldsOnly: { type: "boolean", description: "Set by the server once fields are selected. Answers never fill an unmapped primary column." },
     collectIdentity: { enum: [...identityCollectionModes], description: "verified, respondent_input, or do_not_collect." },
     anonymousInternal: { type: "boolean", description: "Signed-in members answer anonymously with HMAC-SHA256 one-response dedup." },
     limitOneResponse: { type: "boolean", description: "Restrict to one response per person (requires sign-in)." },

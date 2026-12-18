@@ -171,11 +171,24 @@ async function waitFor<T>(fn: () => Promise<T | undefined>, timeoutMs = 6000): P
 copilotScenario("BP56 F.1: picking existing fields preserves the source schema and isolates respondents", async (context, db) => {
   const { ada, bob, ok, capability, mcpTool, app } = await setupWorkspace(context, db);
   const { id } = await ok<{ id: string }>("office.document.create", { kind: "base", name: "Requests" }, ada);
+  type Schema = { tableId: string; tables: { id: string; name: string }[]; fields: { id: string; name: string; options?: string[] }[] };
+  const empty = await ok<Schema>("forms.form.fields", { baseFileId: id }, ada);
+  const primary = empty.fields.find((f) => f.name === "Name")!;
+  const initial = await ok<FormDefinition>("forms.form.create", {
+    title: "Names", baseFileId: id, tableId: empty.tableId,
+    questions: [{
+      id: "name", sectionId: "sec-1", order: 0, title: "Your name", type: "short_answer",
+      required: true, linkedField: true, baseFieldId: primary.id,
+    }],
+  }, ada);
+  await ok("forms.form.publish", { id: initial.id, audience: { kind: "organization" } }, ada);
+  await ok("forms.response.submit", { formId: initial.id, answers: { name: "Taylor" } }, bob);
+  const names = await ok<{ records: { values: object }[] }>("office.base.read", { id }, ada);
+  assert.deepEqual(names.records.at(-1)?.values, { Name: "Taylor" });
   await ok("office.base.reshape", { id, change: "add_table", name: "Intake" }, ada);
   await ok("office.base.reshape", {
-    id, table: "Intake", change: "add_field", name: "Priority", type: "singleSelect", options: ["Normal", "Urgent"],
+    id, table: "Intake", change: "add_field", name: "Priority", type: "singleSelect", options: ["Normal", "Urgent", "urgent"],
   }, ada);
-  type Schema = { tableId: string; tables: { id: string; name: string }[]; fields: { id: string; name: string; options?: string[] }[] };
   const first = await ok<Schema>("forms.form.fields", { baseFileId: id }, ada);
   const source = { baseFileId: id, tableId: first.tables.find((table) => table.name === "Intake")!.id };
   const schema = await ok<Schema>("forms.form.fields", source, ada);
@@ -209,11 +222,28 @@ copilotScenario("BP56 F.1: picking existing fields preserves the source schema a
   const view = await ok<{ respondentForm: FormDefinition }>("forms.form.get", { id: form.id }, bob);
   assert.equal(view.respondentForm.questions[0].linkedField, undefined);
   assert.equal(view.respondentForm.questions[0].baseFieldId, undefined);
-  const answer = { formId: form.id, answers: { priority: "Urgent" } };
+  const answer = { formId: form.id, answers: { priority: "urgent" } };
   await ok("forms.response.submit", answer, bob);
   const table = await ok<{ records: { values: object }[] }>("office.base.read", { id, table: source.tableId }, ada);
-  assert.deepEqual(table.records.at(-1)?.values, { Priority: "Urgent" });
+  assert.deepEqual(table.records.at(-1)?.values, { Priority: "urgent" });
   assert.deepEqual(await ok("forms.form.fields", source, ada), schema);
+  const note = { id: "note", sectionId: "sec-1", order: 1, title: "Notes", type: "short_answer", required: false };
+  const save = (questions: object[]) => ok<FormDefinition>("forms.form.update", { id: form.id, questions }, ada);
+  const mixed = await save([question, note]);
+  const again = await save([question, { ...note, title: "Details" }]);
+  assert.equal(again.questions[1].baseFieldId, mixed.questions[1].baseFieldId);
+  assert.equal((await ok<Schema>("forms.form.fields", source, ada)).fields.length, schema.fields.length + 1);
+  // Even after the last selected question is removed, a matching title must not adopt the original column.
+  const plain = { ...note, id: "plain", order: 0, title: "Priority" };
+  const withoutLinked = await save([plain]);
+  assert.notEqual(withoutLinked.questions[0].baseFieldId, field.id);
+  const refreshed = await ok<Schema>("forms.form.fields", source, ada);
+  assert.deepEqual(refreshed.fields.find((entry) => entry.id === field.id), field);
+  const newField = refreshed.fields.find((entry) => entry.id === withoutLinked.questions[0].baseFieldId)!;
+  await ok("forms.response.submit", { formId: form.id, answers: { plain: "No primary value" } }, bob);
+  const written = await ok<{ records: { values: object }[] }>("office.base.read", { id, table: source.tableId }, ada);
+  assert.deepEqual(written.records.at(-1)?.values, { [newField.name]: "No primary value" });
+  await save([question]);
   await ok("office.base.reshape", { id, table: source.tableId, change: "delete_field", field: field.id }, ada);
   assert.equal((await capability("forms.response.submit", answer, bob)).status, 409);
   assert.equal((await capability("forms.form.update", { id: form.id, questions: [question] }, ada)).status, 409);

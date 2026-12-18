@@ -688,12 +688,18 @@ export function createFormsService(options: FormsServiceOptions) {
     };
   }
 
+  function linkedFields(form: StoredForm) {
+    if (!form.publishing.mappedFieldsOnly) return undefined;
+    return form.questions.filter((q) => q.linkedField).map(desiredField);
+  }
+
   /** Syncs questions 1:1 to Univer Bases smart table fields and returns questions populated with `baseFieldId`. */
   async function syncFormQuestionsToBase(
     context: ExecutionContext,
     baseFileId: string,
     tableId: string | undefined,
     questions: FormQuestion[],
+    mappedFieldsOnly: boolean | undefined,
   ): Promise<{ tableId: string; tableName: string; questions: FormQuestion[] }> {
     const desired = questions.map(desiredField);
     const bound = new Set<string>();
@@ -707,7 +713,7 @@ export function createFormsService(options: FormsServiceOptions) {
       }
       if (field.fieldId) bound.add(field.fieldId);
     }
-    const synced = await officeForms.syncBaseFields(callerOf(context), baseFileId, tableId, desired)
+    const synced = await officeForms.syncBaseFields(callerOf(context), baseFileId, tableId, desired, mappedFieldsOnly)
       .catch((error) => fieldError(context, error));
     const updatedQuestions = questions.map((q) => ({
       ...q,
@@ -892,6 +898,7 @@ export function createFormsService(options: FormsServiceOptions) {
       const theme: FormTheme = { ...defaultTheme(), ...(tpl?.theme ?? {}), ...(input.theme ?? {}) };
       const quizConfig: FormQuizConfig = { ...defaultQuizConfig(), ...(tpl?.quizConfig ?? {}), ...(input.quizConfig ?? {}) };
       const publishing: FormPublishing = { ...defaultPublishing(), ...(tpl?.publishing ?? {}), ...(input.publishing ?? {}) };
+      publishing.mappedFieldsOnly = questions.some((q) => q.linkedField) || undefined;
       const postSubmit: FormPostSubmit = { ...defaultPostSubmit(), confirmationMessage: words.confirmation, ...(tpl?.postSubmit ?? {}), ...(input.postSubmit ?? {}) };
 
       const structureIssues = validateFormStructure({ sections, questions, theme }, words);
@@ -934,7 +941,7 @@ export function createFormsService(options: FormsServiceOptions) {
       }
 
       // Sync form questions 1:1 to smart table fields via OFFICE_FORMS_PORT.
-      const synced = await syncFormQuestionsToBase(context, baseFileId, input.tableId, questions);
+      const synced = await syncFormQuestionsToBase(context, baseFileId, input.tableId, questions, publishing.mappedFieldsOnly);
 
       // Create the Drive catalog entry for the form itself (`kind: "form"`).
       const formId = randomUUID();
@@ -1132,11 +1139,20 @@ export function createFormsService(options: FormsServiceOptions) {
       const nextTitle = input.title !== undefined ? input.title.trim() : existing.title;
       if (!nextTitle) throw new WorkspaceError("invalid_input", "Form title cannot be empty.");
       const nextSections = input.sections ?? existing.sections;
-      const nextQuestions = input.questions ?? existing.questions;
+      // An autosave can finish while the author is still editing a new question.
+      // Keep the assigned column by question ID even if the next draft predates that response.
+      const savedQuestions = new Map(existing.questions.map((q) => [q.id, q]));
+      const nextQuestions = input.questions?.map((q) => {
+        if (!existing.publishing.mappedFieldsOnly) return q;
+        const saved = savedQuestions.get(q.id);
+        if (!saved?.baseFieldId || (q.baseFieldId && q.baseFieldId !== saved.baseFieldId)) return q;
+        return { ...q, baseFieldId: saved.baseFieldId, linkedField: saved.linkedField || q.linkedField };
+      }) ?? existing.questions;
       const nextPublishing: FormPublishing = {
         ...existing.publishing,
         ...(input.publishing ?? {}),
         audience: input.publishing?.audience ?? existing.publishing.audience,
+        mappedFieldsOnly: existing.publishing.mappedFieldsOnly || nextQuestions.some((q) => q.linkedField) || undefined,
       };
       const nextQuizConfig: FormQuizConfig = { ...existing.quizConfig, ...(input.quizConfig ?? {}) };
       const nextTheme: FormTheme = { ...existing.theme, ...(input.theme ?? {}) };
@@ -1179,7 +1195,7 @@ export function createFormsService(options: FormsServiceOptions) {
       }
 
       const synced = input.questions
-        ? await syncFormQuestionsToBase(context, existing.baseFileId, existing.tableId, nextQuestions)
+        ? await syncFormQuestionsToBase(context, existing.baseFileId, existing.tableId, nextQuestions, nextPublishing.mappedFieldsOnly)
         : { tableId: existing.tableId, tableName: existing.tableName, questions: existing.questions };
 
       const ts = now();
@@ -1238,6 +1254,7 @@ export function createFormsService(options: FormsServiceOptions) {
         ...(input.publishing ?? {}),
         audience: input.audience ?? input.publishing?.audience ?? existing.publishing.audience,
         acceptingResponses: input.publishing?.acceptingResponses ?? true,
+        mappedFieldsOnly: existing.publishing.mappedFieldsOnly,
       };
 
       const pol = await effectivePolicy(context.workspace, context.actor.id);
@@ -1912,7 +1929,7 @@ export function createFormsService(options: FormsServiceOptions) {
         tableId: form.tableId,
         ownerId,
         recordId: stored.baseRecordId,
-        linkedFields: form.questions.filter((q) => q.linkedField).map(desiredField),
+        linkedFields: linkedFields(form),
         valuesByFieldId,
         context,
       }).catch((error) => fieldError(context, error));
@@ -2540,7 +2557,7 @@ export function createFormsService(options: FormsServiceOptions) {
       baseFileId: form.baseFileId,
       tableId: form.tableId,
       ownerId,
-      linkedFields: form.questions.filter((q) => q.linkedField).map(desiredField),
+      linkedFields: linkedFields(form),
       valuesByFieldId,
       context: publishContext,
     }).catch((error) => fieldError(context, error));

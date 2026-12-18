@@ -134,6 +134,8 @@ export type IdentityCollectionMode = (typeof identityCollectionModes)[number];
 
 export interface FormPublishing {
   audience: FormAudience;
+  /** Once the author picks a column, never infer additional response columns, even after removing that question. */
+  mappedFieldsOnly?: boolean;
   collectIdentity: IdentityCollectionMode;
   /** Signed-in organization members submit without exposing identity to readers; 1-response dedup uses keyed HMAC-SHA256. */
   anonymousInternal: boolean;

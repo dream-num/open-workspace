@@ -20,7 +20,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { Events } from "@open-workspace/server-core/events";
 import { isScimProvisioning, type AccountProvisioning } from "@open-workspace/server-core/scim";
 import { assertCanModifyRoleAssignedGroup } from "./admin-scopes.ts";
-import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
+import { onDepartmentRoster, syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import { syncDynamicGroups } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import { checkCandidateHolderSod } from "./org-roles.ts";
@@ -777,12 +777,14 @@ export function memberCsvImportCapabilities(options: {
               userId = existing.userId;
             }
 
-            const nextRole = item.role ?? existing?.role ?? "member";
-            const nextState = item.state ?? existing?.state ?? "active";
+            let revokeSessions = false;
             let rowConsumedSeat = false;
 
             await repository.atomically(async (store) => {
               const live = await store.member(context.workspace, userId);
+              const nextRole = item.role ?? live?.role ?? "member";
+              const nextState = item.state ?? live?.state ?? "active";
+              revokeSessions = nextState === "suspended" && (!live || live.state === "active");
               if ((live?.role === "owner" || nextRole === "owner") && !isOwner) {
                 throw new WorkspaceError("forbidden", "Only an organization owner can assign or modify the owner role.");
               }
@@ -839,7 +841,7 @@ export function memberCsvImportCapabilities(options: {
                 const secondary = currentDepts.secondaryDepartmentIds.filter((id) => id !== departmentId);
                 await store.setMemberDepartments(context.workspace, userId, departmentId, secondary, now);
               }
-              if (existing && nextState !== existing.state) {
+              if (live && onDepartmentRoster(live) !== onDepartmentRoster({ role: nextRole, state: nextState })) {
                 if (nextPrimaryDept) rowTouchedDepts.add(nextPrimaryDept);
                 for (const secId of currentDepts.secondaryDepartmentIds) rowTouchedDepts.add(secId);
               }
@@ -958,13 +960,13 @@ export function memberCsvImportCapabilities(options: {
                   }, { subject: saved.roleId });
                 }
               }
-              if (!existing) {
+              if (!live) {
                 await memberNews(context, "organization.member.joined", { userId, role: nextRole, source: "csv" });
-              } else if (nextRole !== existing.role || nextState !== existing.state || item.title || item.departmentSegments) {
+              } else if (nextRole !== live.role || nextState !== live.state || item.title || item.departmentSegments) {
                 await memberNews(context, "organization.member.changed", {
                   userId,
-                  ...(nextRole !== existing.role ? { role: nextRole } : {}),
-                  ...(nextState !== existing.state ? { state: nextState } : {}),
+                  ...(nextRole !== live.role ? { role: nextRole } : {}),
+                  ...(nextState !== live.state ? { state: nextState } : {}),
                 });
               }
             });
@@ -977,7 +979,7 @@ export function memberCsvImportCapabilities(options: {
             if (rowResult) rowResult.userId = userId;
             appliedRows.push(item);
 
-            if (nextState === "suspended" && (!existing || existing.state === "active")) {
+            if (revokeSessions) {
               await accountPort.revokeMemberSessions(context.workspace, userId, now);
             }
           } catch (error) {

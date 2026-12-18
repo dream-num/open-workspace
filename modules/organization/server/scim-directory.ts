@@ -12,7 +12,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { Events } from "@open-workspace/server-core/events";
 import type { ScimDirectory, ScimGroupRecord, ScimUserRecord } from "@open-workspace/server-core/scim";
 import { transitiveAdminAssignmentsForGroup } from "./admin-scopes.ts";
-import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
+import { onDepartmentRoster, syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import { syncDynamicGroups, transitiveGroupIdsAffectingLocks } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
@@ -316,7 +316,7 @@ export function createScimDirectory(options: {
             await store.setMemberDepartments(context.workspace, input.userId, departmentId, secondary, now);
           }
         }
-        if (current && nextState !== current.state) {
+        if (current && onDepartmentRoster(current) !== onDepartmentRoster({ role: nextRole, state: nextState })) {
           if (nextPrimary) touchedDeptIds.add(nextPrimary);
           for (const secId of existingDepts.secondaryDepartmentIds) touchedDeptIds.add(secId);
         }

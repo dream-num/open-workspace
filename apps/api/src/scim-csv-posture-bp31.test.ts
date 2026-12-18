@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { passwordPolicyKeys, signInRequirementKeys } from "@open-workspace/core/accounts";
 import { memberCsvImportCapability, type MemberCsvImportResult } from "@open-workspace/core/csv-import";
+import type { Department } from "@open-workspace/core/departments";
 import type { Member } from "@open-workspace/core/organization";
 import {
   SCIM_CONTENT_TYPE, scimAuditActions, scimCapabilities, scimRoutes, scimSchemas, scimSettingKeys,
@@ -341,7 +342,7 @@ for (const engine of engines) {
   });
 
   test(`BP31 Bulk CSV import dry-run, formula safety, apply & Security posture over HTTP/MCP on ${label}`, { skip: needsPostgres(engine) }, async (context) => {
-    const { ada, bob, adaApp, bobApp, inject, cap, mcpCall } = await setupWorkspace(context, engine);
+    const { ws, ada, bob, adaApp, bobApp, inject, cap, mcpCall } = await setupWorkspace(context, engine);
 
     // 1. Non-admin is refused on CSV import and Security posture.
     assert.equal((await cap(memberCsvImportCapability.id, { csv: "email,name\na@b.com,A", dryRun: true }, bob)).status, 403);
@@ -404,6 +405,34 @@ for (const engine of engines) {
     // Suspending Bob via CSV also revoked Bob's active session & app token!
     assert.equal((await cap("organization.group.list", {}, bobApp)).status, 401);
     assert.equal(((await inject("GET", "/workspace-api/session", undefined, bob)).body as { principal: unknown }).principal, null);
+
+    // Changing role alone must refresh the primary, secondary and ancestor group grants.
+    const directory = await cap("organization.department.list", {}, ada);
+    assert.equal(directory.status, 200);
+    const { departments } = directory.body as { departments: Department[] };
+    const primary = departments.find(dept => dept.name === "AppSec");
+    const parent = departments.find(dept => dept.id === primary?.parentId);
+    assert.ok(primary && parent);
+    const created = await cap("organization.department.create", { name: "Compliance" }, ada);
+    assert.equal(created.status, 200);
+    const secondary = created.body as Department;
+    assert.equal((await cap("organization.member.departments.set", {
+      userId: frank.userId, primaryDepartmentId: primary.id, secondaryDepartmentIds: [secondary.id],
+    }, ada)).status, 200);
+    const checkRoster = async (expected: boolean) => {
+      const groups = await ws.database.organization.groupsOf("default", frank.userId);
+      for (const id of [primary.groupId, primary.directGroupId, parent.groupId, secondary.groupId, secondary.directGroupId]) {
+        assert.ok(id);
+        assert.equal(groups.includes(id), expected, id);
+      }
+    };
+    await checkRoster(true);
+    for (const role of ["guest", "member"]) {
+      const changed = await cap(memberCsvImportCapability.id, { csv: `email,role\nfrank@acme.example,${role}`, dryRun: false }, ada);
+      assert.equal(changed.status, 200);
+      assert.equal((changed.body as MemberCsvImportResult).errors, 0);
+      await checkRoster(role === "member");
+    }
 
     // 4. Security posture evaluation over HTTP and MCP, and live score improvement after hardening!
     const basePostureRes = await cap(securityPostureCapability.id, {}, ada);

@@ -522,7 +522,7 @@ test("an incomplete table edit keeps the original values instead of showing the 
   const prompt = "Sort 12 books into 3 equal groups. Give each group a name.";
   const table = (cell: string) => [
     "The books are divided evenly.",
-    "| Group | Books |", "|---|---|", "| Oak | 4 |", "| Pine | " + cell + " |", "| Ash | 4 |",
+    "| | Books |", "|---|---|", "| Oak | 4 |", "| Pine | " + cell + " |", "| Ash | 4 |",
   ].join("\n");
   for (const cell of ["[fill]", "?", "", "4 books"]) {
     const { models, asked } = scriptedModels([{ text: table("4") }, { text: JSON.stringify({ texts: { p0: table(cell) } }) }]);

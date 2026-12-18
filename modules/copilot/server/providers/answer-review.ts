@@ -193,7 +193,8 @@ export function prepareReview(review: NonNullable<AgentTask["answerReview"]>, so
         if (typeof value !== "string" || !value.trim() || markup.test(value) || value.length > p.text.length * 2 + 240) return p.text;
         if (p.kind === "prose") {
           if (/[?\uff1f]$/.test(value.trim()) && review.question.includes(value.trim())) return p.text;
-          if (/\|[ \t]*[?\uff1f]?[ \t]*\|/.test(value)) return p.text;
+          // The first cell names the row. Comparison headers often leave it blank.
+          if (/^\|.*\|[ \t]*[?\uff1f]?[ \t]*\|/m.test(value)) return p.text;
         }
         // The edit may drop a speculative interpretation of an inline value.
         // It cannot insert new code or alter an existing example.

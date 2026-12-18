@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { databaseKinds } from "./open.ts";
@@ -9,6 +9,7 @@ import { openPostgres } from "./postgres/database.ts";
 import { workspaceMigrations } from "./schema/index.ts";
 import { openDatabase } from "./sqlite/database.ts";
 import { sqliteFiles } from "./sqlite/files.ts";
+import { removeTestDirectory } from "./testing/directory.ts";
 import { startTestPostgres } from "./testing/postgres.ts";
 
 /*
@@ -32,7 +33,7 @@ for (const engine of databaseKinds) {
     ];
     if (engine === "sqlite") {
       const directory = await mkdtemp(join(tmpdir(), "workspace-file-sending-"));
-      t.after(() => rm(directory, { recursive: true, force: true }));
+      t.after(() => removeTestDirectory(directory));
       const old = openDatabase(directory, before);
       for (const statement of seed) old.exec(statement);
       old.close();

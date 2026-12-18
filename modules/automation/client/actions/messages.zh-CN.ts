@@ -558,6 +558,7 @@ export default {
   "flows.actionDescription.forms.ai.summarize": "汇总表单回答，并按主题整理开放题的内容。",
   "flows.actionDescription.forms.form.create": "新建表单并关联一张新的或已有的智能表格。",
   "flows.actionDescription.forms.form.delete": "删除表单定义及其回答数据。",
+  "flows.actionDescription.forms.form.fields": "列出可编辑的多维表格中的数据表，以及指定数据表的字段和选项。不会读取记录。",
   "flows.actionDescription.forms.form.get": "通过表单或云端文件标识读取题目和设置。",
   "flows.actionDescription.forms.form.list": "查找当前组织中本人有权查看的表单。",
   "flows.actionDescription.forms.form.publish": "向选定填写人发布表单并开始收集回答。",

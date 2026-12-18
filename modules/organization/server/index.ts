@@ -469,6 +469,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       if (!result) throw new WorkspaceError("conflict", "Could not preview the transfer.");
       return result;
     },
+    memberDepartments: (workspace, userId) => repository.memberDepartments(workspace, userId),
     departmentChain: async (workspace, target) => {
       let departmentId = target.department;
       if (!departmentId && target.user) {

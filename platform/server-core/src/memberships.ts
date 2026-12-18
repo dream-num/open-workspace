@@ -90,6 +90,8 @@ export interface Memberships {
   /** Ordered ancestor department ids (root to leaf) for a department or a member's primary department. */
   previewDepartments?(workspace: string, userId: string, assignment: import("@open-workspace/core/access-review").DepartmentAssignment):
     Promise<{ departments: string[]; groups: string[]; direct: string[]; audiences: string[] }>;
+  /** Direct memberships for audience checks, without loading everyone in each department. */
+  memberDepartments?(workspace: string, userId: string): Promise<{ primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>;
   departmentChain?(workspace: string, target: { department?: string; user?: string }): Promise<string[]>;
   /** Lists active departments with parent references and display paths for cross-module policies such as data regions (BP38). */
   listDepartments?(workspace: string): Promise<{ id: string; parentId: string | null; name: string; displayPath: string }[]>;

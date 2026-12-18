@@ -1,11 +1,17 @@
 import { writeFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 import { turnOnWithDefaults } from "./support/features";
 import { deviceVoices, voiceFixture } from "./support/device-voices";
 import { CLIENT_ID, CLIENT_SECRET, startMcpService } from "./support/mcp-service.mjs";
 import { synthesizedMicrophone } from "./support/microphone";
 import { startModelStub, STUB_KEY } from "./support/model-stub.mjs";
+
+async function openSources(container: Locator) {
+  await expect(container.getByRole("button", { name: "Sources", exact: true })).toHaveCount(0);
+  await container.getByRole("button", { name: "Add to prompt", exact: true }).click();
+  await container.getByRole("menuitem", { name: "Choose search sources", exact: true }).click();
+}
 
 for (const database of ["sqlite", "postgres"]) test(database + ": a member selects sources, authorizes one account and returns to the private secretary (AGT-27, AGT-28)", async ({ page, browser }, info) => {
   test.setTimeout(180_000);
@@ -79,8 +85,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
       const field = panel.getByRole("textbox", { name: "Ask Juniper" });
       const question = "Find the sales record for op-1.";
       await field.fill(question);
-      await panel.getByRole("button", { name: "Add to prompt" }).click();
-      await panel.getByRole("menuitem", { name: "Sources" }).click();
+      await openSources(panel);
       await expect(picker.getByRole("searchbox")).toBeFocused();
       for (const name of ["External records", "Project records", "Projects", "Policies"])
         await expect(picker.getByRole("checkbox", { name, exact: true })).toBeVisible();
@@ -96,7 +101,10 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
       await capture("panel-source-picker");
       await picker.getByRole("button", { name: "Done" }).click();
       await expect(field).toBeFocused();
-      await expect(panel.locator(".cp-context")).toContainText("only the selected sources");
+      const notice = panel.locator(".cp-composer + .cp-notice");
+      await expect(notice.getByRole("status")).toContainText("only the selected sources");
+      await expect(notice).toContainText("Verify important details.");
+      await expect(panel.locator(".cp-dock > .cp-context, .cp-source-bar")).toHaveCount(0);
       await capture("panel-limited-question");
       await script([{ toolCalls: [{ name: "sales_records_api__opportunities", arguments: { id: "op-1" } }] }, { text: "A sales record is available." }]);
       const started = member.waitForResponse(r => r.url().endsWith("/capabilities/copilot.run.start"));
@@ -107,7 +115,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
       expect(response.request().postDataJSON()).not.toHaveProperty("context");
       await expect(panel.getByRole("region", { name: "Sources used" })).toBeVisible();
       await expect(panel.getByRole("group", { name: "Sources for this question" })).toHaveCount(0);
-      await expect(panel.locator(".cp-context")).not.toContainText("only the selected sources");
+      await expect(notice).not.toContainText("only the selected sources");
 
       await field.fill("Compare @Meeting minutes");
       await panel.getByRole("option", { name: /Meeting minutes/ }).click();
@@ -115,10 +123,11 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
       const full = member.locator(".cp-page");
       await expect(full.getByRole("textbox", { name: "Ask Juniper" })).toHaveValue("Compare ");
       await expect(full.getByRole("button", { name: "Remove Meeting minutes" })).toBeVisible();
+      await expect(full.locator(".cp-composer + .cp-notice")).toContainText("only the selected sources");
       await expect(panel).toHaveCount(0);
       await expect(member.locator('button[data-panel="copilot"]')).toHaveCount(0);
       await full.getByRole("button", { name: "New conversation" }).click();
-      await full.getByRole("button", { name: "Sources", exact: true }).click();
+      await openSources(full);
       await picker.getByRole("checkbox", { name: "Meeting minutes" }).check();
       await picker.getByRole("button", { name: "Done" }).click();
       await expect(full.getByRole("button", { name: "Remove Meeting minutes" })).toBeVisible();
@@ -137,7 +146,6 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
     expect((await opening).postDataJSON().deferSourceAnswers).toBe(true);
     const thread = member.getByRole("region", { name: "Juniper", exact: true });
     const field = thread.getByRole("textbox", { name: "Ask Juniper" });
-    const sources = thread.getByRole("button", { name: "Sources", exact: true });
     const picker = member.getByRole("dialog", { name: "Sources", exact: true });
     await expect(field).toBeVisible();
     await expect(member.locator('button[data-panel="copilot"], .cp-panel')).toHaveCount(0);
@@ -147,7 +155,9 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
     await field.fill("@Weekly");
     await expect(thread.getByRole("option", { name: /Weekly recap/ })).toBeVisible();
     await field.press("Enter");
-    await expect(field).toHaveValue("@Weekly recap ");
+    await expect(field.locator('[contenteditable="false"]')).toHaveText("Weekly recap");
+    await field.press("Backspace");
+    await expect(field).toHaveValue("");
 
     const prompt = "Summarize the Acme renewal for my sales review.";
     await field.fill(prompt + " @Meeting minutes");
@@ -156,7 +166,8 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
     await expect(field).toHaveValue(prompt + " ");
     const selected = thread.getByRole("group", { name: "Sources for this question" });
     await expect(selected.getByRole("button", { name: "Remove Meeting minutes" })).toBeVisible();
-    await sources.click();
+    await expect(thread.locator(".cp-composer + .cp-notice")).toContainText("only the selected sources");
+    await openSources(thread);
     await expect(picker.getByRole("searchbox")).toBeFocused();
     await picker.getByRole("button", { name: "Manage connections" }).click();
     await member.getByRole("button", { name: "Add an MCP server" }).click();
@@ -193,7 +204,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
     expect(icon.x + icon.width).toBeLessThan(input.x);
     expect(Math.abs(icon.y + icon.height / 2 - input.y - input.height / 2)).toBeLessThan(3);
     await capture("source-picker-accounts");
-    const measures = await member.evaluate(() => Object.fromEntries([".cp-composer", ".cp-source-dialog", ".cp-source-trigger", ".cp-source-query", ".cp-source-option"].map(selector => {
+    const measures = await member.evaluate(() => Object.fromEntries([".cp-composer", ".cp-source-dialog", ".cp-plus-trigger", ".cp-source-query", ".cp-source-option"].map(selector => {
       const { width, height } = document.querySelector(selector)!.getBoundingClientRect();
       return [selector, { width, height }];
     })));
@@ -295,7 +306,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
       await reading.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect.poll(() => voiceFixture(reading).then(f => f.speaking)).toBe(false);
 
-      await sources.click();
+      await openSources(thread);
       await picker.getByRole("button", { name: "Manage connections" }).click();
       await member.getByRole("button", { name: /^(Sign in to Sales Cloud again|Connect Sales Cloud)$/ }).click();
       await member.getByRole("link", { name: "Sign in as bob" }).click();
@@ -306,7 +317,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
       await expect(field).toHaveValue(followup + " ");
       await expect(thread.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
       await expect(selected.getByRole("button", { name: "Remove Unavailable source" })).toBeVisible();
-      await sources.click();
+      await openSources(thread);
       await otherAccount.check();
       await picker.getByRole("button", { name: "Done" }).click();
       await expect(thread.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
@@ -322,7 +333,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
     await expect(answer).toBeVisible();
     await expect(answer.getByText("Acme renewal is valued at 12,000.", { exact: true })).toHaveCount(0);
 
-    await sources.click();
+    await openSources(thread);
     await picker.getByRole("checkbox", { name: /Sales records API.*Organization connection/ }).check();
     await picker.getByRole("button", { name: "Done" }).click();
     await script([{ toolCalls: [{ name: "sales_records_api__opportunities", arguments: { id: "op-1" } }] }, { text: "This renewal has a sales record." }]);

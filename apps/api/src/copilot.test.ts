@@ -976,6 +976,23 @@ copilotScenario("BP25: a pending group mail change cannot run after its administ
   // The exact same request still works for an authorized owner.
   assert.equal((await capability("mail.external.set", request.body.input, owner)).status, 200);
   assert.equal((await read()).own.inbound, "all");
+
+  // A subsequent read in an approved plan gives the model the same review as a direct read.
+  const reviewer = { capability: (op: string, args: object = {}) => capability(op, args, owner) };
+  await script([
+    { toolCalls: [{ name: "ask_for_plan", arguments: { title: "Review delivery", acts: [{ tool: "mail_external_get", input: target }] } }] },
+    { text: "Reviewed." },
+  ]);
+  const plan = await reviewer.capability("copilot.run.start", { prompt: "Review the group mailbox settings in a plan." });
+  assert.equal(plan.status, 200);
+  const pending = await until(reviewer, plan.body.id, view => view.state === "waiting" || ended(view));
+  assert.equal(pending.state, "waiting", JSON.stringify(pending));
+  assert.equal((await reviewer.capability("workspace.request.decide", { id: pending.ask!.id, decision: "approve" })).status, 200);
+  const complete = await until(reviewer, plan.body.id, ended);
+  assert.equal(complete.steps.at(-1)?.outcome, "done");
+  const output = JSON.stringify((await asked()).at(-1)!.messages.at(-1));
+  assert.match(output, /preserveOutbound/);
+  assert.doesNotMatch(output, /reviewHash/);
 });
 
 copilotScenario("a worker-only process leaves an API's waiting conversation active", async (context, db) => {

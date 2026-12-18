@@ -1501,8 +1501,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
                 if (live.self) await options.agents?.prepare(now);
                 await requireKeptRun(live);
                 const output = await registry.execute(act.capability, act.input, now, signal);
-                live.mailReview?.record(live.record.steps.find(step => step.call === call), act.capability, output);
-                done.push({ capability: act.capability, output: output ?? null });
+                const reviewed = live.mailReview?.record(live.record.steps.find(step => step.call === call), act.capability, output);
+                done.push({ capability: act.capability, output: reviewed ?? output ?? null });
               } catch (error) {
                 done.push({ capability: act.capability, error: isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error) });
                 break;
@@ -2372,7 +2372,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (!direct) relevant.add(PLAN_TOOL);
           initialTools = tools.filter(tool => relevant.has(tool.capability)).slice(0, CONVERSATION_TOOLS - 2).map(tool => tool.name);
         }
-        const previous = bounded || discard ? [] : listPolicy ? mailHistory : recent;
+        const previous = bounded || discard ? [] : live.mailReview ? mailHistory : recent;
         let history = previous;
         const recap = !resolved && !meeting && !storedAttachments?.length && previous.length > 0 &&
           /^(?:looking back,?\s+)?(?:please\s+)?(?:(?:summari[sz]e|recap) (?:the above|our conversation|this conversation|our discussion|the previous messages|the main (?:subject|topic) of (?:the |our )?[\w -]+ (?:entries|messages)(?: in one (?:short )?sentence)?)|(?:\u8bf7|\u5e2e\u6211)*(?:\u603b\u7ed3|\u6982\u62ec)(?:\u4e00\u4e0b)?(?:\u4e0a\u6587|\u4ee5\u4e0a|\u524d\u9762\u7684\u5bf9\u8bdd))[.!\u3002\uff01]?$/iu.test(prompt.trim());

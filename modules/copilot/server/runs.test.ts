@@ -1190,6 +1190,37 @@ test("BP25: withdraw only a read-only proposal and distinguish staging from enab
   assert.doesNotThrow(() => review.check({ ...change, options: { active: true } }));
 });
 
+test("BP25: a short follow-up omits the withdrawn mail preview without erasing its audit record", async t => {
+  const repository = memoryCopilot();
+  const owner: ExecutionContext = { ...ada, role: "owner" };
+  const provider = scripted(async () => ({ answer: "Done.", state: "done" }));
+  const history: string[][] = [];
+  let clock = 1_000;
+  const runs = createRuns({
+    repository, registry: registry(), contexts, profiles, settings, now: () => ++clock,
+    provider: { ...provider, start(task, tools, hooks) {
+      history.push(task.history.map(turn => turn.prompt));
+      return provider.start(task, tools, hooks);
+    } },
+  });
+  t.after(() => runs.close());
+  const turn = async (prompt: string) => {
+    const run = await runs.start({ prompt, session: "withdraw-preview" }, owner);
+    for await (const _event of runs.follow(run.id, 0, owner, AbortSignal.timeout(5_000))) { /* finish */ }
+    return (await repository.run(owner.workspace, run.id))!;
+  };
+  const earlier = await turn("Who is on call?");
+  const preview = await turn("Configure the group mailbox for old.test. Show the plan first.");
+  await repository.putRun({ ...preview, steps: [{
+    call: "read", capability: "mail.external.get", effect: "none", outcome: "done", at: clock, target: false, title: "Review",
+    addressReviews: [{ groupId: "desk", addressHash: "a".repeat(64), version: "1" }],
+  }] });
+  const cancel = await turn("Withdraw the proposal.");
+  await turn("Use only new.test. Show the plan first.");
+  assert.deepEqual(history.at(-1), [earlier.prompt, cancel.prompt]);
+  assert.equal((await repository.run(owner.workspace, preview.id))?.prompt, preview.prompt);
+});
+
 test("BP25: changing send-as roles preserves a local outbound block before approval", () => {
   const review = addressReview([]);
   const step: StoredRun["steps"][number] = {

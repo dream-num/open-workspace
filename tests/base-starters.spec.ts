@@ -43,9 +43,11 @@ test("a receipt changes the total and outstanding amount on the contract dashboa
   await expect(page.getByText("All records", { exact: true })).toBeVisible();
   // Replace the first payment of $28,000 in the Received column.
   await page.mouse.dblclick(1080, 201);
-  await page.keyboard.press("Control+a");
-  await page.keyboard.type("29000");
-  await page.keyboard.press("Enter");
+  const amount = page.locator("input:focus");
+  await expect(amount).toHaveValue("28000");
+  await amount.fill("29000");
+  await amount.press("Enter");
+  await expect(amount).toHaveCount(0);
   await dashboard.click();
   await expect(page.getByText("$72,450", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("$110,130", { exact: true })).toBeVisible();

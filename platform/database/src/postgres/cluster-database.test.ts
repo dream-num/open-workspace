@@ -163,6 +163,28 @@ test("postgres: competing dispatchers project current state once and preserve im
   assert.deepEqual(await outbox.undispatched(10), []);
 });
 
+test("postgres: a queued refresh covers a later delivery across pages, then a new lease is required", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const repository = postgresTasks(database);
+  const tasks = createTasks({ repository });
+  tasks.defineQueue({ name: "index", concurrency: 1, organizationShare: 1, maxWaiting: 1, maxWaitingPerOrganization: 1, timeoutMs: 5000 });
+  const reads: string[] = [];
+  tasks.define({ kind: "index.item", queue: "index", description: "Read current state",
+    async run(input: { id: string }) { reads.push(input.id); } });
+  const context: ExecutionContext = { workspace: "default", actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: "index" };
+  const refresh = (key: string, trace?: { requestId: string }) => tasks.enqueuePage!("index.item",
+    [{ key, input: { id: "original" }, refresh: true, trace }], context, "interactive");
+  await refresh("first", { requestId: "projection" });
+  await refresh("second");
+  assert.equal(await repository.waiting("index"), 1);
+  await tasks.tick();
+  await tasks.idle();
+  await refresh("third");
+  await tasks.tick();
+  await tasks.idle();
+  assert.deepEqual(reads, ["original", "original"]);
+});
+
 test("postgres: index pages keep each key, enforce quota and identify failed replays (W14, KAT-01)", { timeout: LIMIT }, async () => {
   const { database, url } = await fresh();
   const other = await openPostgres(url, workspaceMigrations);

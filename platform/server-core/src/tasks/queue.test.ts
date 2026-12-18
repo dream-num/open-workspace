@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { TaskView } from "@open-workspace/core/task";
 import { Unrecorded } from "../audit.ts";
@@ -26,6 +26,38 @@ function setup(change: Partial<QueueDefinition> = {}, contextOf?: (task: { actor
   return { tasks, repository, ended, advance: (ms: number) => { clock += ms; }, at: () => clock };
 }
 const kind = (run: TaskKind["run"], change: Partial<TaskKind> = {}): TaskKind => ({ kind: "test.thing.do", queue: "work", description: "Does a thing.", run, ...change });
+
+test("only an internal refresh awaiting its first lease can cover a later change", async () => {
+  const { tasks, repository } = setup();
+  tasks.define(kind(async () => { await nextTurn(); }));
+  const system: ExecutionContext = { ...ada, actor: SYSTEM_ACTOR, channel: "automation", scopes: ["read"] };
+  const request = (key: string, context = system, refresh = true) =>
+    tasks.enqueuePage!("test.thing.do", [{ key, input: { id: "doc" }, refresh }], context, "interactive");
+  const jobs = () => repository.list({ workspace: system.workspace, queue: "work", limit: 10 });
+  await request("first");
+  await request("second");
+  const [first] = await jobs();
+  assert.equal((await jobs()).length, 1);
+  assert.equal(await repository.get(first.id, "other"), undefined);
+  assert.deepEqual(first.input, { id: "doc" });
+  await tasks.tick();
+  assert.equal((await tasks.get(first.id))?.state, "running");
+  await request("third");
+  await request("fourth");
+  const pending = (await jobs()).find(job => job.state === "queued")!;
+  assert.equal((await jobs()).length, 2);
+  assert.equal((await tasks.enqueue(first.kind, first.input, system, { priority: "interactive", idempotencyKey: "first" })).id, first.id);
+  await request("other", { ...system, workspace: grace.workspace });
+  await request("other-scopes", { ...system, scopes: [] });
+  await assert.rejects(request("person", ada), { code: "forbidden" });
+  await request("event", system, false);
+  await request("next", system, false);
+  assert.equal((await jobs()).length, 5);
+  await tasks.cancel(pending.id);
+  await request("after-cancel");
+  assert.equal((await jobs()).length, 6);
+  await tasks.idle();
+});
 
 test("database pressure reduces only shared queue leases and recovers on the next pass", async () => {
   const pool = { max: 8, open: 8, idle: 0, waiting: 1 };

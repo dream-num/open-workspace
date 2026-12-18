@@ -158,8 +158,8 @@ interface TaskDelivery {
 
 export interface Tasks {
   enqueueDeliveries?(kind: string, deliveries: readonly TaskDelivery[]): Promise<void>;
-  /** Admit an internal page, counting failed batch replays against the same quota. */
-  enqueuePage?(kind: string, entries: readonly { input: unknown; key: string; trace?: Pick<ExecutionContext, "requestId" | "correlationId"> }[], caller: ExecutionContext, priority: "interactive" | "batch"): Promise<void>;
+  /** Only flag current-state reads as refreshes. An identical task awaiting its first lease can serve several triggers. */
+  enqueuePage?(kind: string, entries: readonly { input: unknown; key: string; refresh?: boolean; trace?: Pick<ExecutionContext, "requestId" | "correlationId"> }[], caller: ExecutionContext, priority: "interactive" | "batch"): Promise<void>;
   registerAgentCheck(check: (context: ExecutionContext, reach: TaskReach) => Promise<void>): void;
   defineQueue(queue: QueueDefinition): void;
   define(kind: TaskKind): void;
@@ -668,12 +668,38 @@ export function createTasks(options: TaskOptions): Tasks {
     return { record, queue, context };
   }
 
+  // Hints avoid scanning the queue for each save. A miss (another process, eviction or rollback)
+  // simply admits an extra refresh. Only the durable record inside the queue transaction can join.
+  const refreshes = new Map<string, string>();
+  async function queuedRefresh(store: TaskRepository, record: TaskRecord) {
+    if (record.priority !== "interactive" || record.actor.kind !== "system" || record.actor.reach || record.grantId
+      || !record.idempotencyKey || record.state !== "queued" || record.runAfter !== record.createdAt) return;
+    const key = JSON.stringify([record.workspace, record.kind, record.actor, record.scopes, record.input]);
+    const id = refreshes.get(key);
+    if (id) {
+      const prior = await store.get(id, record.queue);
+      if (prior?.state === "queued" && !prior.cancelRequested && prior.attempts === 0 && prior.startedAt === undefined && prior.runAfter <= record.createdAt
+        && prior.workspace === record.workspace && prior.kind === record.kind && prior.priority === record.priority && !prior.grantId
+        && isDeepStrictEqual(prior.actor, record.actor) && isDeepStrictEqual(prior.scopes, record.scopes)
+        && isDeepStrictEqual(prior.input, record.input)) return prior;
+    }
+    if (refreshes.size >= 512) refreshes.delete(refreshes.keys().next().value!);
+    refreshes.set(key, record.id);
+  }
+
+  const canJoin = new WeakSet<TaskRecord>();
+  async function addPage(store: TaskRepository, queue: string, records: TaskRecord[]) {
+    const pending: TaskRecord[] = [];
+    for (const record of records) if (!canJoin.has(record) || !await queuedRefresh(store, record)) pending.push(record);
+    if (pending.length) return store.addDeliveries!(queue, pending);
+  }
+
   // Independent event subscribers prepare each record with its own trace
   // and principal. Interactive callers never retry an already failed key.
   const admit = collectPage<TaskRecord, void>(32, async (_scope, records) => {
     const queue = queues.get(records[0].queue)!;
     await inQueue(queue.name, async store => {
-      const counts = await store.addDeliveries!(queue.name, records);
+      const counts = await addPage(store, queue.name, records);
       if (counts && (counts.total > queue.maxWaiting || counts.largest > queue.maxWaitingPerOrganization)) {
         throw new CapacityWait("rate_limited", "The queue has no room for this page.");
       }
@@ -682,41 +708,71 @@ export function createTasks(options: TaskOptions): Tasks {
     return records.map(() => undefined);
   });
 
+  async function enqueue(kindId: string, input: unknown, caller: ExecutionContext, enqueueOptions: EnqueueOptions = {}, refresh = false) {
+    const { record, queue, context } = await prepare(kindId, input, caller, enqueueOptions);
+    const CapacityError = enqueueOptions.waitForCapacity && enqueueOptions.idempotencyKey ? CapacityWait : WorkspaceError;
+    const { task, position } = await inQueue(queue.name, async (store) => {
+      const prior = refresh && await queuedRefresh(store, record);
+      const added = prior || await store.add(record);
+      // Asked for before under the same key: that task is the answer.
+      if (added.id !== record.id) return { task: added };
+      // It has to fit; when it does not, the transaction takes it back.
+      const counts = await store.admission?.(added, Math.max(now(), added.runAfter), Math.max(1, queue.organizationShare));
+      if ((counts?.total ?? await store.waiting(queue.name)) > queue.maxWaiting) {
+        throw new CapacityError("rate_limited", `The ${queue.name} queue is full. Try again in a little while.`);
+      }
+      if ((counts?.own ?? await store.waiting(queue.name, context.workspace)) > queue.maxWaitingPerOrganization) {
+        throw new CapacityError("rate_limited", `This organization has as many ${queue.name} tasks waiting as it may. Try again when some have run.`);
+      }
+      return { task: added, position: added.state === "queued" ? counts?.position : undefined };
+    });
+    if (timer) soon(task.queue, task.workspace);
+    return position === undefined ? view(task) : viewOf(task, position);
+  }
+
   return {
-    ...(repository.addDeliveries && repository.retryFailedKeys && {
-      async enqueuePage(kindId, entries, caller, priority) {
-        if (!entries.length) return;
-        if (caller.actor.kind !== "system" || caller.delegation || caller.channel !== "automation") {
-          throw new WorkspaceError("forbidden", "Only internal work can schedule a page of tasks.");
-        }
-        const records: TaskRecord[] = [];
-        for (const { input, key, trace } of entries) {
+    async enqueuePage(kindId, entries, caller, priority) {
+      if (!entries.length) return;
+      if (caller.actor.kind !== "system" || caller.delegation || caller.channel !== "automation") {
+        throw new WorkspaceError("forbidden", "Only internal work can schedule a page of tasks.");
+      }
+      if (!repository.addDeliveries || !repository.retryFailedKeys) {
+        for (const { input, key, trace, refresh } of entries) {
           if (!key) throw new Error("Every task in a page needs a replay key.");
-          const context = trace ? { ...caller, requestId: trace.requestId, correlationId: trace.correlationId } : caller;
-          const { record } = await prepare(kindId, input, context, { idempotencyKey: key, priority }, records[0]?.localization);
-          records.push(record);
+          const task = await enqueue(kindId, input, trace ? { ...caller, requestId: trace.requestId, correlationId: trace.correlationId } : caller,
+            { idempotencyKey: key, priority, waitForCapacity: true }, refresh);
+          if (priority === "batch" && task.state === "failed") await repository.retry(task.id, now());
         }
-        // A traced outbox handoff must join its own transaction even when only one row remains.
-        if (priority === "interactive" && records.length === 1 && !entries[0].trace) {
-          await admit(JSON.stringify([caller.workspace, kindId]), records[0]);
-          return;
+        return;
+      }
+      const records: TaskRecord[] = [];
+      for (const { input, key, trace, refresh } of entries) {
+        if (!key) throw new Error("Every task in a page needs a replay key.");
+        const context = trace ? { ...caller, requestId: trace.requestId, correlationId: trace.correlationId } : caller;
+        const { record } = await prepare(kindId, input, context, { idempotencyKey: key, priority }, records[0]?.localization);
+        if (refresh) canJoin.add(record);
+        records.push(record);
+      }
+      // A traced outbox handoff must join its own transaction even when only one row remains.
+      if (priority === "interactive" && records.length === 1 && !entries[0].trace) {
+        await admit(JSON.stringify([caller.workspace, kindId]), records[0]);
+        return;
+      }
+      const queue = queues.get(records[0].queue)!;
+      await inQueue(queue.name, async store => {
+        const counts = await addPage(store, queue.name, records);
+        if (counts && (counts.total > queue.maxWaiting || counts.largest > queue.maxWaitingPerOrganization)) {
+          throw new CapacityWait("rate_limited", "The queue has no room for this page.");
         }
-        const queue = queues.get(records[0].queue)!;
-        await inQueue(queue.name, async store => {
-          const counts = await store.addDeliveries!(queue.name, records);
-          if (counts && (counts.total > queue.maxWaiting || counts.largest > queue.maxWaitingPerOrganization)) {
-            throw new CapacityWait("rate_limited", "The queue has no room for this page.");
-          }
-          if (priority !== "batch" || counts?.inserted === records.length) return;
-          const retried = await store.retryFailedKeys!(queue.name, caller.workspace, kindId, entries.map(entry => entry.key), now());
-          if (retried && (await store.waiting(queue.name) > queue.maxWaiting
-            || await store.waiting(queue.name, caller.workspace) > queue.maxWaitingPerOrganization)) {
-            throw new CapacityWait("rate_limited", "The queue has no room for this page.");
-          }
-        });
-        if (timer) soon(queue.name, caller.workspace);
-      },
-    }),
+        if (priority !== "batch" || counts?.inserted === records.length) return;
+        const retried = await store.retryFailedKeys!(queue.name, caller.workspace, kindId, entries.map(entry => entry.key), now());
+        if (retried && (await store.waiting(queue.name) > queue.maxWaiting
+          || await store.waiting(queue.name, caller.workspace) > queue.maxWaitingPerOrganization)) {
+          throw new CapacityWait("rate_limited", "The queue has no room for this page.");
+        }
+      });
+      if (timer) soon(queue.name, caller.workspace);
+    },
     ...(repository.addDeliveries && {
       async enqueueDeliveries(kindId: string, deliveries: readonly TaskDelivery[]) {
         const name = kinds.get(kindId)?.queue;
@@ -754,26 +810,7 @@ export function createTasks(options: TaskOptions): Tasks {
       if (agentCheck) throw new Error("Two registries check agent tasks.");
       agentCheck = check;
     },
-    async enqueue(kindId, input, caller, enqueueOptions = {}) {
-      const { record, queue, context } = await prepare(kindId, input, caller, enqueueOptions);
-      const CapacityError = enqueueOptions.waitForCapacity && enqueueOptions.idempotencyKey ? CapacityWait : WorkspaceError;
-      const { task, position } = await inQueue(queue.name, async (store) => {
-        const added = await store.add(record);
-        // Asked for before under the same key: that task is the answer.
-        if (added.id !== record.id) return { task: added };
-        // It has to fit; when it does not, the transaction takes it back.
-        const counts = await store.admission?.(added, Math.max(now(), added.runAfter), Math.max(1, queue.organizationShare));
-        if ((counts?.total ?? await store.waiting(queue.name)) > queue.maxWaiting) {
-          throw new CapacityError("rate_limited", `The ${queue.name} queue is full. Try again in a little while.`);
-        }
-        if ((counts?.own ?? await store.waiting(queue.name, context.workspace)) > queue.maxWaitingPerOrganization) {
-          throw new CapacityError("rate_limited", `This organization has as many ${queue.name} tasks waiting as it may. Try again when some have run.`);
-        }
-        return { task: added, position: added.state === "queued" ? counts?.position : undefined };
-      });
-      if (timer) soon(task.queue, task.workspace);
-      return position === undefined ? view(task) : viewOf(task, position);
-    },
+    enqueue: (kind, input, caller, options) => enqueue(kind, input, caller, options),
     async ownedTask(id, caller, required = "read") {
       const record = await repository.get(id);
       if (!record || record.workspace !== caller.workspace || record.actor.id !== caller.actor.id

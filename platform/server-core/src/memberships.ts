@@ -1,5 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ExpandedGroupMember, GroupModerationPolicy } from "@open-workspace/core/groups";
 import type { AdminScope, DelegatableAdminPrivilege, ScimEnterpriseUserInput } from "@open-workspace/core/departments";
 import type { GroupKind, InvitationDestination, MembershipState, PendingInvitation, WorkspaceRole, WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
@@ -152,6 +153,8 @@ export interface Memberships {
   /** Active non-suspended member user ids in `groupId`, expanding nested groups transitively (BP25). */
   mailGroup?(workspace: string, groupId: string, user?: string): Promise<{
     name: string; email: string; member: boolean; manager: boolean;
+    distributionEnabled?: boolean; moderationPolicy?: GroupModerationPolicy;
+    members?: Pick<ExpandedGroupMember, "userId" | "name" | "role">[];
     managers: { user: string; email: string }[]; recipients: { user: string; email: string }[];
   } | undefined>;
   groupMemberUsers?(workspace: string, groupId: string): Promise<string[]>;

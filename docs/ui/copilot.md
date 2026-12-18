@@ -26,6 +26,12 @@ Wide conversation turns include 16px of space on both sides of the reading colum
 
 In the editor panel, the document, slide and Chat reply previews share the 16px card inset and corner radius, 12px vertical spacing, 20px title icon and 8px action gaps. Actions can wrap below the preview. Text for an editor keeps its paragraph breaks. Mail and PDF excerpts stay with the source that supplied them. The setup confirmation uses the same code treatment for parameters and separates them from the decision buttons. See [editor previews](../../tests/doc-inline-summary.spec.ts), [mail](../../tests/mail-conversation.spec.ts) and [setup approvals](../../tests/setup-conversation.spec.ts).
 
+### Illustrated secretary answers
+
+[Google Chat cards](https://developers.google.com/workspace/chat/design-interactive-card-dialog) guide the grouping of related content and the placement of actions below it. The secretary reuses the conversation measurements above. In Chrome the 1440px and 390px layouts leave 680px and 358px for a visualization. Its 16px padding and 1px border leave 646px and 324px for content. Header controls wrap. The space between related groups is 14px. The same visual can appear between paragraphs or beside a draft without adding a second message bubble.
+
+Charts expose exact values below the plot and keep long labels in the data view. Graphs fit the reading column, with an original-size view for large diagrams. The graph viewport is at most 520px or 60vh, whichever is smaller. Custom pages have their own scrolling viewport up to 440px or 58vh in a message. Expansion uses a dialog up to 1220px or 96vw. The edit and save actions remain outside the page. [Browser coverage](../../tests/agent-secretary.spec.ts) checks these controls in a private Chat.
+
 ## Ask Gemini in Drive
 
 In Drive, the Gemini button at the top right opens a page of its own (`drive.google.com/drive/ai`), not a side panel.

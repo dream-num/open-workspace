@@ -105,6 +105,86 @@ test("the employee opens their weekly report and edits a mail reply before revie
   }
 });
 
+test("the secretary illustrates a report, stages a reply and saves a private preview (COP-08, COP-11, SITE-01)", async ({ page }, info) => {
+  test.setTimeout(140_000);
+  const server = await freshServer(WITH_AI + ",chat,sites", "embedded");
+  const model = await startModelStub();
+  try {
+    const call = await prepareSecretary(page, server, model);
+    const prompt = "Compare the two batches and prepare a review.";
+    const view = (data: object) => ["```workspace-view", JSON.stringify(data), "```"].join("\n");
+    const text = [
+      "## Batch review", "![Batch sample](#attachment-1)", "![Unknown image](#attachment-3)", "Costs are $5 to $9 each. The ratio is $x^2$.",
+      view({ kind: "metrics", title: "Delivery", items: [{ label: "Ready", text: "8 of 10", progress: 80 }] }),
+      view({ kind: "line", title: "Units", labels: ["Mon", "Tue"], series: [{ name: "Plan", values: [3, 5] }, { name: "Actual", values: [2, 8] }] }),
+      view({ kind: "tabs", title: "Batches", items: [{ label: "First", text: "In review" }, { label: "Second", text: "Awaiting delivery" }] }),
+      "```mermaid\nflowchart TD\nA[Collect] --> B[Review]\n```",
+      view({ kind: "form", title: "Review", fields: [{ label: "Topic", type: "text" }, { label: "Day", type: "select", options: ["Mon", "Tue"] }] }),
+      "```workspace-html\n<h1>Batch plan</h1><details><summary>Owners</summary>Marketing</details><script>bad()</script><img src='https://example.invalid/pixel'>\n```",
+      "```html\n<h2>Source only</h2>\n```",
+    ].join("\n\n");
+    await page.request.post(`http://127.0.0.1:${model.port}/stub/script`, { data: { model: "gpt-4.1", responses: [{ promptIncludes: prompt, text }] } });
+    await page.goto(server.origin + "/#/chat/agent");
+    const composer = page.getByRole("textbox", { name: /^Ask / });
+    await expect(composer).toBeEnabled();
+    const sample = await page.locator(".cp-composer").screenshot();
+    await page.locator('.cp-dock input[type="file"]').setInputFiles({ name: "sample.png", mimeType: "image/png", buffer: sample });
+    await expect(page.locator(".cp-att-thumb")).toHaveAttribute("data-state", "ready");
+    await composer.fill(prompt);
+    await composer.press("Enter");
+    const turn = page.locator(".cp-turn[data-state]");
+    await expect(turn).toHaveAttribute("data-state", "done", { timeout: 30_000 });
+    await expect(turn.locator(".cp-illustration img")).toHaveCount(1);
+    await expect(turn).toContainText("Unknown image");
+    await expect(turn).toContainText("$5 to $9");
+    await expect(turn.locator("math")).toHaveCount(1);
+    await expect(turn.locator("progress")).toHaveAttribute("value", "80");
+    await expect(turn.locator(".cp-node")).toHaveText(["Collect", "Review"]);
+    await turn.getByRole("combobox", { name: "Data series" }).selectOption({ label: "Actual" });
+    await expect(turn.locator(".cp-readout")).toContainText("8");
+    await turn.getByRole("slider").press("Home");
+    await expect(turn.locator(".cp-readout")).toContainText("2");
+    await turn.getByText("View data table").click();
+    await expect(turn.getByRole("table")).toContainText("Actual");
+    await turn.getByRole("button", { name: "Second" }).click();
+    await expect(turn.getByText("Awaiting delivery")).toBeVisible();
+    await composer.fill("Notes");
+    const add = turn.getByRole("button", { name: "Add to message" });
+    await expect(add).toBeDisabled();
+    await turn.getByLabel("Topic").fill("Quality");
+    await turn.locator(".cp-fields select").selectOption("Tue");
+    await add.click();
+    await expect(composer).toHaveValue("Notes\nTopic: Quality\nDay: Tue");
+    await expect(turn).toHaveCount(1);
+    await expect(turn.locator("iframe")).toHaveCount(1);
+    await expect(turn.locator("iframe")).toHaveAttribute("sandbox", "");
+    await expect(turn.frameLocator("iframe").locator("script, img")).toHaveCount(0);
+    await expect(turn.locator(".cp-code").filter({ hasText: "Source only" })).toBeVisible();
+    await turn.getByRole("button", { name: "Expand", exact: true }).click();
+    const dialog = page.locator(".cp-preview-dialog");
+    await dialog.frameLocator("iframe").getByText("Owners").click();
+    await expect(dialog.frameLocator("iframe").getByText("Marketing")).toBeVisible();
+    await dialog.getByRole("button", { name: "Collapse" }).click();
+    await turn.getByRole("button", { name: "Edit HTML" }).click();
+    await turn.getByLabel("Source code").fill("<h1>Revised plan</h1><p>Friday</p><script>bad()</script>");
+    await turn.getByRole("button", { name: "Update preview" }).click();
+    await expect(turn.frameLocator("iframe").getByText("Revised plan")).toBeVisible();
+    await turn.getByRole("button", { name: "Save draft to Sites" }).click();
+    const href = await turn.getByRole("link", { name: "Open Site draft" }).getAttribute("href");
+    const site = href!.split("/").at(-1);
+    expect((await call("sites.project.get", { site })).publishedUrl).toBeNull();
+    const saved = await call("sites.file.read", { site, path: "index.html" });
+    expect(saved.content).toContain("Revised plan");
+    expect(saved.content).not.toContain("<script");
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await turn.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await info.attach("rich-answer-phone", { body: await turn.locator('[data-kind="line"]').screenshot(), contentType: "image/png" });
+  } finally {
+    await server.stop();
+    await model.close();
+  }
+});
+
 test("private answers keep edits local and fit the conversation on a phone (COP-08, COP-11)", async ({ page }, info) => {
   test.setTimeout(120_000);
   const server = await freshServer(WITH_AI + ",chat", "embedded");

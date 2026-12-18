@@ -45,6 +45,8 @@ In the employee's private Chat, **Chat highlights** lets them opt into direct me
 
 ## Owns
 
+Secretary conversations share an [answer format](DESIGN.md#interactive-answers-and-private-notices-cop-08-cop-11-wsa-025) for illustrated Markdown, visualizations, editable replies and sandboxed page previews. A review, a change to a document or the creation of a Sites draft still requires its own workspace action.
+
 In **Pending changes**, **Compare changes** opens the exact revisions before and after a recent direct secretary edit. Later edits by someone else stay out of this comparison. Closing it has no effect on Undo.
 
 - `ContextEnvelope`, `ContextProvider`, `AgentProfile`, `AgentProvider`

@@ -17,7 +17,7 @@ export const officePages: AdminPage[] = [
   },
   {
     id: "office.document-management", section: "apps", name: "Document templates & branding", messages: "office", order: 51,
-    privileges: { organization: [ids.officeTemplatesManage] },
+    privileges: { organization: [ids.officeTemplatesManage, ids.officeLibraryManage], department: [ids.officeLibraryManage] },
     Page: lazy(() => import("./AdminDocumentManagement")),
   },
 ];

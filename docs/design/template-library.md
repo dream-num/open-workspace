@@ -2,7 +2,7 @@
 
 Status: proposed acceptance criteria for the owner's request of 2026-12-18. The built baseline is described below. Extends [DOCM-001 to DOCM-004](../requirements-business-plus.md), [SITE-03 to SITE-06](../requirements-copilot-sites.md) and [configuration](../architecture.md). See also [Sites](sites.md).
 
-## What exists
+## Starting point
 
 [Office](../../modules/office/server/templates.ts) publishes organization templates for Docs, Smart Docs, Sheets and Slides. The [Office start pages](../../modules/office/client/templates.ts) and [Sites starters](../../modules/sites/server/templates.ts) also have built-in examples. These separate lists do not provide a managed library across all eight products. Keep the existing creation checks, organization content and supported editor features.
 
@@ -69,6 +69,12 @@ The owner approved the other seven sets of 20 directions on the same day. The re
 - Boards — M011, M077, M129, M063, M107, M120, M166, M212, M027, M076, M201, M045, M064, M017, M180, M203, M069, M015, M086 and M222.
 - PDF — D118, D122, D128, D116, D083, D121, D131, D151, D126, D133, D135, D147, D148, D005, D156, D031, D096, D153, D107 and D115.
 
-## Open
+## Administration and storage
 
-Confirm the existing authorization model for delegated department management and deployment-wide publication before settling the shared contract.
+The shared gallery extends `office.template.org.*`. An existing untyped entry belongs to the organization and keeps its category. A typed entry links to a versioned `office.template.type.*` record. Its editor and destination are immutable. A rename takes effect on the next read and a retired type hides its contents until restored. Updates and removal of typed entries require the version the caller read. See the [administrator runbook](../../modules/office/skills/admin-document-management/SKILL.md).
+
+- Deployment publication requires the current deployment administrator check. Shared entries stay in the originating workspace for storage and deletion. The member list omits the originating account and source file identifiers.
+- Existing organization administrators and organization grants for template management maintain organization types. The new `office.library.manage` privilege delegates library administration without granting document branding.
+- A delegated administrator may manage departments covered by active assignments, including descendants only where delegated. A published department entry is available to members directly assigned there through either primary or secondary membership. Administrative visibility alone does not grant use.
+- Each request checks access anew. Home pages request only metadata. The use operation checks the current type, membership and file creation permissions before creating an independent file. Sites uses its own provider to start an unbound draft in the recipient's workspace.
+- Admin accepts a copyable source, a self-contained Office snapshot from the installed SDK, or an upload converted with the target editor. Sites accepts text files including a home page. Existing Office picture limits and Sites path, size and isolation checks apply. The administrator confirms redistribution rights when publishing from the upload control.

@@ -28,3 +28,12 @@
 .odm-file-field { display: flex; flex-direction: column; gap: 6px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
 .odm-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-block-end: 4px; }
 .odm-refresh-row { margin-block-start: 12px; }
+
+.odm-types { margin-block-end: 16px; }
+.odm-types summary { padding-block: 12px; cursor: pointer; color: var(--ow-color-primary); }
+.odm-type-item { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between;
+  padding-block: 12px; border-block-end: 1px solid var(--ow-color-outline-variant); }
+.odm-picture { inline-size: 184px; aspect-ratio: 144/185; overflow: hidden; border: 1px solid var(--ow-color-outline-variant); }
+.odm-picture[data-frame="sheet"] { aspect-ratio: 4/3; }
+.odm-picture[data-frame="slide"] { aspect-ratio: 16/9; }
+.odm-importer { position: fixed; inset-inline-start: -1200px; inline-size: 960px; block-size: 640px; visibility: hidden; }

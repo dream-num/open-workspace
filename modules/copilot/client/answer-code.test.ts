@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fenceJson, indentJson, isJsonContainer } from "./answer-code.ts";
+import { answerMarkdown, fenceJson, indentJson, isJsonContainer } from "./answer-code.ts";
+
+test("prices and notebook citations stay text alongside formulas and structured messages", () => {
+  assert.equal(answerMarkdown("$5-$9. Cost $12. Compute $x^2$."), "\\$5-\\$9. Cost \\$12. Compute $x^2$.");
+  assert.equal(answerMarkdown("单价$30，运费$5。"), "单价\\$30，运费\\$5。");
+  const source = "```json\n{\"value\":\"$5\"}\n```\n\n`$9`";
+  assert.equal(answerMarkdown(source), source);
+  assert.equal(answerMarkdown("[1]", true), "[1]");
+  assert.match(answerMarkdown("<details><summary>Why?</summary>Check the total.</details>"), /workspace-view/);
+  const code = "```html\n<details><summary>Why?</summary>Check the total.</details>\n```";
+  assert.equal(answerMarkdown(code), code);
+});
 
 test("raw objects and arrays become code even next to prose without a blank line", () => {
   const object = '{"action":"send","to":"a@example.com"}';

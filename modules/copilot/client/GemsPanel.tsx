@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ReadOnlyAnswer } from "./Answer";
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -211,7 +212,7 @@ export function GemsPanel() {
           </div>
           {answer && <article className="cp-bp-result" aria-label={t("copilot.bp29.gems.answer")}>
             <h4>{t("copilot.bp29.gems.answer")}</h4>
-            <p className="cp-bp-answer">{answer.answer}</p>
+            <div className="cp-bp-answer"><ReadOnlyAnswer text={answer.answer}/></div>
             {answer.citations.length > 0 && <ul className="cp-bp-citations">
               {answer.citations.map((cite, idx) => <li key={`${cite.source}-${idx}`}>
                 <strong>{cite.title}</strong> ({cite.source}): {cite.excerpt}

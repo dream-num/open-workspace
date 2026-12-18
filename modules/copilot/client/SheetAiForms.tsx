@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ReadOnlyAnswer } from "./Answer";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { describeSurface } from "@open-workspace/client-core/surface";
@@ -188,7 +189,7 @@ export function SheetGenerate({ sheet, onClose }: { sheet: OpenSheet; onClose():
     <DocumentSources current={sheet.id} selected={sources} onChange={setSources}/>
     {preview && <article className="cp-doc-preview" aria-label={t("copilot.sheetAi.generate.preview")}>
       <h4>{preview.plan.title}</h4>
-      {preview.plan.summary && <p className="cp-plan-note">{preview.plan.summary}</p>}
+      {preview.plan.summary && <div className="cp-plan-note"><ReadOnlyAnswer text={preview.plan.summary}/></div>}
       <table className="cp-table-preview">
         <thead><tr>{preview.plan.headers.map((header, i) => <th key={i}>{header}</th>)}</tr></thead>
         <tbody>{preview.plan.rows.slice(0, 12).map((row, r) => <tr key={r}>{row.map((val, c) => <td key={c}>{displayCell(val)}</td>)}</tr>)}</tbody>
@@ -273,7 +274,7 @@ export function SheetRevise({ sheet, onClose }: { sheet: OpenSheet; onClose(): v
       <textarea rows={3} value={instructions} maxLength={4000} disabled={Boolean(busy)} placeholder={t("copilot.sheetAi.revise.example")} onChange={(event) => setInstructions(event.target.value)}/>
     </label>
     {preview && <article className="cp-doc-preview" aria-label={t("copilot.sheetAi.revise.preview")}>
-      <p>{preview.summary}</p>
+      <ReadOnlyAnswer text={preview.summary}/>
       {preview.edits.map((block, index) => <div key={index} className="cp-edit-block">
         <p className="cp-plan-note"><code>{block.cell}</code></p>
         <table className="cp-table-preview">

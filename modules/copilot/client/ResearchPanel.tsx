@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ReadOnlyAnswer } from "./Answer";
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
@@ -103,10 +104,10 @@ export function ResearchPanel() {
           {active.exportedFileId && <a className="cp-link" href={`#/d/${active.exportedFileId}`}>{t("copilot.bp29.research.openDoc")}</a>}
         </div>
       </div>
-      <p>{active.summary}</p>
+      <ReadOnlyAnswer text={active.summary}/>
       {active.sections.map((sec, idx) => <div key={idx} className="cp-bp-section">
         <h4>{sec.heading}</h4>
-        <p>{sec.body}</p>
+        <ReadOnlyAnswer text={sec.body}/>
       </div>)}
       {active.citations.length > 0 && <div className="cp-bp-section">
         <h4>{t("copilot.bp29.research.citations")}</h4>

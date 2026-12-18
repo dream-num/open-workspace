@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState, type FormEvent } from "react";
+import { ReadOnlyAnswer } from "./Answer";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   notebookBriefKinds,
   type KnowledgePassage, type KnowledgeSearchPage, type NotebookAskResult, type NotebookBriefKind,
@@ -19,16 +20,6 @@ interface QaTurn {
 interface ModelStatus {
   ready: boolean;
   reason?: string;
-}
-
-function CitedText({ text, onSelect }: { text: string; onSelect(citationNumber: number): void }) {
-  const parts = text.split(/(\[\d+\])/g);
-  return <>{parts.map((part, idx) => {
-    const match = /^\[(\d+)\]$/.exec(part);
-    if (!match) return <Fragment key={idx}>{part}</Fragment>;
-    const num = Number(match[1]);
-    return <button key={idx} type="button" className="nb-cite-pill" onClick={() => onSelect(num)}>{part}</button>;
-  })}</>;
 }
 
 function CitationList({ citations, highlighted }: { citations: NotebookCitation[]; highlighted?: number }) {
@@ -372,7 +363,7 @@ export default function Notebooks({ initialId }: { initialId?: string }) {
                       )}
                       {turn.result.found && turn.result.answer ? (
                         <>
-                          <p className="nb-qa-a"><CitedText text={turn.result.answer} onSelect={setHighlightedCitation}/></p>
+                          <div className="nb-qa-a"><ReadOnlyAnswer text={turn.result.answer} onCitation={setHighlightedCitation}/></div>
                           <CitationList citations={turn.result.citations} highlighted={highlightedCitation}/>
                         </>
                       ) : <p className="nb-muted">{t("copilot.notebooks.noAnswer")}</p>}
@@ -413,7 +404,7 @@ export default function Notebooks({ initialId }: { initialId?: string }) {
                         <span className="nb-badge">{note.kind in briefLabels ? t(briefLabels[note.kind as NotebookBriefKind]) : note.kind}</span>
                         <strong>{note.title}</strong>
                       </div>
-                      <p className="nb-note-body"><CitedText text={note.content} onSelect={setHighlightedCitation}/></p>
+                      <div className="nb-note-body"><ReadOnlyAnswer text={note.content} onCitation={setHighlightedCitation}/></div>
                       <CitationList citations={note.citations} highlighted={highlightedCitation}/>
                     </article>
                   ))}

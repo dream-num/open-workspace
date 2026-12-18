@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ReadOnlyAnswer } from "./Answer";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
@@ -70,7 +71,7 @@ export function BriefingPanel() {
           <h3>{t("copilot.bp29.briefing.forDay", { day: briefing.day })}</h3>
           <span className="cp-bp-badge">{t(briefing.spoken ? "copilot.bp29.briefing.spokenReady" : "copilot.bp29.briefing.textOnly")}</span>
         </div>
-        <p>{briefing.summary}</p>
+        <ReadOnlyAnswer text={briefing.summary}/>
 
         {briefing.spoken && briefing.audio && briefing.audioMediaType
           ? <div className="cp-bp-audio">
@@ -82,7 +83,7 @@ export function BriefingPanel() {
 
         <div className="cp-bp-section">
           <h4>{t("copilot.bp29.briefing.script")}</h4>
-          <p className="cp-bp-answer">{briefing.script}</p>
+          <div className="cp-bp-answer"><ReadOnlyAnswer text={briefing.script}/></div>
         </div>
 
         {briefing.highlights.length > 0 && <div className="cp-bp-section">

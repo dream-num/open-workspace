@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ReadOnlyAnswer } from "./Answer";
 import type { DriveOrganizeApplyResult, DriveOrganizePlan } from "@open-workspace/core/drive-ai";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -106,7 +107,7 @@ export function DriveOrganizePanel({ target, unavailableReason, onClose }: {
     {previewing && <p role="status">{t("copilot.driveOrganize.previewing")}</p>}
 
     {plan && <article className="cp-spoken-card" aria-label={t("copilot.driveOrganize.previewCard")}>
-      <p className="cp-drive-answer"><UserText>{plan.summary}</UserText></p>
+      <div className="cp-drive-answer"><ReadOnlyAnswer text={plan.summary}/></div>
       {plan.newFolders.length > 0 && <div className="cp-drive-subblock">
         <p className="cp-plan-note">{t("copilot.driveOrganize.newFolders")}</p>
         <ul className="cp-spoken-sections">

@@ -1,14 +1,19 @@
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useId, useMemo, useState } from "react";
+import { Children, createContext, lazy, memo, Suspense, useContext, useEffect, useId, useMemo, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
+import remarkMath from "remark-math";
 import remarkGfm from "remark-gfm";
+import "./answer-visual.css";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Card } from "@open-workspace/client-core/ui/Card";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { Check, Copy } from "@open-workspace/client-core/ui/icons";
 import { TextArea } from "@open-workspace/client-core/ui/TextArea";
-import { answerBlock, answerText } from "@open-workspace/copilot-contracts";
-import { fenceJson, indentJson, isJsonContainer } from "./answer-code";
+import { routes } from "@open-workspace/core/api";
+import { documentRoute } from "@open-workspace/core/navigation";
+import { isImageAttachment } from "./AttachmentCards";
+import { answerBlock, answerText, visualText, type RunAttachment, type Visual } from "@open-workspace/copilot-contracts";
+import { answerMarkdown, indentJson, isJsonContainer } from "./answer-code";
 
 export const InsertReply = createContext<((reply: string) => void) | undefined>(undefined);
 
@@ -82,6 +87,24 @@ function ReplyChoices({ options }: { options: string[] }) {
 }
 
 const TaskLabel = createContext("");
+const Illustrations = createContext<RunAttachment[] | undefined>(undefined);
+const Formula = lazy(() => import("./Formula").catch(() => ({ default: ({ expression }: { expression: string }) => <>{expression}</> })));
+const Diagram = lazy(() => import("./Diagram").catch(() => ({ default: ({ fallback }: { fallback: React.ReactNode }) => <>{fallback}</> })));
+const AnswerVisual = lazy(() => import("./AnswerVisual").catch(() => ({ default: ({ view }: { view: Visual }) => <div className="cp-plain-block">{visualText(view)}</div> })));
+const PagePreview = lazy(() => import("./PagePreview").catch(() => ({ default: ({ html }: { html: string }) => <CodeBlock language="html" source={html} complete/> })));
+
+export function AnswerImage({ src, alt, caption }: { src?: string; alt: string; caption?: boolean }) {
+  const files = useContext(Illustrations);
+  const [failed, fail] = useState(false);
+  const index = /^#attachment-([1-9]\d?)$/.exec(src ?? "");
+  const file = index ? files?.[Number(index[1]) - 1] : files?.find(f => src === "#" + documentRoute(f.id));
+  if (failed || !file || (file.state && file.state !== "ok") || !isImageAttachment(file)) return <>{alt}</>;
+  return <a className="cp-illustration" href={"#" + documentRoute(file.id)} target="_blank" rel="noopener noreferrer">
+    <img src={routes.fileContent(file.id)} alt={alt || file.name} loading="lazy" onError={() => fail(true)}/>
+    {caption && <span>{alt || file.name}</span>}
+  </a>;
+}
+
 const components: Components = {
   a: ({ href, children, title }) => {
     if (!href) return <>{children}</>;
@@ -89,7 +112,7 @@ const components: Components = {
     return <a href={href} title={title} {...(file && { target: "_blank", rel: "noopener noreferrer" })}>{children}</a>;
   },
   // An untrusted answer cannot fetch a tracking pixel. Attachments have their own permission-checked viewer.
-  img: ({ alt }) => <>{alt}</>,
+  img: ({ src, alt }) => <AnswerImage src={typeof src === "string" ? src : undefined} alt={alt ?? ""} caption/>,
   table: ({ children }) => <div className="cp-answer-table" tabIndex={0}><table>{children}</table></div>,
 };
 
@@ -110,30 +133,82 @@ const checklist: Components = {
   },
 };
 
+function inlineMath(expression: string) {
+  // Currency ranges like "$5 to $9" must keep both signs.
+  if (!expression || /\s$/.test(expression)) return "$" + expression + "$";
+  return <Suspense fallback={expression}><Formula expression={expression}/></Suspense>;
+}
+
+type AnswerProps = {
+  text: string;
+  complete: boolean;
+  scoped: boolean;
+  attachments?: RunAttachment[];
+  onCitation?(number: number): void;
+};
+
 /** Keep renderer identities stable across composer edits so local drafts and check marks survive. */
-export const Answer = memo(function Answer({ text, scoped, complete }: { text: string; scoped: boolean; complete: boolean }) {
-  const markdown = complete ? fenceJson(text) : text;
-  const renderers = useMemo<Components>(() => ({
-    ...components,
-    ...(complete && !scoped && checklist),
-    pre: ({ node, children }) => {
-      const position = node?.position;
-      const code = node?.children[0];
-      const body = code?.type === "element" && code.children[0];
-      const classes = code?.type === "element" && code.properties.className;
-      const language = Array.isArray(classes) ? String(classes[0]).replace(/^language-/, "") : "";
-      if (!body || body.type !== "text") return <pre>{children}</pre>;
-      const source = body.value.replace(/\n$/, "");
-      const data = complete && isJsonContainer(source);
-      if (language.startsWith("workspace-")) {
-        const block = complete && !scoped && position ? answerBlock(markdown.slice(position.start.offset, position.end.offset)) : undefined;
-        if (block?.kind === "draft") return <EditableDraft initial={block.text}/>;
-        if (block?.kind === "choices") return <ReplyChoices options={block.options}/>;
-        if (!data) return <div className="cp-plain-block">{source}</div>;
-      }
-      const infer = !language || language === "text" || language === "plaintext" || language.startsWith("workspace-");
-      return <CodeBlock language={data && infer ? "json" : language} source={source} complete={complete}/>;
-    },
-  }), [markdown, complete, scoped]);
-  return <Markdown remarkPlugins={[remarkGfm]} components={renderers} disallowedElements={scoped ? ["a", "img"] : undefined} unwrapDisallowed>{markdown}</Markdown>;
+export const Answer = memo(function Answer({ text, scoped, complete, attachments, onCitation }: AnswerProps) {
+  const markdown = complete ? answerMarkdown(text, Boolean(onCitation)) : text;
+  const renderers = useMemo<Components>(() => {
+    const cited = (children: React.ReactNode) => Children.map(children, child => {
+      if (!onCitation || typeof child !== "string") return child;
+      return child.split(/(\[\d+\])/g).map((word, i) => {
+        const match = /^\[(\d+)\]$/.exec(word);
+        return match ? <button key={i} type="button" className="nb-cite-pill" onClick={() => onCitation(Number(match[1]))}>{word}</button> : word;
+      });
+    });
+    return {
+      ...components,
+      ...(onCitation && {
+        p: ({ children }) => <p>{cited(children)}</p>,
+        li: ({ children }) => <li>{cited(children)}</li>,
+        strong: ({ children }) => <strong>{cited(children)}</strong>,
+        em: ({ children }) => <em>{cited(children)}</em>,
+        td: ({ children }) => <td>{cited(children)}</td>,
+      }),
+      ...(complete && !scoped && checklist),
+      code: ({ children, className }) => complete && className?.includes("math-inline") && typeof children === "string"
+        ? inlineMath(children) : <code>{children}</code>,
+      pre: ({ node, children }) => {
+        const position = node?.position;
+        const code = node?.children[0];
+        const body = code?.type === "element" && code.children[0];
+        const classes = code?.type === "element" && code.properties.className;
+        const language = Array.isArray(classes) ? String(classes[0]).replace(/^language-/, "") : "";
+        if (!body || body.type !== "text") return <pre>{children}</pre>;
+        const source = body.value.replace(/\n$/, "");
+        const data = complete && isJsonContainer(source);
+        const fenced = position && markdown.slice(position.start.offset, position.end.offset);
+        const fallback = <CodeBlock language={language} source={source} complete={complete}/>;
+        if (complete && language === "math" && Array.isArray(classes) && classes.includes("math-display")) {
+          return <Suspense fallback={source}><Formula expression={source} display/></Suspense>;
+        }
+        if (complete && language === "mermaid" && fenced?.endsWith("\n```")) {
+          return <Suspense fallback={fallback}><Diagram source={source} fallback={fallback}/></Suspense>;
+        }
+        if (language.startsWith("workspace-")) {
+          const block = complete && fenced ? answerBlock(fenced) : undefined;
+          if (block?.kind === "visual" && (!scoped || block.view.kind !== "form")) {
+            return <Suspense fallback={block.view.title}><AnswerVisual view={block.view}/></Suspense>;
+          }
+          if (!scoped && block?.kind === "page") return <Suspense fallback={fallback}><PagePreview html={block.html}/></Suspense>;
+          if (!scoped && block?.kind === "draft") return <EditableDraft initial={block.text}/>;
+          if (!scoped && block?.kind === "choices") return <ReplyChoices options={block.options}/>;
+          if (language === "workspace-html") return <CodeBlock language="html" source={source} complete={complete}/>;
+          if (!data) return <div className="cp-plain-block">{source}</div>;
+        }
+        const infer = !language || language === "text" || language === "plaintext" || language.startsWith("workspace-");
+        return data && infer ? <CodeBlock language="json" source={source} complete={complete}/> : fallback;
+      },
+    };
+  }, [markdown, complete, scoped, onCitation]);
+  return <Illustrations.Provider value={complete && !scoped ? attachments : undefined}>
+    <Markdown remarkPlugins={[remarkGfm, remarkMath]} components={renderers}
+      disallowedElements={scoped ? ["a", "img"] : undefined} unwrapDisallowed>{markdown}</Markdown>
+  </Illustrations.Provider>;
 });
+
+export function ReadOnlyAnswer({ text, onCitation }: Pick<AnswerProps, "text" | "onCitation">) {
+  return <div className="cp-answer"><div className="cp-text"><Answer text={text} onCitation={onCitation} complete scoped/></div></div>;
+}

@@ -338,7 +338,7 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
     <div className="cp-answer">
       {turn.parts.map((part, index) => part.kind === "step"
         ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step} labelKey={part.labelKey} scoped={scoped}/></ul>
-        : dismissed || preview ? null : <div key={part.message + index} className="cp-text">{review ? <span className="cp-passage">{part.text}</span> : <Answer text={part.text} scoped={scoped} complete={run.state === "done"}/>}</div>)}
+        : dismissed || preview ? null : <div key={part.message + index} className="cp-text">{review ? <span className="cp-passage">{part.text}</span> : <Answer text={part.text} attachments={run.attachments} scoped={scoped} complete={run.state === "done"}/>}</div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
       {preview && <Card className="cp-notice-card cp-review">
         <p className="cp-notice-title"><preview.icon size={20} aria-hidden/>{preview.label}</p>

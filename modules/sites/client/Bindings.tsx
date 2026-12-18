@@ -24,7 +24,7 @@ type Role = (typeof roles)[number];
 interface Column { header: string; visible: boolean; type: BindingFieldType; role: Role }
 const RANGE = "range";
 /** A block of cells as people write one: the same in every language. */
-const EXAMPLE_RANGE = "A1:C20";
+const EXAMPLE_RANGE = "A1:D20";
 
 /** A name a page can declare from what a person called the data: `Device list` is `device-list`. */
 const nameFrom = (text: string) => {
@@ -77,7 +77,14 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
     setFailure("");
     void readHeaders(book, of).then((headers) => {
       setColumns(headers.map((header) => ({ header, visible: true, type: "text", role: "visitor" })));
-      if (dashboard) setMapping(labels.map(label => headers.includes(label) ? label : ""));
+      if (dashboard) {
+        // The sample workbook keeps its English headers when the interface language changes.
+        setMapping(labels.map((label, index) => {
+          if (headers.includes(label)) return label;
+          const sample = sampleColumns[dashboard][index];
+          return headers.includes(sample) ? sample : "";
+        }));
+      }
       if (!name) setName(nameFrom(called));
       if (!headers.length) setFailure(t("sites.bound.noHeaders"));
     }, fail);

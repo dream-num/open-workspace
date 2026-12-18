@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import { resetPreferences, setLanguage } from "./support/localization";
 
 async function capability<T>(request: APIRequestContext, id: string, input: object): Promise<T> {
   const response = await request.post(`/workspace-api/capabilities/${id}`, { data: input });
@@ -85,6 +86,33 @@ test("a dashboard maps existing sheet columns, includes later pages and clears i
   await expect(totals).toHaveCount(0);
   await capability(request, "office.sheet.write", { id: sheet.id, cell: "D203", rows: [[450]] });
   await expect(totals.first()).toHaveText("450", { timeout: 15_000 });
+});
+
+test("a localized editor recognizes English dashboard columns and keeps the binding across language changes", async ({ page, request }) => {
+  test.slow();
+  const name = `Sales ${Date.now().toString(36)}`;
+  await capability(request, "office.document.create", {
+    kind: "sheet", name, rows: [["Channel", "Refunds", "Month", "Sales"], ["Direct", 50, "2026-04", 800]],
+  });
+  const frame = page.locator("iframe.ss-frame").contentFrame();
+  await setLanguage(request, "zh-CN");
+  try {
+    const site = await capability<{ id: string }>(request, "sites.project.create", { name, template: "revenue" });
+    await page.goto(`/#/file/${site.id}`);
+    await expect(frame.getByRole("heading", { name: "Revenue report" })).toBeVisible();
+    await page.getByRole("button", { name: "关联表格", exact: true }).click();
+    const bind = page.getByRole("dialog", { name: "显示表格中的数据" });
+    await bind.getByLabel("电子表格", { exact: true }).click();
+    await page.getByRole("option").filter({ hasText: name }).dblclick();
+    await bind.getByLabel("数据", { exact: true }).selectOption("range");
+    await bind.getByLabel("范围", { exact: true }).fill("A1:D20");
+    await bind.getByRole("button", { name: "读取列" }).click();
+    await expect(bind.getByRole("combobox", { name: "退款额" })).toHaveValue("Refunds");
+    await bind.getByRole("button", { name: "绑定", exact: true }).click();
+    await expect(frame.getByRole("status").first()).toHaveText("Linked sheet", { timeout: 45_000 });
+  } finally { await resetPreferences({ request }); }
+  await page.reload();
+  await expect(frame.locator(".metrics strong").first()).toHaveText("$750", { timeout: 15_000 });
 });
 
 test("employee services can be found from the gallery and searched after publication", async ({ page, request }) => {

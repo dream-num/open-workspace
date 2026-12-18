@@ -42,6 +42,44 @@ The Groups app lets people find and join collaboration groups, set subscriptions
 
 For GRP-001 to GRP-012, the list uses the interface pack's checkbox, including its mixed state, and marks selected rows. The three creation steps show progress. On narrow screens a view selector replaces the side navigation. In the workspace build at 1440 px wide, a two-line row with a subscription selector measures 49 px in Google and 53 px in Slack. Both use a 44 px column header. At 320 px wide the view selector row measures 40 px in Google and 36 px in Slack. These are workspace measurements. The Google reference above covers desktop only.
 
+### Group discovery and settings
+
+The toolbar shows the number of matches and the current range above 50 results. Selection applies to groups on the current page that can receive email. A bulk subscription change shows how many groups were updated. If an update fails, the unfinished groups stay selected for another attempt. Search and filters can be cleared together from an empty result.
+
+The creation steps and Settings share controls for membership, posting and archive access. Settings shows email delivery separately and sends only the fields that changed. Cancel restores the saved values. In Admin, an incomplete visual rule disables preview and save until all conditions are complete. See the [Groups workspace scenarios](../../tests/groups-workspace.spec.ts).
+
+### Group avatars
+
+Group lists, headers and preview cards share the group picture. By default the collage uses up to nine distinct people from the reader's directory card, including visible members of nested groups. An empty or private roster uses the group icon. Only groups in view request their cards.
+
+The creation form and group settings accept PNG, JPEG and WebP images up to 5 MB. The editor centers the crop and previews the 96 × 96 px thumbnail before saving. Managers can restore the member collage. Cancel discards the preview. [Group pictures](../../modules/organization/DESIGN.md#group-pictures) describes the storage and programmatic controls.
+
+### Collaborative inbox
+
+The conversation list shows the author, assignee, message count and an icon with a status label. The selected thread groups status, assignment and notes below the subject. Managers can search for an assignee by name or email. Managers and the assignee can change status and edit a resolution note. The note editor opens on demand. A manager can preview pending topics in Moderation and review pending replies in the thread.
+
+Google uses a bordered reading pane and a left-aligned send action. Slack uses compact message headers, a shaded reply header and a green send action on the right. Both use the interface pack's filter chips. The assignee search supports the arrow keys, Enter to select and Escape to close. Both reply areas support emoji and Ctrl+Enter or ⌘+Enter to send. Each thread keeps its own draft while the tab stays open. Closing a new conversation with unsent text asks for confirmation. At 740 px of available width or less, the thread replaces the list. Going back returns focus to the conversation that opened it.
+
+The following heights are from Open Workspace in Chrome at 1360 × 840 CSS pixels. The browser tests also compare adjacent controls after an assignee picture loads.
+
+| Control | Google pack | Slack pack |
+| --- | ---: | ---: |
+| Roster and inbox filters | 32 px | 30 px |
+| Status, assignee and note actions | 32 px | 28 px |
+| Send and emoji actions | 40 px | 36 px |
+
+### People in Groups
+
+For GRP-002, GRP-008 and PEO-002, Groups and Admin use one roster for direct and expanded membership. Search matches names and addresses in the current view. Switching between the two views preserves the query. Expanded membership shows how each person belongs. Removing a member or leaving a group asks for confirmation.
+
+The group icon opens the shared group card (PEO-009) while the group name links to its page. The same card opens from the source label in expanded membership. Only members the directory allows the viewer to see appear in the card.
+
+These are Open Workspace measurements in Chrome. At 1440 × 900 in the Google pack, a direct member has a 32 px picture, a 10 px gap before the name and a 36 px removal control. At 700 px of roster width or less the email, role and actions stack within the record. The group section selector replaces the horizontal tabs at 740 px of content width or less. At 320 × 844 the [shared person card](README.md#people) fits inside the viewport. Hover, focus or click on either the picture or the name to open it. Person photos load in batches. The full profile loads on interaction.
+
+The same trigger identifies invitees, applicants, discussion and moderation authors, inbox assignees, dynamic group matches and people affected by a Chat sync. External mail senders have no workspace profile. See the [Groups browser scenarios](../../tests/groups-business.spec.ts) and the [dynamic group preview](../../tests/bp57-dynamic-access.spec.ts).
+
+### Access review
+
 In Admin, Access review shows a person's effective role, sources and a disclosure for the operations the app supports. Selecting a resource opens the same calculation across active members. A grant to a group remains visible in the subject view even when another rule prevents access. Public links appear separately, without credentials. The review stage uses the pack's tabs, avatar shape and surface colors. The resource type opens the technical identifier when the resource has a name. Allowed and blocked actions expand across the whole table, side by side when two 320 px columns fit, with the reason alongside each restriction. The action list uses 5 px vertical padding per row. At 760 px and below the table stacks into records with 5 px by 12 px cell padding. Both interface packs use the same results. Slack also offers Admin in More to authorized users who want it in their rail.
 
 ## Optional Chat spaces

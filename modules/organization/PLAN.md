@@ -74,6 +74,10 @@ Check names, pictures and active roles in one snapshot for Chat. Compare suspend
 
 - [x] Separate collaboration groups, automatic department groups and policy assignments. Verify both interface packs and optional Admin pinning. See `tests/groups-business.spec.ts` and `tests/groups-workspace.spec.ts`.
 
+## BP25. Group identity and collaborative inbox
+
+- [x] GRP-001 to GRP-012, PEO-002 and PEO-009 (discuss and carry out). Use the same membership views and directory cards in Groups and Admin. Store the optional thumbnail with the group on both databases. Exercise assignment, moderation, replies and mobile navigation in the [business](../../tests/groups-business.spec.ts) and [workspace](../../tests/groups-workspace.spec.ts) suites.
+
 ## Collaboration groups in Chat spaces
 
 - [x] GRP-001, CHAT-003/004 (discuss and review). [Decision 0120](../../docs/decisions/0120-group-space-membership.md) covers opt-in linking, admission, multiple sources and exclusive sync. The two-store HTTP and MCP scenarios are in [group-spaces.test.ts](../../apps/api/src/group-spaces.test.ts). [groups-business.spec.ts](../../tests/groups-business.spec.ts) covers the two interface packs and direct and group-only accounts.

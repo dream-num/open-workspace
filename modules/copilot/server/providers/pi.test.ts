@@ -483,6 +483,18 @@ test("pi keeps a provider preface out of the completed event and stored answer",
   assert.deepEqual(events.filter(event => event.type === "text.done").map(event => event.text), ["Ready."]);
 });
 
+test("ordinary chat streams the first words and withholds split reasoning markers", async () => {
+  for (const prefix of ["", "  <think>Notes</think>\n", "</think>\n"]) {
+    const { models } = scriptedModels([{ text: prefix + "Ready to start.", delayMs: 2 }]);
+    const { hooks, events } = recorder();
+    const result = await piProvider(models).start({ system: "S", history: [], prompt: "Hello", use: "copilot.chat", maxTurns: 2, context }, [], hooks).done;
+    const pieces = events.flatMap(event => event.type === "text.delta" ? [event.delta] : []);
+    assert.equal(result.answer, "Ready to start.");
+    assert.equal(pieces.join(""), result.answer);
+    assert.ok(pieces.length > 1);
+  }
+});
+
 test("a factual edit keeps code, data and local actions outside the model's writable text", async () => {
   const prompt = "Two shipments are pending. Tell the recipient what we know.";
   const chart = '```workspace-view\n{"kind":"bar","title":"Queue","labels":["Pending"],"series":[{"name":"Orders","values":[2]}]}\n```';

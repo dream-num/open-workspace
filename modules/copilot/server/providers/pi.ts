@@ -172,16 +172,26 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         open.text += delta;
         stream.push({ type: "text_delta", contentIndex: partial.content.indexOf(open), delta, partial });
       };
-      // A reasoning marker may span several chunks. Hold a short prefix for
-      // compatible providers that return a standalone closing marker too.
+      // Inspect the first batch together, including delimiters split across
+      // chunks. Waiting for a fixed text length makes short replies impossible
+      // to stop once their first words appear.
       let prefix = "";
       let streaming = task.use !== "copilot.chat";
+      let scheduled = false;
       const forward = (delta: string) => {
         if (streaming) return add(delta);
         prefix += delta;
-        if (prefix.length < 96 || prefix.trimStart().startsWith("<think>")) return;
-        streaming = true;
-        add(answerBody(prefix));
+        if (scheduled) return;
+        scheduled = true;
+        queueMicrotask(() => {
+          scheduled = false;
+          const start = prefix.trimStart();
+          if ("<think>".startsWith(start) || "</think>".startsWith(start)) return;
+          const visible = answerBody(prefix);
+          if (!visible) return;
+          streaming = true;
+          add(visible);
+        });
       };
       try {
         let messages = modelMessages(transcript.messages);

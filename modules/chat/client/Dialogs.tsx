@@ -10,6 +10,7 @@ import type { Recipient } from "@open-workspace/core/recipient";
 import { FileAccessDialog } from "@open-workspace/client-core/files/FileAccessDialog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import type { FileAccessCheck } from "@open-workspace/core/file-sending";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { chatApi, openRecipient, type FileCheck, type Member } from "./api";
@@ -324,8 +325,8 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
         {conversation.may.manageRoles.allowed && member.id !== me && !member.external && <button type="button" className="text-button"
           onClick={() => void act(() => chatApi.setRole(conversation.id, member.id, member.role === "manager" ? "member" : "manager"))}>
           {member.role === "manager" ? t("chat.removeManager") : t("chat.makeManager")}</button>}
-        {conversation.may.manageRoles.allowed && member.id !== me && !member.external && <button type="button"
-          className="text-button" onClick={() => setSuccessor(member)}>{t("chat.transferOwner")}</button>}
+        {conversation.may.manageRoles.allowed && member.id !== me && !member.external && <Button variant="text" size="sm"
+          onClick={() => setSuccessor(member)}>{t("chat.transferOwner")}</Button>}
         {conversation.may.removeMembers.allowed && member.id !== me && !member.isOwner &&
           (member.role !== "manager" || conversation.may.manageRoles.allowed) && <button type="button" className="text-button"
           onClick={() => void act(() => chatApi.removeMember(conversation.id, member.id))}>{t("chat.removeFromSpace")}</button>}
@@ -334,11 +335,11 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
     {successor && conversation.may.manageRoles.allowed && <div>
       <p role="status">{t("chat.confirmOwner", { name: successor.name })}</p>
       <div className="dialog-actions">
-        <button type="button" className="text-button" onClick={() => setSuccessor(undefined)}>{t("chat.cancel")}</button>
-        <button type="button" className="primary" onClick={() => {
+        <Button variant="text" onClick={() => setSuccessor(undefined)}>{t("chat.cancel")}</Button>
+        <Button variant="filled" onClick={() => {
           setSuccessor(undefined);
           void act(() => chatApi.setRole(conversation.id, successor.id, "owner"));
-        }}>{t("chat.transferOwner")}</button>
+        }}>{t("chat.transferOwner")}</Button>
       </div>
     </div>}
     {error && <p className="ch-error" role="alert">{error}</p>}

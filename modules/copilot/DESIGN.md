@@ -161,6 +161,10 @@ Copilot asks identity for one thing, as before: the agent's account. The account
 
 ## Interface
 
+For COP-09 a successful Office creation or export can include `outputFile` on its step and `tool.ended` event. For a queued export this is the saved copy returned when its task finishes. The panel, full page and private conversation use this ID to resolve the current Drive file. An answer link alone cannot create a card. A standalone link to the same file yields to the card while references inside sentences remain in place. Older turns without an ID keep their links.
+
+The card opens the file in another tab. Its actions start an unsent Mail or Chat draft. The destination composer owns recipient access checks and sending. Neither file bytes nor access grants are part of the handoff.
+
 ### Interactive answers and private notices (COP-08, COP-11, WSA-025)
 
 The panel, full page and private Chat render the same Markdown answer. The [prompt](server/prompt.ts) describes a small set of local controls. The [reader](contracts/answer.ts) recognizes four complete triple-backtick blocks. `workspace-draft` contains editable plain text. For an explicit request to write back, an isolated, unlabeled block of prose with a greeting can also open as a local draft. `workspace-choices` contains two or three distinct replies on separate lines, each limited to 80 characters to keep buttons compact. The number of replies follows [Google Chat's guidance for cards](https://developers.google.com/workspace/chat/audience). Ordinary Markdown task lists provide local checkboxes. Editors that require replacement text, background jobs and calls keep their existing output formats.

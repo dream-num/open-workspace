@@ -1,5 +1,5 @@
 import { Children, createContext, lazy, memo, Suspense, useContext, useEffect, useId, useMemo, useState } from "react";
-import Markdown, { type Components } from "react-markdown";
+import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkMath from "remark-math";
 import remarkGfm from "remark-gfm";
 import "./answer-visual.css";
@@ -147,17 +147,28 @@ function inlineMath(expression: string) {
   return <Suspense fallback={expression}><Formula expression={expression}/></Suspense>;
 }
 
+// A model may decorate a standalone file link with an icon or emphasis.
+// Keep paragraphs that add an explanation or refer to a different file.
+function isDeliveryLink(node: ExtraProps["node"], outputs: string[]): boolean {
+  const content = node?.children.filter(child => child.type !== "text" || !/^[\s\p{Extended_Pictographic}\uFE0F\u200D]*$/u.test(child.value));
+  const only = content?.length === 1 && content[0];
+  if (!only || only.type !== "element") return false;
+  if (only.tagName === "strong" || only.tagName === "em") return isDeliveryLink(only, outputs);
+  return only.tagName === "a" && outputs.some(id => only.properties.href === "#" + documentRoute(id));
+}
+
 type AnswerProps = {
   text: string;
   prompt?: string;
   complete: boolean;
   scoped: boolean;
   attachments?: RunAttachment[];
+  outputs?: string[];
   onCitation?(number: number): void;
 };
 
 /** Keep renderer identities stable across composer edits so local drafts and check marks survive. */
-export const Answer = memo(function Answer({ text, prompt, scoped, complete, attachments, onCitation }: AnswerProps) {
+export const Answer = memo(function Answer({ text, prompt, scoped, complete, attachments, outputs, onCitation }: AnswerProps) {
   const images = complete && !scoped && attachments?.every(isImageAttachment) ? attachments.length : 0;
   const body = answerBody(text);
   const content = complete && !scoped && prompt ? recoverControl(body, prompt) : body;
@@ -172,6 +183,9 @@ export const Answer = memo(function Answer({ text, prompt, scoped, complete, att
     });
     return {
       ...components,
+      ...(outputs?.length && {
+        p: ({ node, children }) => isDeliveryLink(node, outputs) ? null : <p>{children}</p>,
+      }),
       ...(onCitation && {
         p: ({ children }) => <p>{cited(children)}</p>,
         li: ({ children }) => <li>{cited(children)}</li>,
@@ -220,7 +234,7 @@ export const Answer = memo(function Answer({ text, prompt, scoped, complete, att
         return data && infer ? <CodeBlock language="json" source={source} complete={complete}/> : fallback;
       },
     };
-  }, [markdown, complete, scoped, onCitation]);
+  }, [markdown, complete, scoped, onCitation, outputs]);
   return <Illustrations.Provider value={complete && !scoped ? attachments : undefined}>
     <Markdown remarkPlugins={[remarkGfm, remarkMath]} components={renderers}
       disallowedElements={scoped ? ["a", "img"] : undefined} unwrapDisallowed>{markdown}</Markdown>

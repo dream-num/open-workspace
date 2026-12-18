@@ -248,6 +248,7 @@ test("a private reply keeps the edited answer after reload and folds tool diagno
     await composer.press("Enter");
     const turn = page.locator(".cp-turn").last();
     await expect(turn.getByText(text, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(turn.locator(".cp-output")).toHaveCount(0);
     const step = turn.locator(".cp-step-failed");
     await expect(step.locator(".cp-step-outcome")).toHaveText("Failed");
     const diagnostic = step.locator(".cp-step-diagnostic");
@@ -262,6 +263,87 @@ test("a private reply keeps the edited answer after reload and folds tool diagno
     await info.attach("failed-step-details", { body: await turn.screenshot(), contentType: "image/png" });
   } finally {
     await server.stop();
+    await model.close();
+  }
+});
+
+test("a saved workbook opens in an unsent space or mail draft (COP-09, CHAT-041, MAIL-050)", async ({ page }, info) => {
+  test.setTimeout(150_000);
+  const server = await freshServer(WITH_AI + ",chat", "embedded");
+  const model = await startModelStub();
+  const mail = await firstDayInbox();
+  try {
+    const call = await prepareSecretary(page, server, model);
+    for (const [key, value] of [["mode", "test"], ["url", mail.url], ["secret", mail.secret]]) {
+      await call("admin.setting.change", { key: "mail.native." + key, value, expectedVersion: 0 });
+    }
+    const room = await call("chat.conversation.create", { kind: "space", name: "Product review", people: [] });
+    const prompt = "Make an editable workbook with the pilot stock counts.";
+    const name = "Pilot stock";
+    const rows = [["Item", "North", "South", "Total"], ["Sensor", 6, 15, "=B2+C2"], ["Cable", 23, 18, "=B3+C3"]];
+    await page.request.post(`http://127.0.0.1:${model.port}/stub/script`, { data: { model: "gpt-4.1", responses: [
+      { promptIncludes: prompt, toolCalls: [{ name: "office_document_create", arguments: { kind: "sheet", name, rows } }] },
+      { promptIncludes: prompt, text: "The workbook is in Drive.\n\n\u{1F4C4} **[Pilot stock](#/file/pending)**" },
+    ] } });
+    await page.goto(server.origin + "/#/chat/agent");
+    const composer = page.getByRole("textbox", { name: /^Ask / });
+    await composer.fill(prompt);
+    await composer.press("Enter");
+    const card = page.locator(".cp-output");
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    const [book] = (await call("drive.file.search", { query: name })).files;
+    await expect(page.locator(".cp-turn .cp-text a")).toHaveCount(1);
+    await expect(card.getByRole("link")).toHaveAttribute("href", "#/file/" + book.id);
+    const ready = (await (await page.request.get(server.origin + "/workspace-api/server")).json()).modules.covers?.ready;
+    if (ready) await expect(card.locator("img")).toBeVisible({ timeout: 60_000 });
+    else await expect(card.locator(".ph-thumb-sheet")).toContainText("Sensor");
+    await info.attach("workbook", { body: await card.screenshot(), contentType: "image/png" });
+    const release = Promise.withResolvers<void>();
+    const self = "**/capabilities/chat.conversation.self";
+    await page.route(self, async route => {
+      const response = await route.fetch();
+      await release.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await card.getByRole("button", { name: "Forward to chat" }).click();
+    const picker = page.getByRole("dialog", { name: "Find a chat" });
+    await Promise.all([page.waitForRequest(self), picker.getByRole("option").getByText("Me", { exact: true }).click()]);
+    const returned = page.waitForResponse(self);
+    await picker.getByRole("button", { name: "Cancel" }).click();
+    release.resolve();
+    await returned;
+    await card.getByRole("button", { name: "Forward to chat" }).click();
+    await picker.getByRole("combobox").fill("Product review");
+    await expect(picker.getByRole("option").filter({ hasText: "Product review" })).toBeVisible();
+    await info.attach("space-picker", { body: await picker.screenshot(), contentType: "image/png" });
+    await picker.getByText("Product review", { exact: true }).first().click();
+    await expect(page).toHaveURL(server.origin + "/#/chat/c/" + room.id);
+    await expect(page.locator(".ch-queue-item")).toHaveAttribute("data-file-name", name);
+    await info.attach("space-draft", { body: await page.screenshot(), contentType: "image/png" });
+    await page.goto(server.origin + "/#/chat/c/" + room.id + "?fileDraft=untrusted");
+    await page.reload();
+    await expect(page.locator(".ch-field").first()).toBeVisible();
+    await expect(page.locator(".ch-queue-item")).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(server.origin + "/#/chat/agent");
+    await expect(card).toBeVisible();
+    expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await info.attach("workbook-mobile", { body: await page.screenshot(), contentType: "image/png" });
+    await card.getByRole("button", { name: "Email" }).click();
+    const draft = page.locator(".ml-composer");
+    await expect(draft.getByPlaceholder("Subject")).toHaveValue(name);
+    await expect(draft.locator(".ml-compose-card .ml-file-name")).toHaveText(name);
+    await expect(draft.getByRole("textbox", { name: "To", exact: true })).toHaveValue("");
+    await info.attach("mail-draft", { body: await page.screenshot(), contentType: "image/png" });
+    const label = await call("drive.label.definition.create", { name: "Restricted preview", fields: [], rules: { noDownload: true } });
+    await call("drive.file.label.set", { id: book.id, labelId: label.id });
+    await page.goto(server.origin + "/#/chat/agent");
+    await expect(card).toBeVisible();
+    await expect(card.locator(".cp-output-preview")).toHaveCount(0);
+    await info.attach("restricted-preview", { body: await card.screenshot(), contentType: "image/png" });
+  } finally {
+    await server.stop();
+    await mail.stop();
     await model.close();
   }
 });

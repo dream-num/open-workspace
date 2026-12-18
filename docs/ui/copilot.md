@@ -10,6 +10,14 @@ In the agent's meeting preparation settings, the employee can choose a short Cha
 
 ## Answers and private work cards
 
+### Generated Office files (COP-09)
+
+The preview follows [Chat's Drive cards](chat.md#a-space-and-its-threads-measured-on-2026-11-23). The private answer places the name and file type above the preview, with a separate row for starting a Mail or Chat draft. The title and cover share one link. The preview uses the width of the card and crops long pages at the bottom. Slides fit in full. While a cover is unavailable, the editor draws a miniature from the saved preview if the reader can see it.
+
+Chrome with the Google pack measured a 424px card in the 1440px conversation and a 350px card at 390px. Both have 16px corners and a 12px inset around the preview. A second line of title adds 20px. The [browser scenario](../../tests/agent-secretary.spec.ts) follows the file into both composers without sending it.
+
+### Private mail follow-up
+
 For COP-08, COP-11 and WSA-025, the renderer uses the 14px/24px answer text and 16px corners measured in Gemini in Docs below. [Google Chat interactive cards](https://developers.google.com/workspace/chat/design-interactive-card-dialog) inform the grouping of source, input and actions. Workspace adds a review step for outgoing mail. The following sizes were measured in Workspace Chrome with the Google pack on 2026-12-18. Google has no matching private approval workflow in the reference measurements.
 
 | Private mail follow-up | Desktop, 1440px wide | Phone layout, 390px wide |

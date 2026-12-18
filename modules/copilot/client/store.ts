@@ -69,7 +69,8 @@ function apply(turn: Turn, event: RunEvent): Turn {
       break;
     case "tool.ended":
       next.parts = next.parts.map((part) => part.kind === "step" && part.step.call === event.call
-        ? { ...part, step: { ...part.step, outcome: event.outcome, endedAt: event.at, ...(event.reason ? { reason: event.reason } : {}) } } : part);
+        ? { ...part, step: { ...part.step, outcome: event.outcome, endedAt: event.at, ...(event.reason ? { reason: event.reason } : {}),
+          ...(event.outputFile && { outputFile: event.outputFile }) } } : part);
       break;
     case "ask":
       next.ask = event.ask;

@@ -106,7 +106,7 @@ export const skinClasses: readonly string[] = [
   "ph-menu-button", "ph-owner", "ph-planned-body", "ph-planned-note", "ph-policy-note",
   "ph-recent", "ph-recent-head", "ph-recent-tools", "ph-scrim", "ph-search", "ph-select", "ph-separator",
   "ph-settings", "ph-sort-label", "ph-switch", "ph-template", "ph-template-badge", "ph-template-blank", "ph-template-caption",
-  "ph-template-empty", "ph-template-preview", "ph-template-row", "ph-template-tab", "ph-template-tabs", "ph-templates", "ph-templates-head", "ph-templates-inner", "ph-thumb",
+  "ph-template-choice", "ph-template-dialog", "ph-template-empty", "ph-template-filters", "ph-template-peek", "ph-template-picture", "ph-template-preview", "ph-template-row", "ph-template-tab", "ph-template-tabs", "ph-templates", "ph-templates-head", "ph-templates-inner", "ph-thumb",
   "ph-thumb-doc", "ph-thumb-plain", "ph-thumb-sheet", "ph-thumb-slide", "ph-thumb-tabs", "ph-width", "phone-drawer",
   "phone-drawer-head", "pinned", "placed", "planned", "popover", "popover-items", "popover-positioner", "popover-trigger", "pp-avatar", "pp-avatar-departed", "pp-badge",
   "pp-detail", "pp-end", "pp-field", "pp-heading", "pp-list", "pp-mentions", "pp-name", "pp-name-row", "pp-option", "pp-popup",

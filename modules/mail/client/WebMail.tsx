@@ -33,7 +33,8 @@ import { AddMailbox } from "./AddMailbox";
 import { detectMailBrand } from "./provider-brands";
 import { MailProviderMark } from "./ProviderMark";
 import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
-import { Composer, type ComposerHandle } from "./Composer";
+import { takeFileDraft } from "@open-workspace/client-core/files/draft";
+import { Composer, driveCard, type ComposerHandle } from "./Composer";
 import { parseMailPartAnchorQuery, resolveMailPartTarget } from "./knowledge-navigation";
 import { MailAiPanel } from "./MailAiPanel";
 import { ThreadAiTools } from "./MailAiWidgets";
@@ -750,7 +751,10 @@ export default function WebMail({ app, route }: AppPageProps) {
   useEffect(() => () => { openingDraft.current++; }, [address]);
   useEffect(() => {
     if (!place.mailbox && address && mailboxes) {
-      const rawQuery = splitRouteQuery(route)[1];
+      const file = takeFileDraft("/mail");
+      if (file && current?.rights.sendAs) void composeRef.current({ subject: file.name, cards: [driveCard(file)] });
+      else if (file) setNotice(t("mail.web.readOnly"));
+      const rawQuery = file ? "" : splitRouteQuery(route)[1];
       const suffix = rawQuery ? `?${rawQuery}` : "";
       location.replace(`${routeOf({ ...place, mailbox: address })}${suffix}`);
     }

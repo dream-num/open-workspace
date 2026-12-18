@@ -79,7 +79,7 @@ export interface ComposerHandle {
 
 const canAttachCopy = (file: WorkspaceFile) => file.kind === "upload" && !file.protected && can(file, "canDownload");
 
-function driveCard(file: WorkspaceFile): DraftCard {
+export function driveCard(file: WorkspaceFile): DraftCard {
   return { file: file.id, name: file.name, kind: file.kind, mediaType: file.mediaType, canAttach: canAttachCopy(file) };
 }
 

@@ -17,7 +17,7 @@ import { ToolInputError } from "./define.ts";
  */
 
 export type Base = ReturnType<FUniver["createBase"]>;
-type Table = Base["getTables"] extends () => (infer T)[] ? T : never;
+export type Table = Base["getTables"] extends () => (infer T)[] ? T : never;
 type Field = Table["getFields"] extends () => (infer F)[] ? F : never;
 
 export class BaseError extends ToolInputError {}
@@ -131,7 +131,7 @@ function fieldOf(table: Table, given: string): Field {
   return field;
 }
 
-const fieldView = (table: Table, field: Field) => {
+export const fieldView = (table: Table, field: Field) => {
   const options = optionsOf(field).map((option) => option.name);
   return { id: field.getId(), name: field.getName(), type: field.getType(), ...(field.getId() === table.getPrimaryFieldId() ? { primary: true } : {}), ...(options.length ? { options } : {}) };
 };

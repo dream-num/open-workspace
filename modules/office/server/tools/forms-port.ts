@@ -8,7 +8,6 @@ import type {
   BaseFieldKind,
   BaseRecordLocks,
   BaseSchemaSyncResult,
-  BaseTableFieldSummary,
   DesiredBaseField,
   LinkedSheetSyncRequest,
   OfficeFormsPort,
@@ -16,7 +15,7 @@ import type {
   ScopedBaseRecordWrite,
 } from "@open-workspace/server-core/office-tables";
 import type { Collaboration } from "../collaboration.ts";
-import { openBase, previewOf as basePreview, writeRecords } from "./bases.ts";
+import { fieldView, openBase, previewOf as basePreview, writeRecords, type Table } from "./bases.ts";
 import { kinds } from "./define.ts";
 import { officeEvents } from "./events.ts";
 import { keepResources, withUnitTurn, withUniver } from "./headless.ts";
@@ -54,6 +53,21 @@ const BASE_TYPE_MAP: Record<BaseFieldKind, BaseFieldType> = {
   email: BaseFieldType.Email,
   phone: BaseFieldType.Phone,
 };
+
+/** Never fall back to another table or a same-named column after a concurrent schema change. */
+function checkLinkedFields(table: Table | null | undefined, tableId: string | undefined, linked: DesiredBaseField[]) {
+  for (const item of linked) {
+    const field = item.fieldId && table?.getFieldById(item.fieldId);
+    if (table && table.getId() === tableId && field && field.getType() === BASE_TYPE_MAP[item.type]) {
+      if (!item.options?.length) continue;
+      const labels = new Set(fieldView(table, field).options);
+      if (item.options.every((label) => labels.has(label))) continue;
+    }
+    throw new WorkspaceError("conflict", "A linked field has changed. The form editor needs to select it again.", {
+      detail: { reason: "linked_field_changed" },
+    });
+  }
+}
 
 /** Reads persisted record-lock IDs from a Base snapshot's resources (never restricts reading). */
 export function readLockedRecords(snapshot: unknown): LockedRecordsMap {
@@ -259,21 +273,14 @@ export function createOfficeFormsPort(options: {
       return withUniver(license, { id: file.id, type: kinds.base }, (_api) => {
         const base = openBase(_api, file.id, file.name, snapshot);
         const tables = base.getTables();
-        const table = (tableId ? (base.getTableById(tableId) ?? base.getTableByName(tableId)) : tables[0]) ?? tables[0];
-        if (!table) throw new WorkspaceError("not_found", "The bound smart table has no tables.");
-        const primaryId = table.getPrimaryFieldId();
-        const fields: BaseTableFieldSummary[] = table.getFields().map((f) => {
-          const opts = ((f.getConfig() as { options?: ({ id: string; name: string } | string)[] }).options ?? [])
-            .map((o) => typeof o === "string" ? o : o.name);
-          return {
-            id: f.getId(),
-            name: f.getName(),
-            type: f.getType(),
-            ...(f.getId() === primaryId ? { primary: true } : {}),
-            ...(opts.length ? { options: opts } : {}),
-          };
-        });
-        return { tableId: table.getId(), tableName: table.getName(), fields };
+        const table = tableId ? base.getTableById(tableId) : tables[0];
+        if (!table) throw new WorkspaceError("not_found", "The selected table is unavailable.");
+        return {
+          name: file.name,
+          tables: tables.map((entry) => ({ id: entry.getId(), name: entry.getName() })),
+          tableId: table.getId(), tableName: table.getName(),
+          fields: table.getFields().map((field) => fieldView(table, field)),
+        };
       });
     },
 
@@ -294,15 +301,21 @@ export function createOfficeFormsPort(options: {
         const base = openBase(api, file.id, file.name, initial);
         const applyWork = () => {
           let table = tableId ? (base.getTableById(tableId) ?? base.getTableByName(tableId)) : base.getTables()[0];
+          const linked = desired.filter((item) => item.linkedField);
+          checkLinkedFields(table, tableId, linked);
           if (!table) table = base.insertTable("Responses");
 
           const fieldIds: Record<string, string> = {};
-          const usedFieldIds = new Set<string>();
+          const usedFieldIds = new Set(desired.map((item) => item.fieldId).filter(Boolean));
           const existingNames = new Set(table.getFields().map((f) => f.getName().toLowerCase()));
 
           for (const item of desired) {
+            if (item.linkedField && item.fieldId) {
+              fieldIds[item.questionId] = item.fieldId;
+              continue;
+            }
             let field = item.fieldId ? table.getFieldById(item.fieldId) : undefined;
-            if (!field) {
+            if (!field && !linked.length) {
               const byName = table.getFields().find(
                 (f) => !usedFieldIds.has(f.getId()) && f.getName().toLowerCase() === item.name.trim().toLowerCase(),
               );
@@ -349,18 +362,7 @@ export function createOfficeFormsPort(options: {
             fieldIds[item.questionId] = added.getId();
           }
 
-          const primaryId = table.getPrimaryFieldId();
-          const fields: BaseTableFieldSummary[] = table.getFields().map((f) => {
-            const opts = ((f.getConfig() as { options?: ({ id: string; name: string } | string)[] }).options ?? [])
-              .map((o) => typeof o === "string" ? o : o.name);
-            return {
-              id: f.getId(),
-              name: f.getName(),
-              type: f.getType(),
-              ...(f.getId() === primaryId ? { primary: true } : {}),
-              ...(opts.length ? { options: opts } : {}),
-            };
-          });
+          const fields = table.getFields().map((field) => fieldView(table, field));
           return { tableId: table.getId(), tableName: table.getName(), fieldIds, fields };
         };
 
@@ -373,6 +375,7 @@ export function createOfficeFormsPort(options: {
           return result;
         }
         const result = applyWork();
+        if (desired.length && desired.every((item) => item.linkedField)) return result;
         const savedSnap = keepResources(base.save(), before);
         await saveSnapshot(caller, file, savedSnap, basePreview(base), revision, "office.base.reshape", caller.context);
         return result;
@@ -405,6 +408,9 @@ export function createOfficeFormsPort(options: {
         const base = openBase(api, file.id, file.name, before);
         const table = base.getTableById(input.tableId) ?? base.getTableByName(input.tableId) ?? base.getTables()[0];
         if (!table) throw new WorkspaceError("not_found", "Bound smart table has no target table.");
+        const linked = input.linkedFields ?? [];
+        checkLinkedFields(table, input.tableId, linked);
+        const linkedIds = new Set(linked.map((field) => field.fieldId));
 
         if (input.recordId) {
           const lockedSet = await authoritativeLockedSet(input.workspace, file.id, table.getId(), before);
@@ -419,7 +425,7 @@ export function createOfficeFormsPort(options: {
             const field = table.getFieldById(fieldId);
             if (!field) continue;
             // Auto-add custom "Other" options up to MAX_AUTO_SELECT_OPTIONS to prevent unbounded schema bloat.
-            if ((field.getType() === BaseFieldType.SingleSelect || field.getType() === BaseFieldType.MultiSelect) && raw !== null && raw !== undefined) {
+            if (!linkedIds.has(fieldId) && (field.getType() === BaseFieldType.SingleSelect || field.getType() === BaseFieldType.MultiSelect) && raw !== null && raw !== undefined) {
               const labels = Array.isArray(raw) ? raw.map(String) : [String(raw)];
               const existing = ((field.getConfig() as { options?: ({ id: string; name: string; color?: string } | string)[] }).options ?? [])
                 .map((o) => typeof o === "string" ? { id: o, name: o } : o);
@@ -437,7 +443,7 @@ export function createOfficeFormsPort(options: {
           }
 
           const primaryFieldId = table.getPrimaryFieldId();
-          if (primaryFieldId && !(primaryFieldId in cellValues)) {
+          if (!linked.length && primaryFieldId && !(primaryFieldId in cellValues)) {
             const primaryField = table.getFieldById(primaryFieldId);
             if (primaryField && primaryField.getType() === BaseFieldType.Text) {
               const firstSummary = Object.values(input.valuesByFieldId)

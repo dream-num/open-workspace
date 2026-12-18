@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   assertSafeRegex,
+  baseFieldTypeForQuestion,
   buildPrefillQuery,
   computeFormSummary,
   evaluateFormPath,
@@ -11,6 +12,7 @@ import {
   isSafeHttpUrl,
   neutralizeSpreadsheetFormula,
   parsePrefillQuery,
+  questionTypesForField,
   sanitizeResponseForRespondent,
   validateAllReachableAnswers,
   validateFormStructure,
@@ -18,6 +20,18 @@ import {
   type FormDefinition,
   type FormQuestion,
 } from "./index.ts";
+
+test("existing fields offer only question types that preserve the original column", () => {
+  const types = ["text", "number", "currency", "rating", "date", "phone", "email", "singleSelect", "multiSelect"];
+  for (const type of types) {
+    const offered = questionTypesForField({ type, options: ["A", "B"] });
+    assert.ok(offered.length, type);
+    for (const question of offered) assert.equal(baseFieldTypeForQuestion(question), type);
+  }
+  for (const type of ["singleSelect", "multiSelect", "formula", "numbering", "recordId", "createdBy", "unknown"]) {
+    assert.deepEqual(questionTypesForField({ type }), []);
+  }
+});
 
 test("assertSafeRegex accepts safe patterns and refuses exponential and polynomial ReDoS constructs", () => {
   // Normal business/validation regexes (IDs, email, URL, phone, UUID) must continue passing.

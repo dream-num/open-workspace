@@ -20,6 +20,9 @@ const englishDefaults = {
   invalidFiles: "Expected Drive file IDs and names.",
   invalidStyle: "Invalid form text style.",
   titleRequired: "A form title is required.",
+  fieldAccess: "Choose a smart table you can edit.",
+  fieldChanged: "A linked field has changed. The form editor needs to select it again.",
+  invalidBinding: "Choose each field once from the same table. Check the field types and choices.",
 };
 
 export const starterDefaults = (locale?: string) => locale === "zh-CN" ? chineseDefaults : englishDefaults;

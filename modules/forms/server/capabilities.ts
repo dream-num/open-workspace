@@ -15,7 +15,7 @@ import { FORMS_DRAFT_USE, FORMS_SUGGEST_USE, FORMS_SUMMARIZE_USE } from "./ai.ts
 import type { FormsService } from "./service.ts";
 
 /*
- * All 22 Forms capabilities (BP56 C.4), served over HTTP, MCP, CLI, and Flows from one implementation.
+ * Forms capabilities (BP56 C.4), served over HTTP, MCP, CLI, and Flows from one implementation.
  */
 
 const allChannels = ["http", "mcp", "cli", "automation"] as const;
@@ -66,6 +66,7 @@ const questionSchema: JsonSchema = {
     description: { type: "string", description: "Optional helper description." },
     required: { type: "boolean", description: "Whether respondents must answer this question when its section is reachable." },
     baseFieldId: { type: "string", description: "Bound Univer Bases smart table field id." },
+    linkedField: { type: "boolean", description: "Use an existing baseFieldId from forms.form.fields without changing the column's name, type or options." },
     options: { type: "array", items: { type: "object" }, description: "Choice options for multiple_choice, checkboxes, and dropdown questions." },
     allowOther: { type: "boolean", description: "Allow custom 'Other' text entry on choice questions." },
     shuffleOptions: { type: "boolean", description: "Shuffle choice option display order for respondents." },
@@ -219,6 +220,31 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
 
   return [
     cap({
+      ...query,
+      id: "forms.form.fields",
+      acts: [{ act: "read", resource: "drive.file", target: "baseFileId" }],
+      description: "Lists the tables and one table's fields and choice labels for a form author. Requires edit access to the smart table. Returns no records. Pass a field's id as baseFieldId with linkedField true in forms.form.create or forms.form.update.",
+      input: {
+        type: "object", required: ["baseFileId"], additionalProperties: false,
+        properties: {
+          baseFileId: { type: "string", minLength: 1, description: "Editable Drive smart table file id." },
+          tableId: { type: "string", minLength: 1, description: "Table id. Defaults to the first table." },
+        },
+      },
+      output: {
+        type: "object", required: ["name", "tables", "tableId", "tableName", "fields"],
+        properties: {
+          name: { type: "string" }, tableId: { type: "string" }, tableName: { type: "string" },
+          tables: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } } },
+          fields: { type: "array", items: { type: "object", properties: {
+            id: { type: "string" }, name: { type: "string" }, type: { type: "string" }, primary: { type: "boolean" },
+            options: { type: "array", items: { type: "string" } },
+          } } },
+        },
+      },
+    }, (input: { baseFileId: string; tableId?: string }, context) => service.formFields(context, input), memberOrAdminServiceAvail),
+
+    cap({
       ...write,
       id: "forms.form.create",
       acts: [{ act: "create", resource: FORM_RESOURCE_TYPE }],
@@ -299,6 +325,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
                 id: { type: "string" },
                 fileId: { type: "string" },
                 baseFileId: { type: "string" },
+                tableId: { type: "string", description: "Bound table id, visible to readers and editors of the smart table." },
                 linkedSheetFileId: { type: ["string", "null"] },
                 title: { type: "string" },
                 description: { type: "string" },

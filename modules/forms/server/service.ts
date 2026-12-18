@@ -19,6 +19,7 @@ import {
   formatAnswerForTable,
   formTemplates,
   gradeQuizResponse,
+  questionTypesForField,
   sanitizeResponseForRespondent,
   templateById,
   validateAllReachableAnswers,
@@ -50,7 +51,7 @@ import { detectEicarSignature, type MalwareScanner } from "@open-workspace/serve
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
-import type { OfficeFormsPort } from "@open-workspace/server-core/office-tables";
+import type { DesiredBaseField, OfficeFormsPort } from "@open-workspace/server-core/office-tables";
 import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
@@ -208,7 +209,7 @@ function sanitizeFormForRespondent(
     theme: form.theme,
     sections: form.sections,
     questions: form.questions.map((q) => {
-      const { quiz, baseFieldId: _baseFieldId, ...rest } = q;
+      const { quiz, baseFieldId: _baseFieldId, linkedField: _linkedField, ...rest } = q;
       return {
         ...rest,
         ...(form.quizConfig.enabled && quiz && form.quizConfig.showPointValues
@@ -666,6 +667,27 @@ export function createFormsService(options: FormsServiceOptions) {
     throw new WorkspaceError("forbidden", "This form has reached its maximum number of responses.");
   }
 
+  function fieldError(context: ExecutionContext, error: unknown): never {
+    if (error instanceof WorkspaceError && error.code === "conflict") {
+      const { detail } = error.toBody();
+      if (typeof detail === "object" && detail?.reason === "linked_field_changed") {
+        throw new WorkspaceError("conflict", starterDefaults(context.localization?.uiLocale).fieldChanged, { detail });
+      }
+    }
+    throw error;
+  }
+
+  function desiredField(q: FormQuestion): DesiredBaseField {
+    return {
+      questionId: q.id,
+      fieldId: q.baseFieldId,
+      linkedField: q.linkedField,
+      name: q.title || q.id,
+      type: baseFieldTypeForQuestion(q.type),
+      options: q.options?.map((o) => o.label),
+    };
+  }
+
   /** Syncs questions 1:1 to Univer Bases smart table fields and returns questions populated with `baseFieldId`. */
   async function syncFormQuestionsToBase(
     context: ExecutionContext,
@@ -673,14 +695,20 @@ export function createFormsService(options: FormsServiceOptions) {
     tableId: string | undefined,
     questions: FormQuestion[],
   ): Promise<{ tableId: string; tableName: string; questions: FormQuestion[] }> {
-    const desired = questions.map((q) => ({
-      questionId: q.id,
-      ...(q.baseFieldId ? { fieldId: q.baseFieldId } : {}),
-      name: q.title || q.id,
-      type: baseFieldTypeForQuestion(q.type),
-      ...(q.options?.length ? { options: q.options.map((o) => o.label) } : {}),
-    }));
-    const synced = await officeForms.syncBaseFields(callerOf(context), baseFileId, tableId, desired);
+    const desired = questions.map(desiredField);
+    const bound = new Set<string>();
+    for (const [index, field] of desired.entries()) {
+      const q = questions[index];
+      if (field.fieldId && bound.has(field.fieldId)) {
+        throw new WorkspaceError("invalid_input", starterDefaults(context.localization?.uiLocale).invalidBinding);
+      }
+      if (field.linkedField && (!field.fieldId || !tableId || q.allowOther || !questionTypesForField(field).includes(q.type))) {
+        throw new WorkspaceError("invalid_input", starterDefaults(context.localization?.uiLocale).invalidBinding);
+      }
+      if (field.fieldId) bound.add(field.fieldId);
+    }
+    const synced = await officeForms.syncBaseFields(callerOf(context), baseFileId, tableId, desired)
+      .catch((error) => fieldError(context, error));
     const updatedQuestions = questions.map((q) => ({
       ...q,
       baseFieldId: synced.fieldIds[q.id] ?? q.baseFieldId,
@@ -815,6 +843,15 @@ export function createFormsService(options: FormsServiceOptions) {
       return formTemplates.map((template) => localizeStarter(template, context?.localization?.uiLocale));
     },
 
+    async formFields(context: ExecutionContext, input: { baseFileId: string; tableId?: string }) {
+      requireMemberOrAdminService(context, "choose form fields");
+      const caller = callerOf(context);
+      if (!await documents.allowed(caller, input.baseFileId, "edit")) {
+        throw new WorkspaceError("forbidden", starterDefaults(context.localization?.uiLocale).fieldAccess);
+      }
+      return officeForms.readBaseSchema(caller, input.baseFileId, input.tableId);
+    },
+
     async createForm(
       context: ExecutionContext,
       input: {
@@ -849,6 +886,9 @@ export function createFormsService(options: FormsServiceOptions) {
         ? input.sections
         : tpl?.sections ?? defaults.sections;
       const questions = input.questions ?? tpl?.questions ?? defaults.questions;
+      if (!input.baseFileId && questions.some((q) => q.linkedField)) {
+        throw new WorkspaceError("invalid_input", words.invalidBinding);
+      }
       const theme: FormTheme = { ...defaultTheme(), ...(tpl?.theme ?? {}), ...(input.theme ?? {}) };
       const quizConfig: FormQuizConfig = { ...defaultQuizConfig(), ...(tpl?.quizConfig ?? {}), ...(input.quizConfig ?? {}) };
       const publishing: FormPublishing = { ...defaultPublishing(), ...(tpl?.publishing ?? {}), ...(input.publishing ?? {}) };
@@ -1007,6 +1047,7 @@ export function createFormsService(options: FormsServiceOptions) {
       id: string;
       fileId: string;
       baseFileId?: string;
+      tableId?: string;
       linkedSheetFileId?: string | null;
       title: string;
       description: string;
@@ -1032,6 +1073,7 @@ export function createFormsService(options: FormsServiceOptions) {
             id: f.id,
             fileId: f.fileId,
             baseFileId: f.baseFileId,
+            tableId: f.tableId,
             linkedSheetFileId: f.linkedSheetFileId ?? null,
             title: f.title,
             description: f.description,
@@ -1870,9 +1912,10 @@ export function createFormsService(options: FormsServiceOptions) {
         tableId: form.tableId,
         ownerId,
         recordId: stored.baseRecordId,
+        linkedFields: form.questions.filter((q) => q.linkedField).map(desiredField),
         valuesByFieldId,
         context,
-      });
+      }).catch((error) => fieldError(context, error));
 
       const ts = now();
       const grade = gradeQuizResponse(form, normalized, stored.manualGrades, path.reachableQuestionIds);
@@ -2497,9 +2540,10 @@ export function createFormsService(options: FormsServiceOptions) {
       baseFileId: form.baseFileId,
       tableId: form.tableId,
       ownerId,
+      linkedFields: form.questions.filter((q) => q.linkedField).map(desiredField),
       valuesByFieldId,
       context: publishContext,
-    });
+    }).catch((error) => fieldError(context, error));
 
     // 4. Auto-grade quiz if enabled; defer Bases record lock until AFTER atomic commit succeeds
     // so concurrent dedup/maxResponses rollbacks can delete the extra Base record cleanly (no locked orphans).

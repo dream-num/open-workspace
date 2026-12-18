@@ -168,6 +168,57 @@ async function waitFor<T>(fn: () => Promise<T | undefined>, timeoutMs = 6000): P
   throw new Error("Timed out waiting for async condition");
 }
 
+copilotScenario("BP56 F.1: picking existing fields preserves the source schema and isolates respondents", async (context, db) => {
+  const { ada, bob, ok, capability, mcpTool, app } = await setupWorkspace(context, db);
+  const { id } = await ok<{ id: string }>("office.document.create", { kind: "base", name: "Requests" }, ada);
+  await ok("office.base.reshape", { id, change: "add_table", name: "Intake" }, ada);
+  await ok("office.base.reshape", {
+    id, table: "Intake", change: "add_field", name: "Priority", type: "singleSelect", options: ["Normal", "Urgent"],
+  }, ada);
+  type Schema = { tableId: string; tables: { id: string; name: string }[]; fields: { id: string; name: string; options?: string[] }[] };
+  const first = await ok<Schema>("forms.form.fields", { baseFileId: id }, ada);
+  const source = { baseFileId: id, tableId: first.tables.find((table) => table.name === "Intake")!.id };
+  const schema = await ok<Schema>("forms.form.fields", source, ada);
+  assert.ok(!("records" in schema));
+  const client = await app("Form author", ada);
+  const read = await mcpTool<Schema>("forms_form_fields", source, client.headers);
+  assert.equal(read.isError, false);
+  assert.deepEqual(read.value.fields, schema.fields);
+  const field = schema.fields.find((f) => f.name === "Priority")!;
+  const question = {
+    id: "priority", sectionId: "sec-1", order: 0, title: "How urgent is it?", type: "multiple_choice",
+    required: true, linkedField: true, baseFieldId: field.id,
+    options: field.options!.map((label, index) => ({ id: String(index), label })),
+  };
+  const input = { ...source, title: "Request form", questions: [question] };
+  for (const questions of [
+    [question, { ...question, id: "duplicate", order: 1 }],
+    [{ ...question, type: "number", options: undefined }],
+    [{ ...question, baseFieldId: "missing" }],
+    [{ ...question, options: [{ id: "custom", label: "Other" }] }],
+  ]) {
+    const result = await capability("forms.form.create", { ...input, questions }, ada);
+    assert.ok([400, 409].includes(result.status), JSON.stringify(result.body));
+  }
+  const form = await ok<FormDefinition>("forms.form.create", input, ada);
+  assert.equal(form.tableId, source.tableId);
+  assert.equal(form.questions[0].baseFieldId, field.id);
+  await ok("forms.form.update", { id: form.id, questions: [{ ...question, title: "Choose priority" }] }, ada);
+  await ok("forms.form.publish", { id: form.id, audience: { kind: "organization" } }, ada);
+  assert.ok([403, 404].includes((await capability("forms.form.fields", source, bob)).status));
+  const view = await ok<{ respondentForm: FormDefinition }>("forms.form.get", { id: form.id }, bob);
+  assert.equal(view.respondentForm.questions[0].linkedField, undefined);
+  assert.equal(view.respondentForm.questions[0].baseFieldId, undefined);
+  const answer = { formId: form.id, answers: { priority: "Urgent" } };
+  await ok("forms.response.submit", answer, bob);
+  const table = await ok<{ records: { values: object }[] }>("office.base.read", { id, table: source.tableId }, ada);
+  assert.deepEqual(table.records.at(-1)?.values, { Priority: "Urgent" });
+  assert.deepEqual(await ok("forms.form.fields", source, ada), schema);
+  await ok("office.base.reshape", { id, table: source.tableId, change: "delete_field", field: field.id }, ada);
+  assert.equal((await capability("forms.response.submit", answer, bob)).status, 409);
+  assert.equal((await capability("forms.form.update", { id: form.id, questions: [question] }, ada)).status, 409);
+});
+
 // ---------------------------------------------------------------------------
 // Scenario 1 (Part F #1): Smart table binding, BP52 flow starter, strict
 // respondent table isolation, and linked spreadsheet synchronization

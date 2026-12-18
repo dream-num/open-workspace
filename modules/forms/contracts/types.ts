@@ -66,6 +66,8 @@ export interface FormChoiceOption extends BaseFormChoiceOption {
 }
 
 export interface FormQuestion extends BaseFormQuestion, FormCopy {
+  /** The table owns this column's name, type and choices. */
+  linkedField?: boolean;
   image?: FormImage;
   options?: FormChoiceOption[];
 }
@@ -191,7 +193,7 @@ export interface RespondentFormView {
   signInReasons: string[];
   theme: FormTheme;
   sections: FormSection[];
-  questions: Omit<FormQuestion, "quiz" | "baseFieldId"> & { quiz?: { points: number; showPointValues: boolean } } extends infer Q
+  questions: Omit<FormQuestion, "quiz" | "baseFieldId" | "linkedField"> & { quiz?: { points: number; showPointValues: boolean } } extends infer Q
     ? Q[]
     : never;
   quizEnabled: boolean;

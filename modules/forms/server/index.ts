@@ -43,7 +43,7 @@ import settingsZhCN from "./settings.zh-CN.ts";
  * - Organization, department, and group configuration layers for governance policy
  * - Administrative privilege `forms.policy.manage` registered in the workspace privilege catalog
  * - Authorization resolvers for `forms.form` and `forms.response`
- * - All 22 capabilities, 9 declared events, 3 AI model uses, notifications catalog, and admin runbook skill
+ * - Forms capabilities, 9 declared events, 3 AI model uses, notifications catalog, and admin runbook skill
  */
 
 const layeredScopes: ServerConfigDefinition["scopes"] = ["organization", "department", "group"];

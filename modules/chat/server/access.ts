@@ -27,7 +27,7 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
   const hidden = (id: string): Placement => ({ owner: "", parents: [], boundary: { id, hidden: true } });
   function inConversation(room: StoredConversation, role?: WorkspaceRole, member?: StoredMember["role"]): Placement {
     if (!member || !role || (role === "guest" && !admitsGuests(room))) return hidden(room.id);
-    return { owner: room.createdBy, parents: [], boundary: { id: room.id, reviewSource: "membership", role: member === "manager" ? "manager" : "editor" } };
+    return { owner: room.ownerId ?? (room.kind === "group" || room.kind === "space" ? "" : room.createdBy), parents: [], boundary: { id: room.id, reviewSource: "membership", role: member === "manager" ? "manager" : "editor" } };
   }
   function inbox(id: string, context: ExecutionContext): Placement {
     return id === context.actor.id && context.actor.kind !== "system"
@@ -165,7 +165,7 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
       const id = spaceReaderDelegation(context, place.id);
       if (!id) return undefined;
       const active = await delegations?.()?.of(context.workspace, context.actor.id);
-      return active?.some(entry => entry.id === id && entry.agent.kind === "space" && entry.place.id === place.id) ? place.id : undefined;
+      return active?.some(entry => entry.id === id && entry.agent.kind !== "personal" && entry.agent.id === context.actor.id && entry.place.id === place.id) ? place.id : undefined;
     },
     async of(workspace, user) {
       const role = (await rolesOf(workspace, [user])).get(user);

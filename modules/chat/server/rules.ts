@@ -28,8 +28,6 @@ export interface PolicyRules {
   /** True for a 1v1 direct conversation whose other participant is departed or erased (OFF2). */
   peerDeparted?: boolean;
   directBlocked?: boolean;
-  /** True when the caller is the effective manager of a group conversation (creator, or earliest active non-guest member after creator leaves). */
-  isGroupManager?: boolean;
 }
 
 const defaultPolicyRules: PolicyRules = {
@@ -47,7 +45,8 @@ const defaultPolicyRules: PolicyRules = {
 export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules, calls: boolean | Availability = false, voiceMessages = true,
   agents: false | Availability = false, policy: PolicyRules = defaultPolicyRules): ConversationPermissions {
   const guest = role === "guest";
-  const manager = member.role === "manager";
+  const owner = !guest && conversation.ownerId === member.user;
+  const manager = !guest && (member.role === "manager" || owner);
   const space = conversation.kind === "space";
   const direct = conversation.kind === "direct";
   const group = conversation.kind === "group";
@@ -102,7 +101,7 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : own ? refused("self", "Your conversation with yourself has only you.")
       : direct ? refused("direct", "Nobody can be removed from a direct message.")
       : guest ? refused("guest", "Guests can't remove people.")
-      : space ? onlyManagers("managers", "Only the space's managers remove people.") : allowed,
+      : space || group ? onlyManagers("managers", "Only managers can remove people.") : allowed,
     rename: !space ? refused("notSpace", "Only a space has a name. Make the conversation a space to name it.")
       : guest ? refused("guest", "Guests can't rename a space.") : onlyManagers("managers", "Only the space's managers rename it."),
     changeSettings: !space ? refused("notSpace", "Only a space has settings.")
@@ -120,9 +119,9 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : guest ? refused("guest", "Guests can't start agent tasks.")
       : refused("later", "Agent tasks from a thread come after the first release (CHAT-100)."),
     deleteSpace: !space ? refused("notSpace", "Only a space can be deleted.")
-      : guest ? refused("guest", "Guests can't delete a space.") : onlyManagers("managers", "Only the space's managers delete it."),
-    manageRoles: !space ? refused("notSpace", "Only a space has managers.")
-      : guest ? refused("guest", "Guests can't change who manages a space.") : onlyManagers("managers", "Only the space's managers change roles."),
+      : owner ? allowed : refused("owners", "Only the owner can delete this space."),
+    manageRoles: !space && !group ? refused("notSpace", "Only a group or space has managers.")
+      : owner ? allowed : refused("owners", "Only the owner can assign managers or transfer ownership."),
     leave: ephemeral ? refused("ephemeral", "Use End for both to end an ephemeral conversation.")
       : own ? refused("self", "Your conversation with yourself can't be left.")
       : direct ? refused("direct", "A direct message can't be left.") : allowed,
@@ -150,27 +149,8 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
         ? refused("guest", "Guests can't change a conversation's cover.")
       : space
         ? (isAdmin || manager ? allowed : refused("managers", "Only space managers or organization administrators can change the cover."))
-      : (isAdmin || Boolean(policy.isGroupManager) ? allowed : refused("groupManagers", "Only the group's manager or organization administrators can change the cover.")),
+      : (isAdmin || manager ? allowed : refused("groupManagers", "Only the group's manager or organization administrators can change the cover.")),
   };
-}
-
-/**
- * Effective manager of a group conversation without introducing a separate group role:
- * the creator while they remain an active non-guest member, otherwise the earliest
- * active non-guest member in join order (`added_at`, `user_id`).
- */
-export function groupManagerOf(
-  conversation: Pick<StoredConversation, "kind" | "createdBy">,
-  orderedActiveMembers: readonly string[],
-  roles: ReadonlyMap<string, WorkspaceRole>,
-): string | undefined {
-  if (conversation.kind !== "group") return undefined;
-  const eligible = orderedActiveMembers.filter((user) => {
-    const memberRole = roles.get(user);
-    return memberRole !== undefined && memberRole !== "guest";
-  });
-  if (eligible.includes(conversation.createdBy)) return conversation.createdBy;
-  return eligible[0];
 }
 
 /**

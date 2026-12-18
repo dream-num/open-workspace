@@ -29,6 +29,64 @@ const refusal = async (work: Promise<unknown>) => {
   assert.fail("expected refusal");
 };
 
+for (const kind of ["group", "space"] as const) {
+  test(`${kind}: guest conversion retires appointments without silently restoring them on return`, async () => {
+    const { call, roles, chat } = chatFor(homeserver.url);
+    const { id: conversation } = await call<ConversationView>("chat.conversation.create", {
+      kind, ...(kind === "space" && { name: "Review" }), people: ["bob", "grace", "mei"], allowsGuests: true,
+    }, as("grace"));
+    for (const user of ["mei", "bob"]) {
+      await call("chat.member.update", { conversation, user, role: "manager" }, as("grace"));
+    }
+    for (const user of ["bob", "grace"]) {
+      roles.set(user, "guest");
+      await chat.forget("acme", user, "guest");
+      await chat.forget("acme", user, "guest");
+      roles.set(user, "member");
+      const { may } = await call<ConversationView>("chat.conversation.get", { conversation }, as(user));
+      assert.equal(may.manageRoles.allowed, false);
+      assert.equal(may.removeMembers.allowed, false);
+    }
+    const successor = await call<ConversationView>("chat.conversation.get", { conversation }, as("mei"));
+    assert.equal(successor.may.manageRoles.allowed, true);
+  });
+
+  test(`${kind}: ownership transfer leaves daily moderation with managers and protects the successor`, async () => {
+    const { call } = chatFor(homeserver.url);
+    const room = await call<ConversationView>("chat.conversation.create", {
+      kind, ...(kind === "space" && { name: "Review" }), people: ["grace", "bob", "mei"],
+    }, as("ada"));
+    const conversation = room.id;
+    const view = (user: string) => call<ConversationView>("chat.conversation.get", { conversation }, as(user));
+    const change = (by: string, user: string, role: string) => call("chat.member.update", { conversation, user, role }, as(by));
+    const remove = (by: string, user: string) => call("chat.member.remove", { conversation, user }, as(by));
+    const owners = async () => (await call<{ id: string; isOwner?: boolean }[]>("chat.member.list", { conversation }, as("bob")))
+      .filter(member => member.isOwner).map(member => member.id);
+    assert.deepEqual(await owners(), ["ada"]);
+    assert.equal((await refusal(remove("bob", "mei"))).code, "forbidden");
+    await change("ada", "grace", "manager");
+    assert.equal((await view("grace")).may.removeMembers.allowed, true);
+    assert.equal((await view("grace")).may.manageRoles.allowed, false);
+    assert.equal((await refusal(change("grace", "bob", "manager"))).code, "forbidden");
+    assert.equal((await refusal(remove("grace", "ada"))).code, "forbidden");
+    assert.equal((await refusal(change("ada", "ada", "member"))).code, "conflict");
+    await remove("grace", "mei");
+    await change("ada", "bob", "owner");
+    assert.deepEqual(await owners(), ["bob"]);
+    assert.equal((await view("ada")).may.manageRoles.allowed, false);
+    assert.equal((await refusal(change("ada", "grace", "member"))).code, "forbidden");
+    assert.equal((await refusal(remove("ada", "bob"))).code, "forbidden");
+    if (kind === "space") {
+      assert.equal((await refusal(call("chat.conversation.delete", { conversation }, as("ada")))).code, "forbidden");
+      assert.equal((await view("bob")).may.deleteSpace.allowed, true);
+    }
+    await change("bob", "ada", "member");
+    await call("chat.conversation.leave", { conversation }, as("bob"));
+    assert.equal((await view("grace")).may.manageRoles.allowed, true);
+    assert.equal((await view("ada")).may.manageRoles.allowed, false);
+  });
+}
+
 async function createSpace(options: Parameters<typeof chatFor>[2] = {}, members = ["grace", "bob", "mei"]) {
   const world = chatFor(homeserver.url, {}, { agents, ...options });
   const space = await world.call<ConversationView>("chat.conversation.create", {

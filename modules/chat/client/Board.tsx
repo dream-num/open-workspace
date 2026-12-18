@@ -51,7 +51,7 @@ export function MemberPanel({ conversation, onAdd, addReason, onManage, onClose 
           <small>{member.email}</small>
           <MemberSources sources={member.sources}/>
         </span>
-        {member.role === "manager" && <small>{t("chat.manager")}</small>}
+        {member.isOwner ? <small>{t("chat.owner")}</small> : member.role === "manager" && <small>{t("chat.manager")}</small>}
       </PersonName>
     </li>)}</ul>
   </aside>;

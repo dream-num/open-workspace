@@ -11,17 +11,15 @@ import {
   type ConversationView,
 } from "@open-workspace/chat-contracts";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { RecipientSearchResult } from "@open-workspace/core/recipient";
 import { createConversationAvatarStore, sanitizeConversationAvatar } from "./avatar.ts";
-import { groupManagerOf } from "./rules.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
 
 /*
  * Unit and capability tests for group conversation & space avatars:
  * - Balanced 1..9 collage layout & responsive size cap (24px -> max 4, >=32px -> max 9)
  * - Stable join-order `avatarPeople` identical across readers
- * - Effective group manager inheritance (creator -> earliest active non-guest member) + org admin override
+ * - Ownership succession and organization administrator override
  * - Raster cover validation (PNG/JPEG/WebP only, metadata stripped, SVG/GIF/oversized rejected)
  * - HTTP/MCP capability parity (`chat.conversation.avatar.set` / `.clear`), timeline notices, event emission,
  *   promotion preservation (`group` -> `space`), discoverable browse covers, and auth read checks.
@@ -79,20 +77,33 @@ test("collageRowPattern and collageMaxForSize follow Option A layout rules", () 
   assert.equal(collageMaxForSize(56), 9);
 });
 
-test("groupManagerOf selects creator while active non-guest, else earliest active non-guest member", () => {
-  const roles = new Map<string, WorkspaceRole>([
-    ["ada", "member"],
-    ["gus", "guest"],
-    ["grace", "member"],
-    ["bob", "member"],
-  ]);
-  assert.equal(groupManagerOf({ kind: "group", createdBy: "ada" }, ["ada", "gus", "grace", "bob"], roles), "ada");
-  // Creator left: skip guest "gus", inherit to earliest active non-guest "grace".
-  assert.equal(groupManagerOf({ kind: "group", createdBy: "ada" }, ["gus", "grace", "bob"], roles), "grace");
-  // Non-group conversations do not use groupManagerOf.
-  assert.equal(groupManagerOf({ kind: "space", createdBy: "ada" }, ["ada", "grace"], roles), undefined);
-  assert.equal(groupManagerOf({ kind: "direct", createdBy: "ada" }, ["ada", "grace"], roles), undefined);
-});
+for (const automatic of [true, false]) {
+  test(`guest-created group records the first internal owner (automatic acceptance: ${automatic})`, async () => {
+    const { call } = chatFor(homeserver.url, { "chat.autoAcceptInvitations": automatic });
+    const group = await call<ConversationView>("chat.conversation.create", {
+      kind: "group", allowsGuests: true, people: ["grace", "bob"],
+    }, as("hedy"));
+    const conversation = group.id;
+    const owners = async () => (await call<{ id: string; isOwner?: boolean }[]>("chat.member.list", { conversation }, as("hedy")))
+      .filter(member => member.isOwner).map(member => member.id);
+    assert.equal(group.may.manageRoles.allowed, false);
+    if (!automatic) {
+      assert.deepEqual(await owners(), []);
+      for (const user of ["grace", "bob"]) {
+        const [invite] = await call<{ id: string }[]>("chat.invitation.list", {}, as(user));
+        await call("chat.invitation.respond", { invitation: invite.id, accept: true }, as(user));
+      }
+    }
+    const owner = automatic ? "bob" : "grace";
+    assert.deepEqual(await owners(), [owner]);
+    const view = await call<ConversationView>("chat.conversation.get", { conversation }, as(owner));
+    assert.equal(view.may.manageRoles.allowed, true);
+    assert.equal(view.may.changeAvatar?.allowed, true);
+    const successor = automatic ? "grace" : "bob";
+    await call("chat.member.update", { conversation, user: successor, role: "owner" }, as(owner));
+    assert.deepEqual(await owners(), [successor]);
+  });
+}
 
 test("sanitizeConversationAvatar validates raster images, strips PNG text metadata, and rejects SVG/GIF/oversized", () => {
   const pngWithMeta = makePng(32, 32, [15, 157, 88], "secret-exif-comment");
@@ -210,7 +221,7 @@ test("group & space avatars: stable 9-member order, cover set/clear, group manag
   const afterSet = await call<{ messages: ChatMessage[] }>("chat.message.list", { conversation: group.id }, as("grace"));
   assert.ok(afterSet.messages.some((m) => m.notice?.kind === "avatar" && m.notice.action === "set" && m.notice.by === "grace"));
 
-  // Creator Grace leaves the group -> earliest active non-guest member inherits group manager permission!
+  // With no appointed manager left, the first eligible member succeeds Grace.
   await call("chat.conversation.leave", { conversation: group.id }, as("grace"));
   // Both bob and mei were added at creation with the same `addedAt`, so tie-breaker `user_id` picks "bob" first.
   const bobAfterLeave = await call<ConversationView>("chat.conversation.get", { conversation: group.id }, as("bob"));

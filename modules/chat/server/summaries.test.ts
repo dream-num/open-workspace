@@ -248,7 +248,8 @@ test("an organization agent posts a digest carrying a file shared by another mem
   await world.call("chat.agent.mode.set", { conversation: sales.id, mode: "managed" }, as("ada"));
   // Grace owns the file and shares it with every space member, never with the service account itself.
   world.drive.add("f-shared", "grace", "Q4 Roadmap", ["ada", "bob"]);
-  await world.call("chat.message.send", { conversation: sales.id, text: "We decided the Q4 Roadmap", files: ["f-shared"] }, as("grace"));
+  world.drive.add("f-private", "grace", "Confidential", ["ada"]);
+  await world.call("chat.message.send", { conversation: sales.id, text: "We decided the Q4 Roadmap", files: ["f-shared", "f-private"] }, as("grace"));
   clock = Date.parse("2026-12-04T09:00:00Z");
   await world.summariesDue(clock);
   const posted = (await world.call<Page>("chat.message.list", { conversation: sales.id }, as("bob"))).messages.filter((message) => message.sender.kind === "app");

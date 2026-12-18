@@ -1393,7 +1393,7 @@ export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, re
                 {view.kind !== "ephemeral" && <button type="button" aria-haspopup="dialog" onClick={() => setDialog(view.kind === "space" ? "settings" : "privacy")}>
                   <Settings size={18}/>{t("chat.menu.manage")}
                 </button>}
-                {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
+                {view.kind === "group" && view.may.manageRoles.allowed && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
               </ConversationMenuGroup>
               <ConversationMenuGroup label={t("chat.menu.exit")}>
                 {view.kind === "direct" && <DirectActions view={view} onAction={onDirectAction}/>}

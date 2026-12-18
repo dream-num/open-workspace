@@ -474,7 +474,10 @@ export function memoryChat(): ChatRepository {
         const id = key(entry.workspace, entry.id);
         const next = copy(entry);
         next.historyEnabled = entry.historyEnabled ?? true;
-        const department = t().conversations.get(id)?.department;
+        const existing = t().conversations.get(id);
+        if (existing?.ownerId) next.ownerId = existing.ownerId;
+        else if (existing) delete next.ownerId;
+        const department = existing?.department;
         if (department) next.department = department;
         else delete next.department;
         const huddle = t().conversations.get(id)?.huddle;
@@ -486,6 +489,13 @@ export function memoryChat(): ChatRepository {
         const room = t().conversations.get(key(workspace, id));
         if (room && call) room.huddle = call;
         else if (room) delete room.huddle;
+      },
+      async setOwner(workspace, id, ownerId) {
+        const room = t().conversations.get(key(workspace, id));
+        if (!room) return;
+        if (ownerId) room.ownerId = ownerId;
+        else delete room.ownerId;
+        room.version++;
       },
       async setDepartment(workspace, id, department) {
         const room = t().conversations.get(key(workspace, id));

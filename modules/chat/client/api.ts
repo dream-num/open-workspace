@@ -32,6 +32,7 @@ export interface Page { timelineRevision?: string; windowToken?: string; reuse?:
 export interface Located { conversation: "ok" | "unavailable"; thread: "ok" | "removed" | "missing" | "none" | "unknown"; message: "ok" | "removed" | "missing" | "none" | "unknown"; reason?: string }
 
 export interface Member extends ChatPerson {
+  isOwner?: boolean;
   role: ConversationRole;
   addedAt: number;
   history: HistoryGrant;
@@ -217,7 +218,7 @@ export const chatApi = {
   members: (conversation: string) => callCapability<Member[]>("chat.member.list", { conversation }),
   addMembers: (conversation: string, people: string[], history?: HistoryGrant) => callCapability("chat.member.add", { conversation, people, ...(history ? { history } : {}) }),
   removeMember: (conversation: string, user: string) => callCapability("chat.member.remove", { conversation, user }),
-  setRole: (conversation: string, user: string, role: ConversationRole) => callCapability("chat.member.update", { conversation, user, role }),
+  setRole: (conversation: string, user: string, role: ConversationRole | "owner") => callCapability("chat.member.update", { conversation, user, role }),
   /** Starts a call from the conversation, or answers the one that runs there; the card is posted by the server. */
   startCall: (conversation: string, huddle = false) => callCapability<{ call: { id: string }; message: string }>("chat.call.start", { conversation, ...(huddle && { huddle }) }),
   createMeeting: (message: string) => callCapability<{ meeting: { code: string; link: string } }>("meet.meeting.create", {}, { idempotencyKey: `meeting-${message}` }),

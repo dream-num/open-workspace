@@ -61,6 +61,7 @@ export interface StoredConversation {
   settings: SpaceSettings;
   /** For a direct message, its two people in order, so that a second one is not made. */
   directKey?: string;
+  ownerId?: string;
   createdBy: string;
   createdAt: number;
   changedAt: number;
@@ -832,6 +833,7 @@ export interface ChatRepository {
   spaceGroups(workspace: string, conversation?: string): Promise<StoredSpaceGroups[]>;
   putSpaceGroups(entry: StoredSpaceGroups): Promise<void>;
   putConversation(entry: StoredConversation): Promise<void>;
+  setOwner(workspace: string, conversation: string, ownerId: string | null): Promise<void>;
   setDepartment(workspace: string, conversation: string, department: string | null): Promise<void>;
   setHuddle(workspace: string, conversation: string, call: string | null): Promise<void>;
   /** Spaces the organization's members may find and join (CHAT-006). */

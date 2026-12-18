@@ -297,6 +297,7 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
   const t = useT();
   const doneButton = useRef<HTMLButtonElement>(null);
   const [members, setMembers] = useState<Member[]>();
+  const [successor, setSuccessor] = useState<Member>();
   const [error, setError] = useState("");
   const load = () => void chatApi.members(conversation.id).then(setMembers, (failure) => setError(errorText(failure)));
   useEffect(load, [conversation.id]);
@@ -318,14 +319,28 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
           </span>
         </PersonName>
         {member.external && <External/>}
-        {member.role === "manager" && <span className="ch-chip">{t("chat.manager")}</span>}
+        {member.isOwner ? <span className="ch-chip">{t("chat.owner")}</span>
+          : member.role === "manager" && <span className="ch-chip">{t("chat.manager")}</span>}
         {conversation.may.manageRoles.allowed && member.id !== me && !member.external && <button type="button" className="text-button"
           onClick={() => void act(() => chatApi.setRole(conversation.id, member.id, member.role === "manager" ? "member" : "manager"))}>
           {member.role === "manager" ? t("chat.removeManager") : t("chat.makeManager")}</button>}
-        {conversation.may.removeMembers.allowed && member.id !== me && <button type="button" className="text-button"
+        {conversation.may.manageRoles.allowed && member.id !== me && !member.external && <button type="button"
+          className="text-button" onClick={() => setSuccessor(member)}>{t("chat.transferOwner")}</button>}
+        {conversation.may.removeMembers.allowed && member.id !== me && !member.isOwner &&
+          (member.role !== "manager" || conversation.may.manageRoles.allowed) && <button type="button" className="text-button"
           onClick={() => void act(() => chatApi.removeMember(conversation.id, member.id))}>{t("chat.removeFromSpace")}</button>}
       </li>)}
     </ul>
+    {successor && conversation.may.manageRoles.allowed && <div>
+      <p role="status">{t("chat.confirmOwner", { name: successor.name })}</p>
+      <div className="dialog-actions">
+        <button type="button" className="text-button" onClick={() => setSuccessor(undefined)}>{t("chat.cancel")}</button>
+        <button type="button" className="primary" onClick={() => {
+          setSuccessor(undefined);
+          void act(() => chatApi.setRole(conversation.id, successor.id, "owner"));
+        }}>{t("chat.transferOwner")}</button>
+      </div>
+    </div>}
     {error && <p className="ch-error" role="alert">{error}</p>}
     <div className="dialog-actions"><button ref={doneButton} type="button" className="text-button" onClick={onClose}>{t("chat.done")}</button></div>
   </Dialog>;

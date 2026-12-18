@@ -51,7 +51,7 @@ export function managedWake(deps: ManagedDeps) {
   async function decide(workspace: string, conversation: string, message: string): Promise<ManagedSkip | "question" | "gone" | undefined> {
     const record = await repository.spaceAgent(workspace, conversation);
     if (!appointed(record) || (!record.duties.includes("answering") && !record.duties.includes("housekeeping"))) return "mode";
-    if ((await deps.delegationPolicy?.()?.space?.(workspace, record.agent.kind === "space" ? record.agent.id : record.appointedBy))?.managedMode === false) return "mode";
+    if ((await deps.delegationPolicy?.()?.space?.(workspace, record.agent.kind !== "personal" ? record.agent.id : record.appointedBy))?.managedMode === false) return "mode";
     const space = await repository.conversation(workspace, conversation);
     const stored = await repository.message(workspace, message);
     if (!space || space.deletedAt || space.kind !== "space" || !stored || stored.conversation !== conversation || stored.removedAt) return "gone";
@@ -152,7 +152,7 @@ export function managedWake(deps: ManagedDeps) {
     await deps.events?.publish(systemContext(workspace), "chat.agent.limited", { conversation, agent: record.agent.id, reason: skip }, { subject: conversation })
       .catch((error) => deps.log?.(error));
     if (!deps.notifications) return;
-    const recipients = [...new Set([...(record.agent.kind === "space" ? [] : [record.appointedBy]), ...await deps.agents.managers(workspace, conversation)])];
+    const recipients = [...new Set([...(record.agent.kind !== "personal" ? [] : [record.appointedBy]), ...await deps.agents.managers(workspace, conversation)])];
     const window = Math.floor(now() / (skip === "day" ? 86_400_000 : 3_600_000));
     await deps.notifications.notify(systemContext(workspace), {
       recipients, app: "chat", category: "agent", key: `chat-agent-limit:${conversation}:${skip}:${window}`, title: { id: "chat.agentLimit.title" },

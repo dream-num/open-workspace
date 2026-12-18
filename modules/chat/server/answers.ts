@@ -349,19 +349,19 @@ export function spaceAnswers(deps: AnswerDeps) {
           ...(record.tone ? { tone: record.tone } : {}),
         }
         : undefined;
-      found = await knowledge.answer(question, record.agent.kind === "space" ? reader : context, access(workspace, conversation, files, reader, each, admitted), signal, undefined, guidance);
+      found = await knowledge.answer(question, record.agent.kind !== "personal" ? reader : context, access(workspace, conversation, files, reader, each, admitted), signal, undefined, guidance);
     }
     if (found.found && found.answer) {
       const cited = [...new Set(found.sources.filter((source) => source.resource.type === "drive.file").map((source) => source.resource.id))];
       const sources = found.sources.map((source) => source.resource);
       // Every member may read each of them, the agent's person among them: they go as cards, each opened under its reader's access.
-      const own = record.agent.kind === "space" ? cited : deps.documents ? (await Promise.all(cited.map(async (file) => await deps.documents!.allowed(callerOf(reader), file, "read").catch(() => false) ? file : undefined))).filter((file): file is string => Boolean(file)) : [];
+      const own = record.agent.kind !== "personal" ? cited : deps.documents ? (await Promise.all(cited.map(async (file) => await deps.documents!.allowed(callerOf(reader), file, "read").catch(() => false) ? file : undefined))).filter((file): file is string => Boolean(file)) : [];
       // A message carries at most 20 files: the first cited go as cards, every source is still checked before posting.
       return reply(found.answer, own.slice(0, 20), "answer", sources);
     }
 
     // 3. Not everyone may read what answers it: said so, and nothing of it is named (AGH-211).
-    if (record.agent.kind !== "space" && knowledge?.search && question) {
+    if (record.agent.kind === "personal" && knowledge?.search && question) {
       const mine = async (resource: ResourceRef) => resource.type === "drive.file" ? Boolean(await deps.documents?.allowed(callerOf(reader), resource.id, "read"))
         : resource.type === MESSAGE ? Boolean(await chat.message(reader, { conversation: id, message: resource.id }).then(() => true, () => false)) : false;
       const page = await knowledge.search({ query: question, ranking: "keyword", limit: 10 }, context, access(workspace, conversation, files, reader, mine));

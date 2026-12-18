@@ -9,7 +9,7 @@ import { api, call, closeAccounts, prepareAccounts, visit } from "./support/acco
  *   - Default collage across drawer (24px), header (32px), Home/Browse (40px), and cover dialog (56px)
  *   - Stable join-order member tiles across all participants
  *   - Custom PNG cover upload overrides collage everywhere, syncs live, serves authenticated with nosniff, blocks non-members
- *   - Group cover permission: creator while active non-guest, else earliest active non-guest after creator leaves, + org admin
+ *   - Group covers follow ownership, management and organization administration
  *   - Space cover editing inside Space settings + Browse Spaces preview
  *   - HTTP & MCP capability parity (`chat_conversation_avatar_set` / `chat_conversation_avatar_clear`)
  *   - Mobile (390x844) layout, zero horizontal overflow, >=44px touch targets
@@ -95,6 +95,26 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   await closeAccounts(accounts ?? []);
+});
+
+test("the owner can delegate daily management, cancel a transfer and confirm a handover", async () => {
+  const [, ada] = accounts;
+  const group = await call<Conversation>(ada, "chat.conversation.create", { kind: "group", people: [ids.grace, ids.hedy] });
+  await openConversation(ada, group.id);
+  await ada.locator(".ch-conversation-head").getByRole("button", { name: "View members" }).click();
+  await ada.getByRole("button", { name: "Manage members" }).click();
+  const dialog = ada.getByRole("dialog", { name: /Members/ });
+  const grace = dialog.getByRole("listitem").filter({ hasText: "Grace Hopper" });
+  await grace.getByRole("button", { name: "Make manager" }).click();
+  await expect(grace.getByRole("button", { name: "Remove as manager" })).toBeVisible();
+  await grace.getByRole("button", { name: "Transfer ownership" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(grace.getByText("Owner", { exact: true })).toHaveCount(0);
+  await grace.getByRole("button", { name: "Transfer ownership" }).click();
+  await dialog.locator(".dialog-actions").getByRole("button", { name: "Transfer ownership" }).click();
+  await expect(grace.getByText("Owner", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Transfer ownership" })).toHaveCount(0);
+  await ada.keyboard.press("Escape");
 });
 
 test("group collage sizing, stable order, cover upload/restore, manager inheritance, org admin override, Space settings, MCP parity, and mobile layout", async () => {
@@ -231,7 +251,7 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   const outsiderRes = await hedy.request.get(`${new URL(api("session")).origin}${threeWithCover.avatarUrl!}`);
   expect(outsiderRes.status()).toBe(404);
 
-  // Creator Ada leaves -> earliest active non-guest member inherits group manager and restores default collage!
+  // With no appointed manager left, the first eligible member succeeds Ada and restores the collage.
   await call(ada, "chat.conversation.leave", { conversation: threeGroup.id });
   const graceView = await call<Conversation>(grace, "chat.conversation.get", { conversation: threeGroup.id });
   const katherineView = await call<Conversation>(katherine, "chat.conversation.get", { conversation: threeGroup.id });
@@ -312,7 +332,8 @@ test("group collage sizing, stable order, cover upload/restore, manager inherita
   await openConversation(ada, space.id);
   for (const width of [320, 390]) {
     await ada.setViewportSize({ width, height: 844 });
-    const bar = ada.locator(".ch-bar-end");
+    const bar = ada.locator(".ch-bar-end").or(ada.getByTestId("slack-topbar"));
+    await expect(bar).toBeVisible();
     expect(await bar.evaluate(node => node.clientHeight), `Chat toolbar at ${width}px`).toBeLessThanOrEqual(48);
     expect(await bar.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   }

@@ -748,7 +748,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.conversation.avatar.set", idempotent: true,
       acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
-      description: "Uploads and sets a custom PNG, JPEG, or WebP cover avatar (up to 2 MB; metadata stripped, SVG refused) on a group conversation or space, overriding its default member collage. Allowed for space managers, the effective group manager (creator, or earliest active non-guest member after the creator leaves), and organization administrators.",
+      description: "Uploads and sets a custom PNG, JPEG, or WebP cover avatar (up to 2 MB; metadata stripped, SVG refused) on a group conversation or space, overriding its default member collage. Allowed for group and space owners, managers, and organization administrators.",
       input: object({
         conversation: conversationId,
         content: { type: "string", minLength: 1, description: "Base64-encoded PNG, JPEG, or WebP image bytes (at most 2 MB)." },
@@ -758,7 +758,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.conversation.avatar.clear", idempotent: true,
       acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
-      description: "Removes a custom cover avatar from a group conversation or space so it returns to its default 9-member collage. Allowed for space managers, the effective group manager, and organization administrators.",
+      description: "Removes a custom cover avatar from a group conversation or space so it returns to its default 9-member collage. Allowed for group and space owners, managers, and organization administrators.",
       input: object({ conversation: conversationId }, ["conversation"]),
       output: conversation,
     }, (input, context) => chat.clearAvatar(context, id(input))),
@@ -792,7 +792,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.conversation.delete", idempotent: true, effect: "destructive",
       acts: [{ act: "delete", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
-      description: "Deletes a space for everyone, with its messages: its managers only. Files sent in it stay in their owners' Drives. Direct and group conversations are left, not deleted.",
+      description: "Deletes a space for everyone, with its messages: its owner only. Files sent in it stay in their owners' Drives. Direct and group conversations are left, not deleted.",
       input: object({ conversation: conversationId }, ["conversation"]), output: { type: "object", required: ["conversation", "deleted"], properties: { conversation: { type: "string" }, deleted: { type: "boolean" } } },
     }, (input, context) => chat.remove(context, id(input))),
     command({
@@ -849,7 +849,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
       description: "Lists the people of a conversation the caller is in, with each one's role, whether they are a guest (external), and the earlier history they were given.",
       input: object({ conversation: conversationId }, ["conversation"]),
-      output: { type: "array", items: { ...person, required: ["id", "name", "role"], properties: { ...(person.properties as object), role: { type: "string" }, addedAt: { type: "integer" }, history,
+      output: { type: "array", items: { ...person, required: ["id", "name", "role"], properties: { ...(person.properties as object), role: { type: "string" }, isOwner: { type: "boolean" }, addedAt: { type: "integer" }, history,
         sources: object({ manual: { type: "boolean" }, groups: { type: "array", items: { type: "string" } }, hidden: { type: "boolean" } }, ["manual", "groups", "hidden"]),
       } } },
     }, (input, context) => chat.members(context, id(input))),
@@ -870,10 +870,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.member.update", idempotent: true,
       acts: [{ act: "change_role", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
-      description: "Makes a member of a space a manager, or a manager a member again. Managers only; a guest cannot manage, and a space keeps at least one manager.",
-      input: object({ conversation: conversationId, user: string("Whose role, by user id."), role: { type: "string", enum: ["member", "manager"] } }, ["conversation", "user", "role"]),
+      description: "The owner of a group or space may appoint or remove managers, or transfer ownership to an active internal member. The previous owner remains a manager.",
+      input: object({ conversation: conversationId, user: string("Whose role, by user id."), role: { type: "string", enum: ["member", "manager", "owner"] } }, ["conversation", "user", "role"]),
       output: { type: "object", required: ["conversation", "user", "role"], properties: { conversation: { type: "string" }, user: { type: "string" }, role: { type: "string" } } },
-    }, (input, context) => chat.setRole(context, input as { conversation: string; user: string; role: "member" | "manager" })),
+    }, (input, context) => chat.setRole(context, input as { conversation: string; user: string; role: "member" | "manager" | "owner" })),
     command({
       id: "chat.preference.update", idempotent: true,
       acts: [{ act: "edit", resource: "chat.preference" }],

@@ -278,7 +278,8 @@ test("an appointer who is no longer a manager, a deleted space and the keeper's 
   const { space } = world;
   await world.call("chat.member.update", { conversation: space.id, user: "grace", role: "manager" }, as("ada"));
   const first = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
-  // Demoted by another manager.
+  // The new owner revokes the original manager assignment.
+  await world.call("chat.member.update", { conversation: space.id, user: "grace", role: "owner" }, as("ada"));
   await world.call("chat.member.update", { conversation: space.id, user: "ada", role: "member" }, as("grace"));
   await world.deliver();
   assert.equal(world.delegations.get(first.delegation.id)?.ended, "appointer_left");
@@ -574,6 +575,11 @@ test("the organization's agent is appointed only in a space its administrators g
   const back = await world.call<Answer>("chat.agent.appoint", { conversation: space.id, agent: "svc-helper" }, as("ada"));
   const asked = await world.call<ChatMessage>("chat.message.send", { conversation: space.id, text: "@Helper what changed?",
     mentions: [{ ref: { kind: "agent", id: "svc-helper", resource: { workspace: "acme", type: "chat.conversation", id: space.id } }, start: 0, length: 7 }] }, as("grace"));
+  await world.agents!.appointerLeft("acme", "ada");
+  assert.equal(world.delegations.get(back.delegation.id)?.ended, undefined);
+  assert.equal(await world.agents!.currentReader("acme", space.id, back.delegation.id), true);
+  given.delete(`${space.id}/svc-helper`);
+  assert.equal(await world.agents!.currentReader("acme", space.id, back.delegation.id), false);
   await world.agents!.withdrawn("acme", space.id, "svc-helper");
   assert.equal(world.delegations.get(back.delegation.id)?.ended, "removed");
   assert.equal((await world.view()).agent, undefined);

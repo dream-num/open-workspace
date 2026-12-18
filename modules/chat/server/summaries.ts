@@ -285,7 +285,10 @@ export function spaceSummaries(deps: SummaryDeps) {
 
   /** The files of these messages that every member may open, or that this one reader may. */
   async function filesOf(workspace: string, conversation: StoredConversation, messages: ChatMessage[], everyone: boolean) {
-    const ids = [...new Set(messages.flatMap((message) => message.files.filter((card) => card.state === "ok").map((card) => card.id)))].slice(0, 20);
+    // A service reader has no personal Drive. A restricted card contributes only an id to
+    // the audience check below, never its title, content or a grant to the service.
+    const ids = [...new Set(messages.flatMap(message => message.files
+      .filter(card => card.state === "ok" || everyone && card.state === "restricted").map(card => card.id)))].slice(0, 20);
     if (!everyone || !ids.length) return ids;
     const { readable } = await everyoneReads(workspace, conversation, ids.map((id) => fileRef(workspace, id)));
     return ids.filter((_, index) => readable[index]);

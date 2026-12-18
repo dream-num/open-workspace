@@ -70,7 +70,7 @@ export interface ScopedBaseRecordWrite {
   recordId?: string;
   /** Validated field values keyed by Univer Base field id (ONLY fields declared on the form). */
   valuesByFieldId: Record<string, unknown>;
-  /** Recheck selected columns against the current revision before writing answers. */
+  /** When present, write only mapped columns. An empty list means the last picked question was removed. */
   linkedFields?: DesiredBaseField[];
   /** Correlation/request context for publishing `files.file.saved` / `office.document.changed` events. */
   context: ExecutionContext;
@@ -108,7 +108,7 @@ export interface OfficeFormsPort {
    * Ensures the bound smart table (`base`) has a table and fields matching `fields` 1:1 (adding missing fields,
    * renaming changed titles, and adding missing select options). Requires `edit` on `baseFileId`.
    */
-  syncBaseFields(caller: Caller, baseFileId: string, tableId: string | undefined, desired: DesiredBaseField[]): Promise<BaseSchemaSyncResult>;
+  syncBaseFields(caller: Caller, baseFileId: string, tableId: string | undefined, desired: DesiredBaseField[], mappedFieldsOnly?: boolean): Promise<BaseSchemaSyncResult>;
   /**
    * Scoped write-only record append/update for a validated Form submission. Writes ONLY `valuesByFieldId`,
    * never reads or returns other records, and publishes `office.document.changed` so BP52 smart-table

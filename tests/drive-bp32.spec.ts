@@ -104,13 +104,17 @@ test("DRV-BP-AT-01..04: Drive AI side panel answers PDF questions with citations
     await panel.getByRole("button", { name: "Ask about this PDF" }).click();
     const pdfRegion = panel.getByRole("region", { name: "Ask about this PDF" });
     await pdfRegion.getByLabel("Question about this PDF").fill("When is release and security signoff?");
-    await pdfRegion.getByRole("button", { name: "Ask PDF" }).click();
+    const ask = pdfRegion.getByRole("button", { name: "Ask PDF" });
+    const primary = await ask.evaluate(element => getComputedStyle(element).backgroundColor);
+    await ask.click();
 
     const answerCard = pdfRegion.getByRole("article", { name: "PDF answer" });
     await expect(answerCard).toContainText("November 12", { timeout: 20_000 });
     await expect(answerCard).toContainText("Page 1");
     await expect(answerCard).toContainText("Page 2");
     await expect(answerCard.locator(".cp-answer")).toContainText("November 12");
+    await ask.hover();
+    await expect(ask).toHaveCSS("background-color", primary);
     await test.info().attach("pdf-answer", { body: await panel.screenshot(), contentType: "image/png" });
 
     // 3. Turn on drive.spokenPdf, generate spoken PDF summary, verify playable WAV & saved file!

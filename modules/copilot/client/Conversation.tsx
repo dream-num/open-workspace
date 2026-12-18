@@ -304,15 +304,8 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
     : passage ? { icon: Pencil, label: t("copilot.review.passage") }
     : turn.draftTarget ? { icon: MessageSquare, label: t("copilot.review.reply") }
     : undefined;
-  const response = <>
-    <div className="cp-answer">
-      {turn.parts.map((part, index) => part.kind === "step"
-        ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step} labelKey={part.labelKey} scoped={scoped}/></ul>
-        : dismissed ? null : <div key={part.message + index} className="cp-text">{review ? <span className="cp-passage">{part.text}</span> : <Answer text={part.text} scoped={scoped} complete={run.state === "done"}/>}</div>)}
-      {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
-    </div>
-    {run.flowDraft && <a className="cp-chip cp-flow-preview" href={`#/flows/f/${encodeURIComponent(run.flowDraft)}`}>{t("copilot.flow.previewDraft")}</a>}
-    {turn.proofreading && run.state === "done" && !run.answer && <p role="status">{t("copilot.doc.noCorrections")}</p>}
+  const preview = review && !dismissed && run.answer.trim() ? review : undefined;
+  const actions = <>
     {run.state === "done" && run.answer.trim() && (passage || title || summary || (box && run.context?.slideParagraphs)) && !target && applied !== "done" && !dismissed && <div className="cp-card-actions">
       <Button variant="filled" disabled={applied === "saving"} onClick={() => void applyProposal()}>{t(summary ? "copilot.doc.acceptSummary" : box ? "copilot.slide.applyText" : title ? "copilot.slide.applyTitle" : turn.proofreading ? "copilot.doc.applyCorrections" : "copilot.doc.applyPassage")}</Button>
       {box && <Button variant="outlined" disabled={applied === "saving"} onClick={() => void applyProposal("below")}>{t("copilot.slide.insertBelow")}</Button>}
@@ -342,12 +335,23 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
     {run.voiceMessage && <AgentVoicePlayer run={run}/>}
     {working && target && run.target?.name && <p className="cp-target" role="status">{t("copilot.workingOn", { name: run.target.name })}</p>}
     <TimeNote run={run} onChoose={(text) => void say(text, "text")}/>
-    {review && !dismissed && run.answer.trim()
-      ? <Card className="cp-notice-card cp-review">
-        <p className="cp-notice-title"><review.icon size={20} aria-hidden/>{review.label}</p>
-        {response}
-      </Card>
-      : response}
+    <div className="cp-answer">
+      {turn.parts.map((part, index) => part.kind === "step"
+        ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step} labelKey={part.labelKey} scoped={scoped}/></ul>
+        : dismissed || preview ? null : <div key={part.message + index} className="cp-text">{review ? <span className="cp-passage">{part.text}</span> : <Answer text={part.text} scoped={scoped} complete={run.state === "done"}/>}</div>)}
+      {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
+      {preview && <Card className="cp-notice-card cp-review">
+        <p className="cp-notice-title"><preview.icon size={20} aria-hidden/>{preview.label}</p>
+        <div className="cp-text">
+          {turn.bullets && run.context?.slideParagraphs
+            ? <ul className="cp-passage">{run.context.slideParagraphs.map((line, index) => <li key={index}>{line.join("")}</li>)}</ul>
+            : <span className="cp-passage">{run.answer}</span>}
+        </div>
+        {actions}
+      </Card>}
+    </div>
+    {run.flowDraft && <a className="cp-chip cp-flow-preview" href={`#/flows/f/${encodeURIComponent(run.flowDraft)}`}>{t("copilot.flow.previewDraft")}</a>}
+    {turn.proofreading && run.state === "done" && !run.answer && <p role="status">{t("copilot.doc.noCorrections")}</p>}
     <UsedSkills run={run}/>
     <SourceCitations citations={run.sourceCitations} sources={sourceLabels}/>
     {!working && !dismissed && run.answer.trim() && <>
@@ -607,7 +611,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   );
   const promptLabel = going ? t("copilot.steerPlaceholder") : agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.askPlaceholder");
   const last = conversation.turns.at(-1);
-  useEffect(() => { if (!privateThread || atEnd.current) end.current?.scrollIntoView?.({ block: "end" }); }, [last?.parts.length, last?.run.answer.length, last?.ask, conversation.turns.length, conversation.pending, privateThread?.notices.at(-1)?.id]);
+  // A completed answer can add review actions after the last text delta.
+  useEffect(() => { if (!privateThread || atEnd.current) end.current?.scrollIntoView?.({ block: "end" }); }, [last?.parts.length, last?.run.answer.length, last?.run.state, last?.ask, conversation.turns.length, conversation.pending, privateThread?.notices.at(-1)?.id]);
   const open = new Set(active.resolved?.resources.map((entry) => entry.ref.id) ?? []);
   const driveSelection = !conversation.binding && active.provider === providerId("drive", "documents");
   const unavailable = Boolean(available) || (!going && driveSelection && !hasDriveDocuments(active.resolved));

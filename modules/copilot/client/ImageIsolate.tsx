@@ -154,8 +154,10 @@ export function ImageIsolate({ target, onClose }: { target: IsolateTarget; onClo
     <label className="cp-plan-field"><span>{t("copilot.imageIsolate.subject")}</span>
       <input type="text" value={subject} maxLength={300} disabled={Boolean(busy)} placeholder={t("copilot.imageIsolate.subjectExample")} onChange={(event) => setSubject(event.target.value)}/>
     </label>
-    {preview && <article className="cp-image-preview cp-checkerboard" aria-label={t("copilot.imageIsolate.preview")}>
-      <img src={`data:${preview.image.mediaType};base64,${preview.image.data}`} alt={preview.image.alt}/>
+    {preview && <article className="cp-image-preview" aria-label={t("copilot.imageIsolate.preview")}>
+      <div className="cp-checkerboard">
+        <img src={`data:${preview.image.mediaType};base64,${preview.image.data}`} alt={preview.image.alt}/>
+      </div>
       <p className="cp-plan-note">{preview.image.hasTransparency ? t("copilot.imageIsolate.transparentReady") : preview.image.alt}</p>
       {preview.notices?.map((notice) => <p key={notice} className="cp-plan-note">{notice}</p>)}
     </article>}

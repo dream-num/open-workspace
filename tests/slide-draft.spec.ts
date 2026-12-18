@@ -90,6 +90,7 @@ test("GEN-AT-05: a Slides author turns the selected text box into bullet points 
     ] } });
     await side.getByRole("listitem").filter({ hasText: "Turn this text box into bullet points" }).click();
     await expect(side.locator(".cp-passage")).toHaveText("Gates open Monday\nMeet at the front", { useInnerText: true });
+    await expect(side.locator(".cp-review").getByRole("listitem")).toHaveText(bullets.flat());
     const asked = (await (await page.request.get(control + "requests")).json()).filter((entry: { path: string }) => entry.path === "/v1/chat/completions");
     expect(JSON.stringify(asked.at(-1).messages)).toContain("Write each paragraph as one short bullet point");
     await info.attach("bullets-review", { body: await side.screenshot(), contentType: "image/png" });

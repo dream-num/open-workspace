@@ -110,11 +110,15 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 
 In a live native editor the header identifies the other people currently connected to this file. One person in several tabs appears once. Closing the last connection removes that person. The list comes from the SDK room and clears offline.
 
-## Built-in spreadsheet templates
+## Built-in Office templates
 
 The [template library](../../docs/design/template-library.md) adds 20 workbooks to the existing small examples. [The starter registry](client/sheet-starters.ts) builds the initial worksheet on first creation only. A formula pass precedes chart creation so both calculated and entered series are present. Every conditional format and chart references the new workbook. Opening an existing file uses its saved snapshot.
 
-The English and Chinese WebP covers in `client/covers/sheet` are cropped captures of these workbooks with original sample data. No reference image or font file is bundled. The gallery loads only the relevant language. [Browser checks](../../tests/sheet-starters.spec.ts) change the inputs, inspect exported snapshots and reopen the sales workbook.
+[Browser checks](../../tests/sheet-starters.spec.ts) change the inputs, inspect exported snapshots and reopen the sales workbook. [Docs and Smart Docs](client/doc-starters.ts), [Slides](client/slide-starters.ts), [Smart Tables](client/base-starters.ts), [Whiteboard](client/board-starters.ts) and [PDF](client/pdf-starters.ts) each add another 20 entries. They create native editor data. PDF text, pictures and decorative paths are separate objects.
+
+Each new template has a single English edition across all workspace languages. The 140 WebP covers in `client/covers` show the corresponding templates with original sample content. The 56 WebP illustrations and photographs in `client/starter-photos` were generated with OpenAI image generation for distribution with this project. At creation time the [image helper](client/starter-photos.ts) decodes the requested local images and fits them to the template. Created documents own their pictures. No publisher asset, remote image service or new font file is required.
+
+In Admin, open Apps > Document templates & branding to manage shared entries. See [the administrator runbook](skills/admin-document-management/SKILL.md) for the type, scope and version rules and [the converter](client/template-import.ts) for accepted file extensions.
 
 ## Native editor language packs
 

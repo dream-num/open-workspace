@@ -1,10 +1,10 @@
 # Template library
 
-Status: proposed acceptance criteria for the owner's request of 2026-12-18. The built baseline is described below. Extends [DOCM-001 to DOCM-004](../requirements-business-plus.md), [SITE-03 to SITE-06](../requirements-copilot-sites.md) and [configuration](../architecture.md). See also [Sites](sites.md).
+The owner approved all eight sets on 2026-12-18. The shipped design and its review criteria are recorded here. Extends [DOCM-001 to DOCM-004](../requirements-business-plus.md), [SITE-03 to SITE-06](../requirements-copilot-sites.md) and [configuration](../architecture.md). See also [Sites](sites.md).
 
 ## Starting point
 
-[Office](../../modules/office/server/templates.ts) publishes organization templates for Docs, Smart Docs, Sheets and Slides. The [Office start pages](../../modules/office/client/templates.ts) and [Sites starters](../../modules/sites/server/templates.ts) also have built-in examples. These separate lists do not provide a managed library across all eight products. Keep the existing creation checks, organization content and supported editor features.
+[Office](../../modules/office/server/templates.ts) publishes organization templates for Docs, Smart Docs, Sheets and Slides. The [Office start pages](../../modules/office/client/templates.ts) and [Sites starters](../../modules/sites/server/templates.ts) also have built-in examples. The original separate lists did not provide a managed library across all eight products. Keep the existing creation checks, organization content and supported editor features.
 
 ## Collection and approval
 
@@ -60,7 +60,7 @@ For each dashboard, edit a cell, add a row and reopen the published site. Verify
 
 On 2026-12-18 the owner approved the 20 Sites reference directions. First priority goes to audience growth (S341), monthly revenue (S340), an architecture practice (S064), a photography portfolio (S031) and a team home (S026). The other approved directions are S029, S038, S043, S047, S058, S069, S071, S076, S086, S087, S089, S098, S101, S111 and S113. The reference IDs point to the review ledger kept with the acceptance evidence.
 
-The owner approved the other seven sets of 20 directions on the same day. The review covered 1,790 publisher previews and public PDF samples including similar layouts. Of those, 249 received individual scores after the visual first pass. Slides finalists have four interior previews each. The PDF selection includes 14 rendered documents and six print design previews. These are design approvals only. Each built-in still needs a separate rendered review.
+The owner approved the other seven sets of 20 directions on the same day. The review covered 1,790 publisher previews and public PDF samples including similar layouts. Of those, 249 received individual scores after the visual first pass. Slides finalists have four interior previews each. The PDF selection includes 14 rendered documents and six print design previews. These approvals cover the design directions. The implementation review separately scores the rendered templates on the same five criteria.
 
 - Sheets — G225, G226, G031, G068, G125, G199, G206, G213, G027, G052, G071, G094, G126, G211, G023, G157, G012, G198, G166 and G034.
 - Docs — W033, W140, W043, W158, W066, W116, W048, W054, W089, W151, W040, W046, W061, W020, W077, W084, W050, W107, W006 and W039.
@@ -69,6 +69,15 @@ The owner approved the other seven sets of 20 directions on the same day. The re
 - Bases — A047, A026, A107, A153, A207, A227, A155, A185, A140, A142, A164, A201, A040, A072, A075, A225, A005, A043, A058 and A115.
 - Boards — M011, M077, M129, M063, M107, M120, M166, M212, M027, M076, M201, M045, M064, M017, M180, M203, M069, M015, M086 and M222.
 - PDF — D118, D122, D128, D116, D083, D121, D131, D151, D126, D133, D135, D147, D148, D005, D156, D031, D096, D153, D107 and D115.
+
+## Implemented collection
+
+The [Sites registry](../../modules/sites/client/manifest.tsx) and [Office registry](../../modules/office/client/templates.ts) list 20 new entries per product ahead of the older examples. The immutable starters and the editable admin library are separate. Open the template gallery on a product home to search, preview and create an independent copy. Use the shared tab to narrow the selection by audience or type.
+
+- In Audience growth or Revenue report, choose **Link a sheet**. Create an independent sample workbook or map four columns of an accessible range or table. The [shared schema](../../modules/sites/contracts/dashboard.ts) defines days, channels, visits and activations for growth, and months, channels, sales and refunds for revenue. Until a binding is created, the site labels its data as a sample. A live read uses the visitor's permission. The [browser checks](../../tests/sites-starters.spec.ts) cover edits after publication, added records, remapped columns, paging, invalid values and zero totals.
+- The workbook examples use formulas, conditional formatting and chart references. Docs and Smart Docs have native paragraphs, tables, lists and images. Each of the 20 slide decks has five slides. Smart Tables use typed records and multiple views. Boards use editable elements and connections. The 20 PDFs have 35 pages in all. Their decorative layers are locked and their captions, body lines and pictures are separate. PDF diagrams display example values and do not recalculate.
+- For visual review, the external ledger pairs each of the 160 approved IDs with the registry key, the rendered copy, the reference URL, the five scores and notes. It includes all slide and PDF pages. The research files and exported documents stay outside the application. [Office](../../modules/office/README.md) and [Sites](../../modules/sites/README.md) describe provenance. The 160 captures and 66 source images occupy 6,997,602 bytes of WebP files in the tree. The gallery loads covers lazily. Full images are used when creating a file.
+- These templates are English in every locale. Workspace controls still follow the selected language. Previously localized built-ins keep their translations. A publisher is responsible for the language and rights of uploaded material.
 
 ## Administration and storage
 

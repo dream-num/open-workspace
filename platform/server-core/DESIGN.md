@@ -338,3 +338,11 @@ On PostgreSQL the worker prepares system deliveries in the outbox transaction. T
 A lost Live publication also needs recovery if Redis stays connected. Keep the earliest missed timestamp and retry a single replay notice with bounded backoff. Receiving nodes recover from the outbox and recheck access. An offline bus resumes through its existing reconnect signal.
 
 RT1 can place session and batch resource checks on a paired Live node beside the primary. The private endpoint accepts only the configured member certificate over mutual TLS. The destination is pinned by node identity. Delivery and refresh use separate agents. The hub still applies its own clock, recipient checks and identity comparison before the write.
+
+### RT1 burst handling and replay
+
+On a Live upgrade the gateway groups writes by the address of the next TCP peer. Once 512 connections share an address, the first 64 large writes can pass together. The gateway replenishes 16 flushes per millisecond and releases holds after 500 ms on the next timer turn. Short chunks release a pending write on their own stream. Each held socket occupies one queue entry. The existing pipe controls backpressure and preserves byte order. This applies to both Live transports. It never grants more time to an identity or changes the client's heartbeat.
+
+After a burst of reconnects the hub shares an outbox page only among requests made before its query starts, keyed by workspace, cursor and limit. Each connection retains its own replay bounds, filters, ordering and current authorization. A new subscriber cannot join a read already in progress.
+
+A busy gateway route can borrow up to one additional waiting window per owner if recent successful responses demonstrate that throughput within a second. The existing per-route concurrency, ordinary waiting reserve, total byte limit, one-second deadline and refusal semantics still apply. A smaller upstream window clears the throughput history.

@@ -40,6 +40,7 @@ function peer() {
 
 function workspace({ beforeCheck, readChecks, readBatch, projection, ...options }: {
   credentialPages?: number;
+  remoteReads?: Parameters<typeof createLiveHub>[0]["remoteReads"];
   projection?: ReturnType<typeof memoryOutbox>["project"];
   now?(): number;
   maxReplay?: number;
@@ -1333,4 +1334,48 @@ test("the bus is listened to while a connection is open, and the record shows wh
   assert.equal(listening(), 0);
   assert.deepEqual(hub.records("grace", "acme"), []);
   hub.close();
+});
+
+test("RT1: simultaneous reconnects share a snapshot but still check each reader", async t => {
+  const { hub, publish, connect, readable, events } = workspace();
+  t.after(() => hub.close());
+  readable.add("ada:n1");
+  const cursor = await publish("ada", "notes.note.added", "first", "n1");
+  await publish("ada", "notes.note.changed", "second", "n1");
+  const list = t.mock.method(events, "list");
+  const ada = connect(person("ada"));
+  const grace = connect(person("grace"));
+  const subscribe = { type: "subscribe", types: ["notes.*"], after: cursor.id };
+  ada.say(subscribe);
+  grace.say(subscribe);
+  await t.waitFor(() => assert.deepEqual(ada.end.events(), ["second"]));
+  assert.equal(list.mock.callCount(), 1);
+  assert.deepEqual(grace.end.events(), []);
+  await publish("ada", "notes.note.changed", "third", "n1");
+  const next = connect(person("ada"));
+  next.say(subscribe);
+  await t.waitFor(() => assert.deepEqual(next.end.events(), ["second", "third"]));
+  assert.equal(list.mock.callCount(), 2);
+});
+
+test("RT1: a remote authority overlaps broadcast pages while retaining local read fallback", async t => {
+  let waiting = true;
+  let requests = 0;
+  const { hub, publish, connect, readable } = workspace({
+    credentialPages: 3,
+    async remoteReads() {
+      requests++;
+      await t.waitFor(() => assert.equal(waiting, false));
+      return undefined;
+    },
+  });
+  t.after(() => { waiting = false; hub.close(); });
+  readable.add("0:large");
+  const readers = Array.from({ length: 2049 }, (_, i) => connect(person(String(i))));
+  for (const reader of readers) reader.say({ type: "subscribe", types: ["notes.note.*"] });
+  await publish("ada", "notes.note.changed", "checked", "large");
+  await t.waitFor(() => assert.equal(requests, 3));
+  waiting = false;
+  await t.waitFor(() => assert.deepEqual(readers[0].end.events(), ["checked"]));
+  assert.ok(readers.slice(1).every(reader => !reader.end.events().length));
 });

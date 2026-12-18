@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { Principal } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -590,9 +591,12 @@ export function createLiveHub(options: {
   // Limit in-flight dense audience pages across events, including devices
   // already draining a queue. Small rooms never wait behind this FIFO.
   const pendingPages: (() => void)[] = [];
+  // The private authority has a dedicated batch connection pool. Do not
+  // serialize its network round trips behind the local SQL pool size.
+  const broadcastPages = options.remoteReads ? 6 : pages - 1;
   let activePages = 0;
   async function decideBroadcast(event: EventEnvelope, ready: Read[]) {
-    if (activePages < pages - 1) activePages++;
+    if (activePages < broadcastPages) activePages++;
     else await new Promise<void>(resume => pendingPages.push(resume));
     try {
       await checkingLiveCredentials.run("audience", () => decide(event, ready));
@@ -983,6 +987,23 @@ export function createLiveHub(options: {
     }
   }
 
+  // Only readers already subscribed before the query starts may share the
+  // head. A later subscriber could otherwise miss a newly committed event
+  // both in the snapshot and on the live channel. Group each older page by
+  // its own cursor, never by an actor or by an authorization decision.
+  const replayPages = new Map<string, Promise<EventEnvelope[]>>();
+  function replayPage(workspace: string, before: string | undefined, limit: number) {
+    const key = JSON.stringify([workspace, before, limit]);
+    const waiting = replayPages.get(key);
+    if (waiting) return waiting;
+    const page = nextTurn().then(() => {
+      replayPages.delete(key);
+      return options.history.list({ workspace, ...(before ? { before } : {}), limit });
+    });
+    replayPages.set(key, page);
+    return page;
+  }
+
   /** What a connection missed after `after`, from the outbox: sent oldest first, or a `reset` when it cannot be. */
   async function resume(connection: Connection, types: string[], after: string) {
     const missed: EventEnvelope[] = [];
@@ -993,7 +1014,7 @@ export function createLiveHub(options: {
     while (!found && missed.length <= maxReplay && scanned < scanLimit) {
       if (connection.closed || !types.some(type => connection.types.has(type))) return;
       const limit = Math.min(PAGE, scanLimit - scanned);
-      const page = await options.history.list({ workspace: connection.workspace, ...(before ? { before } : {}), limit });
+      const page = await replayPage(connection.workspace, before, limit);
       for (const event of page) {
         scanned++;
         // A cursor is a position even when the device changed subscriptions.

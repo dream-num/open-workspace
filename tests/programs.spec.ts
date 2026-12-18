@@ -262,7 +262,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "sites_binding_list", "sites_binding_validate", "sites_binding_describe", "sites_binding_query", "sites_binding_try", "sites_binding_mutate", "sites_binding_export",
     "sites_binding_cell_read", "sites_binding_cell_write",
     // BP56: Forms bound 1:1 to smart tables (AI draft/suggest/summarize tools appear once a model is connected).
-    "forms_form_create", "forms_form_get", "forms_form_list", "forms_form_update", "forms_form_delete", "forms_form_publish", "forms_form_unpublish", "forms_sheet_link", "forms_templates_list",
+    "forms_form_create", "forms_form_fields", "forms_form_get", "forms_form_list", "forms_form_update", "forms_form_delete", "forms_form_publish", "forms_form_unpublish", "forms_sheet_link", "forms_templates_list",
     "forms_response_submit", "forms_response_list", "forms_response_get", "forms_response_mine", "forms_response_update", "forms_response_delete", "forms_response_summary",
     "forms_quiz_grade", "forms_quiz_release", "forms_policy_get",
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",

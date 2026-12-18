@@ -110,6 +110,19 @@ export async function namedInHistory(database: Pick<IDatabaseAdapter, "getChange
   return found;
 }
 
+/** An uploaded template has no Drive file whose private parts or external URLs it could reuse. */
+export async function embeddedPicturesOnly(snapshot: unknown) {
+  let valid = true;
+  await walk(snapshot, ({ holder, sourceKey, typeKey, type }) => {
+    // A board connector can refer to its source element by local id.
+    if (type === "UUID" && sourceKey === "source" && !typeKey && ("target" in holder || "targetId" in holder)) return false;
+    const value = holder[sourceKey] as string;
+    if (type !== "BASE64" || !/^data:image\/(?:jpeg|png|webp|gif);base64,[a-z0-9+/]+=*$/i.test(value)) valid = false;
+    return false;
+  });
+  return valid;
+}
+
 const DATA_URL = /^data:([^;,]*)(?:;[^,]*)?;base64,([\s\S]*)$/i;
 
 /**

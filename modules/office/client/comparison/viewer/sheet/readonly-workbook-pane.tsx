@@ -107,6 +107,8 @@ export function ReadonlyUniverWorkbookView(input: {
     }
 
     const viewerHost = document.createElement("div");
+    // Initial selection in either read-only sheet must not steal focus from review feedback.
+    viewerHost.inert = true;
     viewerHost.style.width = "100%";
     viewerHost.style.height = "100%";
     container.replaceChildren(viewerHost);
@@ -292,6 +294,7 @@ export function ReadonlyUniverWorkbookView(input: {
             univer,
           });
         }
+        viewerHost.inert = false;
       } catch (error) {
         if (disposed) {
           runtime?.dispose();

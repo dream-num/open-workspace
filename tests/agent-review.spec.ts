@@ -402,7 +402,14 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
       };
       await submit();
       await comparison.getByRole("button", { name: "Ask for changes" }).click();
-      await comparison.getByRole("textbox", { name: "Revision instructions" }).fill("Look up the catalog price.");
+      const instructions = comparison.getByRole("textbox", { name: "Revision instructions" });
+      await expect(instructions).toBeFocused();
+      for (const pane of await comparison.getByTestId("readonly-workbook-view").all()) {
+        await expect(pane.locator("canvas:visible").first()).toBeVisible({ timeout: 15000 });
+      }
+      await expect(instructions).toBeFocused();
+      await page.keyboard.insertText("Look up the catalog price.");
+      await expect(instructions).toHaveValue("Look up the catalog price.");
       await comparison.getByRole("button", { name: "Send feedback" }).click();
       await expect(list.getByText("Being written")).toBeVisible();
       await submit();

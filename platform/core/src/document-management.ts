@@ -374,7 +374,7 @@ export const officeBrandingEvents = {
 
 /* ---- DOCM-004: Organization template gallery ---- */
 
-export const ORG_TEMPLATE_KINDS = ["doc", "smartdoc", "sheet", "slide"] as const;
+export const ORG_TEMPLATE_KINDS = ["doc", "smartdoc", "sheet", "slide", "base", "board", "pdf", "site"] as const;
 export type OrgTemplateKind = (typeof ORG_TEMPLATE_KINDS)[number];
 
 export const isOrgTemplateKind = (value: string): value is OrgTemplateKind =>
@@ -382,12 +382,40 @@ export const isOrgTemplateKind = (value: string): value is OrgTemplateKind =>
 
 export type OrgTemplateStatus = "published" | "archived";
 
+export const TEMPLATE_SCOPES = ["deployment", "organization", "department"] as const;
+export type TemplateScope = (typeof TEMPLATE_SCOPES)[number];
+
+/** The owner and editor are fixed. Renaming a type leaves the ids of all its templates intact. */
+export interface LibraryType {
+  id: string;
+  kind: OrgTemplateKind;
+  name: string;
+  scope: TemplateScope;
+  departmentId?: string;
+  position: number;
+  archived: boolean;
+  version: number;
+}
+
+/** The management page only sees targets where the caller can maintain templates. */
+export interface LibraryManagement {
+  deployment: boolean;
+  organization: boolean;
+  departments: { id: string; name: string }[];
+  types: LibraryType[];
+}
+
 export interface OrgTemplateSummary {
   id: string;
   kind: OrgTemplateKind;
   title: string;
   description: string;
   category: string;
+  /** Existing organization entries retain their free-form category. Typed entries resolve the current name. */
+  typeId?: string;
+  scope?: TemplateScope;
+  departmentId?: string;
+  departmentName?: string;
   sourceFileId?: string;
   preview: string;
   status: OrgTemplateStatus;

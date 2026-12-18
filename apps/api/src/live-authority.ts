@@ -109,17 +109,18 @@ export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }
   const handles = new WeakMap<Principal, string>();
   const agents = {
     delivery: new Agent({ keepAlive: true, maxSockets: 4 }),
-    audience: new Agent({ keepAlive: true, maxSockets: 8 }),
+    audience: new Agent({ keepAlive: true, maxSockets: 6 }),
+    point: new Agent({ keepAlive: true, maxSockets: 2 }),
     refresh: new Agent({ keepAlive: true, maxSockets: 3 }),
   };
   let closed = false;
-  async function ask(lane: Lane, input: object, count: number) {
+  async function ask(lane: Lane, input: object, count: number, agent = agents[lane]) {
     const started = performance.now();
     let ok = false;
     try {
       if (closed) throw new Error("Live checks stopped.");
       const response = await callNode(link.identity, link.primary.address, "/cluster/live/checks", { lane, ...input },
-        { node: link.primary.node, agent: agents["audiences" in input ? "audience" : lane], signal: AbortSignal.timeout(3000) });
+        { node: link.primary.node, agent, signal: AbortSignal.timeout(3000) });
       if (response.status !== 200) throw new Error("Live authority unavailable.");
       ok = Array.isArray(response.body) && (!("audiences" in input) || response.body.every(Array.isArray));
       return response.body;
@@ -150,27 +151,40 @@ export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }
       else timer ??= setTimeout(() => void flush(), 2);
     });
   }
-  // A burst of small rooms must not occupy the sockets needed to refresh
-  // the credentials of the devices waiting for those same decisions.
-  let pages: Page[] = [];
-  let size = 0;
-  let timer: NodeJS.Timeout | undefined;
-  async function flushPages() {
-    clearTimeout(timer);
-    timer = undefined;
-    const batch = pages;
-    const count = size;
-    pages = [];
-    size = 0;
-    const audiences = batch.map(({ resource, readers }) => ({ resource, readers }));
-    const results = await ask("delivery", { audiences }, count).catch(() => undefined);
-    for (const [index, page] of batch.entries()) {
-      const rows = Array.isArray(results) && results.length === batch.length ? results[index] : undefined;
-      if (Array.isArray(rows) && rows.length === page.readers.length && rows.every(v => typeof v === "boolean")) {
-        page.resolve(rows);
-      } else page.resolve(undefined);
+  // Give small rooms and replay their own connections. An older page in a
+  // full-room broadcast must not delay the first reader of a private event.
+  function pageCollector(agent: Agent) {
+    let pages: Page[] = [];
+    let size = 0;
+    let timer: NodeJS.Timeout | undefined;
+    async function flushPages() {
+      clearTimeout(timer);
+      timer = undefined;
+      const batch = pages;
+      const count = size;
+      pages = [];
+      size = 0;
+      const audiences = batch.map(({ resource, readers }) => ({ resource, readers }));
+      const results = await ask("delivery", { audiences }, count, agent).catch(() => undefined);
+      for (const [index, page] of batch.entries()) {
+        const rows = Array.isArray(results) && results.length === batch.length ? results[index] : undefined;
+        if (Array.isArray(rows) && rows.length === page.readers.length && rows.every(v => typeof v === "boolean")) {
+          page.resolve(rows);
+        } else page.resolve(undefined);
+      }
     }
+    return (resource: ResourceRef, readers: string[]) => {
+      if (size + readers.length > MAX_READERS) void flushPages();
+      return new Promise<boolean[] | undefined>(resolve => {
+        pages.push({ resource, readers, resolve });
+        size += readers.length;
+        if (size === MAX_READERS || pages.length >= MAX_AUDIENCES) void flushPages();
+        else timer ??= setTimeout(() => void flushPages(), 2);
+      });
+    };
   }
+  const point = pageCollector(agents.point);
+  const audience = pageCollector(agents.audience);
 
   const collect = { refresh: collector("refresh"), delivery: collector("delivery") };
   return {
@@ -194,17 +208,12 @@ export function remoteLiveChecks(link: Extract<LiveAuthority, { role: "client" }
     async read(resource: ResourceRef, principals: Principal[]) {
       const readers = principals.map(p => handles.get(p));
       if (resource.source || !readers.length || readers.length > MAX_READERS || !readers.every(text)) return undefined;
-      if (size + readers.length > MAX_READERS) void flushPages();
-      return new Promise<boolean[] | undefined>(resolve => {
-        pages.push({ resource, readers, resolve });
-        size += readers.length;
-        if (size === MAX_READERS || pages.length >= MAX_AUDIENCES) void flushPages();
-        else timer ??= setTimeout(() => void flushPages(), 2);
-      });
+      return readers.length < 128 ? point(resource, readers) : audience(resource, readers);
     },
     close() {
       closed = true;
       agents.audience.destroy();
+      agents.point.destroy();
       agents.delivery.destroy();
       agents.refresh.destroy();
     },

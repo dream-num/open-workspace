@@ -13,7 +13,7 @@ const person = (id: string): Principal => ({
 const resource = { workspace: "w", id: "room", type: "chat.room" };
 const request = (cookie: string) => ({ headers: { cookie }, socket: {} }) as IncomingMessage;
 
-test("Live checks pin the shard, retain the lane and recheck each audience in order", async () => {
+test("Live checks pin the shard, retain the lane and recheck each audience in order", async t => {
   const ca = makeAuthority("test");
   function node(id: string): NodeIdentity & { serial: string } {
     const { privateKey, publicKey } = makeNodeKeys();
@@ -25,6 +25,8 @@ test("Live checks pin the shard, retain the lane and recheck each audience in or
   const primary = node("primary");
   const client = node("shard");
   let allow = true;
+  let holding = false;
+  let large = 0;
   const lanes: unknown[] = [];
   const listener = await startLiveAuthority({ role: "primary", identity: primary, peerSerial: client.serial },
     async req => {
@@ -33,6 +35,10 @@ test("Live checks pin the shard, retain the lane and recheck each audience in or
     }, () => ({
       readBatch: async (ref, readers) => {
         lanes.push(checkingLiveCredentials.getStore());
+        if (ref.id === "large") {
+          large++;
+          await t.waitFor(() => assert.equal(holding, false));
+        }
         return readers.map(c => ref.id === "room" && allow && c.actor.id === "one");
       },
     }));
@@ -53,6 +59,15 @@ test("Live checks pin the shard, retain the lane and recheck each audience in or
     allow = false;
     assert.deepEqual(await remote.read(resource, [one]), [false]);
     assert.deepEqual(lanes, ["refresh", "refresh", "refresh", "audience", "audience", "audience"]);
+    // Even a partial large page must not collect a private read into the
+    // same HTTP request. The read observes the latest policy.
+    holding = true;
+    const bulk = remote.read({ ...resource, id: "large" }, Array(128).fill(one));
+    const point = remote.read(resource, [one]);
+    await t.waitFor(() => assert.equal(large, 1));
+    assert.deepEqual(await point, [false]);
+    holding = false;
+    assert.deepEqual(await bulk, Array(128).fill(false));
     assert.equal(local, 0);
     assert.equal(await remote.read(resource, [person("one")]), undefined);
     assert.equal((await callNode(node("other"), address, "/cluster/live/checks", {}, { node: primary.node })).status, 403);
@@ -60,6 +75,7 @@ test("Live checks pin the shard, retain the lane and recheck each audience in or
     assert.equal((await remote.identify(request("one")))?.user.id, "local");
     assert.equal(await remote.read(resource, [one]), undefined);
   } finally {
+    holding = false;
     remote.close();
     await listener.close();
   }

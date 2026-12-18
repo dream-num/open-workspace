@@ -19,7 +19,7 @@ import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
-import fastify, { type FastifyBaseLogger } from "fastify";
+import fastify, { LogController, type FastifyBaseLogger } from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { accountProfileSettings, type AvatarStyle } from "@open-workspace/core/accounts";
 import { ancestorIdsOf } from "@open-workspace/core/departments";
@@ -922,7 +922,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
       return typeof given === "string" && REQUEST_ID.test(given) ? given : randomUUID();
     },
     // Fastify writes to the server's log; one line per request is written below instead of its own two (N7).
-    loggerInstance: fastifyLogger(log) as unknown as FastifyBaseLogger, disableRequestLogging: true,
+    loggerInstance: fastifyLogger(log) as unknown as FastifyBaseLogger,
+    logController: new LogController({ disableRequestLogging: true }),
   });
   // A process that runs api or collab apart answers only what its role is sent (N5), whoever handles it.
   keepToRoles(app, config.roles);

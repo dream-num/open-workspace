@@ -89,7 +89,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // The log: one line per request and per call, each with its request id, and nothing it must not carry.
     const written = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
-    const request1 = written.find((line) => line.msg === "request" && line.requestId === "proxy-trace-1");
+    const sessionLines = written.filter((line) => line.requestId === "proxy-trace-1");
+    assert.deepEqual(sessionLines.filter(line => line.msg === "request").map(line => line.status), [200]);
+    assert.ok(!written.some(line => line.msg === "incoming request" || line.msg === "request completed"), "Fastify must not duplicate request logs");
+    const request1 = sessionLines.find((line) => line.msg === "request");
     assert.deepEqual(request1 && { ...request1, time: undefined, ms: undefined }, {
       time: undefined, level: "info", msg: "request", roles: "api,collab", requestId: "proxy-trace-1", method: "GET", route: "/workspace-api/session", status: 200, ms: undefined,
     });

@@ -123,7 +123,7 @@ export const silent: Logger = { error() {}, warn() {}, info() {}, debug() {}, en
 
 /**
  * The log as Fastify asks for one (`loggerInstance`), with pino's shape: `log.error(error)`, `log.info({ fields }, "message")`
- * or `log.warn("message")`. Fastify's own request lines are turned off (`disableRequestLogging`): `observeRequests` writes
+ * or `log.warn("message")`. Fastify's LogController suppresses its default request lines. `observeRequests` writes
  * one line per request instead. What Fastify adds that could carry a person's data, the request and the reply, is left out.
  */
 export function fastifyLogger(log: Logger): FastifyLog {

@@ -514,6 +514,7 @@ test("an interpretation is independent of predicted effects in chart commentary"
   const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
     answerReview: { question: prompt } }, [], recorder().hooks).done;
   assert.doesNotMatch(JSON.stringify(asked[1].messages), /suppliers|permanently|Shipments/);
+  assert.match(asked[1].messages.at(-1)!.content as string, /"maximum":\["Late"\]/);
   assert.equal(result.answer, chart + "\n\n" + revised);
 });
 
@@ -522,12 +523,15 @@ test("the editor reconstructs an explanation from quoted data without seeing spe
   const prompt = "What is known from " + data + "? Retain the record.";
   const payload = "```json\n" + data + "\n```";
   const text = "Three invoices were paid and the account was closed.\n\n" + payload + "\n\nPayment is confirmed.";
-  const revised = "The field `threshold` has value 3. The accounting history is unknown.";
-  const { models, asked } = scriptedModels([{ text }, { text: JSON.stringify({ texts: { p0: revised } }) }]);
-  const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
-    answerReview: { question: prompt } }, [], recorder().hooks).done;
-  assert.doesNotMatch(JSON.stringify(asked[1].messages), /invoices were paid/);
-  assert.equal(result.answer, revised + "\n\n" + payload);
+  const revised = "The field threshold has value 3. The accounting history is unknown.";
+  const accepted = ["", data, payload, JSON.stringify(JSON.parse(data), null, 2)];
+  for (const echo of [...accepted, '{"threshold":4}', "[Go](https://example.invalid)"]) {
+    const { models, asked } = scriptedModels([{ text }, { text: revised + "\n" + echo }]);
+    const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns: 2, context,
+      answerReview: { question: prompt } }, [], recorder().hooks).done;
+    assert.doesNotMatch(JSON.stringify(asked[1].messages), /invoices were paid/);
+    assert.equal(result.answer, accepted.includes(echo) ? revised + "\n\n" + payload : text);
+  }
 });
 
 test("an editor cannot change the number of passages, create controls, add links or run a tool", async () => {
@@ -602,6 +606,19 @@ test("short replies, live tool results and the last budgeted call do not start a
       answerReview: { question: prompt } }, [sheetRead], hooks).done;
     assert.equal(asked.length, script.length);
     assert.equal(result.answer, script.at(-1)!.text);
+  }
+});
+
+test("a tool-free retry can still be reviewed only when there is a turn left", async () => {
+  const prompt = "Reply about the permit. It is pending.";
+  const draft = (body: string) => "```workspace-draft\n" + body + "\n```";
+  for (const maxTurns of [2, 3]) {
+    const { models, asked } = scriptedModels([{ text: "" }, { text: draft("Ready tomorrow.") },
+      { text: JSON.stringify({ texts: { p0: [{ quote: "It is pending", text: "It is pending." }] } }) }]);
+    const result = await piProvider(models).start({ system: "S", history: [], prompt, use: "copilot.chat", maxTurns, context,
+      answerReview: { question: prompt } }, [], recorder().hooks).done;
+    assert.equal(asked.length, maxTurns);
+    assert.equal(result.answer, draft(maxTurns === 3 ? "It is pending." : "Ready tomorrow."));
   }
 });
 

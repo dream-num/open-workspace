@@ -318,10 +318,10 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
             if (answer.toolCalls.length || answer.finish !== "stop" || !answerBody(answer.text).trim()) {
               throw new Error("The model did not return a visible answer.");
             }
-            block().text = answerBody(answer.text);
+            if (text) block().text = answerBody(answer.text);
           }
           // Withhold the provisional text until the last, tool-free call has finished.
-          if (review && modelCalls === 1 && answer.finish === "stop" && !answer.toolCalls.length) {
+          if (review && modelCalls < task.maxTurns && answer.finish === "stop" && !answer.toolCalls.length) {
             const edit = prepareReview(review, answer.text);
             if (edit) {
               modelCalls++;

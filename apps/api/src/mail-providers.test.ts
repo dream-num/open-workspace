@@ -100,7 +100,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(finished.status, 303);
     assert.equal(finished.headers.location, "/#/mail/grace%40gmail.test/inbox");
     // Finishing is the callback's alone: no tool for it.
-    const names = ((await mcp("tools/list", {}, grace)).body.result as { tools: { name: string }[] }).tools.map((entry) => entry.name);
+    const names: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const { result } = (await mcp("tools/list", cursor ? { cursor } : {}, grace)).body as { result: { tools: { name: string }[]; nextCursor?: string } };
+      names.push(...result.tools.map(entry => entry.name));
+      cursor = result.nextCursor;
+    } while (cursor);
     assert.ok(names.includes("mail_account_connect") && !names.includes("mail_account_finish"));
     const listed = await ok<{ mailboxes: { address: string; provider: string; state?: string; abilities: { ability: string; available: boolean }[] }[] }>("mail.mailbox.list", {}, grace);
     assert.deepEqual(listed.mailboxes.map((mailbox) => [mailbox.address, mailbox.provider]), [["grace@imap.test", "imap"], ["grace@gmail.test", "gmail"]]);

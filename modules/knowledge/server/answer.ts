@@ -141,6 +141,7 @@ export function knowledgeAnswers(
       const requested = evidence?.slice(0, Math.min(limit, 20));
       let passages: KnowledgePassage[];
       let missingHistoricalVersions: KnowledgeAnswer["missingHistoricalVersions"];
+      let unavailableModules: string[] | undefined;
       let facts: BitemporalFact[] = [];
       let conflictingFacts: BitemporalFact[] = [];
 
@@ -150,6 +151,7 @@ export function knowledgeAnswers(
         const searchPage = await search({ ...filters, query: question, limit }, context, shared);
         passages = [...searchPage.passages, ...searchPage.relatedClues?.map(clue => clue.passage) ?? []].slice(0, 20);
         missingHistoricalVersions = searchPage.missingHistoricalVersions;
+        unavailableModules = searchPage.unavailableModules;
         if (searchPage.facts?.length) facts = searchPage.facts;
         if (searchPage.conflicts?.length) {
           const byId = new Map<string, BitemporalFact>();
@@ -180,6 +182,7 @@ export function knowledgeAnswers(
         return {
           found: false,
           answer: MISSING_HISTORICAL_VERSION_REASON,
+          ...(unavailableModules?.length ? { unavailableModules } : {}),
           sources: [],
           missingHistoricalVersions,
           ...(window.historical ? { asOf: window.validAt, knownAt: window.knownAt } : {}),
@@ -215,6 +218,9 @@ export function knowledgeAnswers(
 
       // Nothing the caller may read speaks of it: said without asking a model, which would only guess.
       if (!allPassages.length) {
+        if (unavailableModules?.length) {
+          throw new WorkspaceError("unavailable", "Some sources could not be searched. Try the question again.", { retryable: true });
+        }
         return window.historical
           ? { found: false, sources: [], asOf: window.validAt, knownAt: window.knownAt }
           : nothing;
@@ -235,6 +241,7 @@ export function knowledgeAnswers(
       const clampedExtra = guidance?.extraInstructions?.trim().slice(0, ROLE_INSTRUCTIONS_LIMIT);
       const systemParts = [
         persona ? instructions + "\nWriting style: " + agentPersonas[persona] : instructions,
+        ...(unavailableModules?.length ? ["Some sources are temporarily unavailable. State that coverage is incomplete and avoid claims of completeness."] : []),
         ...(conflictingFacts.length > 0 ? [
           "Conflicting sources were detected (marked inConflict). You MUST state BOTH conflicting values and cite each respective source; never drop either value.",
         ] : []),
@@ -273,6 +280,7 @@ export function knowledgeAnswers(
       }, context);
       await authorize();
       const base = named(result.output, allPassages);
+      if (unavailableModules?.length) base.unavailableModules = unavailableModules;
       if (conflictingFacts.length > 0 && base.found) {
         // Ensure BOTH conflicting sources' passages are cited in `sources` (U.5).
         const citedIds = new Set(base.sources.map(s => resourceKeyOf(s.resource)));

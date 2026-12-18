@@ -30,8 +30,20 @@ import lilies from "./starter-photos/lilies.webp?no-inline";
 import prism from "./starter-photos/prism.webp?no-inline";
 import moss from "./starter-photos/moss.webp?no-inline";
 import milliner from "./starter-photos/milliner.webp?no-inline";
+import mei from "./starter-photos/mei.webp?no-inline";
+import leon from "./starter-photos/leon.webp?no-inline";
+import imani from "./starter-photos/imani.webp?no-inline";
+import otto from "./starter-photos/otto.webp?no-inline";
+import asha from "./starter-photos/asha.webp?no-inline";
+import sam from "./starter-photos/sam.webp?no-inline";
+import bea from "./starter-photos/bea.webp?no-inline";
+import kit from "./starter-photos/kit.webp?no-inline";
+import villa from "./starter-photos/villa.webp?no-inline";
+import loft from "./starter-photos/loft.webp?no-inline";
+import cabin from "./starter-photos/cabin.webp?no-inline";
+import palm from "./starter-photos/palm.webp?no-inline";
 
-const photographs = { facade, wheel, soda, atelier, pour, river, concert, garden, cast, graduate, swatch, baristas, reading, sea, ginger, matcha, summit, atrium, trail, nightbus, lamp, maker, panels, wind, fashion, sofa, desk, council, lilies, prism, moss, milliner };
+const photographs = { facade, wheel, soda, atelier, pour, river, concert, garden, cast, graduate, swatch, baristas, reading, sea, ginger, matcha, summit, atrium, trail, nightbus, lamp, maker, panels, wind, fashion, sofa, desk, council, lilies, prism, moss, milliner, mei, leon, imani, otto, asha, sam, bea, kit, villa, loft, cabin, palm };
 export type Photograph = keyof typeof photographs;
 
 /** A created file owns its picture. Fit the photograph to the requested frame before embedding the bytes. */

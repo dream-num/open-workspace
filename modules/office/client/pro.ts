@@ -7,6 +7,7 @@ import { UniverDrawingPlugin } from "@univerjs/drawing";
 import { UniverRenderEnginePlugin } from "@univerjs/engine-render";
 import "@univerjs/design/lib/index.css";
 import "@univerjs/ui/lib/index.css";
+import "@univerjs/ui/facade";
 import "@univerjs-pro/exchange-client/facade";
 import type { Locale } from "@open-workspace/client-core/i18n";
 import { exchangeEndpoints } from "@open-workspace/client-core/server";

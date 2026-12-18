@@ -199,6 +199,9 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
     if (together && !loaded) throw new Error("The workspace server could not give this smart table.");
     const initial = data ? rebindSnapshotUnitId(data as Snapshot, file.id) : getBasesEmptySnapshot(file.id);
     const base = loaded || api.createBase({ ...initial, id: file.id, name: file.name });
+    if (!together && !data && file.templateId) {
+      await (await import("./base-starters")).populateBase(base, file.templateId);
+    }
     const linkedForms = await linkedFormPromise;
     return {
       api,

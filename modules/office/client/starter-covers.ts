@@ -78,6 +78,26 @@ import evergreen from "./covers/slide/evergreen.webp?no-inline";
 import silverprint from "./covers/slide/silverprint.webp?no-inline";
 import millinery from "./covers/slide/millinery.webp?no-inline";
 import plotline from "./covers/slide/plotline.webp?no-inline";
+import showroom from "./covers/base/showroom.webp?no-inline";
+import roster from "./covers/base/roster.webp?no-inline";
+import negatives from "./covers/base/negatives.webp?no-inline";
+import meridian from "./covers/base/meridian.webp?no-inline";
+import indigo from "./covers/base/indigo.webp?no-inline";
+import switchboard from "./covers/base/switchboard.webp?no-inline";
+import daylight from "./covers/base/daylight.webp?no-inline";
+import nightwatch from "./covers/base/nightwatch.webp?no-inline";
+import bookings from "./covers/base/bookings.webp?no-inline";
+import newsroom from "./covers/base/newsroom.webp?no-inline";
+import trading from "./covers/base/trading.webp?no-inline";
+import shelf from "./covers/base/shelf.webp?no-inline";
+import triage from "./covers/base/triage.webp?no-inline";
+import stacks from "./covers/base/stacks.webp?no-inline";
+import soundstage from "./covers/base/soundstage.webp?no-inline";
+import storecheck from "./covers/base/storecheck.webp?no-inline";
+import soundings from "./covers/base/soundings.webp?no-inline";
+import workorders from "./covers/base/workorders.webp?no-inline";
+import property from "./covers/base/property.webp?no-inline";
+import feedback from "./covers/base/feedback.webp?no-inline";
 
 /** Only URLs ship with the gallery. The browser loads editor captures on demand. */
 export const starterCovers: Record<string, string> = {
@@ -161,4 +181,24 @@ export const starterCovers: Record<string, string> = {
   silverprint,
   millinery,
   plotline,
+  showroom,
+  roster,
+  negatives,
+  meridian,
+  indigo,
+  switchboard,
+  daylight,
+  nightwatch,
+  bookings,
+  newsroom,
+  trading,
+  shelf,
+  triage,
+  stacks,
+  soundstage,
+  storecheck,
+  soundings,
+  workorders,
+  property,
+  feedback,
 };

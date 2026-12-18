@@ -1,5 +1,4 @@
 import { HorizontalAlign, mergeWorksheetSnapshotWithDefault, VerticalAlign, type IStyleData, type IWorkbookData } from "@univerjs/core";
-import { translateText, type Locale } from "@open-workspace/client-core/i18n";
 import type { SheetSession } from "./sheet";
 
 type Sheet = ReturnType<SheetSession["workbook"]["getActiveSheet"]>;
@@ -23,8 +22,7 @@ export const integer = "#,##0;[Red](#,##0);0";
 export const percent = "0.0%;[Red](0.0%);0.0%";
 
 /** Build the initial snapshot before mounting the grid. Addresses here are one-based, like the formulas. */
-export function sheetLayout(locale: Locale, name: string, accent: string, widths: number[]) {
-  const text = (key: string, english: string) => translateText(`office.template.sheet.shared.${key}`, english, locale);
+export function sheetLayout(name: string, accent: string, widths: number[]) {
   const sheet = mergeWorksheetSnapshotWithDefault({
     id: "overview", name, tabColor: accent, showGridlines: 0, defaultRowHeight: 28,
     columnData: Object.fromEntries(widths.map((w, i) => [i, { w }])),
@@ -78,7 +76,7 @@ export function sheetLayout(locale: Locale, name: string, accent: string, widths
       });
     });
   }
-  const monthFormat = Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" });
+  const monthFormat = Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
   function month(i: number) {
     return monthFormat.format(Date.UTC(2026, i, 1));
   }
@@ -100,5 +98,5 @@ export function sheetLayout(locale: Locale, name: string, accent: string, widths
       await target.insertChart(builder.build());
     }
   }
-  return { text, put, heading, band, table, rowHeight, stat, month, charts, rules, initial, draw };
+  return { put, heading, band, table, rowHeight, stat, month, charts, rules, initial, draw };
 }

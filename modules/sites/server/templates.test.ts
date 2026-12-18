@@ -5,8 +5,21 @@ import { drafts } from "./drafts.ts";
 import { memorySites } from "./memory.ts";
 import { templateFiles, templateIds } from "./templates.ts";
 
-test("every Chinese site starter keeps page paths and translates navigation and page text", () => {
-  for (const id of templateIds) {
+const localized = new Set(["blank", "event", "club", "project", "team", "help-center"]);
+
+test("the gallery collection uses one English edition across workspace languages", () => {
+  const collection = templateIds.filter(id => !localized.has(id));
+  assert.equal(collection.length, 20);
+  for (const id of collection) {
+    const english = templateFiles(id, "A & B", "en-US");
+    assert.deepEqual(templateFiles(id, "A & B", "zh-CN"), english);
+    assert.match(english.files[0].content!, /<html lang="en">/);
+    assert.match(english.files[0].content!, /<title>A &amp; B<\/title>/);
+  }
+});
+
+test("localized site starters keep page paths and translate navigation and page text", () => {
+  for (const id of templateIds.filter(id => localized.has(id))) {
     const english = templateFiles(id, "A & B");
     const draft = templateFiles(id, "A & B", "zh-CN");
     assert.deepEqual(draft.files.map(file => file.path), english.files.map(file => file.path));

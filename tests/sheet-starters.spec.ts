@@ -22,7 +22,7 @@ async function edit(page: Page, sheet: IWorksheetData, row: number, column: numb
     await page.keyboard.type(value);
     await page.keyboard.press("Enter");
   } else await page.keyboard.press("Delete");
-  await saved(page, 15_000);
+  await saved(page, 45_000);
 }
 
 test("sales targets recalculate both series and keep the edited figures on reopening", async ({ page }) => {

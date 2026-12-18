@@ -1,6 +1,6 @@
 import { isShowcase, showcaseHome, showcases } from "./showcase.ts";
 import englishShowcase from "./showcase-words.ts";
-import chineseShowcase from "./showcase-words.zh-CN.ts";
+import words from "./starter-words.ts";
 import { dashboardHome } from "./dashboard-starter.ts";
 import { portfolioHome, studioHome, teamHome } from "./home-starters.ts";
 import { dashboards, type SiteFileInput, type SiteNavigationItem } from "@open-workspace/sites-contracts";
@@ -81,10 +81,9 @@ const chineseTemplates = templates(chinese);
 /** The files and the navigation a Site starts with from a template. */
 export function templateFiles(id: TemplateId, name: string, locale?: string): { files: SiteFileInput[]; navigation: SiteNavigationItem[] } {
   const isChinese = locale === "zh-CN";
-  const words = isChinese ? chinese : english;
   const singlePage = ({ body, css, assets }: { body: string; css: string; assets: SiteFileInput[] }) => ({
     files: [
-      { path: "index.html", content: pageOf(name, body, isChinese ? "zh-CN" : "en") },
+      { path: "index.html", content: pageOf(name, body, "en") },
       { path: "style.css", content: css },
       ...assets,
     ],
@@ -97,7 +96,7 @@ export function templateFiles(id: TemplateId, name: string, locale?: string): { 
     case "growth":
     case "revenue": return singlePage(dashboardHome(id, words.dashboard));
   }
-  if (isShowcase(id)) return singlePage(showcaseHome(id, isChinese ? chineseShowcase : englishShowcase));
+  if (isShowcase(id)) return singlePage(showcaseHome(id, englishShowcase));
   const { pages } = (isChinese ? chineseTemplates : englishTemplates)[id];
   const navigation = pages.length > 1 ? pages.map((entry) => ({ label: entry.title, target: { page: entry.path } })) : [];
   const files = pages.map((entry) => ({ path: entry.path, content: pageOf(entry.path === "index.html" ? name : `${entry.title} - ${name}`, entry.body, isChinese ? "zh-CN" : "en") }));

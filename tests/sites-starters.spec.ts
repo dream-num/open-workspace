@@ -91,7 +91,7 @@ test("employee services can be found from the gallery and searched after publica
   await page.goto("/#/sites");
   await page.getByRole("button", { name: "Template gallery" }).click();
   const gallery = page.getByRole("region", { name: "Start a new site" });
-  await gallery.getByRole("button", { name: "Employee services" }).click();
+  await gallery.getByRole("button", { name: /^Employee services/ }).click();
   const frame = page.locator("iframe.ss-frame").contentFrame();
   await expect(frame.getByRole("searchbox")).toBeVisible();
   const site = page.url().split("#/file/")[1].split("?")[0];

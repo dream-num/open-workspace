@@ -1,5 +1,5 @@
 import { photos } from "./starter-art.ts";
-import type english from "./template-words.ts";
+import type english from "./starter-words.ts";
 
 type Words = typeof english;
 

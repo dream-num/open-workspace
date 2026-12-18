@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { BINDING_NAME, CELL_ADDRESS, cellReference, dashboards, dashboardScript, sampleRows, type BindingFieldType, type BindingState, type DataBinding } from "@open-workspace/sites-contracts";
+import { BINDING_NAME, CELL_ADDRESS, cellReference, dashboards, dashboardScript, sampleColumns, sampleRows, type BindingFieldType, type BindingState, type DataBinding } from "@open-workspace/sites-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
@@ -117,12 +117,12 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
     setBusy(true);
     setFailure("");
     try {
-      const rows = [labels, ...sampleRows(dashboard, [t("sites.dashboard.direct"), t("sites.dashboard.search"), t("sites.dashboard.partners")])];
-      const source = sampleBook || (await createDashboardSheet(t("sites.dashboard.sheet", { name: project.name }), rows)).id;
+      const rows = [sampleColumns[dashboard], ...sampleRows(dashboard)];
+      const source = sampleBook || (await createDashboardSheet(`${project.name} data`, rows)).id;
       // If naming the range fails, retry with the same workbook.
       setSampleBook(source);
       // Keep one more sample period of rows in the named range for new entries.
-      await linkDashboard(source, labels, { target: { range: `A1:D${2 * rows.length - 1}` } });
+      await linkDashboard(source, sampleColumns[dashboard], { target: { range: `A1:D${2 * rows.length - 1}` } });
     } catch (error) { fail(error); } finally { setBusy(false); }
   }
 

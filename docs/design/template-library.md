@@ -48,6 +48,7 @@ For each dashboard, edit a cell, add a row and reopen the published site. Verify
 - Preview as a member, edit metadata and content, publish a version, replace, archive, restore or remove it. Detect concurrent edits. Track actor, scope, type, revision and result. Changes affect future copies. Preserve created files and their permissions. Keep original built-ins recoverable.
 - Browse, search and filter permitted published templates by product, type and scope. Preview before creating a fresh copy in an authorized location. Resolve current membership and creation policy on the server for every operation, including by ID, preview and asset reads. Never leak other tenants' thumbnails, search hits, counts or source data.
 - Use the existing capability pipeline, contracts, storage and audit events. Keep each editor responsible for its content. Reuse Office's gallery and Sites' binding provider. Maintain parity for supported program channels and document administration exclusions. Localize the interface in English and Chinese.
+- Ship a single English edition of each of the 160 new starters. Switching workspace language must keep gallery names, descriptions, covers, starter content, generated sample sheets and dashboard labels in English. Continue to localize editor controls and administration. Keep existing templates and uploaded material in their original language or supported locales.
 
 ## Release checks
 

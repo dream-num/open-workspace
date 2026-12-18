@@ -1,5 +1,5 @@
 import { dashboardScript, MOST_PAGE_RECORDS, sampleRows, type Dashboard } from "@open-workspace/sites-contracts";
-import type english from "./template-words.ts";
+import type english from "./starter-words.ts";
 
 export function dashboardHome(id: Dashboard, w: typeof english.dashboard) {
   const growth = id === "growth";
@@ -12,7 +12,7 @@ export function dashboardHome(id: Dashboard, w: typeof english.dashboard) {
   <div id="report"></div>
 </main>
 <script src="${dashboardScript(id)}"></script>`;
-  const config = { id, w, sample: sampleRows(id, w.channels), pageSize: MOST_PAGE_RECORDS };
+  const config = { id, w, sample: sampleRows(id), pageSize: MOST_PAGE_RECORDS };
   const content = `(() => {\nconst config = ${JSON.stringify(config)};\n${script}\n})();`;
   return { body, css, assets: [{ path: dashboardScript(id), content }] };
 }

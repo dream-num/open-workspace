@@ -40,7 +40,7 @@ export function Thumbnail({ kind, templateId, preview }: MiniatureProps) {
   const template = localTemplate(templateId, locale);
   if (preview === undefined && template?.kind === kind && Object.hasOwn(starterCovers, template.id)) {
     const cover = starterCovers[template.id];
-    return <img src={locale === "zh-CN" ? cover.zh : cover.en} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>;
+    return <img src={cover} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>;
   }
   const colors = template && templateStyles[template.style];
   const style = colors && { "--accent": colors.accent, "--tint": colors.tint } as CSSProperties;

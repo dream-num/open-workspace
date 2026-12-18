@@ -75,7 +75,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     if (together && !loaded) throw new Error("The workspace server could not give this spreadsheet.");
     const template = !together && !data ? localTemplate(file.templateId, locale) : undefined;
     const starter = template?.kind === "sheet" && !template.rows
-      ? (await import("./sheet-starters")).sheetStarter(template.id, locale) : undefined;
+      ? (await import("./sheet-starters")).sheetStarter(template.id) : undefined;
     const initial = data ? rebindSnapshotUnitId(data as IWorkbookData, file.id) : starter?.initial;
     const workbook = loaded || univerAPI.createWorkbook({ ...initial, id: file.id, name: file.name });
     const model = univer.__getInjector().get(IUniverInstanceService).getUnit<WorkbookModel>(file.id);

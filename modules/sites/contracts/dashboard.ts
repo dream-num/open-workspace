@@ -7,7 +7,13 @@ export type Dashboard = (typeof dashboards)[number];
 
 export const dashboardScript = (dashboard: Dashboard) => `${dashboard}-dashboard.js`;
 
-export function sampleRows(dashboard: Dashboard, channels: string[]) {
+export const sampleColumns = {
+  growth: ["Day", "Channel", "Visits", "Activations"],
+  revenue: ["Month", "Channel", "Sales", "Refunds"],
+};
+
+export function sampleRows(dashboard: Dashboard) {
+  const channels = ["Direct", "Search", "Partners"];
   const rows: (string | number)[][] = [];
   const growth = dashboard === "growth";
   const totals = growth

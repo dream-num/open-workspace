@@ -382,11 +382,13 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
         await page.setViewportSize(size);
         await expect(page.locator("html")).toHaveAttribute("data-form-factor", size === PHONE ? "mobile" : "desktop");
         await expect(feedback).toHaveValue("Recheck the price");
-        await expect(comparison.getByText("Excluded changes · 1")).toBeVisible();
+        await expect(feedback).toBeFocused();
+        await expect(comparison.getByRole("button", { name: /Value.*40/ })).toHaveCount(0);
         await expect(comparison.getByTestId("target-workbook-diff-fx-text")).toHaveText("Lamp");
       }
       await expect(comparison.getByRole("button", { name: "Send feedback" })).toBeEnabled();
       await comparison.getByRole("button", { name: "Cancel" }).click();
+      await expect(comparison.getByText("Excluded changes · 1")).toBeVisible();
       expect(await values()).not.toContain("Lamp");
       await comparison.getByRole("button", { name: "Confirm merge" }).click();
       await expect(page.getByRole("dialog", { name: "Agent changes" }).getByRole("row", { name: /^Merged\b/ })).toBeVisible();

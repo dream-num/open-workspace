@@ -110,6 +110,12 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 
 In a live native editor the header identifies the other people currently connected to this file. One person in several tabs appears once. Closing the last connection removes that person. The list comes from the SDK room and clears offline.
 
+## Built-in spreadsheet templates
+
+The [template library](../../docs/design/template-library.md) adds 20 workbooks to the existing small examples. [The starter registry](client/sheet-starters.ts) builds the initial worksheet on first creation only. A formula pass precedes chart creation so both calculated and entered series are present. Every conditional format and chart references the new workbook. Opening an existing file uses its saved snapshot.
+
+The English and Chinese WebP covers in `client/covers/sheet` are cropped captures of these workbooks with original sample data. No reference image or font file is bundled. The gallery loads only the relevant language. [Browser checks](../../tests/sheet-starters.spec.ts) change the inputs, inspect exported snapshots and reopen the sales workbook.
+
 ## Native editor language packs
 
 The per-editor and collaboration loaders use the installed en-US, zh-CN, zh-TW, ja-JP, ko-KR, fr-FR, es-ES, de-DE, pt-BR and ar-SA SDK exports when a client requests one of these languages. In German, Brazilian Portuguese and Arabic, Docs loads the English structured-field controls alongside its native language packs. Other native editor language requests fall back to en-US. The workspace’s language catalog and picker are qualified separately. [Measured Sheets downloads](../../docs/ui/editor.md#native-editor-language-downloads) and the [release inventory](../../docs/parity/release-languages.md) give the exact scope.

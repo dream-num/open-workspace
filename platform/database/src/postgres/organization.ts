@@ -25,7 +25,9 @@ async function acceptedDestination(on: Queryable, workspace: string, userId: str
 
 const memberColumns = `memberships.user_id, users.name, users.email, users.picture, users.bio, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes, memberships.departed_at, memberships.departed_by, memberships.erased_at, memberships.snapshot_name, memberships.snapshot_email, memberships.snapshot_picture, memberships.snapshot_title, memberships.snapshot_department_path
   FROM memberships JOIN users ON users.id = memberships.user_id`;
-const groupColumns = `workspace_groups.*, (SELECT COUNT(*)::integer FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count,
+const groupColumns = `workspace_groups.id, workspace_groups.workspace_id, workspace_groups.name, workspace_groups.email,
+    workspace_groups.description, workspace_groups.created_at, workspace_groups.kind, workspace_groups.department_id,
+    workspace_groups.include_descendants, workspace_groups.policy_only, (SELECT COUNT(*)::integer FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count,
   dgr.expression AS rule_expression, dgr.last_evaluated_at AS last_evaluated_at
   FROM workspace_groups
   LEFT JOIN workspace_dynamic_group_rules AS dgr ON dgr.workspace_id = workspace_groups.workspace_id AND dgr.group_id = workspace_groups.id`;
@@ -345,6 +347,14 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     group: async (on, workspace, id) => {
       const [row] = (await on.query<GroupRow>(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = $1 AND workspace_groups.id = $2`, [workspace, id])).rows;
       return row && groupRow(row);
+    },
+    groupAvatars: async (on, workspace, ids) => {
+      const { rows } = await on.query<{ id: string; avatar_png: string }>(
+        "SELECT id, avatar_png FROM workspace_groups WHERE workspace_id = $1 AND id = ANY($2::text[]) AND avatar_png IS NOT NULL", [workspace, ids]);
+      return new Map(rows.map(row => [row.id, row.avatar_png]));
+    },
+    async setGroupAvatar(on, workspace, id, png) {
+      await on.query("UPDATE workspace_groups SET avatar_png = $3 WHERE workspace_id = $1 AND id = $2", [workspace, id, png]);
     },
     groupByEmail: async (on, workspace, email) => {
       const [row] = (await on.query<GroupRow>(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = $1 AND lower(workspace_groups.email) = lower($2)`, [workspace, email.trim().toLowerCase()])).rows;
@@ -1206,6 +1216,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         ],
       );
     },
-  }, { lock: "organization", reads: ["config"], readJoins: ["member", "members", "reportIds", "licensedSeats", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupPreferences", "groupJoinedAt", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
+  }, { lock: "organization", reads: ["config"], readJoins: ["member", "members", "reportIds", "licensedSeats", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupAvatars", "groupByEmail", "groupMemberRole", "groupPreferences", "groupJoinedAt", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

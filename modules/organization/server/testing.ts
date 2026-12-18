@@ -231,6 +231,12 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     for (const [id, title] of [["g-eng", "Engineering"], ["g-all", "Everyone"], ["g-ops", "Operations"]]) {
       await store.putGroup({ id, workspace: "default", name: title, createdAt: 1 });
     }
+    await store.setGroupAvatar("default", "g-eng", "thumbnail");
+    await store.setGroupAvatar("other", "g-eng", "other");
+    assert.deepEqual([...(await store.groupAvatars("default", ["g-eng", "g-all"]))], [["g-eng", "thumbnail"]]);
+    assert.equal((await store.groupAvatars("other", ["g-eng"])).size, 0);
+    await store.setGroupAvatar("default", "g-eng", null);
+    assert.equal((await store.groupAvatars("default", ["g-eng"])).size, 0);
     await store.addGroupMember("default", "g-eng", "user", "u-ada");
     await store.addGroupMember("default", "g-eng", "user", "u-ada");
     await store.addGroupMember("default", "g-all", "group", "g-eng");

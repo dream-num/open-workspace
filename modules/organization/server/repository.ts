@@ -127,6 +127,9 @@ export interface OrganizationRepository extends AdminRoleRepository {
 
   groups(workspace: string, groupIds?: string[]): Promise<Group[]>;
   group(workspace: string, id: string): Promise<Group | undefined>;
+  /** Small PNG thumbnails are read separately from group lists and policy lookups. */
+  groupAvatars(workspace: string, ids: string[]): Promise<Map<string, string>>;
+  setGroupAvatar(workspace: string, id: string, png: string | null): Promise<void>;
   groupByEmail(workspace: string, email: string): Promise<Group | undefined>;
   putGroup(group: Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">): Promise<void>;
   removeGroup(workspace: string, id: string): Promise<void>;

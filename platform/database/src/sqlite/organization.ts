@@ -133,13 +133,17 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     ON CONFLICT (workspace_id, domain) DO UPDATE SET note = excluded.note, added_by = excluded.added_by, added_at = excluded.added_at
   `);
   const removeTrustedDomain = sql("DELETE FROM workspace_trusted_domains WHERE workspace_id = ? AND domain = ?");
-  const groupColumns = `workspace_groups.*, (SELECT COUNT(*) FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count,
+  const groupColumns = `workspace_groups.id, workspace_groups.workspace_id, workspace_groups.name, workspace_groups.email,
+    workspace_groups.description, workspace_groups.created_at, workspace_groups.kind, workspace_groups.department_id,
+    workspace_groups.include_descendants, workspace_groups.policy_only, (SELECT COUNT(*) FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count,
     dgr.expression AS rule_expression, dgr.last_evaluated_at AS last_evaluated_at
     FROM workspace_groups
     LEFT JOIN workspace_dynamic_group_rules AS dgr ON dgr.workspace_id = workspace_groups.workspace_id AND dgr.group_id = workspace_groups.id`;
   const workspaceGroups = `SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ?`;
   const byGroupName = "ORDER BY workspace_groups.name COLLATE NOCASE, workspace_groups.id";
   const groups = sql(`${workspaceGroups} ${byGroupName}`);
+  const groupAvatars = sql("SELECT id, avatar_png FROM workspace_groups WHERE workspace_id = ? AND id IN (SELECT value FROM json_each(?)) AND avatar_png IS NOT NULL");
+  const setGroupAvatar = sql("UPDATE workspace_groups SET avatar_png = ? WHERE workspace_id = ? AND id = ?");
   const selectedGroups = sql(`${workspaceGroups} AND workspace_groups.id IN (SELECT value FROM json_each(?)) ${byGroupName}`);
   const group = sql(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ? AND workspace_groups.id = ?`);
   const groupByEmail = sql(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ? AND lower(workspace_groups.email) = lower(?)`);
@@ -646,6 +650,11 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       const row = group.get(workspace, id) as GroupRow | undefined;
       return row && groupRow(row);
     },
+    groupAvatars: (workspace, ids) => {
+      const rows = groupAvatars.all(workspace, JSON.stringify(ids)) as { id: string; avatar_png: string }[];
+      return new Map(rows.map(row => [row.id, row.avatar_png]));
+    },
+    setGroupAvatar: (workspace, id, png) => void setGroupAvatar.run(png, workspace, id),
     groupByEmail: (workspace, email) => {
       const row = groupByEmail.get(workspace, email.trim().toLowerCase()) as GroupRow | undefined;
       return row && groupRow(row);
@@ -1022,6 +1031,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       JSON.stringify(entry.components), JSON.stringify(entry.resources),
       entry.appliedBy, entry.appliedAt, entry.removedAt ?? null,
     ),
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupPreferences", "groupJoinedAt", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupAvatars", "groupByEmail", "groupMemberRole", "groupPreferences", "groupJoinedAt", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

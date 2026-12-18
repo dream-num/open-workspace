@@ -36,6 +36,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string; role: GroupRole; joinedAt?: number }>(),
     preferences: new Map<string, Map<string, GroupPreference>>(),
     groupSettings: new Map<string, GroupSettings>(),
+    groupAvatars: new Map<string, string>(),
     groupTopics: new Map<string, Omit<GroupTopic, "authorName" | "authorEmail" | "assigneeName" | "postCount">>(),
     groupPosts: new Map<string, Omit<GroupPost, "authorName" | "authorEmail">>(),
     groupJoinRequests: new Map<string, Omit<GroupJoinRequest, "userName" | "userEmail">>(),
@@ -348,6 +349,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       state.groups.delete(id);
       state.dynamicGroupRules.delete(id);
       state.preferences.delete(key(workspace, id));
+      state.groupAvatars.delete(key(workspace, id));
       state.groupSettings.delete(key(workspace, id));
       for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "group" && scope.principalId === id) state.adminScopes.delete(at);
       for (const [at, assignment] of state.adminRoleAssignments) if (assignment.workspaceId === workspace && assignment.principalKind === "group" && assignment.principalId === id) state.adminRoleAssignments.delete(at);
@@ -438,6 +440,19 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     groupJoinedAt: async (workspace, group, user) => {
       const member = state.groupMembers.get(key(group, "user", user));
       return member?.workspace === workspace ? member.joinedAt : undefined;
+    },
+    groupAvatars: async (workspace, ids) => {
+      const result = new Map<string, string>();
+      for (const id of ids) {
+        const avatar = state.groupAvatars.get(key(workspace, id));
+        if (avatar) result.set(id, avatar);
+      }
+      return result;
+    },
+    setGroupAvatar: async (workspace, id, png) => {
+      if (state.groups.get(id)?.workspace !== workspace) return;
+      if (png) state.groupAvatars.set(key(workspace, id), png);
+      else state.groupAvatars.delete(key(workspace, id));
     },
     groupSettings: async (workspace, groupId) => {
       const found = state.groupSettings.get(key(workspace, groupId));

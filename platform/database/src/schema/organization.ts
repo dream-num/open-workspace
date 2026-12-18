@@ -507,7 +507,12 @@ const groupPreferences = (time: "INTEGER" | "BIGINT") => `
   );
 `;
 
+const groupAvatar = "ALTER TABLE workspace_groups ADD COLUMN avatar_png TEXT;";
+
 export const organizationMigrations: Migration[] = [{
+  id: 866, name: "optional group avatar thumbnail",
+  sqlite: groupAvatar, postgres: groupAvatar,
+}, {
   id: 858, name: "group purpose, personal subscriptions and membership dates",
   sqlite: groupPreferences("INTEGER"), postgres: groupPreferences("BIGINT"),
 }, {

@@ -171,7 +171,7 @@ export function PanelButtons() {
     const { icon: Icon, Identity = StaticIdentity, namedLabel } = app.sidePanel!;
     return <Identity key={app.id}>{identity => {
       const label = identity && namedLabel ? t(namedLabel, { name: identity.name }) : panelLabel(app, locale);
-      return <button type="button" className="panel-button" aria-label={label} title={label} aria-pressed={current === app.id}
+      return <button type="button" className="panel-button" aria-label={label} data-tooltip={label} aria-pressed={current === app.id}
         data-panel={app.id} onClick={() => togglePanel(app.id)}><Icon size={24}/></button>;
     }}</Identity>;
   })}</>;

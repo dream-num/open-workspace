@@ -140,19 +140,21 @@ test("Docs and Smart Docs floating toolbars show only Univer tooltips without OW
     await expect(modeTrigger).not.toHaveAttribute("title");
     await page.keyboard.press("Escape");
 
-    // Hovering and clicking a button that retains `title` when unhovered (e.g. header panel button)
-    // suppresses `title` throughout hover/click and restores it only once the pointer leaves.
+    // Header side-panel button (Copilot) uses `data-tooltip` rather than native `title`, shows `.ow-tooltip`
+    // on hover, hides it on click, and never leaks a native `title` attribute.
     const panelBtn = page.locator("button.panel-button").first();
     if (await panelBtn.isVisible().catch(() => false)) {
-      const originalTitle = await panelBtn.getAttribute("title");
-      expect(originalTitle).toBeTruthy();
+      const tipText = await panelBtn.getAttribute("data-tooltip");
+      expect(tipText).toBeTruthy();
+      await expect(panelBtn).not.toHaveAttribute("title");
       await panelBtn.hover();
+      await expect(page.locator(".ow-tooltip")).toBeVisible({ timeout: 5_000 });
       await expect(panelBtn).not.toHaveAttribute("title");
       await page.mouse.down();
       await page.mouse.up();
+      await expect(page.locator(".ow-tooltip")).toHaveCount(0);
       await expect(panelBtn).not.toHaveAttribute("title");
       await page.mouse.move(10, 10);
-      await expect(panelBtn).toHaveAttribute("title", originalTitle!);
       await page.keyboard.press("Escape");
     }
   }

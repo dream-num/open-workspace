@@ -230,7 +230,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
       bar={<Bar
         drawer={<button ref={navButton} type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} data-tooltip={t("workspace.mainMenu")}
           aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={24}/></button>}
-        mark={<a className="ph-logo" href={appPath(app)}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>}
+        mark={<a className="ph-logo" href={appPath(app)} aria-label={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>}
         search={searchBox}
         language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other.label}`} data-tooltip={t("workspace.language")}
           onClick={() => chooseInterfaceLocale(other.tag)}>{other.label}</button>}

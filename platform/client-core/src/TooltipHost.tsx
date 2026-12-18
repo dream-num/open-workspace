@@ -170,7 +170,16 @@ export function TooltipHost() {
         if (!hovered) restoreTitle();
       }
     };
-    const onPointerDown = () => { hide(false); };
+    const isPopupTrigger = (el: HTMLElement) =>
+      el.hasAttribute("aria-haspopup") || el.getAttribute("aria-expanded") === "true";
+
+    const onPointerDown = () => {
+      hide(false);
+      // Keep native `title` suppressed on menu/popover triggers after click so it never floats
+      // over the menu that just opened; restore it on plain buttons so DOM title checks stay intact.
+      const saved = suppressedRef.current?.el;
+      if (saved && !isPopupTrigger(saved)) restoreTitle();
+    };
     const onInput = () => { if (activeTargetRef.current) hide(false); };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" || (activeTargetRef.current && (activeTargetRef.current.tagName === "INPUT" || activeTargetRef.current.tagName === "TEXTAREA"))) {

@@ -52,7 +52,7 @@ function ChartView({ chart }: { chart: Chart }) {
         ? <SelectControl aria-label={t("copilot.visual.series")} value={selected} onChange={e => select(Number(e.target.value))}>
           {series.map((s, i) => <option key={i} value={i}>{s.name}</option>)}
         </SelectControl>
-        : <small>{series[0].name}</small>}
+        : series[0].name !== chart.title && <small>{series[0].name}</small>}
     </div>
     {kind === "line" && <div className="cp-plot">
       <div className="cp-readout">

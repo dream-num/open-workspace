@@ -45,11 +45,17 @@ export function visual(source: string, impliedKind?: "form"): Visual | undefined
   if (!record(value) || !short(value.title)) return;
   // Some providers put the form kind on the fence. Still require the same validated fields.
   if (impliedKind && value.kind !== undefined && value.kind !== impliedKind) return;
-  const { kind = impliedKind, title, items, fields, labels: axis, series, unit } = value;
-  // A chart label with only complete text items has no axis to plot.
-  // Keep the comparison readable without guessing numbers from descriptions.
-  if ((kind === "bar" || kind === "line" || kind === "pie") && axis === undefined && series === undefined &&
-    unit === undefined && list(items, 12) && items.every(item)) return { kind: "columns", title, items };
+  const { kind = impliedKind, title, items, fields, unit } = value;
+  let { labels: axis, series } = value;
+  if ((kind === "bar" || kind === "line" || kind === "pie") && axis === undefined && series === undefined) {
+    // A single series can arrive as one label/value pair per point. Use the
+    // same axis and value checks below. Never extract numbers from prose.
+    if (!list(items, 24) || !items.every(record)) return;
+    if (unit === undefined && items.length <= 12 && items.every(item)) return { kind: "columns", title, items };
+    if (items.some(point => point.text !== undefined)) return;
+    axis = items.map(point => point.label);
+    series = [{ name: title, values: items.map(point => point.value) }];
+  }
   // Numeric comparisons sometimes arrive as a chart matrix. Validate the matrix
   // before transposing it into one text column per option.
   if (kind === "bar" || kind === "line" || kind === "pie" || (kind === "columns" && items === undefined)) {
@@ -93,6 +99,9 @@ export function visual(source: string, impliedKind?: "form"): Visual | undefined
 }
 
 export function visualText(view: Visual) {
+  if ("series" in view && view.series.length === 1 && view.series[0].name === view.title) {
+    return [view.title, ...view.labels.map((label, i) => label + " " + view.series[0].values[i] + (view.unit ?? ""))].join("\n");
+  }
   const lines = "series" in view
     ? view.series.map(row => row.name + " · " + view.labels.map((name, i) => name + " " + row.values[i] + (view.unit ?? "")).join(", "))
     : "items" in view ? view.items.map(i => i.label + " · " + i.text + (i.progress === undefined ? "" : " (" + i.progress + "%)"))

@@ -68,6 +68,23 @@ test("text-only comparisons cannot invent a scale or mask invalid chart data", (
   }
 });
 
+test("single-series points retain their labels and follow the same chart limits", () => {
+  const items = [{ label: "North", value: 7 }, { label: "South", value: 3 }];
+  for (const kind of ["bar", "line", "pie"]) {
+    const view = { title: "Distance", kind, items, unit: "km" };
+    assert.deepEqual(visual(JSON.stringify(view)), {
+      kind, title: "Distance", unit: "km", labels: ["North", "South"], series: [{ name: "Distance", values: [7, 3] }],
+    });
+    assert.equal(answerText(block(view)), "Distance\nNorth 7km\nSouth 3km");
+    for (const invalid of [[items[0], items[0]], [{ label: "North", value: "7" }], [items[0], { label: "South", text: "3" }]]) {
+      assert.equal(answerBlock(block({ ...view, items: invalid })), undefined);
+    }
+  }
+  for (const values of [[0, 0], [1, -1], [1, 2, 3, 4, 5, 6, 7, 8, 9]]) {
+    assert.equal(answerBlock(block({ kind: "pie", title: "Share", items: values.map((value, i) => ({ label: String(i), value })) })), undefined);
+  }
+});
+
 test("timeline dates can supply missing labels without accepting malformed entries", () => {
   const timeline = { kind: "timeline", title: "Dates" };
   const view = (date: unknown) => block({ ...timeline, items: [{ date, text: "Review" }] });

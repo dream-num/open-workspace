@@ -117,6 +117,7 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
       "## Batch review", "![Batch sample](#attachment-1)", "![Unknown image](#attachment-3)", "Costs are $5 to $9 each. The ratio is $x^2$.",
       view({ kind: "metrics", title: "Delivery", items: [{ label: "Ready", text: "8 of 10", progress: 80 }] }),
       view({ kind: "line", title: "Units", labels: ["Mon", "Tue"], series: [{ name: "Plan", values: [3, 5] }, { name: "Actual", values: [2, 8] }] }),
+      view({ kind: "pie", title: "Stock", items: [{ label: "Local", value: 8 }, { label: "Remote", value: 2 }] }),
       view({ kind: "tabs", title: "Batches", items: [{ label: "First", text: "In review" }, { label: "Second", text: "Awaiting delivery" }] }),
       "```mermaid\nflowchart TD\nA[Collect] -- ready --> B[Review]\nstyle B fill:#00776a\n```",
       view({ kind: "bar", title: "Hours", items: [{ label: "Day", text: "5 to 7" }, { label: "Night", text: "Unconfirmed" }] }),
@@ -159,8 +160,13 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
     await turn.getByRole("slider").press("Home");
     await expect(turn.locator(".cp-readout bdi")).toHaveText(["3", "2"]);
     await expect(turn.getByRole("slider")).toHaveAttribute("aria-valuetext", /Mon.*Plan 3.*Actual 2/);
-    await turn.getByText("View data table").click();
+    await turn.locator('[data-kind="line"]').getByText("View data table").click();
     await expect(turn.getByRole("table")).toContainText("Actual");
+    const pie = turn.locator('[data-kind="pie"]');
+    await expect(pie.locator(".cp-view-head")).toHaveText("Stock");
+    await expect(pie.locator(".cp-wheel")).toHaveText("80%");
+    await pie.getByRole("button", { name: /Remote/ }).click();
+    await expect(pie.locator(".cp-wheel")).toHaveText("20%");
     await turn.getByRole("button", { name: "Second" }).click();
     await expect(turn.getByText("Awaiting delivery")).toBeVisible();
     await composer.fill("Notes");
@@ -201,6 +207,7 @@ test("the secretary illustrates a report, stages a reply and saves a private pre
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await turn.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await info.attach("rich-answer-phone", { body: await turn.locator('[data-kind="line"]').screenshot(), contentType: "image/png" });
+    await info.attach("single-series-phone", { body: await pie.screenshot(), contentType: "image/png" });
   } finally {
     await server.stop();
     await model.close();

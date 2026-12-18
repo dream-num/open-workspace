@@ -32,11 +32,13 @@ test("a space-owned agent answers from shared files and messages through the mod
   const { id } = (await ok("chat.agent.get", { conversation })).offers.space;
   await ok("chat.agent.appoint", { conversation, agent: id, duties: ["answering", "summaries"] });
   await ok("chat.member.update", { conversation, user: "bob", role: "manager" });
+  assert.equal((await site.capability("chat.member.update", { conversation, user: "ada", role: "member" }, bob)).status, 403);
+  await ok("chat.member.update", { conversation, user: "bob", role: "owner" });
   await ok("chat.member.update", { conversation, user: "ada", role: "member" }, bob);
   assert.equal((await site.capability("chat.agent.stop", { conversation }, admin)).status, 200);
-  // An organization administrator can stop any space. A new manager can restart the same identity.
+  // An organization administrator can stop any space. The new owner can restart the same identity.
   await ok("chat.agent.appoint", { conversation, agent: id, duties: ["answering"] }, bob);
-  await ok("chat.member.update", { conversation, user: "lee", role: "manager" }, bob);
+  await ok("chat.member.update", { conversation, user: "lee", role: "owner" }, bob);
   await ok("chat.member.update", { conversation, user: "bob", role: "member" }, lee);
   assert.equal((await site.capability("chat.agent.stop", { conversation }, bob)).status, 403);
   const { agent } = await ok("chat.agent.get", { conversation }, lee);

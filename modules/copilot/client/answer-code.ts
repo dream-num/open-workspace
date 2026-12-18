@@ -20,7 +20,7 @@ function disclosures(text: string) {
 
 export function answerMarkdown(source: string, cited = false) {
   // An isolated notebook citation such as [1] is also a valid JSON array.
-  const text = cited ? source : fenceJson(source);
+  const text = fenceJson(source, cited);
   if (!text.includes("$") && !text.includes("<details>")) return text;
   const lines = text.split("\n");
   let fence = "";
@@ -56,7 +56,7 @@ export function isJsonContainer(source: string): boolean {
 }
 
 /** Recognize data before Markdown can turn its strings into links, emphasis or inline code. */
-export function fenceJson(markdown: string): string {
+export function fenceJson(markdown: string, cited = false): string {
   const start = /^ {0,3}(?:\{|\[)/;
   if (!markdown.includes("{") && !markdown.includes("[")) return markdown;
   const lines = markdown.split("\n");
@@ -72,7 +72,7 @@ export function fenceJson(markdown: string): string {
     }
     if (marker) { fence = marker; depth = 0; continue; }
     if (!depth) {
-      if (!start.test(line)) continue;
+      if (!start.test(line) || (cited && /^\s*\[\d+\]\s*$/.test(line))) continue;
       first = index;
     }
     // Count structure outside quoted strings, then validate each complete candidate only once.

@@ -63,7 +63,7 @@ test("KNO-BP-AT-01: unified cross-app search filters by app, date and owner acro
   await expect(page).toHaveURL(new RegExp(`#/file/${doc.id}`));
 });
 
-test("KNO-BP-AT-02 to KNO-BP-AT-04: research notebook selects workspace sources and notes, answers with inline citations, excludes revoked sources, and saves briefings", async ({ page }) => {
+test("KNO-BP-AT-02 to KNO-BP-AT-04: research notebook selects workspace sources and notes, answers with inline citations, excludes revoked sources, and saves briefings", async ({ page }, info) => {
   test.setTimeout(120_000);
   const site = await freshServer(`${WITH_AI},knowledge`, "embedded");
   const model = await startModelStub();
@@ -136,7 +136,7 @@ test("KNO-BP-AT-02 to KNO-BP-AT-04: research notebook selects workspace sources 
         responses: [{
           text: JSON.stringify({
             found: true,
-            answer: "Aurora targets 99.95% uptime [1] and completes pilot rollout on December 20 [2].",
+            answer: 'Aurora targets 99.95% uptime **[1]** and completes pilot rollout on December 20.\n\n[2]\n\n{"uptime":99.95}',
             used: [1, 2],
           }),
         }],
@@ -147,8 +147,12 @@ test("KNO-BP-AT-02 to KNO-BP-AT-04: research notebook selects workspace sources 
     await qaRegion.getByRole("button", { name: "Ask", exact: true }).click();
     await expect(qaRegion.getByText(/Aurora targets 99\.95% uptime/)).toBeVisible();
     await expect(qaRegion.getByRole("button", { name: "[1]" })).toBeVisible();
-    await expect(qaRegion.getByRole("button", { name: "[2]" })).toBeVisible();
+    await qaRegion.getByRole("button", { name: "[2]" }).click();
+    await expect(qaRegion.locator(".nb-citation-item.highlighted")).toContainText("[2]");
+    await expect(qaRegion.locator(".cp-code")).toContainText('"uptime": 99.95');
     await expect(qaRegion.getByRole("list", { name: "Citations" }).locator(`a[href*="/file/${doc.id}"]`).first()).toBeVisible();
+
+    await info.attach("notebook-citations", { body: await qaRegion.screenshot(), contentType: "image/png" });
 
     // Generate a Study guide briefing and verify the saved note persists across reload.
     await page.request.post(stubControl + "script", {

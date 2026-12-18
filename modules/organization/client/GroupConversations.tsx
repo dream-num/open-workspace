@@ -215,6 +215,8 @@ function Conversation({ group, summary, manages, canPost, draft, edit, revision,
   const backButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
+    // Editing the search can bring the selected topic back without opening it again.
+    if (document.activeElement?.matches('input[type="search"]')) return;
     // The desktop reader can start above the viewport when a topic far down the list opens.
     if (backButton.current?.getClientRects().length) backButton.current.focus();
     else heading.current?.focus();

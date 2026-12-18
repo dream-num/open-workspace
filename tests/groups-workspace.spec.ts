@@ -404,10 +404,17 @@ test("Inbox keeps drafts and pending replies with their topic across tabs and lo
     await topics.last().click();
     await expect(page.locator(".grp-thread-title h2")).toBeFocused();
     await expect(page.locator(".grp-post-body")).toBeInViewport();
+    const search = page.getByRole("searchbox", { name: "Search conversations" });
+    await search.fill("Request x");
+    await expect(topics).toHaveCount(0);
+    await search.press("Backspace");
+    await expect(reply).toBeVisible();
+    await expect(search).toBeFocused();
+    await search.clear();
     await page.getByRole("button", { name: "Add note" }).click();
     await note.fill("Check with support");
     await reply.fill("Following up");
-    await page.getByRole("tab", { name: "Members" }).click();
+    await page.getByRole("tab", { name: /^Members \(/ }).click();
     await page.getByRole("tab", { name: "Collaborative inbox" }).click();
     await expect(reply).toHaveValue("Following up");
     await expect(note).toHaveValue("Check with support");

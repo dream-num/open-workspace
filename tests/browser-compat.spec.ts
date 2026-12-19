@@ -154,22 +154,22 @@ test("BRW-AT-01: core workspace journeys, design tokens, Office editing and Admi
   //    Allowlist the two documented upstream Univer 1.6.0 Chromium teardown messages ONLY for this Univer lifecycle.
   await errors.withUniverUpstream(async () => {
     await page.goto("/#/sheet");
-    await page.getByRole("button", { name: /^Budget tracker/ }).click();
+    await page.getByRole("button", { name: /^Sales targets/ }).click();
     await saved(page, 30_000);
     const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
     await expect(grid).toBeVisible();
-    await grid.click({ position: { x: 76, y: 35 } });
+    await grid.click({ position: { x: 100, y: 58 } });
     await page.keyboard.type("Browser verified");
     await page.keyboard.press("Enter");
     const firstExport = await downloadSnapshot(page);
     const firstSheet = firstExport.data.sheets[firstExport.data.sheetOrder[0]];
-    expect(firstSheet.cellData[0][0].v).toBe("Browser verified");
+    expect(firstSheet.cellData[1][1].v).toBe("Browser verified");
     await errors.assertClean();
     await page.reload();
     await saved(page, 30_000);
     const reloadedExport = await downloadSnapshot(page);
     const reloadedSheet = reloadedExport.data.sheets[reloadedExport.data.sheetOrder[0]];
-    expect(reloadedSheet.cellData[0][0].v).toBe("Browser verified");
+    expect(reloadedSheet.cellData[1][1].v).toBe("Browser verified");
     // Navigate away inside the Univer scope so its editor-teardown socket close stays isolated from Admin.
     await page.goto("/#/admin/p/console.apps");
     await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();

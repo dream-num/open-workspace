@@ -77,6 +77,8 @@ test("removing a built-in from the organization gallery leaves existing files in
       });
       await expect.poll(() => table.evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThan(available - 4);
     }
+    await admin.getByLabel("All templates").selectOption("builtin");
+    await expect(pane.getByText("1–12 of 160", { exact: true })).toBeVisible();
     await admin.getByRole("searchbox", { name: "Search templates" }).fill("Annual report");
     const row = admin.getByRole("row").filter({ hasText: "Operations and outlook" });
     async function toggle(name: string) {

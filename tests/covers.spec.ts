@@ -55,7 +55,7 @@ test("draws a file's cover on the server once the file is left, not when it is o
   });
 
   await openProduct(page, "Sheets");
-  await page.getByRole("button", { name: /^Budget tracker/ }).click();
+  await page.getByRole("button", { name: /^Sales targets/ }).click();
   await saved(page);
   const name = page.getByLabel("File name");
   await name.fill("Cover check");

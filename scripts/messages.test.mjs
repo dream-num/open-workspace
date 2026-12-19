@@ -9,7 +9,7 @@ import { flowTemplates } from "../modules/automation/server/draft.ts";
 import flows from "../modules/automation/client/messages.zh-CN.ts";
 import { formTemplates } from "../modules/forms/contracts/templates.ts";
 import forms from "../modules/forms/client/messages.zh-CN.ts";
-import { localTemplate, officeStarters, templates } from "../modules/office/client/templates.ts";
+import { localTemplate, officeStarters } from "../modules/office/client/templates.ts";
 import { siteStarters } from "../modules/sites/client/starter-titles.ts";
 import { applyLocale, getLocale, missingMessages, registerMessages, translateText } from "../platform/client-core/src/i18n/index.ts";
 import { approvalStarterTemplates } from "../platform/core/src/approvals.ts";
@@ -114,13 +114,13 @@ test("the new gallery keeps the same English titles and subtitles in both catalo
   }
   for (const entry of officeStarters) check(office, "office", entry.kind, entry);
   for (const entry of siteStarters) check(sites, "sites", "site", entry);
-  assert.ok(siteStarters.length >= 20);
+  assert.equal(siteStarters.length, 20);
   for (const kind of ["doc", "smartdoc", "sheet", "slide", "board", "base", "pdf"]) {
-    assert.ok(officeStarters.filter(entry => entry.kind === kind).length >= 20, kind);
+    assert.equal(officeStarters.filter(entry => entry.kind === kind).length, 20, kind);
   }
 });
 
-test("all Office template titles, document lines, cells and slides have Chinese entries", async t => {
+test("Office starters and files using older template IDs resolve in Chinese", async t => {
   const initial = getLocale();
   t.after(() => applyLocale(initial));
   registerMessages("office", {
@@ -128,7 +128,18 @@ test("all Office template titles, document lines, cells and slides have Chinese 
     "zh-CN": () => import("../modules/office/client/messages.zh-CN.ts"),
   });
   await applyLocale("zh-CN");
-  for (const { id, kind, name, subtitle } of templates) {
+  const legacyIds = [
+    "brief", "notes", "guidelines", "resume", "letter", "proposal", "weekly", "wiki", "onepager",
+    "budget", "roadmap", "inventory", "todo", "schedule", "launch", "pitch", "workshop", "idea", "album",
+  ];
+  for (const id of legacyIds) {
+    assert.ok(!officeStarters.some(entry => entry.id === id), id);
+    const file = localTemplate(id, "zh-CN");
+    assert.ok(file, id);
+    translateText(`office.template.${file.kind}.${id}.name`, file.name);
+    translateText(`office.template.${file.kind}.${id}.subtitle`, file.subtitle);
+  }
+  for (const { id, kind, name, subtitle } of officeStarters) {
     translateText(`office.template.${kind}.${id}.name`, name);
     translateText(`office.template.${kind}.${id}.subtitle`, subtitle);
     assert.ok(localTemplate(id, "zh-CN"), id);

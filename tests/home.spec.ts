@@ -136,7 +136,7 @@ test("opening and closing an untouched spreadsheet template does not save duplic
   await expect(page.locator(".ph-card-title")).toHaveText(["Budget tracker", "Roadmap", "Inventory"]);
 
   // Opening a template card and returning home without editing leaves no duplicate saved copy.
-  await page.getByRole("button", { name: /^Budget tracker/ }).click();
+  await page.getByRole("button", { name: /^Sales targets/ }).click();
   await expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout: 60_000 });
   await page.getByRole("link", { name: "Sheets home" }).click();
   await expect(page.getByRole("heading", { name: "Recent spreadsheets" })).toBeVisible();
@@ -149,7 +149,7 @@ test("opening and closing an untouched spreadsheet template does not save duplic
   await expect(page.locator(".ph-card-title")).toHaveText(["Budget tracker", "Roadmap", "Inventory"]);
 
   // Editing or renaming a newly opened template keeps it in Recent spreadsheets.
-  await page.getByRole("button", { name: /^Budget tracker/ }).click();
+  await page.getByRole("button", { name: /^Sales targets/ }).click();
   await expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout: 60_000 });
   const nameInput = page.getByLabel("File name");
   await nameInput.fill("Q4 Budget");

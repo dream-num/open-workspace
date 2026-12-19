@@ -134,7 +134,7 @@ test("uploads Office original, previews read-only without duplicating, confirms 
 test("previews an exported PowerPoint original and keeps its bytes when opening an editable copy", async ({ page, request }) => {
   test.setTimeout(120_000);
   await openProduct(page, "Slides");
-  await page.getByRole("button", { name: /^Launch review/ }).click();
+  await page.getByRole("button", { name: /^Monthly business review/ }).click();
   await saved(page);
   const pending = page.waitForEvent("download");
   await menu(page, "File", "Download", "Microsoft PowerPoint (.pptx)");
@@ -155,7 +155,7 @@ test("previews an exported PowerPoint original and keeps its bytes when opening 
   await thumbnails.nth(1).click();
   await expect(thumbnails.nth(1)).toHaveAttribute("aria-current", "page");
   await thumbnails.nth(1).press("Delete");
-  await expect(thumbnails).toHaveCount(2);
+  await expect(thumbnails).toHaveCount(5);
   await expect(thumbnails.nth(1)).toHaveAttribute("aria-current", "page");
   await expect(host.getByRole("button", { name: "+ Add slide", exact: true })).toBeHidden();
   expect(renderErrors).toEqual([]);
@@ -167,6 +167,6 @@ test("previews an exported PowerPoint original and keeps its bytes when opening 
   await page.getByTestId("drive-preview-edit-btn").click();
   await page.getByRole("dialog").getByRole("button", { name: "Create copy & edit" }).click();
   await saved(page);
-  expect(JSON.stringify((await downloadSnapshot(page)).data)).toContain("Release plan");
+  expect(JSON.stringify((await downloadSnapshot(page)).data)).toContain("More visitors took a guided walk");
   expect(await (await request.get(`${SERVER}/workspace-api/files/${originals[0].id}/content`)).body()).toEqual(bytes);
 });

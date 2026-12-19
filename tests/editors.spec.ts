@@ -7,7 +7,7 @@ test.beforeEach(startEmpty);
 
 test("Office Help explains phone feature availability for the current file", async ({ page }, info) => {
   await openProduct(page, "Sheets");
-  await page.getByRole("button", { name: /^Budget tracker/ }).click();
+  await page.getByRole("button", { name: /^Sales targets/ }).click();
   await saved(page);
   await menu(page, "Help", "Feature availability on phones");
   const dialog = page.getByRole("dialog", { name: "Feature availability on phones" });
@@ -32,13 +32,14 @@ test("Office Help explains phone feature availability for the current file", asy
 
 test("edits and restores a spreadsheet with a live formula and custom formatting", async ({ page }) => {
   await openProduct(page, "Sheets");
-  await page.getByRole("button", { name: /^Budget tracker/ }).click();
+  await page.getByRole("button", { name: /^Sales targets/ }).click();
   await saved(page);
   const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
-  await grid.click({ position: { x: 76, y: 35 } });
-  await page.keyboard.type("Revised category");
+  // Edit the title in B2, then format the first metric label in B4.
+  await grid.click({ position: { x: 100, y: 58 } });
+  await page.keyboard.type("Revised sales");
   await page.keyboard.press("Enter");
-  await grid.click({ position: { x: 76, y: 58 } });
+  await grid.click({ position: { x: 100, y: 110 } });
   // Underline is not on the Sheets toolbar, as in Google Sheets.
   await menu(page, "Format", "Text", "Underline");
   const size = page.getByLabel("Font size", { exact: true });
@@ -47,14 +48,14 @@ test("edits and restores a spreadsheet with a live formula and custom formatting
   const exported = await downloadSnapshot(page);
   expect(exported.sdk).toBe("1.7.0-insiders.20261215-2bf0b01");
   const sheet = exported.data.sheets[exported.data.sheetOrder[0]];
-  expect(sheet.cellData[0][0].v).toBe("Revised category");
-  expect(sheet.cellData[1][3].f).toBe("=B2-C2");
-  expect(exported.data.styles[sheet.cellData[1][0].s].ul.s).toBe(1);
-  expect(exported.data.styles[sheet.cellData[1][0].s].fs).toBe(16);
+  expect(sheet.cellData[1][1].v).toBe("Revised sales");
+  expect(sheet.cellData[4][1]).toMatchObject({ f: "=SUM(D17:D28)", v: 1336900 });
+  expect(exported.data.styles[sheet.cellData[3][1].s].ul.s).toBe(1);
+  expect(exported.data.styles[sheet.cellData[3][1].s].fs).toBe(16);
   await page.reload();
   await saved(page);
   const restored = await downloadSnapshot(page);
-  expect(restored.data.sheets[restored.data.sheetOrder[0]].cellData[0][0].v).toBe("Revised category");
+  expect(restored.data.sheets[restored.data.sheetOrder[0]].cellData[1][1].v).toBe("Revised sales");
 });
 
 test("edits a document with the custom toolbar and saves on navigation", async ({ page }) => {
@@ -86,21 +87,21 @@ test("edits a document with the custom toolbar and saves on navigation", async (
 
 test("adds slides and editable text in a Pro presentation", async ({ page }) => {
   await openProduct(page, "Slides");
-  await page.getByRole("button", { name: /^Launch review/ }).click();
+  await page.getByRole("button", { name: /^Monthly business review/ }).click();
   await saved(page);
   const original = await downloadSnapshot(page);
-  expect(original.data.slideOrder).toHaveLength(2);
+  expect(original.data.slideOrder).toHaveLength(5);
   await page.getByRole("button", { name: "New slide", exact: true }).click();
   await page.getByRole("button", { name: "Text box", exact: true }).click();
   await page.getByRole("button", { name: "Shape", exact: true }).click();
   const updated = await downloadSnapshot(page);
-  expect(updated.data.slideOrder).toHaveLength(3);
-  const added = updated.data.slides[updated.data.slideOrder[2]];
+  expect(updated.data.slideOrder).toHaveLength(6);
+  const added = updated.data.slides[updated.data.slideOrder.find((id: string) => !original.data.slideOrder.includes(id))];
   expect(JSON.stringify(added)).toContain("Add your text");
   expect(JSON.stringify(added)).toContain("roundRect");
   await page.reload();
   await saved(page);
-  expect((await downloadSnapshot(page)).data.slideOrder).toHaveLength(3);
+  expect((await downloadSnapshot(page)).data.slideOrder).toHaveLength(6);
   await page.getByRole("button", { name: "Slideshow", exact: true }).click();
   const exit = page.getByText("Exit", { exact: true });
   await expect(exit).toBeVisible();
@@ -364,7 +365,7 @@ test("creates and restores a Base, a Board and a PDF", async ({ page }) => {
 
 test("runs a menu entry from the toolbar's search box and hides the menus", async ({ page }) => {
   await openProduct(page, "Docs");
-  await page.getByRole("button", { name: /^Project brief/ }).click();
+  await page.getByRole("button", { name: /^Annual report / }).click();
   await saved(page);
   // Typing in "Menus" lists the matching entries with the menu they sit in; Enter runs the first one.
   const search = page.getByRole("combobox", { name: "Search the menus" });

@@ -164,7 +164,7 @@ test("other Univer Office editors (Sheets, Slides, Smart Tables, Whiteboard, PDF
   test.setTimeout(180_000);
   const editors = [
     ["Sheets", /Blank spreadsheet/],
-    ["Slides", /^Launch review/],
+    ["Slides", /^Monthly business review/],
     ["Smart Tables", /Blank smart table/],
     ["Whiteboard", /Blank whiteboard/],
     ["PDF", /Blank PDF/],

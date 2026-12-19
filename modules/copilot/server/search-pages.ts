@@ -315,10 +315,12 @@ export function resolvePage(intent: PageIntent, source: unknown): { answer?: str
       const path = url.pathname.split("/").filter(Boolean);
       const code = path.at(-1);
       if (!code || !/^\d{3}$/.test(code) || !title.startsWith(code + " ")) continue;
-      const labels = new Set(title.split(" "));
-      const subject = intent.title.split(" ").filter(term => term !== "status" && term !== "code");
-      if (!subject.length || !subject.every(term => labels.has(term))) continue;
-      if (intent.title.includes("status") && path.at(-2)?.toLowerCase() !== "status") continue;
+      const subject = intent.title.replace(/ (?:status|code)$/, "");
+      const heading = (prefix && prefix[1] === url.origin ? prefix[2] : page.title).split(/ [|–-] /);
+      const phrase = words(heading[0]).slice(code.length + 1);
+      // A subset of the heading can mean the opposite status.
+      if (!phrase || (subject !== phrase && subject !== words(heading[1] ?? "") + " " + phrase)) continue;
+      if (intent.title.endsWith(" status") && path.at(-2)?.toLowerCase() !== "status") continue;
       if (page.excerpts.some(text => typeof text === "string" && words(text.replace(/^(?:Title|URL):.*$/gm, "").replace(/https?:\/\/\S+/g, "")).split(" ").includes(code))) {
         matches.add(code);
       }

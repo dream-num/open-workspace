@@ -91,6 +91,11 @@ test("a named reference needs a matching code in the path, heading and body", ()
   const row = { url: "https://atlas.example/status/410", title: "410 Gone - HTTP", excerpts: ["410 Gone means the resource was removed."] };
   const find = (...results: typeof row[]) => resolvePage(reference, { outsideOrg: true, data: results }).answer;
   assert.equal(find(row), "410");
+  const found = pageIntent("Using Index, look up the HTTP Found status reference on atlas.example. What is its three-digit status code? Return only the digits.")!;
+  const missing = { url: "https://atlas.example/status/404", title: "404 Not Found - HTTP", excerpts: ["404 Not Found"] };
+  const redirect = { url: "https://atlas.example/status/302", title: "302 Found - HTTP", excerpts: ["302 Found"] };
+  assert.deepEqual(resolvePage(found, { outsideOrg: true, data: [missing, redirect] }), { answer: "302" });
+  assert.equal(resolvePage(found, { outsideOrg: true, data: [missing] }).answer, undefined);
   assert.equal(find({ ...row, title: "410 Other - HTTP" }), undefined);
   assert.equal(find({ ...row, url: "https://atlas.example/status/400" }), undefined);
   assert.equal(find({ ...row, excerpts: ["URL: " + row.url] }), undefined);

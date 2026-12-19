@@ -26,10 +26,10 @@ async function headerBytes(form: FormCoverContent, limits: PictureOptions) {
   if (form.headerImageData) {
     const bytes = Buffer.from(form.headerImageData.split(",")[1], "base64");
     if (bytes.length > limits.maxBytes) return;
-    // Isolate user content in the same bounded decoder as the image editor.
+    // API headers can be wider than the browser's upload copy. Keep the same pixel budget as other covers.
     try {
       const result = await drawPicture(bytes, { type: "image/png", width: 960 }, {
-        ...limits, maxSide: Math.min(limits.maxSide, 1440), maxPixels: Math.min(limits.maxPixels, 1440 * 1440),
+        ...limits, maxPixels: Math.min(limits.maxPixels, 12_000_000),
       });
       return result.bytes;
     } catch (error) {

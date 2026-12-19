@@ -406,10 +406,10 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     if (standing.manages) {
       const [reqs, topics] = await Promise.all([
         store.groupJoinRequests(context.workspace, found.id, "pending"),
-        store.groupTopics(context.workspace, found.id),
+        canReadArchive(settings.archiveVisibility, standing) ? store.groupTopics(context.workspace, found.id) : undefined,
       ]);
       pendingJoinRequestsCount = reqs.length;
-      pendingModerationCount = topics.filter((t) => t.moderationState === "pending").length;
+      pendingModerationCount = topics?.filter((t) => t.moderationState === "pending").length;
     }
     return {
       id: found.id,

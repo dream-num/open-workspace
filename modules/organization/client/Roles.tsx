@@ -48,8 +48,8 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
   const members = useAnswer<Member[]>("organization.member.list");
   const groups = useAnswer<Group[]>("organization.group.list");
   const departments = useAnswer<{ departments: Department[] }>(departmentCapabilities.list.id, {});
-  // The server lists these older assignments to the organization's administrators and to whoever holds one.
-  const readsScopes = reader.whole || Boolean(delegatedScopes?.length);
+  // Organization-wide delegation managers may have no department assignment of their own.
+  const readsScopes = reader.holds(adminPrivilegeIds.adminScopesManage) || Boolean(delegatedScopes?.length);
   const scopes = useAnswer<{ scopes: AdminScope[] }>(readsScopes ? adminScopeCapabilities.list.id : undefined, {});
   // Department delegation alone does not grant read access to the organization's role catalog.
   const canManageAdminRoles = reader.whole || Boolean(roleAssignments?.some(entry =>
@@ -121,6 +121,16 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
   const scopeIds = new Set(scopes.answer?.scopes.map(scope => scope.id));
   const roleGrants = readsScopes && !scopes.answer ? undefined
     : assignments.answer?.assignments.filter(assignment => !scopeIds.has(assignment.id));
+  function coversOrganization(privilege: string) {
+    return reader.whole || Boolean(roleAssignments?.some(entry =>
+      entry.scopeKind === "organization" && entry.effectivePrivileges?.includes(privilege)));
+  }
+  function canAssignRole(role: AdminRole, departmentId?: string, descendants = false) {
+    if (departmentId && !role.departmentScopable) return false;
+    if (role.allPrivileges) return reader.whole;
+    return [adminPrivilegeIds.adminRolesManage, ...role.privileges].every(privilege =>
+      departmentId ? inScope(privilege, departmentId, descendants) : coversOrganization(privilege));
+  }
   function canRevoke(grant: AdminScope | AdminRoleAssignment) {
     if (reader.whole) return true;
     // A visible assignment can include privileges the caller cannot delegate or withdraw.
@@ -131,7 +141,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
     if (!needed?.length) return false;
     const required = [scoped ? adminPrivilegeIds.adminScopesManage : adminPrivilegeIds.adminRolesManage, ...needed];
     if (!scoped && grant.scopeKind === "organization") {
-      return required.every(id => roleAssignments?.some(entry => entry.scopeKind === "organization" && entry.effectivePrivileges?.includes(id)));
+      return required.every(coversOrganization);
     }
     return grant.scopes.length > 0 && grant.scopes.every(target =>
       required.every(id => inScope(id, target.departmentId, target.includeDescendants)));
@@ -181,9 +191,9 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
           <h2>{t("organization.adminroles.title")}</h2>
           <p className="ad-lead">{t("organization.adminroles.lead")}</p>
         </div>
-        {canManageAdminRoles && <button type="button" className="ad-button primary" onClick={() => { setActionError(""); setCreatingRole(true); }}>
+        <button type="button" className="ad-button primary" onClick={() => { setActionError(""); setCreatingRole(true); }}>
           <Plus size={16}/>{t("organization.adminroles.create")}
-        </button>}
+        </button>
       </div>
       <Failure text={adminRoles.failure || actionError}/>
       {!adminRoles.answer && !adminRoles.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
@@ -192,7 +202,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
           <th>{t("organization.name")}</th>
           <th>{t("organization.adminroles.scope")}</th>
           <th>{t("organization.adminscopes.privileges")}</th>
-          {canManageAdminRoles && <th><span className="og-hidden">{t("organization.actions")}</span></th>}
+          <th><span className="og-hidden">{t("organization.actions")}</span></th>
         </tr></thead>
         <tbody>{adminRoles.answer.roles.map((role) => <tr key={role.id}>
           <td>
@@ -219,7 +229,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
                   </span>}
                 </div>}
           </td>
-          {canManageAdminRoles && <td className="og-row-actions">
+          <td className="og-row-actions">
             {role.prebuilt
               ? <span className="og-reading">{t("organization.adminroles.readOnly")}</span>
               : <>
@@ -230,7 +240,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
                     <Trash2 size={16}/>{t("organization.adminroles.delete")}
                   </button>
                 </>}
-          </td>}
+          </td>
         </tr>)}</tbody>
       </table></div>}
     </section>
@@ -242,9 +252,9 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
           <h2>{t("organization.adminroles.assignments.title")}</h2>
           <p className="ad-lead">{t("organization.adminroles.assignments.lead")}</p>
         </div>
-        {canManageAdminRoles && <button type="button" className="ad-button primary" onClick={() => { setActionError(""); setAssigningAdminRole(true); }}>
+        <button type="button" className="ad-button primary" onClick={() => { setActionError(""); setAssigningAdminRole(true); }}>
           <Plus size={16}/>{t("organization.adminroles.assignments.assign")}
-        </button>}
+        </button>
       </div>
       <Failure text={assignments.failure}/>
       {!assignments.answer && !assignments.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
@@ -255,7 +265,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
               <th>{t("organization.adminscopes.principal")}</th>
               <th>{t("organization.role")}</th>
               <th>{t("organization.adminroles.scope")}</th>
-              {canManageAdminRoles && <th><span className="og-hidden">{t("organization.actions")}</span></th>}
+              <th><span className="og-hidden">{t("organization.actions")}</span></th>
             </tr></thead>
             <tbody>{roleGrants.map((entry) => <tr key={entry.id}>
               <td>
@@ -282,11 +292,11 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
                       })}
                     </div>}
               </td>
-              {canManageAdminRoles && <td className="og-row-actions">
+              <td className="og-row-actions">
                 {canRevoke(entry) && <button type="button" className="ad-button" onClick={() => setRevokingAssignment(entry)}>
                   <Trash2 size={16}/>{t("organization.adminscopes.revoke")}
                 </button>}
-              </td>}
+              </td>
             </tr>)}</tbody>
           </table></div>)}
     </section>
@@ -376,6 +386,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
 
     {assigningAdminRole && <AssignAdminRoleDialog
       initialMember={member?.userId}
+      canAssign={canAssignRole}
       roles={adminRoles.answer?.roles ?? []}
       members={activeMembers}
       groups={groups.answer ?? []}
@@ -536,7 +547,8 @@ function GrantRecipient({ members, groups, fixed, kind, id, onKind, onId }: {
   </>;
 }
 
-function AssignAdminRoleDialog({ initialMember, roles, members, groups, departments, onClose, onSaved }: {
+function AssignAdminRoleDialog({ initialMember, roles, members, groups, departments, canAssign, onClose, onSaved }: {
+  canAssign: (role: AdminRole, departmentId?: string, descendants?: boolean) => boolean;
   initialMember?: string;
   roles: AdminRole[];
   members: Member[];
@@ -550,58 +562,64 @@ function AssignAdminRoleDialog({ initialMember, roles, members, groups, departme
   const [principalKind, setPrincipalKind] = useState<"user" | "group">("user");
   const [principalId, setPrincipalId] = useState(initialMember ?? "");
   const [scopeKind, setScopeKind] = useState<AdminRoleScopeKind>("organization");
-  const [departmentId, setDepartmentId] = useState(departments[0]?.id ?? "");
+  const [departmentId, setDepartmentId] = useState("");
   const [includeDescendants, setIncludeDescendants] = useState(false);
 
-  const chosenRole = roles.find((r) => r.id === roleId);
-  const effectiveScopeKind: AdminRoleScopeKind = chosenRole?.departmentScopable ? scopeKind : "organization";
+  const available = roles.filter(role => canAssign(role) || departments.some(dept => canAssign(role, dept.id)));
+  const chosenRole = available.find(role => role.id === roleId);
+  const organization = chosenRole && canAssign(chosenRole);
+  const targets = chosenRole ? departments.filter(dept => canAssign(chosenRole, dept.id)) : [];
+  const effectiveScopeKind = organization && (scopeKind === "organization" || !targets.length) ? "organization" : "department";
+  const selected = targets.find(dept => dept.id === departmentId) ?? (targets.length === 1 ? targets[0] : undefined);
+  const subtree = Boolean(chosenRole && selected && canAssign(chosenRole, selected.id, true));
 
   return <FormDialog
     title={t("organization.adminroles.assignments.assign")}
     action={t("organization.save")}
-    disabled={!roleId || !principalId || (effectiveScopeKind === "department" && !departmentId)}
+    disabled={!chosenRole || !principalId || (effectiveScopeKind === "department" && !selected)}
     onClose={onClose}
     onSubmit={() => capability(adminRoleCapabilities.assignmentAssign.id, {
       roleId,
       principalKind,
       principalId,
       scopeKind: effectiveScopeKind,
-      ...(effectiveScopeKind === "department" ? { scopes: [{ departmentId, includeDescendants }] } : {}),
+      ...(effectiveScopeKind === "department" ? { scopes: [{ departmentId: selected?.id, includeDescendants: subtree && includeDescendants }] } : {}),
     }).then(onSaved)}>
     <label className="og-field">
       {t("organization.role")}
       <SelectControl value={roleId} onChange={(e) => {
-        const nextId = e.target.value;
-        setRoleId(nextId);
-        const nextRole = roles.find((r) => r.id === nextId);
-        if (nextRole && !nextRole.departmentScopable) setScopeKind("organization");
+        setRoleId(e.target.value);
+        setDepartmentId("");
+        setIncludeDescendants(false);
+        setScopeKind("organization");
       }} required>
         <option value="" disabled>{t("organization.grants.chooseRole")}</option>
-        {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        {available.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
       </SelectControl>
     </label>
     <GrantRecipient members={members} groups={groups} fixed={initialMember} kind={principalKind} id={principalId}
       onKind={setPrincipalKind} onId={setPrincipalId}/>
     {(chosenRole?.allPrivileges || chosenRole?.privileges.some(id => id === adminPrivilegeIds.adminRolesManage || id === adminPrivilegeIds.adminScopesManage)) &&
       <p className="og-hint og-grant-notice">{t("organization.grants.includesDelegation")}</p>}
-    <label className="og-field">
+    {!available.length && <p role="status" className="og-hint">{t("organization.grants.noRole")}</p>}
+    {chosenRole && <label className="og-field">
       {t("organization.adminroles.scope")}
-      <SelectControl value={effectiveScopeKind} disabled={!chosenRole?.departmentScopable} onChange={(e) => setScopeKind(e.target.value as AdminRoleScopeKind)}>
-        <option value="organization">{t("organization.adminroles.entireOrg")}</option>
-        {chosenRole?.departmentScopable && <option value="department">{t("organization.adminroles.specificDepartment")}</option>}
+      <SelectControl value={effectiveScopeKind} disabled={!organization || !targets.length} onChange={(e) => setScopeKind(e.target.value as AdminRoleScopeKind)}>
+        {organization && <option value="organization">{t("organization.adminroles.entireOrg")}</option>}
+        {targets.length > 0 && <option value="department">{t("organization.adminroles.specificDepartment")}</option>}
       </SelectControl>
-    </label>
+    </label>}
     {chosenRole && !chosenRole.departmentScopable && <p className="og-hint">{t("organization.adminroles.orgOnlyHint")}</p>}
-    {effectiveScopeKind === "department" && <>
+    {chosenRole && effectiveScopeKind === "department" && <>
       <label className="og-field">
         {t("organization.adminscopes.department")}
-        <SelectControl value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} required>
+        <SelectControl value={selected?.id ?? ""} onChange={(e) => { setDepartmentId(e.target.value); setIncludeDescendants(false); }} required>
           <option value="">{t("organization.adminscopes.chooseDepartment")}</option>
-          {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? dept.name}</option>)}
+          {targets.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? dept.name}</option>)}
         </SelectControl>
       </label>
       <label className="og-check">
-        <Checkbox checked={includeDescendants} onChange={(e) => setIncludeDescendants(e.target.checked)}/>
+        <Checkbox disabled={!subtree} checked={subtree && includeDescendants} onChange={(e) => setIncludeDescendants(e.target.checked)}/>
         <span>{t("organization.departments.includeDescendants")}</span>
       </label>
     </>}

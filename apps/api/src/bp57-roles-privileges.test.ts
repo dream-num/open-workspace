@@ -805,12 +805,15 @@ for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/
   const superChildGroup = await ok<Group>("organization.group.save", { name: "Super Admins Nested Child" }, owner);
   await ok("organization.group.member.add", { id: superGroup.id, kind: "user", member: "alice", role: "owner" }, owner);
   await ok("organization.group.add", { id: superGroup.id, kind: "group", member: superChildGroup.id }, owner);
+  assert.equal((await capability("organization.adminscope.list", {}, alice)).status, 403);
   const superGroupAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
     roleId: SUPER_ADMIN_ROLE_ID,
     principalKind: "group",
     principalId: superGroup.id,
     scopeKind: "organization",
   }, owner);
+  // An inherited super administrator can review the same department grants as the owner.
+  assert.deepEqual(await ok("organization.adminscope.list", {}, alice), await ok("organization.adminscope.list", {}, owner));
   // Cannot switch joinPolicy to open/ask on either the role-assigned group or its nested child (403)!
   assert.equal((await capability("organization.group.settings.update", { id: superGroup.id, settings: { joinPolicy: "open" } }, owner)).status, 403);
   assert.equal((await capability("organization.group.settings.update", { id: superChildGroup.id, settings: { joinPolicy: "ask" } }, owner)).status, 403);
@@ -875,6 +878,7 @@ for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/
   await ok("admin.role.assignment.revoke", { id: auditGroupAssign.id }, owner);
   await ok("admin.role.assignment.revoke", { id: secGroupAssign.id }, owner);
   await ok("admin.role.assignment.revoke", { id: superGroupAssign.id }, owner);
+  assert.equal((await capability("organization.adminscope.list", {}, alice)).status, 403);
 
   // Finding #5: Scope/privilege escalation via `admin.role.update` and cross-dept revocation via `admin.role.delete`!
   const salesChatRole = await ok<AdminRole>("admin.role.create", {
@@ -1249,6 +1253,8 @@ for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/
     scopes: [{ departmentId: sales.id, includeDescendants: true }],
     privileges: ["people.manage"],
   }, owner);
+  const listed = await ok<{ scopes: { id: string }[] }>("organization.adminscope.list", {}, bob);
+  assert.ok(listed.scopes.some(scope => scope.id === daveRealScope.id));
   assert.equal((await capability("organization.adminscope.revoke", { id: daveRealScope.id }, bob)).status, 403);
   await ok("organization.adminscope.revoke", { id: daveRealScope.id }, owner);
   await ok("admin.role.assignment.revoke", { id: bobScopeMgrOnly.id }, owner);

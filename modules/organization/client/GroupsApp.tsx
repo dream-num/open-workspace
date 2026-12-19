@@ -42,7 +42,8 @@ export default function GroupsApp({ app, route }: AppPageProps) {
   const [, id, destination, topic] = route.split("/").filter(Boolean).map(safeDecode);
   const [search, setSearch] = useState("");
   const [selectedTab, setSelectedTab] = useState<DetailTab>();
-  const tab = selectedTab ?? (destination === "settings" || destination === "members" ? destination : "conversations");
+  const tab = selectedTab ?? (destination === "settings" || destination === "members" || destination === "moderation"
+    ? destination : "conversations");
   const [view, setView] = useState<View>("my_groups");
   const [creating, setCreating] = useState(false);
   const [drawer, setDrawer] = useState(false);

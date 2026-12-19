@@ -536,7 +536,8 @@ export function createAdminScopes(options: {
         const byId = new Map(allDepts.map((d) => [d.id, d]));
 
         let visible: AdminScope[];
-        if (isOrgAdmin(context)) {
+        const management = await adminPrivileges?.scopeForPrivileges(context, ["adminscopes.manage"]);
+        if (isUnrestrictedOrgAdmin(context) || management?.mode === "organization") {
           visible = allScopes;
         } else {
           const mine = await activeAdminScopesFor(repository, context.workspace, context.actor.id);

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, setAccountLanguage, visit, workIn } from "./support/accounts";
 
 /*
  * The Admin console of a member who was given an admin role over the whole organization (BP57, ROL-BP-003): the pages
@@ -164,13 +164,22 @@ test("a member given the Super administrator role works in the whole console, in
     await expect(page.getByRole("region", { name: "Administrator roles" })).toBeVisible();
     await expect(page.locator(".ad-main [role=alert]")).toHaveCount(0);
 
+    await visit(page, "#/admin/p/console.roles/person/" + encodeURIComponent(holder.id));
+    const permissions = page.getByRole("region", { name: "Member permissions" });
+    await expect(permissions.getByRole("article")).toHaveCount(1);
+    await expect(page.locator(".ad-main [role=alert]")).toHaveCount(0);
+
     // A setting saved here is the organization's.
     await visit(page, "#/admin/p/organization.account");
     const name = page.getByRole("textbox", { name: "Organization name" });
     await expect(name).toBeEnabled();
 
-    await page.locator("button.ph-language").click();
-    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    if (process.env.WORKSPACE_E2E_PACK === "slack") {
+      await setAccountLanguage(page, "zh-CN");
+    } else {
+      await page.locator("button.ph-language").click();
+      await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    }
     await visit(page, "#/admin/p/organization.users");
     await expect(page.getByRole("heading", { level: 1, name: "用户" })).toBeVisible();
     await visit(page, "#/admin/p/organization.organizations");

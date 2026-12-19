@@ -1,5 +1,6 @@
 // The organization pages' messages in Simplified Chinese.
 export default {
+  "organization.grants.noRole": "当前管理范围内没有可分配的角色。",
   "organization.users.moreActions": "{name} 的更多操作",
   "organization.grants.includesDelegation": "此角色还允许成员将管理权限委派给他人。",
   "organization.grants.business": "业务管理职责",

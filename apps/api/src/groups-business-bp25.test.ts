@@ -226,6 +226,13 @@ for (const engine of engines) {
     assert.equal(pendingPost.topic.moderationState, "pending");
     assert.deepEqual(pendingPost.deliveredTo, [], "unapproved message is not distributed yet");
 
+    // A manager cannot act on a private archive. Keep the pending count with the authorized readers.
+    await ok("organization.group.settings.update", { id: product.id, settings: { archiveVisibility: "owners_only" } }, grace);
+    assert.equal((await ok<GroupDetail>("organization.group.get", { id: product.id }, bob)).pendingModerationCount, undefined);
+    assert.equal((await ok<GroupDetail>("organization.group.get", { id: product.id }, grace)).pendingModerationCount, 1);
+    await ok("organization.group.settings.update", { id: product.id, settings: { archiveVisibility: "members" } }, grace);
+    assert.equal((await ok<GroupDetail>("organization.group.get", { id: product.id }, bob)).pendingModerationCount, 1);
+
     // Ordinary member (Carol) cannot moderate her own post.
     await failStatus("organization.group.moderation.decide", { groupId: product.id, targetKind: "topic", targetId: pendingPost.topic.id, decision: "approve" }, carol, 403);
 

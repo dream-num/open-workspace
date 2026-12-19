@@ -10,6 +10,11 @@ export const organizationDetails = JSON.stringify([{ type: "open_workspace_grant
 export const PAGE = `http://127.0.0.1:${process.env.PLAYWRIGHT_ACCOUNTS_PREVIEW_PORT ?? 4383}`;
 export const api = (path: string) => `${PAGE}/workspace-api/${path}`;
 
+export async function setAccountLanguage(page: Page, value: string) {
+  const { preferences } = await call<{ preferences: { uiLocale: { version: number } } }>(page, "localization.preferences.get");
+  await call(page, "localization.preferences.update", { changes: { uiLocale: { value, expectedVersion: preferences.uiLocale.version } } });
+}
+
 export async function signInAs(page: Page, person: string) {
   await page.request.post(api("sign-out"));
   await visit(page, `#/files`);

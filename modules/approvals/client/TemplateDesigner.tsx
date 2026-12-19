@@ -1,4 +1,6 @@
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -42,6 +44,19 @@ interface TemplateDesignerProps {
 }
 
 const FIELD_TYPES: readonly ApprovalFieldType[] = formQuestionTypes;
+
+function ApproverPicker({ ids, onChange }: { ids: string[]; onChange: (ids: string[]) => void }) {
+  const t = useT();
+  return <div className="ap-field">
+    <PeoplePicker label={t("approvals.target.users")} kinds={["person"]} exclude={ids}
+      onPick={person => { if (!ids.includes(person.id)) onChange([...ids, person.id]); }}/>
+    {ids.length === 0 ? <p className="ap-muted">{t("approvals.designer.chooseUser")}</p>
+      : <div className="ap-chip-row">{ids.map(id => <span className="ap-pill" key={id}>
+          <PersonChip id={id} size={20}/>
+          <IconButton icon={Trash2} size="sm" label={t("approvals.action.remove")} onClick={() => onChange(ids.filter(user => user !== id))}/>
+        </span>)}</div>}
+  </div>;
+}
 
 function encodeBranch(target?: FormBranchTarget): string {
   if (!target || target.kind === "continue") return "continue";
@@ -199,6 +214,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
     }
   }
 
+  const needsApprovers = draft.nodes.some(node => node.kind === "step" && node.target.kind === "users" && !node.target.userIds.length);
   async function saveTemplate(publish: boolean) {
     setBusy(true);
     setError("");
@@ -928,6 +944,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                         }}
                       >
                         <option value="manager">{t("approvals.target.manager")}</option>
+                        <option value="users">{t("approvals.target.users")}</option>
                         <option value="manager_chain">{t("approvals.target.manager_chain")}</option>
                         {(departments.length > 0 || node.target.kind === "department_head") && <option value="department_head">{t("approvals.target.department_head")}</option>}
                         <option value="group">{t("approvals.target.group")}</option>
@@ -945,6 +962,8 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                     </button>
                   </div>
 
+                  {node.target.kind === "users" && <ApproverPicker ids={node.target.userIds}
+                    onChange={userIds => updateTarget(idx, { kind: "users", userIds })}/>}
                   {node.target.kind === "group" && <div className="ap-field">
                     <PeoplePicker kinds={["group"]} label={t("approvals.target.group")}
                       onPick={entry => updateTarget(idx, { kind: "group", groupId: entry.id })}/>
@@ -1264,11 +1283,11 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
           )}
 
           <div className="ap-row">
-            <button type="button" className="ap-primary ap-btn-inline" disabled={busy || !draft.name.trim()} onClick={() => saveTemplate(true)}>
+            <button type="button" className="ap-primary ap-btn-inline" disabled={busy || !draft.name.trim() || needsApprovers} onClick={() => saveTemplate(true)}>
               <Check size={16} />
               {t("approvals.action.savePublish")}
             </button>
-            <button type="button" className="ap-secondary" disabled={busy || !draft.name.trim()} onClick={() => saveTemplate(false)}>
+            <button type="button" className="ap-secondary" disabled={busy || !draft.name.trim() || needsApprovers} onClick={() => saveTemplate(false)}>
               {t("approvals.action.saveDraft")}
             </button>
             <button type="button" onClick={() => setEditing(false)}>

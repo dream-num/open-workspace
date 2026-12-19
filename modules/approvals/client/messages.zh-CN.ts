@@ -1,4 +1,6 @@
 export default {
+  "approvals.designer.chooseUser": "请选择至少一名审批人。",
+  "approvals.target.users": "指定成员",
   "approvals.detail.openReference": "打开引用的审批单",
   "approvals.detail.files": "随单提交的文件引用",
   "approvals.detail.file": "打开文件",

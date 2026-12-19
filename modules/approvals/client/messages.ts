@@ -1,4 +1,6 @@
 export default {
+  "approvals.designer.chooseUser": "Select at least one approver.",
+  "approvals.target.users": "Specific people",
   "approvals.detail.openReference": "Open referenced approval",
   "approvals.detail.files": "Submitted file references",
   "approvals.detail.file": "Open file",

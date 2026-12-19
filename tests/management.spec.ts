@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, sessionUserId, visit, workTogetherInNewOrganization } from "./support/accounts";
+import { api, call, closeAccounts, prepareAccounts, sessionUserId, setAccountLanguage, visit, workTogetherInNewOrganization } from "./support/accounts";
 
 const management = "#/workbench?view=management";
 
@@ -9,11 +9,6 @@ async function capture(page: Page, name: string) {
   await page.mouse.move(1, 1);
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ animations: "disabled", path: `${process.env.GOUT}/screens/${process.env.WORKSPACE_E2E_PACK ?? "google"}/${name}.png` });
-}
-
-async function localize(page: Page) {
-  const result = await call<{ preferences: { uiLocale: { version: number } } }>(page, "localization.preferences.get");
-  await call(page, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: result.preferences.uiLocale.version } } });
 }
 
 test("management links open the original app controls in the selected language", async ({ browser }) => {
@@ -44,7 +39,7 @@ test("management links open the original app controls in the selected language",
     await create("identity.sharedagent.create", { name: "财务助手", departmentId: finance.id, responsible: me, purpose: "整理费用明细与月度报表" });
     const folder = await create("drive.folder.create", { name: "续约报价依据" });
     await call(member, "drive.access.request", { id: folder.id, role: "viewer", message: "请协助核对报价" });
-    await localize(admin);
+    await setAccountLanguage(admin, "zh-CN");
     await visit(admin, "#/workbench");
     const entry = admin.getByRole("link", { name: /管理职责/ });
     await expect(entry).toBeVisible();
@@ -72,7 +67,7 @@ test("management links open the original app controls in the selected language",
     await open("客户续约沟通", ".ch-members-dialog .ch-members li", "13-chat");
     await open("财务共享日历", ".cal-sharing .sh-people", "14-calendar");
     await open("季度经营资料", '[role="dialog"]', "15-drive");
-    await open("差旅报销", '.ap-form input[value="差旅报销"]', "16-templates");
+    await open("差旅报销", '.ap-form .ap-pill:has-text("Hedy Lamarr")', "16-templates");
     await open("季度报告汇总", ".fl-editor-bar .fl-name", "17-flows");
     await open("财务助手", 'input[value="财务助手"]', "18-agents");
     await open("远川科技年度续约", "h1:has-text('远川科技年度续约')", "19-projects");
@@ -98,6 +93,16 @@ test("management links open the original app controls in the selected language",
     await expect(member.locator(".wb-management .wb-refresh")).toBeEnabled();
     await expect(duty).toHaveCount(0);
     await capture(member, "21-empty");
+    await call(admin, "organization.group.settings.update", {
+      id: group.id, settings: { moderationPolicy: "all_messages", postPolicy: "members", archiveVisibility: "members" },
+    });
+    await call(member, "organization.group.topic.create", { groupId: group.id, subject: "预算调整申请", body: "请核对年度预算。" });
+    await visit(admin, management);
+    await ready();
+    await admin.getByRole("link", { name: /待审帖子/ }).click();
+    await expect(admin.getByText("预算调整申请", { exact: true }).first()).toBeVisible();
+    await expect(admin.getByRole("button", { name: "通过", exact: true })).toBeEnabled();
+    await capture(admin, "29-moderation");
   } finally {
     await closeAccounts(pages);
   }
@@ -212,7 +217,7 @@ test("inherited and direct grants are explained separately in the directory", as
   const [admin, member] = pages;
   try {
     await workTogetherInNewOrganization(admin, member, "Orion");
-    await localize(admin);
+    await setAccountLanguage(admin, "zh-CN");
     const userId = await sessionUserId(member);
     const create = (id: string, input: object) => call<{ id: string }>(admin, id, input);
     const unit = await create("organization.department.create", { name: "市场部" });
@@ -284,6 +289,45 @@ test("inherited and direct grants are explained separately in the directory", as
     expect(remaining.privileges).toEqual(["approvals.templates.manage"]);
     await call(admin, "admin.role.assignment.revoke", { id: inherited.id });
     expect((await call<{ hasAnyAdminAccess: boolean }>(member, "admin.me")).hasAnyAdminAccess).toBe(false);
+
+    // An organization-wide grant needs no department membership. Visibility still does not confer revocation.
+    const manager = await create("admin.role.create", { name: "Delegations", privileges: ["adminscopes.manage", "approvals.templates.manage"] });
+    const appointment = await create("admin.role.assignment.assign", {
+      roleId: manager.id, principalKind: "user", principalId: userId, scopeKind: "organization",
+    });
+    await visit(member, "#/admin/p/console.roles");
+    await expect(delegate).toBeEnabled();
+    await expect(protectedRow).toBeVisible();
+    await expect(protectedRow.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+    const granted = await call<{ id: string }>(member, "organization.adminscope.assign", {
+      principalKind: "group", principalId: operations.id, privileges: ["approvals.templates.manage"], scopes,
+    });
+    await member.reload();
+    await expect(added).toBeVisible();
+    await added.getByRole("button", { name: "Revoke" }).click();
+    await member.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
+    await expect(added).toHaveCount(0);
+    const listed = await call<{ scopes: { id: string }[] }>(member, "organization.adminscope.list");
+    expect(listed.scopes.map(scope => scope.id)).not.toContain(granted.id);
+    await call(admin, "admin.role.assignment.revoke", { id: appointment.id });
+    expect((await member.request.post(api("capabilities/organization.adminscope.list"), { data: {} })).status()).toBe(403);
+
+    const roleManager = await create("admin.role.create", { name: "Role manager", privileges: ["admin.roles.manage", "approvals.templates.manage"] });
+    await create("admin.role.assignment.assign", {
+      roleId: roleManager.id, principalKind: "user", principalId: userId, scopeKind: "department", scopes,
+    });
+    await visit(member, "#/admin/p/console.roles");
+    await member.getByRole("button", { name: "Assign admin role" }).click();
+    const role = dialog.getByRole("combobox", { name: "Role", exact: true });
+    await expect(role.getByRole("option", { name: "Super administrator" })).toHaveCount(0);
+    await role.selectOption(custom.id);
+    const scope = dialog.getByRole("combobox", { name: "Scope", exact: true });
+    await expect(scope).toHaveValue("department");
+    await expect(scope).toBeDisabled();
+    await expect(dialog.getByLabel("Department scope")).toHaveValue(unit.id);
+    await expect(dialog.getByLabel("Department scope").getByRole("option", { name: /产品部/ })).toHaveCount(0);
+    await expect(dialog.getByLabel("Include sub-departments")).toBeDisabled();
+    await capture(member, "30-scoped-role");
   } finally {
     await closeAccounts(pages);
   }

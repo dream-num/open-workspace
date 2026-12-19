@@ -245,7 +245,7 @@ function ShareGoalModal({
                 <button type="button" className="dc-icon-btn" disabled={busy} aria-label={t("projects.workspace.cancel")}
                   onClick={() => setSelectedId("")}><X size={16}/></button>
               </div> : <PeoplePicker kinds={["person"]} exclude={[goal.ownerId]} disabled={busy}
-                label={t("projects.workspace.sharePersonLabel")} placeholder={t("projects.workspace.shareSelectPerson")}
+                label={t("projects.workspace.sharePersonLabel")} placeholder={t("projects.team.find")}
                 onPick={person => setSelectedId(person.id)}/>
             ) : tab === "group" ? (
               <SelectControl

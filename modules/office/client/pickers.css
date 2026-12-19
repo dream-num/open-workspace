@@ -383,3 +383,523 @@
 .office-tools-link:hover {
   text-decoration: underline;
 }
+.office-proofread-location {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding-block: 1px;
+  padding-inline: 6px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-6);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-body);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Shared dialog header for TemplatePickerDialog and SheetChartDialog */
+.office-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: 14px;
+}
+.office-dialog-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+}
+.office-dialog-title h2 {
+  margin: 0;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display);
+  color: var(--ow-color-on-surface);
+}
+
+/* In-editor product-scoped Template gallery dialog (TemplatePickerDialog.tsx) */
+.app-dialog.office-template-dialog {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  inline-size: min(760px, calc(100vw - 32px));
+  max-block-size: min(82vh, 680px);
+}
+.office-template-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: 14px;
+}
+.office-template-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-container-low);
+}
+.office-template-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  block-size: var(--ow-control-height-32);
+  padding-block: 0;
+  padding-inline: 14px;
+  border: 0;
+  border-radius: var(--ow-radius-pill);
+  background: transparent;
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  cursor: pointer;
+}
+.office-template-tab.is-active {
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  box-shadow: var(--ow-elevation-control);
+}
+.office-template-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 18px;
+  block-size: 18px;
+  padding-inline: 5px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-body);
+}
+.office-template-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 220px;
+  max-inline-size: 280px;
+  block-size: var(--ow-control-height-36);
+  padding-inline: 12px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface-variant);
+}
+.office-template-search input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  outline: none;
+}
+.office-template-body {
+  flex: 1 1 auto;
+  min-block-size: 180px;
+  overflow-y: auto;
+  padding-block: 4px 12px;
+}
+.office-template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  gap: 14px;
+}
+.office-template-grid[data-frame="slide"] {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+.office-template-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ow-color-on-surface);
+  text-align: start;
+  cursor: pointer;
+}
+.office-template-card:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.office-template-thumb {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 144 / 185;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.office-template-grid[data-frame="sheet"] .office-template-thumb {
+  aspect-ratio: 4 / 3;
+}
+.office-template-grid[data-frame="slide"] .office-template-thumb {
+  aspect-ratio: 16 / 9;
+}
+.office-template-thumb > * {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+.office-template-card:hover:not(:disabled) .office-template-thumb,
+.office-template-card:focus-visible .office-template-thumb {
+  border-color: var(--ow-color-primary);
+  box-shadow: var(--ow-elevation-control);
+}
+.office-template-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-inline: 2px;
+}
+.office-template-meta strong {
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+}
+.office-template-meta small {
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface-variant);
+}
+
+/* Interactive Sheets Chart insert dialog (SheetChartDialog.tsx) */
+.app-dialog.office-chart-dialog {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  inline-size: min(680px, calc(100vw - 32px));
+  max-block-size: min(84vh, 660px);
+}
+.office-chart-range-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block-end: 14px;
+}
+.office-chart-range-row label {
+  flex: none;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+}
+.office-chart-range-row input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  block-size: var(--ow-control-height-36);
+  padding-inline: 12px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+}
+.office-chart-gallery {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 16px;
+  overflow-y: auto;
+  padding-block: 2px 12px;
+  padding-inline-end: 4px;
+}
+.office-chart-group {
+  display: grid;
+  gap: 8px;
+}
+.office-chart-group h3 {
+  margin: 0;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface-variant);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.office-chart-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  gap: 8px;
+}
+.office-chart-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-block-size: 76px;
+  padding: 10px 8px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.office-chart-card:hover:not(:disabled) {
+  background: var(--ow-color-surface-container-low);
+  border-color: var(--ow-color-outline);
+}
+.office-chart-card.is-selected {
+  border-color: var(--ow-color-primary);
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
+}
+.office-chart-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  font-size: 24px;
+  line-height: 1;
+}
+.office-chart-label {
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  overflow-wrap: anywhere;
+}
+
+/* Google Sheets-style right-side Alternating colors panel (AlternatingColorsPanel.tsx) */
+.office-alt-panel {
+  position: fixed;
+  inset-block-start: 118px;
+  inset-inline-end: 16px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  inline-size: min(320px, calc(100vw - 32px));
+  max-block-size: calc(100vh - 140px);
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-16);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  box-shadow: var(--ow-elevation-menu);
+  overflow: hidden;
+}
+.office-alt-body {
+  display: grid;
+  gap: 16px;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+.office-alt-section {
+  display: grid;
+  gap: 8px;
+}
+.office-alt-heading {
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+}
+.office-alt-section > input[type="text"] {
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: var(--ow-control-height-36);
+  padding-inline: 10px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+}
+.office-alt-section > input[readonly] {
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface-variant);
+}
+.office-alt-hint {
+  margin: 0;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface-variant);
+}
+.office-alt-checks {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.office-alt-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+  cursor: pointer;
+}
+.office-alt-check input {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+  accent-color: var(--ow-color-primary);
+}
+.office-alt-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+.office-alt-swatch {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  block-size: 36px;
+  padding: 0;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-4);
+  background: var(--ow-color-surface);
+  overflow: hidden;
+  cursor: pointer;
+}
+.office-alt-swatch:hover {
+  border-color: var(--ow-color-outline);
+}
+.office-alt-swatch.is-selected {
+  outline: 2px solid var(--ow-color-primary);
+  outline-offset: 1px;
+  border-color: var(--ow-color-primary);
+}
+.office-alt-band {
+  flex: 1 1 0;
+  display: block;
+  inline-size: 100%;
+}
+.office-alt-band + .office-alt-band {
+  border-block-start: 1px solid var(--ow-color-divider);
+}
+.office-alt-custom-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.office-alt-custom-strip .office-alt-swatch {
+  inline-size: 42px;
+}
+.office-alt-add-custom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 42px;
+  block-size: 36px;
+  padding: 0;
+  border: 1px dashed var(--ow-color-outline);
+  border-radius: var(--ow-radius-4);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface);
+  cursor: pointer;
+}
+.office-alt-add-custom:hover {
+  background: var(--ow-color-state-hover-variant);
+}
+.office-alt-colors {
+  display: grid;
+  gap: 8px;
+}
+.office-alt-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.office-alt-color-label {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  block-size: var(--ow-control-height-32);
+  padding-inline: 12px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-6);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+}
+.office-alt-color-control {
+  position: relative;
+}
+.office-alt-color-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 44px;
+  block-size: var(--ow-control-height-32);
+  padding: 0;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-6);
+  background: var(--ow-color-surface);
+  cursor: pointer;
+}
+.office-alt-color-trigger:hover {
+  border-color: var(--ow-color-outline);
+}
+.office-alt-color-dot {
+  inline-size: 18px;
+  block-size: 18px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-circle);
+}
+.office-alt-color-popover {
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 0;
+  z-index: 10;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface);
+  box-shadow: var(--ow-elevation-menu);
+}
+.office-alt-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 20px);
+  gap: 6px;
+}
+.office-alt-mini-dot {
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-circle);
+  cursor: pointer;
+}
+.office-alt-mini-dot.is-active {
+  outline: 2px solid var(--ow-color-primary);
+  outline-offset: 1px;
+}
+.office-alt-native-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface-variant);
+  cursor: pointer;
+}
+.office-alt-native-color input {
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.office-alt-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.office-alt-foot {
+  display: flex;
+  justify-content: center;
+  padding: 10px 16px;
+  border-block-start: 1px solid var(--ow-color-divider);
+}
+.office-alt-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--ow-radius-6);
+  background: transparent;
+  color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  cursor: pointer;
+}
+.office-alt-remove:hover {
+  background: var(--ow-color-state-hover-variant);
+}

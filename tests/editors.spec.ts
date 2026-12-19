@@ -127,7 +127,11 @@ test("sorts, filters and charts a spreadsheet through the application menus", as
   await page.keyboard.press("Shift+ArrowDown");
   await page.keyboard.press("Shift+ArrowDown");
   await menu(page, "Data", "Sort range", "Sort range A to Z");
-  await menu(page, "Insert", "Chart", "Column chart");
+  await menu(page, "Insert", "Chart");
+  const chartDialog = page.getByRole("dialog", { name: "Insert chart" });
+  await expect(chartDialog).toBeVisible();
+  await chartDialog.getByRole("button", { name: "Insert", exact: true }).click();
+  await expect(chartDialog).toHaveCount(0);
   await menu(page, "Data", "Create a filter");
   await expect(page.getByRole("alert")).toHaveCount(0);
   const exported = await downloadSnapshot(page);

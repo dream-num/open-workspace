@@ -9,7 +9,8 @@ Compared with Google Sheets, whose menu structure was read from the live product
 
 | Google's entry | Verdict | How, or why not | Verified |
 | --- | --- | --- | --- |
-| New, Open, Make a copy, Rename, Move to trash | Available | The application's own file actions | End-to-end test |
+| New | Available | Scoped to this product's type (Spreadsheet, Help me create via Copilot, From a template via in-editor `TemplatePickerDialog`), matching Google Sheets | End-to-end test |
+| Open, Make a copy, Rename, Move to trash | Available | The application's own file actions; Rename enforces edit permission and preserves title focus across canvas focus restoration | End-to-end test |
 | Import | Available (needs the workspace server) | `importSheetToSnapshotAsync`; takes xlsx, xls, csv, tsv. The result opens as a new spreadsheet in the same folder, with at least 1000 rows and 26 columns | End-to-end test: cells read back after a CSV import. An xlsx round trip keeps formulas and fill colors |
 | Share › Share with others | Available (needs the workspace server) | Opens the Share dialog ([drive.md](../drive.md#the-share-dialog)) | End-to-end test |
 | Email | Disabled | Waits for mail integration from the editor | |
@@ -62,16 +63,16 @@ Compared with Google Sheets, whose menu structure was read from the live product
 | --- | --- | --- | --- |
 | Cells, Rows, Columns, Sheet | Available | `InsertRangeMove*ConfirmCommand`, `InsertRow*Command`, `InsertCol*Command`, `InsertSheetCommand` | Verified |
 | Tables | Available | `sheet.operation.open-table-selector` | "Select table range" appears |
-| Chart | Available | `sheet.command.menu-insert-chart`; the submenu offers column, bar, line, area, pie, scatter, radar, combo | `getCharts()` is 1, and a column chart is on the canvas |
+| Chart | Available | Opens `SheetChartDialog` pre-filled with the selected or auto-expanded continuous data range and Univer Pro's full categorized `CHART_TYPE_CATALOG`; inserts via `sheet.command.insert-chart` and opens the native Chart Editor sidebar (`sheet.operation.open-chart-panel`) | Verified |
 | Pivot table | Available | `sheet.operation.open-pivot-table-range-selector-panel` | "Insert pivot table" appears |
 | Sparkline | Added | `sheet.operation.open-sparkline-selector`. Google uses the `SPARKLINE` function; this follows Excel's entry | The sparkline range selector appears |
 | Image › in cell, over cells | Available | `sheet.command.insert-cell-image`, `sheet.command.insert-float-image` | After a file is chosen `getImages()` is 1, and the cell's data holds the picture |
-| Drawing | Adapted | Nothing maps to Google's drawing editor; becomes a shape submenu, `sheet.command.menu-insert-shape` | A rectangle is on the canvas |
+| Drawing | Adapted | Opens Univer Pro's categorized shape gallery (`ShapePickerPanel`) via `sheet.command.menu-insert-shape` | Verified |
 | Function › SUM, AVERAGE, COUNT, MAX, MIN | Available | Writes the formula through the Facade; the argument is the run of numbers right above the active cell, judged by raw value | A column formatted as percent gets `=SUM(B2:B5)` |
 | Function › More functions | Available | `formula-ui.operation.more-functions` | The function list panel opens |
 | Link | Available | `sheet.operation.insert-hyper-link-toolbar` | The link panel opens |
-| Checkbox | Available | `data-validation.command.insert-quick-rule` | The rule's type is `checkbox`, and the cell shows a checkbox |
-| Dropdown | Available | `data-validation.command.addRuleAndOpen` | The rule's type is `list`, and the rule panel opens |
+| Checkbox | Available | `data-validation.command.insert-quick-rule` with explicit `operator: undefined, formula1: undefined, formula2: undefined` (`sheet-validation.ts`) | Verified: toggling produces no validation error |
+| Dropdown | Available | `data-validation.command.addRuleAndOpen` with explicit `operator: undefined`, localized default options and `CUSTOM` render mode (`sheet-validation.ts`) | Verified: selecting options produces no validation error |
 | Comment | Available | `sheet.operation.show-comment-modal` | The comment input appears |
 | Note | Available | `sheet.operation.add-note-popup` | 1 note |
 | Create a canvas, Emoji, Smart chips | Absent | Google's own | |
@@ -83,9 +84,9 @@ Compared with Google Sheets, whose menu structure was read from the live product
 | Number › 9 common formats | Available | Facade `setNumberFormat` | Verified |
 | Number › Custom number format | Available | `sheet.operation.open.numfmt.panel` | The number format panel opens |
 | Text, Alignment, Wrapping, Rotation, Font size, Merge cells | Available | Facade methods. Vertical alignment shows its check as well | Verified |
-| Convert to table | Available | `sheet.operation.open-table-selector` | As "Tables" |
+| Convert to table | Available | `sheet.operation.open-table-selector` (`format.convert-to-table`); context-aware disabled with `selection` reason when the range is empty, single-row, merged, or overlaps an existing table or pivot table; cancelling the selector clears without error | Verified |
 | Conditional formatting | Available | `sheet.operation.open.conditional.formatting.panel` | The rule manager opens |
-| Alternating colors | Available | Facade `useThemeStyle`, with the default and 10 light schemes | `getUsedThemeStyle()` is `light-blue`, and empty after removing |
+| Alternating colors | Available | Opens Google Sheets-style non-modal right-side `AlternatingColorsPanel` (Apply to range, Header/Footer toggles, 12 visual 2×6 palettes, custom color pickers, Remove/Reset); supports both ordinary ranges (`RangeThemeStyle`) and Univer Sheet Tables (`TableManager`, `SetSheetTableCommand`, `AddTableThemeCommand`) | Verified |
 | Clear formatting | Available | `ClearSelectionFormatCommand` | Verified |
 | Theme | Disabled | Not in the SDK | |
 
@@ -109,8 +110,10 @@ Compared with Google Sheets, whose menu structure was read from the live product
 
 | Google's entry | Verdict | How, or why not |
 | --- | --- | --- |
-| Spelling, Accessibility | Disabled | Not in the SDK |
-| Notification settings | Disabled | Waits for notifications |
+| Spelling | Available (needs workspace server and edit access) | Opens non-modal right-side `SheetSpellingPanel` backed by `office.sheet.proofread` with cell jump, Accept/Ignore and Accept all |
+| Notification settings | Available (needs workspace server) | Opens `FileNotificationDialog` backed by `notifications.subscription.get`/`set` |
+| Translate spreadsheet | Available (needs workspace server and duplicate access) | Opens `TranslateDialog` |
+| Accessibility | Disabled | Not in the SDK |
 | Help › Univer documentation | Adapted | Opens docs.univer.ai |
 | Help › Keyboard shortcuts | Disabled | The command `base-ui.operation.toggle-shortcut-panel` is not registered in this composition; the entry becomes available by itself once it is |
 | Gemini, Extensions | Absent | Google's own |

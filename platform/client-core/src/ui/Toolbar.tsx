@@ -1,12 +1,12 @@
-import { Menu } from "@base-ui/react/menu";
+import { Menu, type MenuRootActions } from "@base-ui/react/menu";
 import { NumberField } from "@base-ui/react/number-field";
 import { Popover } from "@base-ui/react/popover";
 import { Select } from "@base-ui/react/select";
 import type { IconComponent } from "./symbol";
 import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, Plus, Search } from "./icons";
-import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { translate, translateText, useLocale, type Locale } from "../i18n";
-import { useEditorFocus } from "./focus";
+import { consumeEditorFocusClaim, useEditorFocus } from "./focus";
 import { entryLabel, groupLabel, isAvailable, reasonText, shortcutText, type MenuAction, type MenuGroup, type UnavailableReason } from "./menu";
 import { PresetPreview } from "./MenuBar";
 import { menuIcon } from "./menuIcons";
@@ -82,7 +82,9 @@ export type ToolEntry<C> =
     /** With this, the icon is a button of its own and a narrow arrow beside it opens the list, as Google's list
      *  and merge controls: the button does the usual thing, the list offers the variants. */
     primary?: (context: C) => unknown;
-    entries: readonly ToolMenuEntry<C>[];
+    entries?: readonly ToolMenuEntry<C>[];
+    /** Custom interactive panel shown as the dropdown popup (for example, a categorized shape gallery). */
+    panel?: (context: C, close: () => void) => ReactNode;
   }
   | "separator";
 
@@ -101,7 +103,7 @@ export function toolTexts<C>(namespace: string, entries: readonly ToolEntry<C>[]
     }
     if (entry.type === "stepper") { add(`${entry.id}.decrease`, entry.decrease); add(`${entry.id}.increase`, entry.increase); }
     if (entry.type === "color" && entry.reset) add(`${entry.id}.reset`, entry.reset.label);
-    if (entry.type === "menu") {
+    if (entry.type === "menu" && entry.entries) {
       for (const item of entry.entries) {
         if (item === "separator" || item.literal) continue;
         const variant = context ? item.labelFor?.(context) : undefined;
@@ -219,6 +221,8 @@ function MenuSearch<C>({ menus, locale, messages, context, run, t, back }: Share
     if (!entry || !isAvailable(entry.action, context)) return;
     setQuery("");
     run(() => entry.action.run!(context));
+    const claimed = consumeEditorFocusClaim();
+    if (claimed) { claimed.focus(); return; }
     const active = document.activeElement;
     if (!active || active === document.body || active === input.current) {
       const target = back();
@@ -392,12 +396,15 @@ function Color<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<
 }
 
 function Actions<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<C, "menu"> }) {
+  const actions = useRef<MenuRootActions | null>(null);
+  const close = () => actions.current?.close();
   const name = tl(entry.id, entry.label);
   const options = entry.primary ? `${name}: ${t("workspace.moreOptions2")}` : withShortcut(name, entry.shortcut);
   const active = entry.active ? Boolean(entry.active(context)) : undefined;
   const Icon = entry.iconFor?.(context) ?? entry.icon;
   const layout = entry.layout ?? "list";
-  const popupClass = layout === "grid" ? "ow-popup ow-preset-grid"
+  const popupClass = entry.panel ? "ow-popup ow-menu-panel"
+    : layout === "grid" ? "ow-popup ow-preset-grid"
     : layout === "row" ? "ow-popup ow-tool-row"
     : "ow-popup ow-list";
   const itemText = (item: ToolMenuAction<C>) => {
@@ -405,7 +412,7 @@ function Actions<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: O
     if (item.literal) return variant?.label ?? item.label;
     return variant ? tl(`${item.id}.${variant.key}`, variant.label) : tl(item.id, item.label);
   };
-  return <Menu.Root modal={false}>
+  return <Menu.Root modal={false} actionsRef={actions}>
     {entry.primary && <button type="button" className="ow-tool ow-split" data-tooltip={withShortcut(name, entry.shortcut)} aria-label={name}
       aria-pressed={active}
       onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.primary!(context))}>
@@ -418,7 +425,7 @@ function Actions<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: O
     <Menu.Portal>
       <Menu.Positioner className="ow-layer" side="bottom" align="start" sideOffset={2}>
         <Menu.Popup className={popupClass} aria-label={name} finalFocus={back}>
-          {entry.entries.map((item, index) => {
+          {entry.panel ? entry.panel(context, close) : (entry.entries ?? []).map((item, index) => {
             if (item === "separator") return <Menu.Separator key={`separator-${index}`} className="ow-menu-separator"/>;
             const label = itemText(item);
             const checked = item.checked?.(context);

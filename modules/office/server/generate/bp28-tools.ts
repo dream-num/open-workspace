@@ -23,7 +23,11 @@ import { savedResult } from "../tools/recovery.ts";
 import { protectedEdit, type UnitKind } from "../tools/session.ts";
 import { openWorkbook, previewOf as sheetPreview, readSheet, writeRows, type Cell, type Workbook } from "../tools/sheets.ts";
 import { presentations } from "../tools/slide.tools.ts";
-import { readPresentation } from "../tools/slides.ts";
+import { readPresentation, changeSlide } from "../tools/slides.ts";
+import {
+  applyLocalCorrection, extractSheetTextEntries, extractSlideTextEntries, mapSheetSuggestions, mapSlideSuggestions,
+  sheetProofreadBody, SLIDE_NOTES_ELEMENT_ID, slideProofreadBody,
+} from "./office-proofread.ts";
 import { checkedDocBlocks, docBlocksText, docBlockSchema, MAX_BLOCKS, type DocBlock } from "./doc-draft.ts";
 import {
   applyProofreadEdits, checkedAcceptedEdits, condenseMessages, condenseModelSchema, condenseStyles,
@@ -1259,6 +1263,314 @@ export function bp28Tools(options: Bp28Options): Capability[] {
     };
   });
 
+  // ---------------------------------------------------------------------------
+  // 7. Spreadsheet spelling & proofreading — office.sheet.proofread
+  // ---------------------------------------------------------------------------
+  const sheetProofreadSuggestionSchema = {
+    type: "object", required: ["id", "sheet", "cell", "category", "original", "replacement", "explanation"], additionalProperties: false,
+    properties: {
+      id: { type: "string" },
+      sheet: { type: "string" },
+      cell: { type: "string" },
+      category: { type: "string", enum: ["spelling", "grammar", "punctuation", "clarity"] },
+      original: { type: "string" },
+      replacement: { type: "string" },
+      explanation: { type: "string" },
+    },
+  } as const;
+
+  const sheetProofread = capability<{
+    id: string; sheet?: string; range?: string; expectedRevision?: number; focus?: string;
+    apply?: boolean; accepted?: { sheet?: string; cell: string; original: string; replacement: string }[];
+  }>({
+    ...command, id: "office.sheet.proofread", idempotent: false, openWorld: true,
+    acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+    description: "Checks text cells on a spreadsheet worksheet for spelling, grammar, punctuation and clarity issues through `office.draft`, skipping formulas and numbers. Defaults to apply: false for review; pass apply: true with accepted cell corrections to update those cells at expectedRevision.",
+    input: {
+      type: "object", required: ["id"], additionalProperties: false,
+      properties: {
+        id,
+        sheet: { type: "string", minLength: 1, description: "Worksheet name. Defaults to the first sheet." },
+        range: { type: "string", minLength: 2, maxLength: 32, description: "Optional A1 range to check. Defaults to the sheet's used range." },
+        expectedRevision: { type: "integer", minimum: 0, description: "Exact saved revision of the spreadsheet." },
+        focus: { type: "string", maxLength: MAX_EXTRA_INSTRUCTIONS, description: "Optional proofreading focus such as spelling or terminology." },
+        apply: { type: "boolean", description: "Whether to write accepted corrections into the worksheet. Defaults to false." },
+        accepted: {
+          type: "array", maxItems: MAX_SUGGESTIONS,
+          description: "With apply: true, specific accepted { sheet?, cell, original, replacement } corrections to apply without calling the model again.",
+          items: {
+            type: "object", required: ["cell", "original", "replacement"], additionalProperties: false,
+            properties: {
+              sheet: { type: "string", minLength: 1 },
+              cell: { type: "string", minLength: 2, maxLength: 16 },
+              original: { type: "string", minLength: 1 },
+              replacement: { type: "string", minLength: 1 },
+            },
+          },
+        },
+      },
+    },
+    output: {
+      type: "object", required: ["applied", "sheet", "revision", "changed", "suggestions"],
+      properties: {
+        applied: { type: "boolean" },
+        sheet: { type: "string" },
+        revision: { type: "integer" },
+        changed: { type: "boolean" },
+        suggestions: { type: "array", items: sheetProofreadSuggestionSchema },
+        notices,
+      },
+    },
+  }, async (input, context) => {
+    const apply = input.apply === true;
+    const owner = callerOf(context);
+    const file = await kit.fileOf(context, input.id, "sheet");
+    requireNonProtected(file);
+    await requireEditable(context, file, "spreadsheet");
+    const focus = present(input.focus)?.trim();
+    if (focus && focus.length > MAX_EXTRA_INSTRUCTIONS) {
+      throw new WorkspaceError("invalid_input", `Proofreading focus is at most ${MAX_EXTRA_INSTRUCTIONS} characters long.`);
+    }
+
+    const { revision } = await options.snapshots.read(owner, file.id);
+    if (input.expectedRevision !== undefined && revision !== input.expectedRevision) {
+      throw new WorkspaceError("precondition_failed", "The spreadsheet changed since proofreading started. Request a fresh check.");
+    }
+
+    const sheetName = present(input.sheet)?.trim();
+    const rangeRef = present(input.range)?.trim();
+    const read = await kit.read(context, file, workbooks, (_api, workbook) => readSheet(workbook, sheetName, rangeRef));
+    const entries = extractSheetTextEntries(read.values, read.range ?? undefined);
+    if (!entries.length) {
+      return { applied: false, sheet: read.sheet, revision, changed: false, suggestions: [] };
+    }
+
+    if (apply && input.accepted?.length) {
+      const updates: { sheet: string; cell: string; value: string; original: string; replacement: string }[] = [];
+      for (const item of input.accepted) {
+        const coord = parseCellCoord(item.cell);
+        const normalizedCell = formatCell(coord.row, coord.col);
+        const current = entries.find((entry) => entry.cell === normalizedCell);
+        if (!current) continue;
+        const updated = applyLocalCorrection(current.text, item.original, item.replacement);
+        if (!updated) continue;
+        current.text = updated;
+        updates.push({ sheet: item.sheet?.trim() || read.sheet, cell: normalizedCell, value: updated, original: item.original, replacement: item.replacement });
+      }
+      if (!updates.length) {
+        return { applied: false, sheet: read.sheet, revision, changed: false, suggestions: [] };
+      }
+      await kit.change(context, "office.sheet.proofread", file, workbooks, async (api, workbook) => {
+        for (const edit of updates) await writeRows(api, workbook, edit.sheet, edit.cell, [[edit.value]]);
+      }, input.expectedRevision);
+      const { revision: afterRevision } = await options.snapshots.read(owner, file.id);
+      return {
+        applied: true,
+        sheet: read.sheet,
+        revision: afterRevision,
+        changed: true,
+        suggestions: updates.map((edit, idx) => ({
+          id: `sp-${idx + 1}`,
+          sheet: edit.sheet,
+          cell: edit.cell,
+          category: "spelling" as const,
+          original: edit.original,
+          replacement: edit.replacement,
+          explanation: "Accepted correction.",
+        })),
+      };
+    }
+
+    const body = sheetProofreadBody(entries).slice(0, MAX_PROOFREAD_CHARS);
+    let modelNotices: readonly string[] | undefined;
+    const reviewed = await proofreadDocument(body, async (part) => {
+      const answer = await models.generate({
+        use: DRAFT_USE,
+        output: proofreadModelSchema,
+        maxOutputTokens: 4_000,
+        async authorize() {
+          const now = await documents.find(owner, file.id);
+          if (!now) throw new WorkspaceError("forbidden", "The spreadsheet can no longer be read. Nothing was sent to a model.");
+          requireNonProtected(now);
+          if (!await documents.allowed(owner, file.id, "edit")) {
+            throw new WorkspaceError("forbidden", "Editing this spreadsheet is no longer allowed.");
+          }
+        },
+        messages: proofreadMessages({ name: `${file.name} (${read.sheet})`, text: part, focus }),
+      }, context);
+      modelNotices = answer.notices ?? modelNotices;
+      return answer.output;
+    });
+
+    const mapped = mapSheetSuggestions(read.sheet, entries, reviewed.suggestions);
+    return {
+      applied: false,
+      sheet: read.sheet,
+      revision,
+      changed: mapped.length > 0,
+      suggestions: mapped,
+      ...together(modelNotices),
+    };
+  });
+
+  // ---------------------------------------------------------------------------
+  // 8. Presentation spelling & proofreading — office.slide.proofread
+  // ---------------------------------------------------------------------------
+  const slideProofreadSuggestionSchema = {
+    type: "object", required: ["id", "slideId", "slideNumber", "elementId", "category", "original", "replacement", "explanation"], additionalProperties: false,
+    properties: {
+      id: { type: "string" },
+      slideId: { type: "string" },
+      slideNumber: { type: "integer" },
+      elementId: { type: "string" },
+      category: { type: "string", enum: ["spelling", "grammar", "punctuation", "clarity"] },
+      original: { type: "string" },
+      replacement: { type: "string" },
+      explanation: { type: "string" },
+    },
+  } as const;
+
+  const slideProofread = capability<{
+    id: string; slideId?: string; expectedRevision?: number; focus?: string;
+    apply?: boolean; accepted?: { slideId: string; elementId: string; original: string; replacement: string }[];
+  }>({
+    ...command, id: "office.slide.proofread", idempotent: false, openWorld: true,
+    acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+    description: "Checks slide text elements and speaker notes in a presentation for spelling, grammar, punctuation and clarity issues through `office.draft`. Defaults to apply: false for review; pass apply: true with accepted corrections to update slide text while preserving formatting and layout.",
+    input: {
+      type: "object", required: ["id"], additionalProperties: false,
+      properties: {
+        id,
+        slideId: { type: "string", minLength: 1, description: "Optional native slide ID to limit the check to one slide." },
+        expectedRevision: { type: "integer", minimum: 0, description: "Exact saved revision of the presentation." },
+        focus: { type: "string", maxLength: MAX_EXTRA_INSTRUCTIONS, description: "Optional proofreading focus such as spelling or tone." },
+        apply: { type: "boolean", description: "Whether to write accepted corrections into the presentation. Defaults to false." },
+        accepted: {
+          type: "array", maxItems: MAX_SUGGESTIONS,
+          description: "With apply: true, specific accepted { slideId, elementId, original, replacement } corrections to apply without calling the model again.",
+          items: {
+            type: "object", required: ["slideId", "elementId", "original", "replacement"], additionalProperties: false,
+            properties: {
+              slideId: { type: "string", minLength: 1 },
+              elementId: { type: "string", minLength: 1 },
+              original: { type: "string", minLength: 1 },
+              replacement: { type: "string", minLength: 1 },
+            },
+          },
+        },
+      },
+    },
+    output: {
+      type: "object", required: ["applied", "revision", "changed", "suggestions"],
+      properties: {
+        applied: { type: "boolean" },
+        revision: { type: "integer" },
+        changed: { type: "boolean" },
+        suggestions: { type: "array", items: slideProofreadSuggestionSchema },
+        notices,
+      },
+    },
+  }, async (input, context) => {
+    const apply = input.apply === true;
+    const owner = callerOf(context);
+    const file = await kit.fileOf(context, input.id, "slide");
+    requireNonProtected(file);
+    await requireEditable(context, file, "presentation");
+    const focus = present(input.focus)?.trim();
+    if (focus && focus.length > MAX_EXTRA_INSTRUCTIONS) {
+      throw new WorkspaceError("invalid_input", `Proofreading focus is at most ${MAX_EXTRA_INSTRUCTIONS} characters long.`);
+    }
+
+    const { revision } = await options.snapshots.read(owner, file.id);
+    if (input.expectedRevision !== undefined && revision !== input.expectedRevision) {
+      throw new WorkspaceError("precondition_failed", "The presentation changed since proofreading started. Request a fresh check.");
+    }
+
+    const targetSlideId = present(input.slideId)?.trim();
+    const deck = await kit.read(context, file, presentations, (_api, presentation) => readPresentation(presentation));
+    const entries = extractSlideTextEntries(deck, targetSlideId);
+    if (!entries.length) {
+      return { applied: false, revision, changed: false, suggestions: [] };
+    }
+
+    if (apply && input.accepted?.length) {
+      const updates: { slideId: string; slideNumber: number; elementId: string; text: string; original: string; replacement: string }[] = [];
+      for (const item of input.accepted) {
+        const current = entries.find((entry) => entry.slideId === item.slideId && entry.elementId === item.elementId);
+        if (!current) continue;
+        const updated = applyLocalCorrection(current.text, item.original, item.replacement);
+        if (!updated) continue;
+        current.text = updated;
+        updates.push({
+          slideId: item.slideId,
+          slideNumber: current.slideNumber,
+          elementId: item.elementId,
+          text: updated,
+          original: item.original,
+          replacement: item.replacement,
+        });
+      }
+      if (!updates.length) {
+        return { applied: false, revision, changed: false, suggestions: [] };
+      }
+      await kit.change(context, "office.slide.proofread", file, presentations, (_api, presentation) => {
+        for (const edit of updates) {
+          if (edit.elementId === SLIDE_NOTES_ELEMENT_ID) {
+            changeSlide(presentation, "set_notes", { slide: edit.slideId, text: edit.text });
+          } else {
+            changeSlide(presentation, "set_text", { slide: edit.slideId, element: edit.elementId, text: edit.text });
+          }
+        }
+      }, input.expectedRevision);
+      const { revision: afterRevision } = await options.snapshots.read(owner, file.id);
+      return {
+        applied: true,
+        revision: afterRevision,
+        changed: true,
+        suggestions: updates.map((edit, idx) => ({
+          id: `sl-${idx + 1}`,
+          slideId: edit.slideId,
+          slideNumber: edit.slideNumber,
+          elementId: edit.elementId,
+          category: "spelling" as const,
+          original: edit.original,
+          replacement: edit.replacement,
+          explanation: "Accepted correction.",
+        })),
+      };
+    }
+
+    const body = slideProofreadBody(entries).slice(0, MAX_PROOFREAD_CHARS);
+    let modelNotices: readonly string[] | undefined;
+    const reviewed = await proofreadDocument(body, async (part) => {
+      const answer = await models.generate({
+        use: DRAFT_USE,
+        output: proofreadModelSchema,
+        maxOutputTokens: 4_000,
+        async authorize() {
+          const now = await documents.find(owner, file.id);
+          if (!now) throw new WorkspaceError("forbidden", "The presentation can no longer be read. Nothing was sent to a model.");
+          requireNonProtected(now);
+          if (!await documents.allowed(owner, file.id, "edit")) {
+            throw new WorkspaceError("forbidden", "Editing this presentation is no longer allowed.");
+          }
+        },
+        messages: proofreadMessages({ name: file.name, text: part, focus }),
+      }, context);
+      modelNotices = answer.notices ?? modelNotices;
+      return answer.output;
+    });
+
+    const mapped = mapSlideSuggestions(entries, reviewed.suggestions);
+    return {
+      applied: false,
+      revision,
+      changed: mapped.length > 0,
+      suggestions: mapped,
+      ...together(modelNotices),
+    };
+  });
+
   // Availability gates: each capability obeys its declared models use & AI feature toggle (decision 0054).
   for (const tool of [sheetAiCell, sheetGenerate, sheetRevise, sheetCanvas]) {
     const headless = tool.availability!;
@@ -1267,7 +1579,7 @@ export function bp28Tools(options: Bp28Options): Capability[] {
       return ready.state === "ready" ? models.available(SHEET_AI_USE, context) : ready;
     };
   }
-  for (const tool of [docProofread, docCondense]) {
+  for (const tool of [docProofread, docCondense, sheetProofread, slideProofread]) {
     const headless = tool.availability!;
     tool.availability = async (context): Promise<Availability> => {
       const ready = await headless(context);
@@ -1287,5 +1599,5 @@ export function bp28Tools(options: Bp28Options): Capability[] {
     return ready.state === "ready" ? models.available(IMAGE_ISOLATE_USE, context) : ready;
   };
 
-  return [sheetAiCell, sheetGenerate, sheetRevise, sheetCanvas, docProofread, docCondense, imageIsolate];
+  return [sheetAiCell, sheetGenerate, sheetRevise, sheetCanvas, docProofread, docCondense, sheetProofread, slideProofread, imageIsolate];
 }

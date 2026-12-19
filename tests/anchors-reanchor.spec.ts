@@ -306,7 +306,11 @@ test("E.9 click-landing verification: chart, baseRecord, boardElement, and PDF p
   await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.press("Shift+ArrowDown");
   await page.keyboard.press("Shift+ArrowDown");
-  await menu(page, "Insert", "Chart", "Column chart");
+  await menu(page, "Insert", "Chart");
+  const chartDialog = page.getByRole("dialog", { name: "Insert chart" });
+  await expect(chartDialog).toBeVisible();
+  await chartDialog.getByRole("button", { name: "Insert", exact: true }).click();
+  await expect(chartDialog).toHaveCount(0);
   await saved(page, 20_000);
   const chartPassage = await waitForPassage(
     request,

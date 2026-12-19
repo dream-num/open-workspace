@@ -1,4 +1,6 @@
 import { createElement } from "react";
+import { can } from "@open-workspace/client-core/model";
+import { sharingHere } from "@open-workspace/client-core/storage";
 import { translateEntry } from "./translation-entry";
 import {
   Baseline, Bold, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Square, TransitionSlide, Type,
@@ -79,6 +81,7 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
   const print = commandRun(session, commands.print, { unitId: session.api.getActivePresentation()?.getId() });
   return [
     fileMenu<SlideSession>({
+      kind: "slide",
       // The list and its order are Google Slides' File › Download.
       downloads: [
         exportEntry("Microsoft PowerPoint (.pptx)", "pptx"),
@@ -138,8 +141,9 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
         id: "insert.shape", label: "Shape",
         panel: ({ session: current }, close) => createElement(ShapeGallery, {
           injector: current.injector,
+          excludeTextBoxes: true,
           onClose: close,
-          onSelect: (shape) => void current.addShape(shape.type),
+          onSelect: (shape) => void current.addShape(shape),
         }),
       },
       unavailable("insert.diagram", "Diagram", "planned"),
@@ -248,7 +252,11 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       { id: "arrange.ungroup", label: "Ungroup", shortcut: "Mod+Alt+Shift+G", run: ({ session }) => session.ungroup() },
     ] },
     { id: "tools", label: "Tools", entries: [
-      unavailable("tools.spelling", "Spelling", "unsupported"),
+      {
+        id: "tools.spelling", label: "Spelling", phone: true,
+        blocked: ({ file, server }) => !server || !sharingHere() ? "offline" : !can(file, "canEdit") && "access",
+        run: ({ session: current }) => current.proofread.open(),
+      },
       notificationSettingsEntry<SlideSession>(),
       translateEntry("slide", "Translate presentation"),
       // A slide and an object are protected from their own menus (PP1).
@@ -273,7 +281,16 @@ export function toolbar(session: SlideSession): ToolEntry<Context>[] {
     "separator",
     { type: "button", id: "tool.text", label: "Text box", icon: Type, run: ({ session }) => session.addText() },
     { type: "button", id: "tool.image", label: "Image", icon: ImagePlus, run: insertImage },
-    { type: "button", id: "tool.shape", label: "Shape", icon: Square, run: ({ session }) => session.addShape() },
+    {
+      type: "menu", id: "tool.shape", label: "Shape", icon: Square,
+      primary: ({ session }) => session.addShape(),
+      panel: ({ session }, close) => createElement(ShapeGallery, {
+        injector: session.injector,
+        excludeTextBoxes: true,
+        onClose: close,
+        onSelect: (shape) => void session.addShape(shape),
+      }),
+    },
     "separator",
     { type: "select", id: "tool.font", label: "Font family", placeholder: "Font", options: fontOptions, width: 55,
       value: ({ format }) => format.font, run: ({ session }, font) => session.formatText({ font }) },

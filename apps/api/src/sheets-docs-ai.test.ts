@@ -343,6 +343,79 @@ scenario("SAI-AT-01..07: all 7 S1 capabilities obey feature toggles, work over H
   assert.match(docAfterProof, /box contains six bolts and shiping/);
 
   // -------------------------------------------------------------------------
+  // 4b. Spreadsheet & Presentation proofreading over HTTP and MCP
+  // -------------------------------------------------------------------------
+  const proofSheetId = (await ok("office.document.create", {
+    kind: "sheet",
+    name: "Spelling Sheet",
+    rows: [["Task", "Notes", "Hours"], ["Shiping plan", "Receved confirmation", 12]],
+  })).id as string;
+  const proofSheetRev = await revision(proofSheetId);
+  await scriptStub("gpt-4.1", [{
+    text: JSON.stringify({
+      suggestions: [
+        { category: "spelling", original: "Shiping", replacement: "Shipping", explanation: "Double p." },
+        { category: "spelling", original: "Receved", replacement: "Received", explanation: "Missing i." },
+      ],
+    }),
+  }]);
+  const sheetProofPreview = await ok("office.sheet.proofread", { id: proofSheetId, expectedRevision: proofSheetRev, apply: false });
+  assert.equal(sheetProofPreview.applied, false);
+  assert.equal(sheetProofPreview.changed, true);
+  assert.equal(sheetProofPreview.suggestions.length, 2);
+  assert.equal(sheetProofPreview.suggestions[0].cell, "A2");
+  assert.equal(sheetProofPreview.suggestions[1].cell, "B2");
+
+  const sheetProofApply = await tool("office.sheet.proofread", {
+    id: proofSheetId,
+    sheet: sheetProofPreview.sheet,
+    expectedRevision: proofSheetRev,
+    apply: true,
+    accepted: [{ sheet: sheetProofPreview.sheet, cell: "A2", original: "Shiping", replacement: "Shipping" }],
+  });
+  assert.equal(sheetProofApply.refused, false, JSON.stringify(sheetProofApply));
+  assert.equal(sheetProofApply.output.applied, true);
+  assert.deepEqual((await ok("office.sheet.read", { id: proofSheetId, range: "A2:C2" })).values, [["Shipping plan", "Receved confirmation", 12]]);
+
+  const proofDeckId = (await ok("office.document.create", {
+    kind: "slide",
+    name: "Spelling Deck",
+    slides: [{ title: "Quartely review", body: "Shiping metrics improved", notes: "Remeber Q4 targets" }],
+  })).id as string;
+  const proofDeckRev = await revision(proofDeckId);
+  await scriptStub("gpt-4.1", [{
+    text: JSON.stringify({
+      suggestions: [
+        { category: "spelling", original: "Quartely", replacement: "Quarterly", explanation: "Missing r." },
+        { category: "spelling", original: "Remeber", replacement: "Remember", explanation: "Missing m." },
+      ],
+    }),
+  }]);
+  const slideProofPreview = await ok("office.slide.proofread", { id: proofDeckId, expectedRevision: proofDeckRev, apply: false });
+  assert.equal(slideProofPreview.applied, false);
+  assert.equal(slideProofPreview.changed, true);
+  assert.equal(slideProofPreview.suggestions.length, 2);
+  const titleIssue = slideProofPreview.suggestions.find((s: { original: string }) => s.original === "Quartely");
+  const notesIssue = slideProofPreview.suggestions.find((s: { original: string }) => s.original === "Remeber");
+  assert.ok(titleIssue);
+  assert.equal(notesIssue?.elementId, "__notes__");
+
+  const slideProofApply = await tool("office.slide.proofread", {
+    id: proofDeckId,
+    expectedRevision: proofDeckRev,
+    apply: true,
+    accepted: [
+      { slideId: titleIssue.slideId, elementId: titleIssue.elementId, original: "Quartely", replacement: "Quarterly" },
+      { slideId: notesIssue.slideId, elementId: notesIssue.elementId, original: "Remeber", replacement: "Remember" },
+    ],
+  });
+  assert.equal(slideProofApply.refused, false, JSON.stringify(slideProofApply));
+  assert.equal(slideProofApply.output.applied, true);
+  const deckAfterProof = await ok("office.slide.read", { id: proofDeckId });
+  assert.match(JSON.stringify(deckAfterProof), /Quarterly review/);
+  assert.match(JSON.stringify(deckAfterProof), /Remember Q4 targets/);
+
+  // -------------------------------------------------------------------------
   // 5. SAI-006: Condense a document (preview word counts + replace)
   // -------------------------------------------------------------------------
   const revForCondense = await revision(docId);

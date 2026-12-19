@@ -5,7 +5,7 @@ import { translateEntry } from "./translation-entry";
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease,
   IndentIncrease, Italic, Link, List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer,
-  RemoveFormatting, Underline, UnfoldVertical,
+  RemoveFormatting, SlidersHorizontal, Underline, UnfoldVertical,
 } from "@open-workspace/client-core/ui/icons";
 import { NamedStyleType, PresetListType, SectionType } from "@univerjs/core";
 import {
@@ -163,6 +163,7 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
 
   return [
     fileMenu<DocSession>({
+      kind: session.pageless() ? "smartdoc" : "doc",
       // The list and its order are Google Docs' File › Download.
       downloads: [
         exportEntry("Microsoft Word (.docx)", "docx"),
@@ -499,14 +500,14 @@ export function toolbar(session: DocSession): ToolEntry<Context>[] {
         })),
         "separator" as const,
         {
-          id: "tool.spacing.before", label: "Add space before paragraph",
+          id: "tool.spacing.before", label: "Add space before paragraph", icon: UnfoldVertical,
           labelFor: ({ format }: Context) => (format.spaceAbove ?? 0) > 0
             ? { key: "remove", label: "Remove space before paragraph" }
             : { key: "add", label: "Add space before paragraph" },
           run: ({ session: current }: Context) => current.toggleParagraphSpace("above"),
         },
         {
-          id: "tool.spacing.after", label: "Add space after paragraph",
+          id: "tool.spacing.after", label: "Add space after paragraph", icon: UnfoldVertical,
           labelFor: ({ format }: Context) => (format.spaceBelow ?? 0) > 0
             ? { key: "remove", label: "Remove space after paragraph" }
             : { key: "add", label: "Add space after paragraph" },
@@ -514,7 +515,7 @@ export function toolbar(session: DocSession): ToolEntry<Context>[] {
         },
         "separator" as const,
       ] : []),
-      { id: "tool.spacing.custom", label: "Custom spacing", run: ({ session: current }) => current.commands.execute(commands.paragraph) },
+      { id: "tool.spacing.custom", label: "Custom spacing", icon: SlidersHorizontal, run: ({ session: current }) => current.commands.execute(commands.paragraph) },
     ] },
     { type: "button", id: "tool.list.check", label: "Checklist", icon: ListChecks, shortcut: "Mod+Shift+9",
       active: ({ format }) => Boolean(format.listType?.startsWith("CHECK_LIST")), run: execute(CheckListCommand) },

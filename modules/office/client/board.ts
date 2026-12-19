@@ -321,6 +321,7 @@ export function menus(session: BoardSession): MenuGroup<Context>[] {
   const command = (id: string, label: string, target: string, shortcut?: string) => commandEntry(session, id, label, target, { shortcut });
   return [
     fileMenu<BoardSession>({
+      kind: "board",
       downloads: [
         exportEntry("Microsoft PowerPoint (.pptx)", "pptx"),
         commandEntry(session, "file.download.png", "PNG image (.png)", commands.exportImage, { params: { format: "png" } }),

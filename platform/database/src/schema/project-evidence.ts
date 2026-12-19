@@ -1,4 +1,4 @@
-import type { PinnedAnchor } from "@open-workspace/core/anchors";
+import { isPinnedAnchor } from "@open-workspace/core/anchors";
 import type {
   DecisionScope,
   EvidenceAssertion,
@@ -162,6 +162,9 @@ export interface DecisionEvidenceRow {
 }
 
 export function decisionEvidenceFromRow(row: DecisionEvidenceRow): StoredDecisionEvidence {
+  // A missing source must never inherit read access from the parent record.
+  const anchor = parseJson<unknown>(row.anchor_json, undefined);
+  if (!isPinnedAnchor(anchor)) throw new Error("Invalid stored project evidence anchor.");
   const quote = parseJson<PassageAnchorQuote | undefined>(row.quote_json, undefined);
   const conditions = parseJson<string[] | undefined>(row.conditions_json, undefined);
   const basis = parseJson<string[] | undefined>(row.basis_json, undefined);
@@ -174,10 +177,7 @@ export function decisionEvidenceFromRow(row: DecisionEvidenceRow): StoredDecisio
     ...(row.stance ? { stance: row.stance as StanceKind } : {}),
     ...(row.option_id ? { optionId: row.option_id } : {}),
     ...(row.option_version !== null ? { optionVersion: Number(row.option_version) } : {}),
-    anchor: parseJson<PinnedAnchor>(row.anchor_json, {
-      resource: { workspace: row.workspace_id, type: "decisions.decision", id: row.decision_id },
-      anchor: { kind: "decision", decisionId: row.decision_id },
-    }),
+    anchor,
     ...(quote ? { quote } : {}),
     authorId: row.author_id,
     authorKind: row.author_kind as "person" | "agent",

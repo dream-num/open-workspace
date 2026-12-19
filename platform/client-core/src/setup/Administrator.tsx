@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { accountRoutes, type PasskeyCreation } from "@open-workspace/core/accounts";
 import { setupCapabilities, setupRoutes } from "@open-workspace/core/setup";
+import { LoadingBar } from "../ui/LoadingBar";
 import { callCapability, CapabilityRefusal } from "../capabilities";
 import { getLocale, localeNames, useT } from "../i18n";
 import { accountStep, createPasskey, failureText, passkeysHere } from "../own-account";
@@ -97,7 +98,7 @@ export function Administrator({ token, begun, known, done, onTokenUsed }: {
     }
   }
 
-  if (!checked) return <p role="status">{t("workspace.setup.opening")}</p>;
+  if (!checked) return <LoadingBar label={t("workspace.setup.opening")}/>;
   return <form className="setup-step" noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }}>
     <h1>{t("workspace.setup.administrator.title")}</h1>
     <p className="setup-lead">{made ? t("workspace.setup.administrator.wayIn", { email }) : t("workspace.setup.administrator.lead")}</p>

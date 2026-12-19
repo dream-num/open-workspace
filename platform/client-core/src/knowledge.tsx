@@ -1,4 +1,5 @@
 import { AgentEntryMark } from "./AgentEntryMark";
+import { LoadingBar } from "./ui/LoadingBar";
 import { SelectControl } from "./ui/Select";
 import { displayDate, type WorkspaceFile } from "./model";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -282,7 +283,7 @@ function SearchBody({ files, initial = "", scope, name, newTab, zone = displayTi
       </div>
     </form>
 
-    {busy && <p role="status">{t(busy === "sources" ? "workspace.search.loading" : "workspace.search.answering")}</p>}
+    {busy === "sources" ? <LoadingBar label={t("workspace.search.loading")}/> : busy && <p role="status">{t("workspace.search.answering")}</p>}
     {error && <p role="alert">{error}</p>}
     {answer && <section aria-live="polite">
       <div className="ws-result-head">

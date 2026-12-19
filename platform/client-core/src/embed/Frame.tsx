@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { EMBED_PROTOCOL, embedRoutes, type EmbedEntry, type EmbedSessionView } from "@open-workspace/core/embedding";
 import { useT } from "../i18n";
+import { LoadingBar } from "../ui/LoadingBar";
 import { listenForApp, listenForPortal, type EmbedConnection } from "./connection";
 import { Picker } from "./Picker";
 import { loadSkinPart } from "../interface";
@@ -55,7 +56,7 @@ function Session({ connection, entry, renewals }: { connection: EmbedConnection;
     return () => { controller.abort(); clearTimeout(timer); };
   }, [connection, entry, renewals]);
   if (failed) return <main className="emb-message" role="alert">{t("workspace.embedUnavailable")}</main>;
-  const loading = <main className="emb-message" role="status">{t("workspace.embedLoading")}</main>;
+  const loading = <main><LoadingBar label={t("workspace.embedLoading")}/></main>;
   if (!session) return loading;
   if (entry === "picker") return <Picker session={session} connection={connection}/>;
   const resource = session.resources[0];

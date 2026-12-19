@@ -20,6 +20,7 @@ import { can, formatActivity, portableSnapshot, type Kind, type WorkspaceFile } 
 import { session as whoIsHere, useSession } from "../account";
 import { EditorGoalSlot } from "../project-identity";
 import { PanelButtons } from "../panels";
+import { LoadingBar } from "../ui/LoadingBar";
 import { provideSurface } from "../surface";
 import { composing, limited, limitedInput, NAME_LENGTH } from "../text";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
@@ -946,7 +947,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
     saveState={loaded && <span className="save-status" role="status" title={status}>
       {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
         : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>
-        : saveState === "connecting" ? <><CloudUpload size={18}/>{t("workspace.connecting")}</>
+        : saveState === "connecting" ? <><CloudUpload size={18}/><span className="ow-connecting">{t("workspace.connecting")}</span></>
           : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={16}/> {t("workspace.retrySave")}</button>}
     </span>}
     // While a menu is open the editor leaves the keyboard alone: one that is still settling after it opened would
@@ -1072,7 +1073,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
     </>}
     status={initializationError ? <div className="message editor-message" role="alert"><h1>{t("workspace.editorCouldNotLoad")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("workspace.tryAgain")}</button>
-    </div> : !loaded && <div className="message editor-message" role="status">{translate("workspace.openingKind", locale, nounParams(kindLabel))}</div>}
+    </div> : !loaded && !lost && <LoadingBar label={translate("workspace.openingKind", locale, nounParams(kindLabel))}/>}
     canvas={<div ref={host} className="univer-host" data-phone-review={reviewOnPhone || undefined} data-can-edit={editable} aria-label={translate("workspace.kindCanvas", locale, nounParams(kindLabel))} inert={lost || undefined}/>}
     overlays={<>
       {lost && <div className="message editor-message editor-lost" role="alert"><h1>{t("workspace.accessRemoved")}</h1><p>{t("workspace.accessRemovedHint")}</p>
@@ -1082,7 +1083,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
       {unsaved?.open && !lost && <DraftDialog reason={unsaved.reason} place={unsaved.place} contents={drafts.contents} compare={loaded?.product.compare}
         canDownload={can(file, "canDownload") && !file.protected} onKeepTheirs={drafts.keepTheirs} onKeepMine={drafts.keepMine} onDownload={drafts.download}
         onLater={unsaved.place === "kept" ? () => setUnsaved({ ...unsaved, open: false }) : undefined} run={run}/>}
-      {refusedParts && !lost && <Suspense fallback={null}><PartsRefused refusal={refusedParts} onClose={() => setRefusedParts(undefined)}/></Suspense>}
+      {refusedParts && !lost && <Suspense fallback={<LoadingBar placement="dialog"/>}><PartsRefused refusal={refusedParts} onClose={() => setRefusedParts(undefined)}/></Suspense>}
       {ProductDialog && !lost && <ProductDialog file={file} flush={() => flushRef.current()} onClose={() => setProductDialog(undefined)}/>}
       {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
         onSubmit={async (destination) => { keepFreshFile(file.id); await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}

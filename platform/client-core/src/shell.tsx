@@ -1,6 +1,7 @@
 import { documentRoute } from "@open-workspace/core/navigation";
 import { sanitizePackLayout, type InterfacePackLayout } from "@open-workspace/core/interface";
 import { isPanelPinned, PanelButtons, togglePanel, togglePanelPinned, useOpenPanel, usePanelApps, usePinnedPanels } from "./panels";
+import { LoadingBar } from "./ui/LoadingBar";
 import { ArrowLeft, ChevronRight, CircleHelp, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff, RotateCcw } from "./ui/icons";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
@@ -95,7 +96,7 @@ const ShareDialogPart = lazy(() => Promise.all([import("./sharing/ShareDialog"),
 
 /** Google's Share dialog for a file the workspace server keeps (sharing/ShareDialog.tsx), loaded when first opened. */
 export function ShareDialog(props: { file: WorkspaceFile; files: WorkspaceFile[]; initialRole?: "viewer" | "editor"; onClose: () => void }) {
-  return <Suspense fallback={null}><ShareDialogPart {...props}/></Suspense>;
+  return <Suspense fallback={<LoadingBar placement="dialog"/>}><ShareDialogPart {...props}/></Suspense>;
 }
 
 /**
@@ -105,7 +106,7 @@ export function ShareDialog(props: { file: WorkspaceFile; files: WorkspaceFile[]
 export function Modal(props: Omit<ModalProps, "place">) {
   const place = useRef<HTMLSpanElement>(null);
   return <span ref={place} className="dialog-place">
-    <Suspense fallback={null}><ModalDialog {...props} place={place}/></Suspense>
+    <Suspense fallback={<LoadingBar placement="dialog"/>}><ModalDialog {...props} place={place}/></Suspense>
   </span>;
 }
 

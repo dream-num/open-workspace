@@ -1,5 +1,6 @@
 import { inspectPerson, PersonChip } from "./PersonCard";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { LoadingBar } from "../ui/LoadingBar";
 import { useSession } from "../account";
 import {
   RECIPIENT_SEARCH_LIMIT, recipientCapabilities, recipientSection, recipientSections, type Recipient, type RecipientKind, type RecipientPurpose,
@@ -155,7 +156,7 @@ export function RecipientList({ id, label, results, active, loading, failed, mor
   }
   return <ul id={id} role="listbox" aria-label={label} className="pp-list">
     {rows}
-    {!results.length && <li role="presentation" className="pp-end">{loading ? t("workspace.people.searching") : failed ? t("workspace.recipients.failed") : t("workspace.recipients.none")}</li>}
+    {!results.length && <li role="presentation" className="pp-end">{loading ? <LoadingBar label={t("workspace.people.searching")}/> : failed ? t("workspace.recipients.failed") : t("workspace.recipients.none")}</li>}
     {results.length > 0 && !loading && <li role="presentation" className="pp-end">{more ? t("workspace.people.typeMore") : t("workspace.people.noMore")}</li>}
   </ul>;
 }

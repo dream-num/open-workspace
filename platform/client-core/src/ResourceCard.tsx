@@ -16,6 +16,7 @@ import {
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "./resource-links";
 import { ProductIcon } from "./shell";
 import { clearSecretaryFocus, focusSecretaryComposer } from "./surface";
+import { LoadingBar } from "./ui/LoadingBar";
 import { Check, CircleAlert, File, History, Link as LinkIcon, Lock, Trash2 } from "./ui/icons";
 import "./resource-card.css";
 
@@ -128,7 +129,8 @@ export function ResourceCard({
 
   if (loading) {
     return (
-      <div className="ow-rc ow-rc-loading" role="status" aria-label={t("workspace.resourceCard.loading")} data-testid="resource-card" data-state="loading">
+      <div className="ow-rc ow-rc-loading" data-testid="resource-card" data-state="loading">
+        <LoadingBar label={t("workspace.resourceCard.loading")}/>
         <div className="ow-rc-head">
           <span className="ow-rc-skel ow-rc-skel-icon" aria-hidden="true"/>
           <span className="ow-rc-skel ow-rc-skel-title" aria-hidden="true"/>

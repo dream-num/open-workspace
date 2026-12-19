@@ -1,3 +1,4 @@
+import { LoadingBar } from "../ui/LoadingBar";
 import { useBrand } from "../brand";
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -359,7 +360,7 @@ export default function PersonalOnboarding({
     ? apps().map((app) => {
       const Intro = app.memberWelcome;
       return Intro && !turnedOff(app, who.servicesOff)
-        ? <Suspense key={app.id} fallback={null}><Intro/></Suspense>
+        ? <Suspense key={app.id} fallback={<LoadingBar/>}><Intro/></Suspense>
         : null;
     })
     : null;
@@ -388,7 +389,7 @@ export default function PersonalOnboarding({
         )}
 
         {loadingProfile && !profile ? (
-          <p className="setup-note" role="status">{t("workspace.profile.loading")}</p>
+          <LoadingBar label={t("workspace.profile.loading")}/>
         ) : (
           <div className="ob-profile-grid">
             <div className="ob-avatar-panel">
@@ -517,7 +518,7 @@ export default function PersonalOnboarding({
     );
   } else if (activeStep === "agent") {
     body = modelReady && AgentStep ? (
-      <Suspense fallback={<section className="setup-step"><p role="status">{t("workspace.setup.opening")}</p></section>}>
+      <Suspense fallback={<section className="setup-step"><LoadingBar label={t("workspace.setup.opening")}/></section>}>
         <AgentStep
           modelReady={modelReady}
           showHeader
@@ -551,7 +552,7 @@ export default function PersonalOnboarding({
     body = modelReady && SkillsStep ? (
       <div className="ob-step-stack">
         {orgSkillsSection}
-        <Suspense fallback={<section className="setup-step"><p role="status">{t("workspace.setup.opening")}</p></section>}>
+        <Suspense fallback={<section className="setup-step"><LoadingBar label={t("workspace.setup.opening")}/></section>}>
           <SkillsStep
             showHeader
             onComplete={handleFinishFromSkills}

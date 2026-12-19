@@ -5,6 +5,7 @@ import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import type { AppShellProps } from "@open-workspace/client-core/frames/places";
 import { setAppShellElement, ShellSlot, syncOuterFrameInsets } from "@open-workspace/client-core/frames/shell-store";
 import { CompactNavigation } from "@open-workspace/client-core/interface";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
   appPath,
@@ -214,10 +215,8 @@ function RailHoverFlyout({
                   : <ProductIcon kind={item.kind ?? "doc"} size={16}/>}
                 <span>{item.title}</span>
               </a>
-            )) : (
-              <span className="ow-slack-flyout-empty">
-                {recentLoading ? "…" : t("workspace.interface.noRecent")}
-              </span>
+            )) : recentLoading ? <LoadingBar/> : (
+              <span className="ow-slack-flyout-empty">{t("workspace.interface.noRecent")}</span>
             )}
           </div>
         </div>

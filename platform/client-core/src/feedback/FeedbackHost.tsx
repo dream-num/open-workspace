@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { LoadingBar } from "../ui/LoadingBar";
 import { closeFeedbackDialog, getFeedbackDialogState, subscribeFeedbackDialog } from "./trigger";
 
 const FeedbackDialog = lazy(() => import("./FeedbackDialog"));
@@ -14,7 +15,7 @@ export function FeedbackHost() {
 
   if (!request.open) return null;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<LoadingBar placement="dialog"/>}>
       <FeedbackDialog pagePath={request.pagePath} onClose={closeFeedbackDialog}/>
     </Suspense>
   );

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useId, type ReactNode, type RefObject } from "react";
+import { LoadingBar } from "../ui/LoadingBar";
 import { X } from "../ui/icons";
 import { useT } from "../i18n";
 import { Modal } from "../shell";
@@ -18,11 +19,11 @@ const Settings = lazy(() => import("./preference-dialogs").then(({ SettingsDialo
 const Help = lazy(() => import("./preference-dialogs").then(({ HelpDialog }) => ({ default: HelpDialog })));
 
 export function SettingsDialog(props: { onClose: () => void }) {
-  return <Suspense fallback={null}><Settings {...props}/></Suspense>;
+  return <Suspense fallback={<LoadingBar placement="dialog"/>}><Settings {...props}/></Suspense>;
 }
 
 export function HelpDialog(props: { onClose: () => void }) {
-  return <Suspense fallback={null}><Help {...props}/></Suspense>;
+  return <Suspense fallback={<LoadingBar placement="dialog"/>}><Help {...props}/></Suspense>;
 }
 
 /** On a phone the navigation is a modal surface, with the same focus and dismissal rules as other dialogs. */

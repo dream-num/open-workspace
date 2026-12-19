@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { departmentCapabilities, type Department, type DepartmentMember } from "@open-workspace/core/departments";
+import { LoadingBar } from "../ui/LoadingBar";
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
 import { UserText } from "../text";
@@ -68,6 +69,6 @@ export default function DepartmentDetails({ id, organization, open }: {
     {failed ? <>
       <span role="alert" className="pc-line">{t("workspace.people.detailsError")}</span>
       <button type="button" className="pc-link" onClick={() => setAttempt(value => value + 1)}>{t("workspace.tryAgain")}</button>
-    </> : (!data || (expanded && !members)) && <span role="status" className="pc-line">{t("workspace.picker.loading")}</span>}
+    </> : (!data || (expanded && !members)) && <LoadingBar label={t("workspace.picker.loading")}/>}
   </>;
 }

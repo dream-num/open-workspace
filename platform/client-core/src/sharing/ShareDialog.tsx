@@ -1,4 +1,5 @@
 import { SelectControl } from "../ui/Select";
+import { LoadingBar } from "../ui/LoadingBar";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { atLeast, ORGANIZATION_ROLE_SUBJECT, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
 import { Avatar } from "../PersonAvatar";
@@ -336,7 +337,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
       </div>
       {view === "adding" && roleSelect(role, (next) => setRole(next as Role), t("workspace.share.roleForNew"))}
       {needle && !suggestions.length && <div className="sh-suggestions pp-end" role="status">
-        {loading ? t("workspace.people.searching") : failed ? t("workspace.people.failed") : t("workspace.people.none")}
+        {loading ? <LoadingBar label={t("workspace.people.searching")}/> : failed ? t("workspace.people.failed") : t("workspace.people.none")}
       </div>}
       {suggestions.length > 0 && <ul id={listId} className="sh-suggestions" role="listbox">
         {suggestions.map((entry, index) => <li id={`${listId}-${index}`} key={`${entry.source ?? entry.kind}:${entry.id}`} role="option" aria-selected={active === index}

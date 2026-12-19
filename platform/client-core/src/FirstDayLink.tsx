@@ -3,6 +3,7 @@ import type { Session } from "@open-workspace/core/api";
 import { peopleCapabilities, type DirectoryCard } from "@open-workspace/core/people";
 import { administers } from "@open-workspace/core/organization";
 import { firstDaySampleCapabilities, type FirstDaySamples } from "@open-workspace/core/setup";
+import { LoadingBar } from "./ui/LoadingBar";
 import { sessionEnded, sessionScope, switchWorkspace } from "./account";
 import { callCapability } from "./capabilities";
 import { useT } from "./i18n";
@@ -20,7 +21,8 @@ function Colleague({ id }: { id: string }) {
         () => { if (active) setCard(null); });
     return () => { active = false; };
   }, [id]);
-  return card ? <PersonCard card={card}/> : <p role="status">{t(card === null ? "workspace.people.unknown" : "workspace.people.searching")}</p>;
+  return card ? <PersonCard card={card}/> : card === null ? <p role="status">{t("workspace.people.unknown")}</p>
+    : <LoadingBar label={t("workspace.people.searching")}/>;
 }
 
 /** A welcome message can be opened on another device or while a different organization is active. */
@@ -59,7 +61,7 @@ export default function FirstDayLink({ session, route }: { session: Session; rou
     {person && <Colleague key={person} id={person}/>}
     <a href="#/">{t("workspace.backToFiles")}</a>
   </SignInCard>;
-  if (action !== "guide") return <main className="message" role="status">{t("workspace.openingYourWorkspace")}</main>;
+  if (action !== "guide") return <main><LoadingBar label={t("workspace.openingYourWorkspace")}/></main>;
   return <SignInCard title={t("workspace.firstDay.guide")} lead={member.name}>
     <p>{t("workspace.firstDay.guideText")}</p><a href="#/files">{t("workspace.backToFiles")}</a>
   </SignInCard>;

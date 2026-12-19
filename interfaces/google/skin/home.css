@@ -286,6 +286,19 @@
 :root[data-form-factor="mobile"] .ph-drawer { position: static; width: 100%; visibility: visible; transform: none; transition: none; box-shadow: none; }
 :root[data-form-factor="mobile"] .ph-drawer > :is(a, button) { min-height: var(--ow-control-height-44); }
 :root[data-form-factor="mobile"] .ph-recent-head { top: var(--ph-phone-bar); }
+/* Keep the account switcher reachable even after a phone requests the desktop layout. */
+@media (max-width: 539px) {
+  .ph-file-home .ph-bar:has(.ow-goal-indicator) {
+    grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 48px 48px;
+    height: 108px; gap: 4px; padding: 0 8px 8px;
+    .ph-logo > span:last-child { display: none; }
+    .ph-search { grid-column: 2; grid-row: 1; min-width: 0; }
+    .ph-bar-end { grid-column: 1 / -1; grid-row: 2; gap: 0; padding: 0; }
+    .ow-goal-indicator { min-width: 0; margin-inline-end: auto; }
+    .ow-goal-indicator .popover-trigger { max-width: 100%; }
+  }
+  .ph-file-home:has(.ow-goal-indicator) .ph-recent-head { top: var(--ph-bar-height, 108px); }
+}
 :root[data-form-factor="mobile"] .ph-templates-head { flex-wrap: wrap; height: auto; padding-block: 8px; gap: 6px; }
 :root[data-form-factor="mobile"] .ph-templates-head h2 { line-height: var(--ow-font-line-24); }
 :root[data-form-factor="mobile"] .ph-template-tabs, :root[data-form-factor="mobile"] .ph-templates-head .ph-menu { margin-inline-end: 0; }

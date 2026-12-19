@@ -4,6 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { AdminForwardRules } from "./ForwardRules";
 import { ForwardPolicy } from "./ForwardPolicy";
@@ -60,8 +61,8 @@ function ConversationMembers({ entry }: { entry: Listed }) {
           {entry.kind === "space" && member.role !== "manager" && !member.external && <button type="button" className="ad-button" onClick={() => update(callCapability("chat.admin.manager.add", { conversation: entry.id, user: member.id }))}>{t("chat.makeManager")}</button>}
           {entry.kind !== "direct" && entry.kind !== "self" && <button type="button" className="ad-button" onClick={() => update(callCapability("chat.admin.member.remove", { conversation: entry.id, user: member.id }))}>{t("chat.removeFromSpace")}</button>}
         </li>)}</ul>
-        {offset > 0 && <button type="button" className="ad-button" onClick={() => void read(offset - pageSize)}>{t("chat.admin.previousMembers")}</button>}
-        {more && <button type="button" className="ad-button" onClick={() => void read(offset + pageSize)}>{t("chat.admin.nextMembers")}</button>}
+        {offset > 0 && <Button variant="outlined" className="ad-button" onClick={() => void read(offset - pageSize)}>{t("chat.admin.previousMembers")}</Button>}
+        {more && <Button variant="outlined" className="ad-button" onClick={() => void read(offset + pageSize)}>{t("chat.admin.nextMembers")}</Button>}
       </>}
     </>}
   </details>;

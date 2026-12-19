@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 interface Member { userId: string; name: string; email?: string }
@@ -68,8 +69,8 @@ export function MailMember({ label, value, onChange, exclude = [] }: {
     </label>
     {failure && <span role="alert" className="ad-error">{failure}</span>}
     <div className="ad-actions">
-      {offset > 0 && <button type="button" className="ad-link" onClick={() => reset(offset - pageSize)}>{t("mail.admin.previousPage")}</button>}
-      {members.length > pageSize && <button type="button" className="ad-link" onClick={() => reset(offset + pageSize)}>{t("mail.admin.nextPage")}</button>}
+      {offset > 0 && <Button variant="text" onClick={() => reset(offset - pageSize)}>{t("mail.admin.previousPage")}</Button>}
+      {members.length > pageSize && <Button variant="text" onClick={() => reset(offset + pageSize)}>{t("mail.admin.nextPage")}</Button>}
     </div>
   </div>;
 }

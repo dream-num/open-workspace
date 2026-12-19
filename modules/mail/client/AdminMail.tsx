@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { MailConnectKind, MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
 import { mailConnectKinds } from "@open-workspace/mail-contracts";
@@ -190,8 +191,8 @@ function SharedMailboxes({ overview }: { overview: MailOverview }) {
         aria-expanded={selected === mailbox.address} onClick={() => { setSelected(selected === mailbox.address ? "" : mailbox.address); setMemberOffset(0); }}>
         {mailbox.name} &lt;{mailbox.address}&gt;
       </button>)}
-      {offset > 0 && <button type="button" className="ad-link" onClick={() => { setSelected(""); setOffset(offset - pageSize); }}>{t("mail.admin.previousPage")}</button>}
-      {shared && shared.length > pageSize && <button type="button" className="ad-link" onClick={() => { setSelected(""); setOffset(offset + pageSize); }}>{t("mail.admin.nextPage")}</button>}
+      {offset > 0 && <Button variant="text" onClick={() => { setSelected(""); setOffset(offset - pageSize); }}>{t("mail.admin.previousPage")}</Button>}
+      {shared && shared.length > pageSize && <Button variant="text" onClick={() => { setSelected(""); setOffset(offset + pageSize); }}>{t("mail.admin.nextPage")}</Button>}
     </div>
     {roster && roster.address === selected && <section key={roster.address} className="ad-edit" aria-label={roster.address}>
       <h4>{roster.name} &lt;{roster.address}&gt;</h4>
@@ -212,8 +213,8 @@ function SharedMailboxes({ overview }: { overview: MailOverview }) {
         <button type="submit" className="ad-button">{t("mail.admin.add")}</button>
         <button type="button" className="ad-button" onClick={() => void run(() => callCapability("mail.shared.remove", { mailbox: roster.address }))}>{t("mail.admin.removeShared")}</button>
       </form>
-      {memberOffset > 0 && <button type="button" className="ad-link" onClick={() => setMemberOffset(memberOffset - pageSize)}>{t("mail.admin.previousPage")}</button>}
-      {roster.moreMembers && <button type="button" className="ad-link" onClick={() => setMemberOffset(memberOffset + pageSize)}>{t("mail.admin.nextPage")}</button>}
+      {memberOffset > 0 && <Button variant="text" onClick={() => setMemberOffset(memberOffset - pageSize)}>{t("mail.admin.previousPage")}</Button>}
+      {roster.moreMembers && <Button variant="text" onClick={() => setMemberOffset(memberOffset + pageSize)}>{t("mail.admin.nextPage")}</Button>}
     </section>}
     {shared && !shared.length && <div className="ad-value">{t("mail.admin.none")}</div>}
     <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void run(async () => { await callCapability("mail.shared.create", { address, name }); setAddress(""); setName(""); }); }}>
@@ -524,8 +525,8 @@ function MailPanel({ panel, settingsRevision }: Pick<AdminPageProps, "panel" | "
         <div className="ad-filters ad-account-filter">
         <input type="search" className="ad-input" maxLength={200} value={query} aria-label={t("mail.admin.findAccount")} placeholder={t("mail.admin.findAccount")}
           onChange={event => { setQuery(event.target.value); setOffset(0); }}/>
-        {offset > 0 && <button type="button" className="ad-button" onClick={() => setOffset(offset - pageSize)}>{t("mail.admin.previousPage")}</button>}
-        {overview.moreAccounts && <button type="button" className="ad-button" onClick={() => setOffset(offset + pageSize)}>{t("mail.admin.nextPage")}</button>}
+        {offset > 0 && <Button variant="outlined" className="ad-button" onClick={() => setOffset(offset - pageSize)}>{t("mail.admin.previousPage")}</Button>}
+        {overview.moreAccounts && <Button variant="outlined" className="ad-button" onClick={() => setOffset(offset + pageSize)}>{t("mail.admin.nextPage")}</Button>}
       </div>}
       {panel === "mailboxes" && overview.mode === "test" &&
         <Row id="mailboxes" title={t("mail.admin.testMailboxes")} hint={t("mail.admin.testMailboxesHint")}>

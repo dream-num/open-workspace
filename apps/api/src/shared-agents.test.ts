@@ -97,6 +97,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     for (const name of ["organization.member.offboard", "organization.member.remove"]) {
       assert.equal((await capability(name, { userId: "lee" }, admin)).status, 409);
     }
+    assert.equal((await capability("organization.member.update", { userId: "lee", role: "guest" }, admin)).status, 409);
     await change(id, 6, { responsible: "ian" });
     assert.equal((await list(it)).accounts[0].maintainers?.length, 0);
     await change(id, 7, { responsible: "pat" }, it);

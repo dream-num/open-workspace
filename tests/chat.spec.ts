@@ -2673,6 +2673,6 @@ test("WAT-28: the responsible employee reviews a scheduled announcement and the 
   } finally {
     if (flow) await call(admin, "automation.flow.delete", { id: flow.id });
     await call(admin, "chat.conversation.delete", { conversation: room.id });
-    await call(admin, "identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, state: "disabled" });
+    await call(admin, "identity.serviceaccount.update", { id: account.id, expectedVersion: account.version, responsible: ids.hedy, state: "disabled" });
   }
 });

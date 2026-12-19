@@ -3,7 +3,7 @@ export default {
   "identity.shared.missing": "此公共智能体不可用。",
   "identity.shared.invalid": "请选择本组织的在职内部成员。",
   "identity.shared.conflict": "公共智能体已更新，请刷新后重试。",
-  "identity.shared.handover": "请先移交该成员负责的服务号，再移除成员。",
+  "identity.shared.handover": "将成员改为访客或移出组织前，请先移交其负责的服务号。",
   "identity.shared.input": "请填写名称和用途，每次只能执行一项管理操作。",
   "identity.shared.unavailable": "公共智能体管理暂不可用。",
   "identity.shared.inactive": "请先指定有效的负责人再启用智能体。",

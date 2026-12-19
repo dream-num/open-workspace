@@ -512,7 +512,8 @@ function PersonTrigger({ id, entry, label, embedded, fallbackCard, className = "
   return <span ref={holder} className={`pc-holder${className ? ` ${className}` : ""}`} style={style}
     onMouseEnter={() => { if (!pinned.current) later(true, OPEN_AFTER); }}
     onMouseLeave={() => { if (!pinned.current) later(false, CLOSE_AFTER); }}>
-    <span ref={trigger} role={embedded ? "img" : "button"} className="pc-trigger" aria-label={label ?? (chip?.avatarOnly ? name : undefined)} tabIndex={embedded ? undefined : 0} aria-haspopup={embedded ? undefined : "dialog"} aria-expanded={embedded ? undefined : shown} aria-controls={open && resolvedCard ? popup : undefined}
+    <span ref={trigger} role={embedded ? "img" : "button"} className="pc-trigger" aria-label={label ?? (embedded || chip?.avatarOnly ? name : undefined)}
+      tabIndex={embedded ? undefined : 0} aria-haspopup={embedded ? undefined : "dialog"} aria-expanded={embedded ? undefined : shown} aria-controls={open && resolvedCard ? popup : undefined}
       onMouseDown={(event) => {
         if (trigger.current?.closest('[role="option"]')) {
           event.preventDefault();

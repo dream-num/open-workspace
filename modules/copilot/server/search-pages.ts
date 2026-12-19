@@ -1,7 +1,14 @@
 import { incompleteEvidence } from "./search-evidence.ts";
 
 /** An exact page lookup needs a publisher and a subject from the user, independent of the model's query. */
-export function pageIntent(prompt: string): { publisher: string; title: string; provider?: string; month?: boolean } | undefined {
+export function pageIntent(prompt: string): { publisher: string; title: string; provider?: string; month?: boolean; numeric?: boolean } | undefined {
+  const fact = /^(?:search|use) ([\w-]+) for (?:the )?([\w -]{2,100}?)(?: page)? on ((?:[a-z0-9-]+\.)+[a-z]{2,})\. According to that page, [^?!\n]{1,250}\? (?:give|return) only (?:the )?(?:number|digits?)\b[^?!\n]{0,48}$/i.exec(prompt.trim());
+  if (fact) {
+    const [, provider, subject, publisher] = fact;
+    const title = words(subject);
+    if (!title) return;
+    return { publisher: publisher.toLowerCase().replace(/^www\./, ""), title, provider: provider.toLowerCase(), numeric: true };
+  }
   const dated = /^(?:search|use) ([\w-]+) for ([a-z]{2,12} \d{1,8} [^\n?!]{1,180}) on ((?:[a-z0-9-]+\.)+[a-z]{2,})\. (?:what month and year|when) was it published\? (?:return|give) only (?:the )?(?:full )?(?:english )?month and year\.?$/i.exec(prompt.trim());
   if (dated) {
     const [, provider, subject, publisher] = dated;
@@ -107,14 +114,26 @@ function headerMonths(page: Page, title: string) {
   });
 }
 
+/** Keep numerical answers tied to the selected article. The model still
+ * chooses the relevant fact. Do not accept a substring of a larger value. */
+export function supportedNumber(answer: string, excerpts: readonly string[]) {
+  const value = answer.trim();
+  if (!/^\d{1,16}(?:\.\d{1,10})?$/.test(value)) return;
+  const unit = value.length === 1 && ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][Number(value)];
+  const literal = value.replace(".", "\\.");
+  const pattern = new RegExp("(?<![\\w.,+-])(?:" + literal + (unit ? "|" + unit : "") + ")(?!\\w|[.,]\\d)", "i");
+  if (excerpts.some(text => pattern.test(text))) return value;
+}
+
 /** Only publish evidence from a dedicated result. A search hint can never become a link. */
-export function resolvePage(intent: NonNullable<ReturnType<typeof pageIntent>>, source: unknown): { answer?: string; retry?: string } {
+export function resolvePage(intent: NonNullable<ReturnType<typeof pageIntent>>, source: unknown): { answer?: string; retry?: string; article?: { title: string; url: string; excerpts: string[] } } {
   const row = source as Row;
   if (!row?.outsideOrg || incompleteEvidence(row)) return {};
   const hosts = new Set<string>();
   const matches = new Set<string>();
   const specific = new Set<string>();
   const months = new Set<string>();
+  const articles = new Map<string, string[]>();
   const slugs = new Set<string>();
   for (const page of pages(row.data)) {
     const url = URL.parse(page.url);
@@ -126,6 +145,14 @@ export function resolvePage(intent: NonNullable<ReturnType<typeof pageIntent>>, 
     const prefix = /^[a-z0-9-]+ (https:\/\/[^\s/]+)\/? (.+)$/i.exec(page.title);
     const title = words(prefix && prefix[1] === url.origin ? prefix[2] : page.title);
     const publisher = words(intent.publisher);
+    if (intent.numeric) {
+      if (host !== intent.publisher || url.search || url.hash || /[).,]$/.test(url.pathname) || !Array.isArray(page.excerpts)) continue;
+      if (words(page.title.split(/ [|–-] /)[0]) !== intent.title) continue;
+      const excerpts = page.excerpts.filter((text): text is string => typeof text === "string")
+        .map(text => text.replace(/^(?:Title|URL|Published Date|Author):[^\n]*$/gm, "").trim()).filter(Boolean);
+      if (excerpts.length) articles.set(page.url, excerpts);
+      continue;
+    }
     const heading = words(page.title.split(" | ")[0]);
     if (title !== intent.title && title !== publisher + " " + intent.title && title !== intent.title + " " + publisher
       && !(intent.month && heading === intent.title)) continue;
@@ -133,8 +160,8 @@ export function resolvePage(intent: NonNullable<ReturnType<typeof pageIntent>>, 
     const series = publication(intent.title, path);
     if (series === false) continue;
     if (series && (url.search || url.hash)) {
-      // Only the series and digits can be repeated in another search. Never send
-      // a result's query, fragment, directory or free text to another service.
+      // Only a verified series identifier can become a search term. Do
+      // not forward directories, tracking data or arbitrary result text.
       if (/^[a-z]{2,12}[-_]?\d{1,10}$/i.test(path)) slugs.add(path);
       continue;
     }
@@ -150,10 +177,17 @@ export function resolvePage(intent: NonNullable<ReturnType<typeof pageIntent>>, 
     matches.add(page.url);
     if (series || words(path) === intent.title) specific.add(page.url);
   }
+  if (intent.numeric) {
+    if (articles.size === 1) {
+      const [url, excerpts] = [...articles][0];
+      return { article: { title: intent.title, url, excerpts } };
+    }
+    return { retry: "site:" + intent.publisher + "/" + intent.title.replaceAll(" ", "/") + " " + intent.title };
+  }
   const best = specific.size ? specific : matches;
   if (intent.month && months.size === 1) return { answer: [...months][0] };
   if (hosts.size === 1 && best.size === 1) return { answer: [...best][0] };
-  if (slugs.size === 1 && !best.size) return { retry: "site:" + intent.publisher + "/" + [...slugs][0] + "/ " + intent.title.slice(0, 180) };
+  if (slugs.size === 1 && !best.size && !intent.month) return { retry: '"' + intent.publisher + "/" + [...slugs][0] + '"' };
   if (intent.month) return { retry: "site:" + intent.publisher + " " + intent.title.split(" ").slice(0, 2).join("") + " publication date" };
   return {};
 }

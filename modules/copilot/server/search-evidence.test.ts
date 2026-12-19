@@ -34,6 +34,17 @@ test("a missing response cannot be presented as an empty search and quoted recor
   }), "    Forecast — Report **delayed**");
 });
 
+test("a single lookup code must match the connector and exact outbound selector", () => {
+  const ask = "What project code does Atlas report for South? Only the code.";
+  const row = { outsideOrg: true, operation: "project_lookup", data: "AT4d229a", connector: "Atlas", sentArguments: { region: "South" } };
+  const read = (change: object) => exactResult(ask, "automation.connection.read", { ...row, ...change });
+  assert.equal(read({}), row.data);
+  for (const change of [
+    { connector: "Other" }, { failed: true }, { injectionFlagged: true }, { operation: "list" }, { data: "Error404" },
+    { sentArguments: { region: "North" } }, { sentArguments: { region: "South", page: 1 } }, { data: "AT4 AT5" },
+  ]) assert.equal(read(change), undefined);
+});
+
 test("literal search answers require a matching query, source and safe value", () => {
   const ask = "What is the title of the first climate search result from Example? Only the title.";
   const page = { connector: "Example", outsideOrg: true, data: [{ title: "Forecast" }], sentArguments: { query: "climate" } };

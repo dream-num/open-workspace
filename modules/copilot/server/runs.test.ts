@@ -750,7 +750,8 @@ test("an explicit immediate dispatch keeps one short named skill, with directory
     const started = await runs.start({ prompt }, ada);
     for await (const _event of runs.follow(started.id, 0, ada, AbortSignal.timeout(10_000))) { /* until it ends */ }
   }
-  assert.match(offered[0].system, /Keep the topic/);
+  assert.equal(offered[0].system.match(/Keep the topic/g)?.length, 1);
+  assert.doesNotMatch(offered[0].system, /manualRevision|weekly/);
   assert.deepEqual(offered.map(task => task.directory), [false, true, true]);
   runs.close();
 });

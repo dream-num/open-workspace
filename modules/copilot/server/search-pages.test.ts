@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageIntent, resolvePage } from "./search-pages.ts";
+import { pageIntent, resolvePage, supportedNumber } from "./search-pages.ts";
 
 const matchingPage = (intent: NonNullable<ReturnType<typeof pageIntent>>, data: unknown) => resolvePage(intent, data).answer;
 
@@ -40,9 +40,23 @@ test("a dirty publication link supplies only a bounded search term for a fresh a
   const query = pageIntent("Look up the official docs.example page for Paper 8 via Index. Return only its URL.")!;
   const record = { title: "Paper 8", url: "https://docs.example/private/paper-0008?track=private" };
   const search = (result: typeof record) => resolvePage(query, { outsideOrg: true, data: [result] });
-  assert.deepEqual(search(record), { retry: "site:docs.example/paper-0008/ paper 8" });
+  assert.deepEqual(search(record), { retry: '"docs.example/paper-0008"' });
   assert.deepEqual(search({ ...record, title: "Paper 9" }), {});
   assert.deepEqual(search({ ...record, url: "https://other.example/paper-0008?tracking" }), {});
+});
+
+test("a numeric answer requires evidence from the named page, not a nearby result", () => {
+  const query = pageIntent("Search Index for the Transit Guide page on atlas.example. According to that page, how many stops are there? Give only the number.")!;
+  const page = { title: "Transit Guide - Atlas", url: "https://atlas.example/transit/guide", excerpts: ["Two stops. Journey time 19.9 minutes."] };
+  const find = (...results: unknown[]) => resolvePage(query, { outsideOrg: true, data: { results } });
+  const other = { ...page, title: "Bus Guide", excerpts: ["3 stops."] };
+  assert.equal(find(other).article, undefined);
+  assert.equal(find({ ...page, url: page.url + "?campaign=5" }).article, undefined);
+  assert.equal(find(page, { ...page, url: page.url + "/old" }).article, undefined);
+  const evidence = find(page, other).article!.excerpts;
+  assert.equal(supportedNumber("2", evidence), "2");
+  assert.equal(supportedNumber("19.9", evidence), "19.9");
+  for (const answer of ["9", "9.9", "3", "19", "two", "2 or 3"]) assert.equal(supportedNumber(answer, evidence), undefined);
 });
 
 test("publication dates require the numbered document, publisher and an unambiguous header", () => {

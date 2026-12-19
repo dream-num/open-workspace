@@ -85,6 +85,8 @@ export interface AgentTask {
   selectedSheet?: { id: string; sheet: string; sheetId?: string };
   /** Available only after an outside read for a single verbatim link. */
   linkEvidence?: ReadonlySet<string>;
+  /** For a numeric answer from a specific page, verify the model's chosen literal before publishing. */
+  verifyNumber?(answer: string): string | undefined;
   /** A plain multi-source lookup can publish quotes once every requested search succeeded. */
   searchReadback?(): string | undefined;
   /** Only a uniquely linked, explicitly selected Studio skill can supply these identifiers. */

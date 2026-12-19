@@ -144,6 +144,15 @@ export function exactResult(prompt: string, capability: string, result: unknown,
   }
   if (capability !== "automation.connection.read" || !source.outsideOrg) return;
   const data = source.data;
+  // An unstructured lookup can return a single opaque identifier. Avoid
+  // retyping it only when both the named connector and sole selector match.
+  if (typeof data === "string" && typeof source.operation === "string" && /(?:^|[._-])lookup$/i.test(source.operation)
+    && /^[a-z][a-z0-9]{2,63}$/i.test(data) && /\d/.test(data) && !/^(?:error|failed|denied|invalid|unknown|status|http)\d/i.test(data)) {
+    const code = /^(?:what|which) [a-z -]{1,48} code does (?:the )?([\w -]{1,48}) report for ([\w -]{1,64})\?\s*(?:just|only) (?:the )?code[.!]?$/i.exec(prompt.trim());
+    const selectors = Object.values(source.sentArguments ?? {});
+    if (code && typeof source.connector === "string" && source.connector.toLowerCase() === code[1].toLowerCase()
+      && selectors.length === 1 && selectors[0] === code[2]) return data;
+  }
   const title = /^what is the (?:exact )?title of the first (.+?) search result from ([\w -]+)\?\s*(?:just|only) (?:the )?title[.!]?$/i.exec(prompt.trim());
   if (title && Array.isArray(data) && !data[0]?.injectionFlagged && typeof source.connector === "string"
     && source.connector.toLowerCase() === title[2].toLowerCase()) {

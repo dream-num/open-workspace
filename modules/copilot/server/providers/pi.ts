@@ -136,7 +136,7 @@ function withOfficeLinks(text: string, { known, saved }: ReturnType<typeof offic
 }
 
 /** pi's transcript in the models module's terms: the system prompt pi replays, then the conversation. */
-export function modelMessages(transcript: PiMessage[]): Message[] {
+export function modelMessages(transcript: PiMessage[], linkedFlow?: AgentTask["linkedFlow"]): Message[] {
   const messages: Message[] = [];
   const system = getCurrentSystemPrompt(transcript);
   if (system) messages.push({ role: "system", content: system });
@@ -148,7 +148,13 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
       const parts: MessagePart[] = [];
       for (const part of message.content) {
         if (part.type === "text" && part.text) parts.push({ type: "text", text: part.text });
-        else if (part.type === "toolCall") parts.push({ type: "tool-call", id: part.id, name: part.name, input: part.arguments });
+        else if (part.type === "toolCall") {
+          // Mirror the empty inspection schema on the next model turn. Keep
+          // the actual target intact in pi's transcript for gates and audit.
+          const bound = linkedFlow && part.name === "automation_flow_get"
+            && part.arguments.id === linkedFlow.id && part.arguments.revision === linkedFlow.revision;
+          parts.push({ type: "tool-call", id: part.id, name: part.name, input: bound ? {} : part.arguments });
+        }
       }
       if (parts.length) messages.push({ role: "assistant", content: parts });
     } else if (message.role === "toolResult") {
@@ -212,7 +218,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         });
       };
       try {
-        let messages = modelMessages(transcript.messages);
+        let messages = modelMessages(transcript.messages, task.linkedFlow);
         const unread = pending?.entries().next().value;
         if (task.contextSources) pageResults(messages, task.contextSources, required);
         let schemaRoom = materialBudget;
@@ -501,7 +507,13 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           }
           const link = task.linkedFlow;
           if (link && call.name === "automation_flow_get") args = { id: link.id, revision: link.revision, ...args };
-          if (link && call.name === "automation_flow_run") args = { id: link.id, manualRevision: link.revision, ...args };
+          if (link && call.name === "automation_flow_run") {
+            // Some providers repeat the inspection field on dispatch. Accept
+            // only an exact echo. A conflicting version must never run.
+            if ("revision" in args && args.revision !== link.revision) throw new Error((await copilotMessages(task.context))("copilot.flow.version"));
+            args = { id: link.id, manualRevision: link.revision, ...args };
+            delete args.revision;
+          }
           const toolCall: PiToolCall = { type: "toolCall", id: call.id, name: call.name, arguments: args };
           partial.content.push(toolCall);
           const at = partial.content.length - 1;
@@ -696,7 +708,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           // that result and could request a second dispatch.
           if (task.linkedFlow && single?.name === "automation_flow_run" && task.flowQueued?.(single.id)) return { action: "end" };
           const direct = single && !task.sourceRead ? verified.get(single.id) : undefined;
-          const reading = task.linkEvidence ? direct && verifiedLink(direct, task.linkEvidence)
+          const reading = task.verifyNumber ? undefined : task.linkEvidence ? direct && verifiedLink(direct, task.linkEvidence)
             : task.searchReadback?.() ?? (!task.authorizeSources && direct);
           verified.clear();
           if (reading) {
@@ -727,7 +739,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       agent.subscribe((event) => {
         // Tool selection can include plausible-looking speculation before any
         // data has been read. Only finishTurn may publish a direct lookup.
-        if ((task.historyTopic || cell || task.requireReadback || task.searchReadback || task.linkEvidence) && (event.type === "message_update" || event.type === "message_end")) return;
+        if ((task.historyTopic || cell || task.verifyNumber || task.requireReadback || task.searchReadback || task.linkEvidence) && (event.type === "message_update" || event.type === "message_end")) return;
         if (event.type === "message_start" && event.message.role === "assistant") message = randomUUID();
         else if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
           // Wait for the stop reason before showing text that could precede an outside call.
@@ -769,14 +781,15 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           hooks.event({ type: "text.done", message: randomUUID(), text: topic });
           return { answer: topic, state: "done" as const };
         }
-        if (task.linkEvidence && !publishedRead) {
-          const link = last?.stopReason === "stop" && verifiedLink(textOf(last.content), task.linkEvidence);
-          if (!link || limited) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
+        if ((task.linkEvidence || task.verifyNumber) && !publishedRead) {
+          const candidate = last?.stopReason === "stop" ? textOf(last.content) : "";
+          const value = task.linkEvidence ? verifiedLink(candidate, task.linkEvidence) : task.verifyNumber?.(candidate);
+          if (!value || limited) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
           try { await task.authorizeSources?.(); } catch {
             return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
           }
-          hooks.event({ type: "text.done", message: randomUUID(), text: link });
-          return { answer: link, state: "done" as const };
+          hooks.event({ type: "text.done", message: randomUUID(), text: value });
+          return { answer: value, state: "done" as const };
         }
         if (task.searchReadback && !publishedRead) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
         if ((cell || task.requireReadback) && !publishedRead) {

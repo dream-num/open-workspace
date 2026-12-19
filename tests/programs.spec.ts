@@ -108,7 +108,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // A document's "Agent changes need review" setting (AP5). The worktrees' tools are found only where the organization offers worktrees.
     "office_review_get", "office_review_update", "office_minutes_create",
     // Default branded documents and organization template gallery (BP30) + ADR 0117 read-only historical version snapshot viewer.
-    "office_branding_defaults_get", "office_template_org_list", "office_template_org_use",
+    "office_branding_defaults_get", "office_template_builtin_hidden", "office_template_org_cover", "office_template_org_list", "office_template_org_use",
     "office_version_current", "office_version_snapshot",
     // Organization interface pack and personal appearance preferences (U8).
     "admin_appearance_get", "admin_appearance_update",

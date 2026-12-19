@@ -729,6 +729,13 @@ export interface TodoReminderCard {
   canComplete: boolean;
 }
 
+/** The board posts one picked person and one task reference. The task title stays with Todos. */
+export function isTaskMention(message: Pick<ChatMessage, "text" | "mentions">, links?: { ref: { type: string } }[]) {
+  const [mention] = message.mentions;
+  return links?.length === 1 && links[0].ref.type === "todos.item" && message.mentions.length === 1
+    && mention.ref.kind === "person" && mention.start === 0 && mention.length === message.text.length;
+}
+
 /** One to-do on a space's shared task board (AGH-231). */
 export interface SpaceTodoBoardItem {
   assignedTo?: { id: string; name?: string };

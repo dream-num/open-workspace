@@ -106,6 +106,8 @@ export interface TodoRecord {
   position: number;
   /** People added with @, who see it and follow it without owning it (CAL-007). */
   related: string[];
+  /** Members who show this space task in My Tasks. Following never grants access. */
+  followers?: { person: string; card?: { id: string; thread?: string } }[];
   /** Whether related members may change it, as its owner lets them. */
   membersCanEdit: boolean;
   /** The person it is assigned to, while it waits in their pending. */

@@ -182,7 +182,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // To-dos, shown as Tasks beside the calendar: lists, to-dos and their pending, planned blocks, steps and assigning (L2).
     "todos_list_list", "todos_list_create", "todos_list_update", "todos_list_delete", "todos_list_access", "todos_list_share", "todos_list_unshare",
     "todos_item_list", "todos_item_get", "todos_item_create", "todos_item_update", "todos_item_schedule", "todos_item_unschedule",
-    "todos_item_complete", "todos_item_reopen", "todos_item_confirm", "todos_item_dismiss", "todos_item_assign", "todos_item_delete", "todos_item_delegate", "todos_item_review",
+    "todos_item_complete", "todos_item_reopen", "todos_item_confirm", "todos_item_dismiss", "todos_item_follow", "todos_item_assign", "todos_item_delete", "todos_item_delegate", "todos_item_review",
     "todos_rules_settings", "todos_rules_configure", "todos_rules_suggest", "todos_rules_accept", "todos_rules_undo",
     // Automatic translation in Chat and glossary lookup for document translation (A5, AI-07).
     "translation_status_get", "translation_automatic_set", "translation_glossary_list",

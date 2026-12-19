@@ -43,6 +43,7 @@ export interface TodoView {
   planned?: PlannedView;
   busy: boolean;
   starred: boolean;
+  following?: boolean;
   repeat?: { rule: string };
   series?: string;
   parent?: string;
@@ -92,6 +93,7 @@ const repeatInput: JsonSchema = {
   type: ["string", "null"], maxLength: 500,
   description: "How it repeats, as an RRULE counted from its due date, such as FREQ=WEEKLY;BYDAY=FR, with UNTIL or COUNT to end it. Needs a due date. null stops it repeating.",
 };
+const taskCardMessage = { type: "string", minLength: 1, description: "The message containing the task card to return to when the task has no other source." };
 const sourceInput: JsonSchema = {
   type: "object", additionalProperties: false, required: ["type", "id"],
   description: "What it came from, kept as a reference: a file, minutes, a message. Whoever reads the to-do sees it only if they may read it themselves.",
@@ -126,6 +128,7 @@ export const todoSchema: JsonSchema = {
     scheduleChanges: { type: "array", items: scheduleChangeSchema },
     due: dueSchema, overdue: { type: "boolean" }, planned: plannedSchema, busy: { type: "boolean", description: "Whether its planned block counts as busy in free and busy." },
     starred: { type: "boolean", description: "Whether the to-do is starred for quick access." },
+    following: { type: "boolean", description: "Whether the caller follows this space task in My Tasks." },
     repeat: { type: "object", additionalProperties: false, required: ["rule"], properties: { rule: { type: "string" } } },
     series: { type: "string", description: "The first to-do of the series a repeating one belongs to." },
     parent: { type: "string", description: "The to-do it is a step of." }, position: { type: "number" },
@@ -247,6 +250,19 @@ export const todoOperations = {
     },
     output: { type: "object", additionalProperties: false, required: ["timeZone", "items"], properties: { timeZone: timeZoneSchema, items: { type: "array", items: todoSchema } } },
   },
+  followItem: {
+    ...command, idempotent: true, id: "todos.item.follow",
+    acts: [{ act: "read", resource: "todos.todo", target: "item" }],
+    description: "Shows or hides another member's space task in the caller's My Tasks. Ownership and access stay the same.",
+    input: {
+      type: "object", additionalProperties: false, required: ["item", "following"],
+      properties: {
+        item: itemId, following: { type: "boolean", description: "Show the task in My Tasks while the caller can read it." },
+        message: taskCardMessage,
+      },
+    },
+    output: todoSchema,
+  },
   getItem: {
     ...query, id: "todos.item.get",
     acts: [{ act: "read", resource: "todos.todo", target: "item" }],
@@ -355,7 +371,7 @@ export const todoOperations = {
     ...command, id: "todos.item.confirm",
     acts: [{ act: "approve", resource: "todos.todo", target: "item", reaches: ["people"] }],
     description: "Accepts a pending to-do, one proposed to the caller or assigned to them, with any change to its title, due date or list. It needs no date. An assigned one becomes the caller's, the one who assigned it staying a related member.",
-    input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId, title, due: dueInput, dueTimeZone, list: listId, expectedVersion } },
+    input: { type: "object", additionalProperties: false, required: ["item"], properties: { item: itemId, title, due: dueInput, dueTimeZone, list: listId, message: taskCardMessage, expectedVersion } },
     output: todoSchema,
   },
   dismissItem: {
@@ -396,7 +412,7 @@ export const todoEvents = {
     itemData({ state: { type: "string", enum: ["pending", "open"] }, parent: { type: "string" }, by: { type: "string", enum: ["person", "agent", "app"] } }, ["state"])),
   confirmed: changedItem("todos.item.confirmed", "A pending to-do was accepted by its owner, or by the one it was assigned to, who owns it now."),
   dismissed: changedItem("todos.item.dismissed", "A pending to-do was declined: dismissed, or given back to whoever assigned it."),
-  changed: changedItem("todos.item.changed", "A to-do's title, notes, due date, repetition, list, place, starred state, related members or parent changed; fields names them.",
+  changed: changedItem("todos.item.changed", "A to-do's title, notes, due date, repetition, list, place, starred state, followers, related members or parent changed; fields names them.",
     itemData({ fields: { type: "array", items: { type: "string" } } }, ["fields"])),
   scheduled: changedItem("todos.item.scheduled", "A to-do's planned block was put in the calendar, moved or stretched. Its due date did not change."),
   unscheduled: changedItem("todos.item.unscheduled", "A to-do's planned block was removed from the calendar; the to-do stays with its due date."),

@@ -181,6 +181,12 @@ export const todos: ServerModule = {
           .catch(() => undefined) as { conversation: string; thread: string; message: string } | undefined;
         return found?.conversation === "ok" && found.message === "ok" && (!thread || found.thread === "ok");
       },
+      async taskCard(context, conversation, message, item) {
+        const found = await registry?.execute("chat.message.get", { conversation, message }, context)
+          .catch(() => undefined) as { thread?: string; links?: { ref: { type: string; id: string }; state: string }[] } | undefined;
+        if (!found?.links?.some(link => link.state === "ok" && link.ref.type === "todos.item" && link.ref.id === item)) return undefined;
+        return { id: message, ...(found.thread && { thread: found.thread }) };
+      },
       async canReadMailbox(context, mailbox) {
         if (!registry) return false;
         const found = await registry.execute("mail.mailbox.list", {}, context)

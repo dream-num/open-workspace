@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import {
-  imageEmojiUrl, TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
+  imageEmojiUrl, isTaskMention, TODO_REMINDER_MESSAGE_PREFIX, VIDEO_MESSAGE_SECONDS, type MessageClip,
   CHAT_COLLAGE_MAX_MEMBERS, CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatConversationAvatarUrl, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, normalizeQuickReactions, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type CommonConversations, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadListInput, type ThreadState, type TodoReminderCard,
@@ -3704,6 +3704,8 @@ export function createChat(deps: ChatDeps) {
       const links = conversation.kind === "ephemeral"
         ? []
         : normalizeMessageLinks(deps.resourceLinks, context.workspace, draft.text, input.links, workspaceCards);
+      // A board action must never turn into a bare mention when workspace cards are disabled.
+      if (!links.length && isTaskMention(draft, input.links)) throw new WorkspaceError("not_enabled", "Task cards are unavailable.");
       let linkPreview: OutsideLinkPreview | undefined;
       if (conversation.kind !== "ephemeral" && input.linkPreview && deps.linkPreviews) {
         const previewSvc = deps.linkPreviews();

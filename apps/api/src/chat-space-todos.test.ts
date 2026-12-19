@@ -156,6 +156,33 @@ for (const engine of ["sqlite", "postgres"] as const) {
           assert.ok(bobsBoard.items.some((item) => item.id === manual.id));
           assert.equal((await refused("todos.list.delete", { list: initial.list }, ada)).code, "forbidden");
 
+          // The post contains a mention and a native reference. A bad reference must not leave a bare mention.
+          const text = "@" + id("carol");
+          const resource = { workspace: "default", type: "chat.conversation", id: conversation };
+          const mentions = [{ ref: { kind: "person", id: id("carol"), resource }, start: 0, length: text.length }];
+          const ref = { workspace: "default", type: "todos.item", id: manual.id };
+          const post = { conversation, text, mentions, links: [{ url: "#/tasks/item/" + manual.id, ref }] };
+          const message = await ok<Message & { links: { name: string; details: { canFollow: boolean } }[] }>("chat.message.send", post, bob);
+          assert.ok(!message.text.includes(manual.title));
+          assert.equal(message.links[0].name, manual.title);
+          assert.equal(message.links[0].details.canFollow, true);
+          assert.equal((await refused("chat.message.send", { ...post, links: [{ url: "#/tasks/item/other", ref }] }, bob)).code, "not_enabled");
+
+          // Following a task is personal, idempotent and never grants access to the original.
+          const follow = { item: manual.id, following: true, message: message.id };
+          const unrelated = await ok<Message>("chat.message.send", { conversation, text: "Unrelated note" }, bob);
+          assert.equal((await refused("todos.item.follow", { ...follow, message: unrelated.id }, bob)).code, "not_found");
+          const followed = await ok<BoardItem & { following: boolean; version: number }>("todos.item.follow", follow, bob);
+          assert.equal(followed.following, true);
+          assert.deepEqual(followed.source, { type: "chat.conversation", id: conversation, anchor: { kind: "message", id: message.id }, available: true });
+          assert.equal((await ok<BoardItem>("todos.item.get", { item: manual.id }, carol)).source, undefined);
+          assert.equal(followed.owner.id, id("carol"));
+          assert.equal((await ok<{ version: number }>("todos.item.follow", follow, bob)).version, followed.version);
+          assert.equal((await ok<{ following?: boolean }>("todos.item.get", { item: manual.id }, ada)).following, undefined);
+          assert.equal((await refused("todos.item.follow", follow, lee)).code, "not_found");
+          assert.equal((await refused("todos.item.complete", { item: manual.id }, bob)).code, "forbidden");
+          assert.equal((await ok<{ following?: boolean }>("todos.item.follow", { ...follow, following: false }, bob)).following, undefined);
+
           // A regular list can also be shared with a chat.conversation subject.
           const customList = await ok<{ id: string }>("todos.list.create", { title: `Shared ${channel}` }, ada);
           await ok("todos.list.share", { list: customList.id, subject: { kind: "chat.conversation", id: conversation }, level: "read" }, ada);
@@ -272,7 +299,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
           assert.equal(secondDone.completedBy, id("bob"));
 
           // Leaving the space immediately removes access to its shared task board and list (AGH-231).
+          await ok("todos.item.follow", { item: proposed.id, following: true }, carol);
           await ok("chat.member.remove", { conversation, user: id("carol") }, ada);
+          assert.equal((await refused("todos.item.get", { item: proposed.id }, carol)).code, "not_found");
           assert.equal((await refused("chat.todos.board", { conversation }, carol)).code, "not_found");
           assert.equal((await refused("todos.item.list", { list: initial.list, view: "all" }, carol)).code, "not_found");
         });

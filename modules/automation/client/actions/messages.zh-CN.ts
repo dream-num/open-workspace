@@ -1072,6 +1072,7 @@ export default {
   "flows.actionDescription.todos.item.delegate": "将未完成的待办交给个人智能体准备草稿。",
   "flows.actionDescription.todos.item.delete": "删除本人的待办事项及其下属步骤。",
   "flows.actionDescription.todos.item.dismiss": "忽略建议的待办，或把已分派的任务退回给分派人。",
+  "flows.actionDescription.todos.item.follow": "在“我的任务”中显示或隐藏其他成员的空间任务，保留原负责人和权限。",
   "flows.actionDescription.todos.item.get": "读取一项待办的内容、截止时间和进度。",
   "flows.actionDescription.todos.item.list": "查看本人可见的个人及共享待办事项。",
   "flows.actionDescription.todos.item.reopen": "撤销完成状态，使待办重新出现在未完成列表。",

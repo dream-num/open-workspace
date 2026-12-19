@@ -193,12 +193,13 @@ test("Silent mentions follow the author across Office files and keep the choice 
     await visit(author, `#/file/${doc.id}`);
     await saved(author, 90_000);
     await author.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
-    await author.keyboard.type("Reviewed by @gra");
+    await author.keyboard.type("Reviewed by @hop");
     await expect(person(author, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
     await expect(toggle).not.toBeChecked();
     await toggle.click();
     await expect(toggle).toBeChecked();
     await expect(toggle).toBeEnabled();
+    await expect(person(author, /Grace Hopper/)).toHaveAttribute("aria-selected", "true");
     await author.keyboard.press("Enter");
     await expect.poll(() => mentions(doc.id), { timeout: 15_000 }).toMatchObject([{ withoutNotifying: true }]);
     expect(await preference(author)).toEqual({ quiet: true });
@@ -236,8 +237,8 @@ test("Silent mentions follow the author across Office files and keep the choice 
     await expect(send).toBeEnabled();
     await thread.locator("canvas:visible").last().click();
     await author.keyboard.press("ControlOrMeta+a");
-    await author.keyboard.type("Please confirm @gra");
-    await expect(person(author, /Grace Hopper/)).toBeVisible();
+    await author.keyboard.type("Please confirm @hop");
+    await expect(person(author, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
     await expect(toggle).not.toBeChecked();
     // Keep typing while the real access check is in flight.
     const resume = Promise.withResolvers<void>();
@@ -422,8 +423,8 @@ test("an edited comment tells only whom it newly names; the SDK's own Reply butt
   await thread.getByRole("button", { name: "More options", exact: true }).first().click();
   await adaPage.getByRole("button", { name: "Edit", exact: true }).filter({ visible: true }).first().click();
   await adaPage.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
-  await adaPage.keyboard.type(" @gra");
-  await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
+  await adaPage.keyboard.type(" @hop");
+  await expect(person(adaPage, /Grace Hopper/)).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
   await adaPage.keyboard.press("Enter");
   await adaPage.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => kept(adaPage, book.id), { timeout: 20_000 }).toEqual([[{ text: "Who owns this? @Grace Hopper", mentions: [grace] }]]);
@@ -474,8 +475,8 @@ test("Slides, boards and smart tables: @ works in their comments too, and Escape
     await adaPage.keyboard.press("Escape");
     await expect(panel(adaPage)).toHaveCount(0);
     for (const _ of "@gra") await adaPage.keyboard.press("Backspace");
-    await adaPage.keyboard.type("@grace");
-    await expect(person(adaPage, /Grace Hopper/)).toBeVisible({ timeout: 15_000 });
+    await adaPage.keyboard.type("@hopp");
+    await expect(person(adaPage, /Grace Hopper/)).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
     await adaPage.keyboard.press("Enter");
     await expect(panel(adaPage)).toHaveCount(0);
     await adaPage.keyboard.type("knows");

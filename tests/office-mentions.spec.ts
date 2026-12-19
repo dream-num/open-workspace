@@ -443,8 +443,7 @@ test("Boards: picking a person in a shape supports Undo, one notification and a 
     await ada.mouse.dblclick(width / 2, height / 2 - 40);
     await ada.waitForTimeout(1000);
     await ada.keyboard.press(lineEnd);
-    await ada.keyboard.type(" @gra", { delay: 30 });
-    await expect(panel(ada).getByRole("option", { name: /Grace Hopper/ })).toBeVisible({ timeout: 15_000 });
+    await findGrace(ada, " ", 30);
     const toggle = panel(ada).getByRole("switch", { name: "Silent mentions" });
     await expect(toggle).toBeEnabled();
     if (silent) {

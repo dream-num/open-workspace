@@ -102,8 +102,32 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     await expect(hedyPage.getByRole("table", { name: "Organizations" }).getByRole("row", { name: new RegExp(name) })).toBeVisible();
     const made = (await call<Summary[]>(hedyPage, "organization.organization.list")).find((each) => each.name === name)!;
 
+    // Keep the console in the selected organization, including when a project occupies the phone header.
+    const switcher = hedyPage.locator(".ad-org");
+    await expect(hedyPage.getByText("Current organization", { exact: true })).toBeVisible();
+    await expect(switcher).toContainText("Deployment administrator");
+    await switcher.locator("summary").click();
+    await switcher.getByRole("button", { name: new RegExp(name) }).click();
+    await expect(hedyPage).toHaveURL(`${PAGE}/#/admin`);
+    await expect(switcher.locator("summary")).toContainText(name);
+    await expect.poll(async () => (await session(hedyPage)).principal.workspace.id).toBe(made.id);
+    const project = await call<{ id: string }>(hedyPage, "projects.project.create", { title: "Organization launch plan", createPrimaryDecision: false });
+    try {
+      await hedyPage.reload();
+      await expect(hedyPage.getByTestId("shell-goal-indicator")).toBeVisible();
+      await hedyPage.setViewportSize({ width: 390, height: 844 });
+      await hedyPage.getByRole("button", { name: "Main menu" }).click();
+      await expect(switcher.locator("summary")).toContainText(name);
+      await switcher.locator("summary").click();
+      await switcher.getByRole("button", { name: /My organization/ }).click();
+      await expect.poll(async () => (await session(hedyPage)).principal.workspace.id).toBe("default");
+      await expect(hedyPage.locator(".ad-cards")).toBeVisible();
+    } finally {
+      await workIn(hedyPage, made.id);
+      await call(hedyPage, "projects.project.archive", { projectId: project.id, note: "Mobile navigation verified" });
+      await hedyPage.setViewportSize({ width: 1440, height: 900 });
+    }
     // The inviter already has the native document open in the organization the partner is about to enter.
-    await workIn(hedyPage, made.id);
     const shared = await call<{ id: string }>(hedyPage, "office.document.create", { kind: "doc", name: "Partner field notes" });
     await call(hedyPage, "drive.access.grant", { id: shared.id, subject: { kind: "members" }, role: "viewer" });
     await call(hedyPage, "organization.invitation.create", { email: "ada@example.com", role: "owner", destination: { type: "drive.file", id: shared.id } });
@@ -136,6 +160,8 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     [adaPage] = await Promise.all([owner.waitForEvent("popup"), owner.locator(".apps-card").getByRole("link", { name: "Admin", exact: true }).click()]);
     const navigation = await expandAdmin(adaPage, "Directory");
     await expect(navigation.getByRole("link", { name: "Users", exact: true })).toBeVisible();
+    await expect(navigation.locator(".ad-org")).toContainText("Organization administrator");
+    await expect(navigation.getByRole("link", { name: "Manage all organizations", includeHidden: true })).toHaveCount(0);
     await expect(navigation.getByRole("link", { name: "Organizations", exact: true, includeHidden: true })).toHaveCount(0);
     expect((await adaPage.request.post(api("capabilities/organization.organization.create"), { data: { name: "Not hers" } })).status()).toBe(403);
 

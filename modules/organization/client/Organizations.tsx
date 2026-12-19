@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { switchWorkspace } from "@open-workspace/client-core/account";
+import { refreshSession, switchWorkspace, useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Building } from "@open-workspace/client-core/ui/icons";
 import type { Organization } from "@open-workspace/core/organization";
-import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal } from "./shared";
+import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader } from "./shared";
 
 type Listed = Organization & { members?: number; role?: string };
 
@@ -15,10 +15,21 @@ export default function Organizations() {
   const t = useT();
   const date = useDate();
   const reader = useReader();
-  const refusal = useRefusal();
+  const session = useSession();
+  const [switching, setSwitching] = useState(false);
   const organizations = useAnswer<Listed[]>(reader.deployment ? "organization.organization.list" : undefined);
   const [creating, setCreating] = useState(false);
   const [failure, setFailure] = useState("");
+  async function change(id: string) {
+    setFailure("");
+    setSwitching(true);
+    try {
+      await switchWorkspace(id, "#/admin");
+    } catch {
+      setFailure(t("organization.organizations.failed"));
+      setSwitching(false);
+    }
+  }
   if (!reader.deployment) return <><Heading title={t("organization.organizations.title")}/><p className="ad-message">{t("organization.organizations.deploymentOnly")}</p></>;
   return <>
     <Heading title={t("organization.organizations.title")} lead={t("organization.organizations.lead")}>
@@ -33,11 +44,15 @@ export default function Organizations() {
         <td data-label={t("organization.organizations.members")}>{organization.members ?? "—"}</td>
         <td data-label={t("organization.account.joining")}>{t(`organization.join.${organization.joinPolicy}`)}</td>
         <td data-label={t("organization.organizations.created")}>{date(organization.createdAt)}</td>
-        <td className="og-row-actions"><button type="button" className="ad-button"
-          onClick={() => { setFailure(""); switchWorkspace(organization.id).catch((error: unknown) => setFailure(refusal(error))); }}>{t("organization.organizations.open")}</button></td>
+        <td className="og-row-actions">{organization.id === session?.principal?.workspace?.id
+          ? t("organization.organizations.current")
+          : session?.workspaces?.some(org => org.id === organization.id)
+            ? <button type="button" className="ad-button" disabled={switching}
+                onClick={() => void change(organization.id)}>{t("organization.organizations.open")}</button>
+            : t("organization.organizations.noMembership")}</td>
       </tr>)}</tbody>
     </table></div>}
-    {creating && <Create onClose={() => setCreating(false)} onDone={organizations.reload}/>}
+    {creating && <Create onClose={() => setCreating(false)} onDone={() => { organizations.reload(); void refreshSession(); }}/>}
   </>;
 }
 

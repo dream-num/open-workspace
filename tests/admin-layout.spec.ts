@@ -58,7 +58,7 @@ test("service switches and record actions fit a compact Admin pane", async ({ pa
     ["region.operations", "Operations"],
     ["console.storage", "Storage"],
     ["localization.packs", "Language packs"],
-    ["notifications.settings", "Notifications and attention"],
+    ["notifications.settings/attention", "Notifications and attention"],
   ]) {
     await test.step(id, async () => {
       await page.goto(`/#/admin/p/${id}`);

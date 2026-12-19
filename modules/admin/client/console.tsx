@@ -70,10 +70,10 @@ export function entries(contributed: AdminPage[], settings: { module: string; na
     ...settings.filter(({ module }) => !own.has(settingsPageOf(module))).map(({ module, name }, index) => module === "workspace" || module === "localization"
       ? { id: `${module}.settings`, section: "account" as const, name, order: module === "workspace" ? 10 : 30, href: `#/admin/${module}`, messages: "admin" }
       : { id: `${module}.settings`, section: "apps" as const, name, order: 100 + index, href: `#/admin/${module}`, messages: "admin" }),
-    ...contributed.map((page) => ({ id: page.id, section: page.section, name: page.name, order: page.order, href: `#/admin/p/${page.id}`, messages: page.messages })),
+    ...contributed.filter(page => !page.unlisted).map((page) => ({ id: page.id, section: page.section, name: page.name, order: page.order, href: `#/admin/p/${page.id}`, messages: page.messages })),
   ];
   for (const placeholder of role ? [] : placeholders) {
-    if (!all.some((entry) => entry.id === placeholder.id)) all.push({ ...placeholder, href: `#/admin/p/${placeholder.id}`, messages: "admin" });
+    if (!own.has(placeholder.id) && !all.some((entry) => entry.id === placeholder.id)) all.push({ ...placeholder, href: `#/admin/p/${placeholder.id}`, messages: "admin" });
   }
   return all.sort((left, right) => left.order - right.order);
 }

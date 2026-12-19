@@ -21,10 +21,11 @@ import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/cli
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
 import { ArrowLeft, ChevronRight, Layers, Lock, Menu, Pencil, Search } from "@open-workspace/client-core/ui/icons";
+import { Tabs } from "@open-workspace/client-core/ui/Tabs";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf, settingsPageOf } from "./console";
-import { Navigation, NavigationSection, SectionCard } from "./navigation";
+import { Navigation, NavigationSection, OrganizationSwitcher, SectionCard } from "./navigation";
 import { IncidentsSummary } from "./incidents";
 import { SetupList } from "./setup-list";
 import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
@@ -267,24 +268,76 @@ function matchesSetting(setting: Setting, locale: Locale, words: string) {
 }
 
 /** Keep drafts mounted when an administrator filters a long list or looks up a related policy. */
-function SettingsList({ settings, policy, ...row }: Omit<ComponentProps<typeof SettingRow>, "setting"> & {
-  settings: Setting[]; policy?: boolean;
+function settingCategory(page: string | undefined, key: string) {
+  if (page === "files") {
+    if (/sharedDrive/i.test(key)) return "admin.category.drives";
+    if (/^files\.(max|newPart)/.test(key)) return "admin.category.upload";
+    return "admin.category.creation";
+  }
+  if (page === "office") {
+    if (/^office\.(branding|template)\./.test(key)) return "admin.category.brand";
+    if (/^office\.generation\./.test(key)) return "admin.category.generation";
+    return "admin.category.review";
+  }
+  if (page === "copilot") {
+    if (/^copilot\.(agentHost|agentHear|call|meeting)/.test(key)) return "admin.category.meetings";
+    if (/^copilot\.agent(OrganizationAgent)?Space/.test(key)) return "admin.category.spaces";
+    if (/^copilot\.(agent|pendingChanges)/.test(key)) return "admin.category.agent";
+    return "admin.category.general";
+  }
+  return "";
+}
+
+function SettingsList({ settings, policy, panel, panelOf, picker, provider, ...row }: Omit<ComponentProps<typeof SettingRow>, "setting"> & {
+  settings: Setting[]; policy?: boolean; panel?: string; panelOf?: (key: string) => string;
+  provider?: string | null;
+  picker?: NonNullable<AdminPage["panels"]>["items"][number]["picker"];
 }) {
   const t = useT();
   const locale = useLocale();
   const [filter, setFilter] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const words = filter.trim().toLocaleLowerCase(locale);
-  const matching = new Set(words ? settings.filter(setting => matchesSetting(setting, locale, words)) : settings);
+  const scoped = panelOf ? settings.filter(setting => panelOf(setting.key) === panel) : settings;
+  const [category, setCategory] = useState("");
+  const pickerBar = useRef<HTMLDivElement>(null);
+  const categories = [...new Set(scoped.map(setting => settingCategory(row.page, setting.key)).filter(Boolean))];
+  const options = Object.entries(picker?.options ?? {}).filter(([id]) => scoped.some(item => picker?.group(item.key) === id));
+  const picked = options.find(([id]) => id === provider)?.[0] ?? options[0]?.[0];
+  const matching = new Set(scoped.filter(setting => {
+    if (words) return matchesSetting(setting, locale, words);
+    if (category && settingCategory(row.page, setting.key) !== category) return false;
+    const group = picker?.group(setting.key);
+    return !group || group === picked;
+  }));
+  useEffect(() => {
+    setFilter("");
+    if (provider && provider === picked) {
+      const frame = requestAnimationFrame(() => pickerBar.current?.scrollIntoView({ block: "start" }));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [panel, picked, provider]);
   const prompt = t(policy ? "admin.filterPolicies" : "admin.filterSettings");
   if (!settings.length) return null;
-  return <div className="ad-settings-list">
-    {(settings.length > 1 || filter) && <div className="ad-setting-filter">
+  return <div className="ad-settings-list" hidden={!scoped.length}>
+    {categories.length > 1 && <div className="ad-panel-tabs">
+      <Tabs aria-label={t("admin.category.label")} value={words ? "" : category}
+        items={["", ...categories].map(value => ({ value, label: t(value || "admin.category.all") }))}
+        onValueChange={value => { setFilter(""); setCategory(value); }}/>
+    </div>}
+    {(scoped.length > 1 || filter || options.length > 0) && <div ref={pickerBar} className="ad-setting-filter">
       <div className="ad-filter-input">
         <Search size={20}/>
         <TextField inputRef={input} type="search" aria-label={prompt} placeholder={prompt} value={filter}
           onChange={event => setFilter(event.target.value)}/>
       </div>
+      {picker && options.length > 0 && !words && <label className="ad-field">{t(picker.label)}
+        <SelectControl className="ad-input" value={picked} onChange={event => {
+          location.hash = `#/admin/p/${row.page}/${panel}?provider=${encodeURIComponent(event.target.value)}`;
+        }}>
+          {options.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
+        </SelectControl>
+      </label>}
       <span className="ad-hint" aria-live="polite" aria-atomic="true">{t("admin.settingCount", { count: matching.size })}</span>
     </div>}
     {!matching.size && <div className="ad-filter-empty">
@@ -571,7 +624,7 @@ function ConsoleShell({ app, search, navigation, page, children }: {
     if (!(event.target as Element).closest("a[href]")) return;
     if (search?.value) search.onChange("");
     if (phone) close();
-  }}>{navigation}</nav>;
+  }}><OrganizationSwitcher/>{navigation}</nav>;
   return <PageSurface
     mode="workspace"
     app={app}
@@ -589,9 +642,57 @@ function ConsoleShell({ app, search, navigation, page, children }: {
 }
 
 /** `grants` are the admin roles of a member who is not the organization's administrator; without them the console is whole. */
+function PanelHeading({ page, panel }: { page: AdminPage; panel?: string }) {
+  const t = useT();
+  const bar = useRef<HTMLDivElement>(null);
+  const { panels } = page;
+  const selected = panels?.items.find(item => item.id === panel);
+  useEffect(() => {
+    const node = bar.current;
+    if (!node) return;
+    const reveal = () => node.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const observer = new ResizeObserver(reveal);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [panel]);
+  if (!panels || !selected) return null;
+  return <>
+    <h1>{t(panels.title)}</h1>
+    <div ref={bar} className="ad-panel-tabs">
+      <Tabs aria-label={t(panels.title)} value={selected.id}
+        items={panels.items.map(item => ({ value: item.id, label: t(item.label) }))}
+        onValueChange={id => { location.hash = `#/admin/p/${page.id}/${id}`; }}/>
+    </div>
+    <p className="ad-lead">{t(selected.help)}</p>
+  </>;
+}
+
+function currentPanel(page: AdminPage | undefined, route: string) {
+  const items = page?.panels?.items;
+  return items?.find(item => item.id === route.split("?")[0])?.id ?? items?.[0]?.id;
+}
+
+function ConfigurationSummary({ settings }: { settings: Setting[] }) {
+  const t = useT();
+  const upload = settings.find(setting => setting.key === "files.maxUploadMegabytes")?.effective.value;
+  const review = settings.find(setting => setting.key === "features.worktree.enabled")?.effective.value;
+  const configured = settings.filter(setting => setting.effective.source === "organization").length;
+  const locked = settings.filter(setting => setting.effective.locked).length;
+  if (!settings.length) return null;
+  return <div className="ad-setup-options ad-summary">
+    <div><span>{t("admin.summary.organization")}</span><strong>{t("admin.settingCount", { count: configured })}</strong></div>
+    <div><span>{t("admin.summary.locked")}</span><strong>{t("admin.settingCount", { count: locked })}</strong></div>
+    {typeof upload === "number" && <a href="#/admin/files"><span>{t("admin.summary.upload")}</span>
+      <strong>{t("admin.summary.megabytes", { size: upload })}</strong></a>}
+    {typeof review === "boolean" && <a href="#/admin/features"><span>{t("admin.summary.review")}</span>
+      <strong>{t(review ? "admin.on" : "admin.off")}</strong></a>}
+  </div>;
+}
+
 function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: AdminGrants }) {
   const t = useT();
   const locale = useLocale();
+  const [settingsRevision, setSettingsRevision] = useState(0);
   const [ontologyRevision, setOntologyRevision] = useState(0);
   const [ontologyExternalRevision, setOntologyExternalRevision] = useState(0);
   const [ontologyFocus, setOntologyFocus] = useState<OntologyFocusRequest>();
@@ -631,10 +732,11 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
     return map;
   }, [settings]);
   const moduleName = useCallback((id: string) => {
+    if (id === "nextcloud") return t("admin.externalDrives");
     const display = displayByModule.get(id);
     const english = display?.name ?? (id ? id[0].toUpperCase() + id.slice(1) : "");
     return pickLocalized(english, display?.translations, locale, `admin.module.${id}`);
-  }, [displayByModule, locale]);
+  }, [displayByModule, locale, t]);
 
   const hasFilesModule = useMemo(() => (settings ?? []).some((setting) => setting.module === "files"), [settings]);
   // The files and drive server modules both belong to Drive in Admin (matching Overview in console.tsx),
@@ -716,6 +818,7 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
   const routeQuery = route.includes("?") ? route.slice(route.indexOf("?")) : "";
   const pageSubpath = routePath.split("/").slice(4).join("/");
   const pageRoute = pageSubpath + routeQuery;
+  const panel = currentPanel(contributed, pageRoute);
   const full = contributed?.fullPage?.(pageSubpath);
   if (contributed && full) {
     const back = `#/admin/p/${contributed.id}${full.backRoute ? "/" + full.backRoute : ""}`;
@@ -740,6 +843,7 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
     {!module && !words && settings && <>
       <h1>{t("admin.welcome")}</h1>
       <p className="ad-lead">{t("admin.lead")}</p>
+      <ConfigurationSummary settings={searchable}/>
       {offers(alertsPage) && <IncidentsSummary/>}
       {/* The set-up pages are the organization's administrators' own. */}
       {!grants && <SetupList/>}
@@ -750,7 +854,7 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
       </div>
     </>}
     <Activity mode={words ? "hidden" : "visible"}>
-      {pageId && (contributed ? <contributed.Page route={pageRoute} delegatedScopes={grants?.scopes} roleAssignments={grants?.roleAssignments}/>
+      {pageId && (contributed ? <><PanelHeading page={contributed} panel={panel}/><contributed.Page route={pageRoute} panel={panel} settingsRevision={settingsRevision} delegatedScopes={grants?.scopes} roleAssignments={grants?.roleAssignments}/></>
         : hiddenByNoModel ? <section className="ad-section" data-testid="admin-no-model-page">
             <h1>{entryName({ id: hiddenByNoModel.id, name: hiddenByNoModel.name, messages: hiddenByNoModel.messages })}</h1>
             <p className="ad-message" role="status">{t("admin.noModelPage.body")}</p>
@@ -766,10 +870,12 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
         : grants ? <p role="alert">{t("admin.noGroupAccess")}</p>
         : <p className="ad-message">{t("admin.noPage")}</p>)}
       {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
-      {contributed && settings && settingsModuleOf(contributed.id) && <SettingsList key={contributed.id}
+      {contributed && settings && settingsModuleOf(contributed.id) && <SettingsList key={contributed.id} panel={panel} panelOf={contributed.panels?.setting}
+        provider={new URLSearchParams(routeQuery).get("provider")}
+        picker={contributed.panels?.items.find(item => item.id === panel)?.picker}
         settings={settings.filter(setting => settingGroup(setting.module) === settingsModuleOf(contributed.id)
           && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))}
-        onSaved={load} workspace={principal?.workspace?.id} page={contributed.id} onSelect={setFocusedSetting}/>}
+        onSaved={() => { setSettingsRevision(value => value + 1); load(); }} workspace={principal?.workspace?.id} page={contributed.id} onSelect={setFocusedSetting}/>}
       {pageId === groupPageId && groupFromRoute(route) && (!grants || holdsPrivilege(grants, adminPrivilegeIds.adminSettingsManage, adminPrivilegeIds.settingsDepartment)) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}
       {pageId === departmentPageId && departmentFromRoute(route) && (!grants || editsDepartmentPolicies(grants)) && <DepartmentPolicy key={route} departmentId={departmentFromRoute(route)!} workspace={principal?.workspace?.id}/>}
       {deploymentLanguages && <DeploymentLanguage/>}
@@ -808,6 +914,10 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
           </>}
           <KnowledgeConflicts workspace={principal.workspace.id}/>
         </div>}
+        {module === "nextcloud" && <p className="ad-lead">{t("admin.nextcloudHelp")}</p>}
+        {module === "features" && offers("#/admin/p/copilot.agents") && <p className="ad-lead">
+          <a className="ad-link" href="#/admin/p/copilot.agents/pending">{t("admin.pendingPolicy")}</a>
+        </p>}
         {module === "workspace" && <p className="ad-lead">{t("admin.serverLead")}</p>}
         <SettingsList key={module} settings={listed.filter(({ key }) => module !== "knowledge" || grants || !ocrFields.includes(key))}
           onSaved={load} workspace={principal?.workspace?.id} page={module} onSelect={setFocusedSetting}/>
@@ -933,13 +1043,14 @@ function DelegatedConsole({ app, route, identity, workspace, grants }: AppPagePr
 
   const reached = grants ? adminPages().filter((page) => mayOpenAdminPage(page, grants)).sort((left, right) => left.order - right.order) : [];
   const enabled = (page: AdminPage) => (!page.requiresModel || Boolean(who?.modelsConfigured)) && (!page.requiresSuite || isSuiteEnabled(who, page.requiresSuite));
-  const offered = reached.filter(enabled);
+  const available = reached.filter(enabled);
+  const offered = available.filter(page => !page.unlisted);
   const managesDepartments = Boolean(grants && (grants.scopes.length || editsDepartmentPolicies(grants)
     || holdsPrivilegeSomewhere(grants, adminPrivilegeIds.departmentsManage, adminPrivilegeIds.peopleManage)));
   const defaultPage = managesDepartments ? undefined
     : offered.find((page) => page.id === auditPageId) ?? offered.find((page) => page.privileges !== "any");
   const activePageId = pageId || defaultPage?.id || departmentPageId;
-  const active = offered.find((page) => page.id === activePageId);
+  const active = available.find((page) => page.id === activePageId);
   const hiddenBySuite = active ? undefined : reached.find((page) => page.id === activePageId && page.requiresSuite && !isSuiteEnabled(who, page.requiresSuite));
   const selectedDeptId = activePageId === departmentPageId ? departmentFromRoute(normalized) : undefined;
 
@@ -967,7 +1078,8 @@ function DelegatedConsole({ app, route, identity, workspace, grants }: AppPagePr
         </section>
       : !grants || !active ? <p role="alert">{t("admin.noGroupAccess")}</p>
       : <>
-          <active.Page route={pageRoute} delegatedScopes={grants.scopes} roleAssignments={grants.roleAssignments}/>
+          <PanelHeading page={active} panel={currentPanel(active, pageRoute)}/>
+          <active.Page route={pageRoute} panel={currentPanel(active, pageRoute)} delegatedScopes={grants.scopes} roleAssignments={grants.roleAssignments}/>
           {selectedDeptId && editsDepartmentPolicies(grants)
             && <DepartmentPolicy key={selectedDeptId} departmentId={selectedDeptId} workspace={workspace}/>}
         </>}

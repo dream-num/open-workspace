@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { adminSections, type AdminSection } from "@open-workspace/client-core/admin";
+import { administers } from "@open-workspace/core/organization";
+import { switchWorkspace, useSession } from "@open-workspace/client-core/account";
+import { adminPages, adminSections, type AdminSection } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
-import { ChartColumn, ChevronDown, DollarSign, House, LayoutGrid, Link, Monitor, Settings, ShieldCheck, Users } from "@open-workspace/client-core/ui/icons";
+import { Building, ChartColumn, ChevronDown, DollarSign, House, LayoutGrid, Link, Monitor, Settings, ShieldCheck, Users } from "@open-workspace/client-core/ui/icons";
 import { sectionName, type Entry } from "./console";
 
 const icons = {
@@ -28,6 +30,51 @@ function navigationGroup(entry: Entry) {
     if (module === "drive" || ["console.retention", "console.dataExport", "console.dataImport"].includes(entry.id)) return "protection";
     if (["authorization", "organization", "security"].includes(module) || entry.id === "console.access") return "access";
   }
+}
+
+const organizationsLink = "#/admin/p/organization.organizations";
+
+export function OrganizationSwitcher() {
+  const t = useT();
+  const session = useSession();
+  const current = session?.principal?.workspace;
+  const [pending, setPending] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  if (!current) return null;
+  const deployment = session.principal?.scopes.includes("admin");
+  const others = (session.workspaces ?? []).filter(org => org.id !== current.id && (deployment || administers(org.role)));
+  const manage = deployment && adminPages().some(page => `#/admin/p/${page.id}` === organizationsLink);
+  const label = deployment ? "admin.scope.deployment" : administers(current.role) ? "admin.scope.organization" : "admin.scope.delegated";
+  const identity = <>
+    <Building size={20}/>
+    <span className="ad-org-name"><strong dir="auto">{current.name}</strong><small>{t(label)}</small></span>
+  </>;
+  if (!others.length && !manage) return <div className="ad-org ad-org-current">{identity}</div>;
+
+  async function change(id: string) {
+    setPending(id);
+    setFailed(false);
+    try {
+      await switchWorkspace(id, "#/admin");
+    } catch {
+      setPending(undefined);
+      setFailed(true);
+    }
+  }
+
+  return <details className="ad-org">
+    <summary aria-label={t("admin.scope.switch", { name: current.name })} title={t("workspace.switchOrganization")}>
+      {identity}<ChevronDown size={18}/>
+    </summary>
+    <div className="ad-org-choices" role="group" aria-label={t("workspace.switchOrganization")}>
+      {others.map(org => <button key={org.id} type="button" disabled={!!pending} onClick={() => void change(org.id)}>
+        <span dir="auto">{org.name}</span>
+        <small>{pending === org.id ? t("admin.loading") : t(`workspace.account.role.${org.role}`)}</small>
+      </button>)}
+      {failed && <p role="alert" className="ad-error">{t("admin.scope.failed")}</p>}
+      {manage && <a href={organizationsLink}>{t("admin.scope.manage")}</a>}
+    </div>
+  </details>;
 }
 
 export function NavigationSection({ section, open, children }: {

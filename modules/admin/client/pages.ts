@@ -43,10 +43,10 @@ export const reportPages: AdminPage[] = [
   { id: "outbound.settings", section: "apps", name: "Workspace mail", messages: "admin", order: 36, privileges: { organization: [ids.outboundMailManage] }, Page: lazy(() => import("./mail-sending")) },
   { id: "projects.settings", section: "apps", name: "Projects", messages: "admin", order: 37, requiresSuite: FEATURE_SUITES.projectsCore, privileges: { organization: [ids.authorizationDecisionRightsManage] }, Page: lazy(() => import("./AdminProjectPolicy")) },
   // Decision types, 11 starter templates & BP21 legal holds (BP76; Z.9, Z.10).
-  { id: "projects.apps", section: "apps", name: "Project governance", messages: "admin", order: 38, requiresSuite: FEATURE_SUITES.projectsGovernance, privileges: { organization: [ids.adminProjectsManage] }, Page: lazy(() => import("./AdminProjectGovernance")) },
+  { id: "projects.apps", section: "apps", name: "Project governance", unlisted: true, messages: "admin", order: 38, requiresSuite: FEATURE_SUITES.projectsGovernance, privileges: { organization: [ids.adminProjectsManage] }, Page: lazy(() => import("./AdminProjectGovernance")) },
   { id: "notifications.notices", section: "directory", name: "Notices", messages: "admin", order: 45, Page: lazy(() => import("./notices")) },
   // Unified authorization decision rights matrix & "Who decides this?" tester (BP74; Z.3, Z.3a, ADR 0086).
-  { id: "authorization.decisionRights", section: "directory", name: "Decision rights", messages: "admin", order: 33, requiresSuite: FEATURE_SUITES.projectsGovernance, privileges: { organization: [ids.authorizationDecisionRightsManage], department: [ids.authorizationDecisionRightsManage] }, Page: lazy(() => import("./AdminDecisionRights")) },
+  { id: "authorization.decisionRights", section: "directory", name: "Decision rights", unlisted: true, messages: "admin", order: 33, requiresSuite: FEATURE_SUITES.projectsGovernance, privileges: { organization: [ids.authorizationDecisionRightsManage], department: [ids.authorizationDecisionRightsManage] }, Page: lazy(() => import("./AdminDecisionRights")) },
   { id: "console.https", section: "account", name: "HTTPS and device trust", messages: "admin", order: 44, deployment: true, Page: lazy(() => import("./public-https")) },
   // The cluster's machines and join tokens (N2), the deployment's administrators' alone.
   { id: "console.cluster", section: "account", name: "Cluster", messages: "admin", order: 45, deployment: true, Page: lazy(() => import("./cluster")) },

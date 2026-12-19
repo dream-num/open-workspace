@@ -284,6 +284,7 @@ test("BP34: Team creates a shared team calendar, shares with writers and readers
     await expect(sharing.getByText("second@example.com")).toBeVisible();
     await sharing.getByLabel("Permission").selectOption("manage");
     await sharing.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(search).toBeFocused();
     await search.fill("Grace Hopper");
     await expect(sharing.getByRole("option", { name: /first@example/ })).toHaveCount(0);
     const result = sharing.getByRole("option", { name: /Grace Hopper.*grace@example\.com/ });

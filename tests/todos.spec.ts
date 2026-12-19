@@ -188,6 +188,12 @@ test("The Tasks sidebar and launcher entry follow Google Tasks' measures without
   for (const filter of ["Starred", "To confirm", "Overdue", "Today", "Upcoming", "No date", "Assigned to me", "Shared with me", "Completed"]) {
     await expect(side.getByRole("button", { name: filter, exact: true })).toBeVisible();
   }
+  // Other specs can leave project lists in this workspace. Measure the single-list layout.
+  const lists = side.getByRole("region", { name: "Lists" });
+  await expect(lists.getByRole("checkbox", { name: "My Tasks", exact: true })).toBeChecked();
+  for (const box of await lists.getByRole("checkbox", { name: /^(?!My Tasks$)/ }).all()) {
+    await box.uncheck();
+  }
   const card = page.getByRole("region", { name: "My Tasks" });
   await expect(card).toHaveCSS("width", "680px");
   await expect(card).toHaveCSS("border-top-left-radius", "16px");
@@ -202,6 +208,28 @@ test("The Tasks sidebar and launcher entry follow Google Tasks' measures without
   await expect(card.getByRole("button", { name: "Mark completed: Water the plants" })).toHaveCSS("width", "18px");
   await modes.getByRole("link", { name: "Calendar" }).click();
   await expect(page.getByRole("banner").getByRole("button", { name: "Today", exact: true })).toBeVisible();
+});
+
+test("a wide Tasks board starts at My Tasks and all its lists remain reachable", async ({ page, request }) => {
+  const created: string[] = [];
+  try {
+    for (let i = 1; i <= 5; i++) {
+      const list = await capability<{ id: string }>(request, "todos.list.create", { title: "Wide board " + i });
+      created.push(list.id);
+    }
+    await page.goto("/#/calendar/tasks");
+    const first = page.getByRole("region", { name: "My Tasks", exact: true });
+    const add = first.getByRole("button", { name: "Add a task" });
+    await expect(add).toBeInViewport({ ratio: 1 });
+    const last = page.locator(".cal-board-cards.multi-column .cal-card").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    await expect(first).not.toBeInViewport();
+    await add.click();
+    await expect(first.getByRole("textbox", { name: "Title" })).toBeInViewport();
+  } finally {
+    for (const list of created) await capability(request, "todos.list.delete", { list });
+  }
 });
 
 test("LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished in the calendar, done in Tasks, its source one click away", async ({ page, request }) => {

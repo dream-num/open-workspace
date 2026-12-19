@@ -467,12 +467,23 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
   const [audiences, setAudiences] = useState<ShareAudience[]>();
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<{ entry: PickerEntry; subject: CalendarShareSubject }>();
+  const picker = useRef<HTMLDivElement>(null);
+  const returnToSearch = useRef(false);
   const [level, setLevel] = useState<AccessLevel>("freeBusy");
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   const ids = list ? [list.owner.id, ...list.entries.filter(({ subject }) => subject.kind !== TARGET_AUDIENCE_SUBJECT).map(({ subject }) => subject.id)] : [];
   const directory = useDirectoryEntries(ids);
   const searching = Boolean(query.trim());
+  // Restore focus before the modal tries to recover it from the removed recipient controls.
+  useLayoutEffect(() => {
+    if (picked) {
+      returnToSearch.current = true;
+    } else if (returnToSearch.current && !busy) {
+      returnToSearch.current = false;
+      picker.current?.querySelector("input")?.focus();
+    }
+  }, [picked, busy]);
   useEffect(() => {
     void calendarApi.access(calendar.id).then(setList, (failure: Error) => setProblem(failure.message));
   }, [calendar.id]);
@@ -518,7 +529,7 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
         <button type="button" className="sh-filled" disabled={busy} onClick={add}>{t("calendar.share")}</button>
       </div>
     </> : <>
-      <div className="sh-field">
+      <div className="sh-field" ref={picker}>
         <PeoplePicker label={t("calendar.addPeople")} placeholder={t("calendar.addPeopleOrGroups")} disabled={!list || busy}
           sources={["directory", "group"]} kinds={["person", "group"]} showSourceBadge={false} searchOnFocus={false} exclude={ids} additional={additional} value={query} onValueChange={setQuery}
           onPick={entry => {

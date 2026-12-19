@@ -18,7 +18,7 @@ Workspace search indexes each person's own address book (SRC-002a). An indexed c
 - `contacts.batch.create`, `contacts.contact.trash`, `contacts.contact.combine`, `contacts.trash.list`, `contacts.trash.change`, `contacts.duplicates.dismiss` and `contacts.frequent.list` serve personal address-book management over HTTP, MCP, CLI and automation.
 - `contacts.label.list`, `create`, `update`, `delete`, `assign` and `resolve` manage personal contact labels and expand them to emails and workspace user IDs.
 - `contacts.other.list`, `record`, `promote` and `dismiss` manage auto-captured Other contacts (governed by `contacts.otherContacts.autoCapture`).
-- `contacts.external.list`, `get`, `create`, `update` and `delete` manage administrator-owned shared external contacts with optional department visibility scoping.
+- `contacts.external.list`, `get`, `create`, `import` (Google or Outlook CSV preview and confirmed import), `update` and `delete` manage administrator-owned shared external contacts with optional department visibility scoping.
 - `contacts.addressbook.search`, `contacts.addressbook.resolve` and `contacts.directory.list` expose the unified workspace address book and browsable Directory under BP51 & BP25 visibility rules.
 - `contacts.source.list`, `contacts.source.import`, `contacts.csv.import` and `contacts.source.export` support vCard 3.0/4.0 and Google/Outlook CSV with formula-injection neutralization, alongside RFC 6352 CardDAV at `/workspace-api/carddav/` (`contacts.carddav.enabled`).
 - Events cover `contacts.contact.*`, `contacts.label.*`, `contacts.other.*` and `contacts.external.*`.

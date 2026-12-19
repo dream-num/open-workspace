@@ -37,6 +37,13 @@ copilotScenario("BP50: unified address-book port, BP51/BP25 visibility, Other co
   await ok("organization.member.departments.set", { userId: "Bob", primaryDepartmentId: sales.id }, ada);
   await ok("organization.member.departments.set", { userId: "Carol", primaryDepartmentId: east.id }, ada);
   await ok("organization.member.departments.set", { userId: "Dave", primaryDepartmentId: eng.id }, ada);
+  const picker = { activeOnly: true, department: eng.id, limit: 1 };
+  const users = async (input: object) => (await ok<{ userId: string }[]>("organization.member.list", input)).map(person => person.userId);
+  assert.deepEqual(await users(picker), ["Ada"]);
+  assert.deepEqual(await users({ ...picker, offset: 1 }), ["Dave"]);
+  assert.deepEqual(await users({ ...picker, query: "DAV" }), ["Dave"]);
+  assert.deepEqual(await users({ ...picker, ids: ["Bob"] }), []);
+  assert.deepEqual(await users({ ...picker, query: "%" }), []);
   await ok("organization.member.profile.update", { userId: "Carol", title: "Account Executive" }, ada);
 
   const openGroup = await ok<{ id: string }>("organization.group.create", { name: "All Hands", email: "allhands@example.com" }, ada);
@@ -330,6 +337,19 @@ copilotScenario("BP50: unified address-book port, BP51/BP25 visibility, Other co
     "Grace Hopper,Grace,Hopper,Navy,Rear Admiral,\" =HYPERLINK(\"\"http://evil.invalid\"\")\",* myContacts ::: Pioneers,grace@navy.example,Work,+1 202 555 0111",
     "Linus Torvalds,Linus,Torvalds,Linux Foundation,Creator,\"  +1+2 formula\",Pioneers,linus@kernel.example,Mobile,+1 503 555 0122",
   ].join("\r\n");
+
+  const batch = { csv: googleCsv, departmentIds: [eng.id] };
+  assert.equal((await app.capability("contacts.external.import", { ...batch, commit: true }, carol)).status, 403);
+  const preview = await ok<{ pending: number; created: number }>("contacts.external.import", batch);
+  assert.equal(preview.pending, 2);
+  assert.equal(preview.created, 0);
+  const importedShared = await ok<{ created: number }>("contacts.external.import", { ...batch, commit: true });
+  assert.equal(importedShared.created, 2);
+  const repeatedShared = await ok<{ created: number; existing: number }>("contacts.external.import", { ...batch, commit: true });
+  assert.equal(repeatedShared.created, 0);
+  assert.equal(repeatedShared.existing, 2);
+  const sharedCsv = await ok<{ contacts: SharedExternalContact[] }>("contacts.external.list", { query: "grace@navy.example" });
+  assert.deepEqual(sharedCsv.contacts[0]?.departmentIds, [eng.id]);
 
   const importedGoogle = await ok<{ format: string; created: number; existing: number; labelsCreated: number }>(
     "contacts.csv.import", { csv: googleCsv }, carol,

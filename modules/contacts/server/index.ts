@@ -1415,6 +1415,54 @@ function contactCapabilities(options: {
     }),
 
     externalAdminOp({
+      ...write, id: "contacts.external.import", idempotent: false,
+      channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true,
+      acts: externalActs("create"),
+      description: "Preview or import up to 500 shared external contacts from Google or Outlook CSV. Preview is the default. Commit only after confirming the audience and counts. Existing addresses and repeated entries are skipped.",
+      input: object({
+        csv: { type: "string", minLength: 1, maxLength: MAX_CSV_BYTES },
+        departmentIds: { type: "array", maxItems: 32, items: identifier },
+        commit: { type: "boolean" },
+      }, ["csv"]),
+      output: object({
+        created: { type: "integer" }, existing: { type: "integer" }, pending: { type: "integer" },
+        sample: listOf(object({ name: { type: "string" }, email: { type: "string" } })),
+      }),
+    }, async (input, ctx) => {
+      const { entries } = readCsvContacts(String(input.csv));
+      if (!entries.length) throw new WorkspaceError("invalid_input", "No contact rows were recognized.");
+      const contacts = entries.map(entry => checkedExternalDetails({ ...entry.details, departmentIds: input.departmentIds as string[] | undefined }));
+      return repository.atomically(async store => {
+        const seen = new Set<string>();
+        const keys = (item: typeof contacts[number]) => [
+          ...item.emails.map(email => "email:" + fold(email)),
+          JSON.stringify([fold(item.name.full), item.emails.map(fold).sort(), item.phones.map(phone => phone.value).sort(), item.company]),
+        ];
+        for (const contact of await store.listExternal(ctx.workspace)) {
+          for (const key of keys(contact)) seen.add(key);
+        }
+        const fresh = contacts.filter(contact => {
+          const identity = keys(contact);
+          if (identity.some(key => seen.has(key))) return false;
+          for (const key of identity) seen.add(key);
+          return true;
+        });
+        if (input.commit === true) {
+          const ts = now();
+          for (const details of fresh) {
+            const id = randomUUID();
+            await store.saveExternal(ctx.workspace, { ...details, id, version: 1, createdBy: ctx.actor.id, createdAt: ts, updatedAt: ts });
+            await events.publish(ctx, "contacts.external.created", { id, version: 1 }, { subject: ctx.workspace });
+          }
+        }
+        return {
+          created: input.commit ? fresh.length : 0, existing: contacts.length - fresh.length, pending: input.commit ? 0 : fresh.length,
+          sample: fresh.slice(0, 5).map(item => ({ name: item.name.full, email: item.emails[0] ?? "" })),
+        };
+      });
+    }),
+
+    externalAdminOp({
       ...write, id: "contacts.external.create", idempotent: false,
       channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true,
       acts: externalActs("create"),

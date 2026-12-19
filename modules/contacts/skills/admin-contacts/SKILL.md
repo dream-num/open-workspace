@@ -28,8 +28,9 @@ Open Workspace {{version}}. Use this when an administrator manages organization-
 1. **Configure Other contacts auto-capture:** update `setting:contacts.otherContacts.autoCapture` via `capability:admin.setting.change` with the version read from `capability:admin.setting.list`.
 2. **Configure CardDAV synchronization:** update `setting:contacts.carddav.enabled` via `capability:admin.setting.change` to turn CardDAV on or off for the organization.
 3. **Create a shared external contact:** call `capability:contacts.external.create` with `contact` (`name`, `emails`, `phones`, `addresses`, optional `company`, `title`, `notes`, and optional `departmentIds` to scope visibility under department directory visibility).
-4. **Update a shared external contact:** read its current `version`, then call `capability:contacts.external.update` with `id`, `expectedVersion`, and updated `contact`.
-5. **Delete a shared external contact:** confirm with the administrator, then call `capability:contacts.external.delete` with `id` and `expectedVersion`.
+4. **Import a CSV:** use `capability:contacts.external.import` with `csv` and optional `departmentIds`. Preview first. Show the administrator the sample, counts and audience. Only after confirmation repeat the same input with `commit` set to true. Omitted departments share the contacts across the organization.
+5. **Update a shared external contact:** read its current `version`, then call `capability:contacts.external.update` with `id`, `expectedVersion`, and updated `contact`.
+6. **Delete a shared external contact:** confirm with the administrator, then call `capability:contacts.external.delete` with `id` and `expectedVersion`.
 
 ## Outside the workspace
 

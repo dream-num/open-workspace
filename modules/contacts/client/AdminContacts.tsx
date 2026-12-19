@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { askSecretary } from "@open-workspace/client-core/surface";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, Trash2 } from "@open-workspace/client-core/ui/icons";
@@ -12,8 +15,78 @@ interface DeptSummary {
   displayPath?: string;
 }
 
+interface ImportResult {
+  pending: number;
+  created: number;
+  existing: number;
+  sample: { name: string; email: string }[];
+}
+
+function ImportContacts({ departments, onClose, onDone }: {
+  departments: DeptSummary[]; onClose(): void; onDone(result: ImportResult): void;
+}) {
+  const t = useT();
+  const [csv, setCsv] = useState("");
+  const [department, setDepartment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState<ImportResult>();
+  async function read(file?: File) {
+    setPreview(undefined);
+    setCsv("");
+    setError("");
+    if (!file) return;
+    if (file.size > 512 * 1024) { setError(t("contacts.admin.csvLimit")); return; }
+    setBusy(true);
+    try { setCsv(await file.text()); }
+    catch { setError(t("contacts.admin.csvInvalid")); }
+    finally { setBusy(false); }
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !csv || preview?.pending === 0) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await callCapability<ImportResult>("contacts.external.import", {
+        csv, ...(department && { departmentIds: [department] }), commit: Boolean(preview),
+      });
+      if (preview) onDone(result);
+      else setPreview(result);
+    } catch (cause) { setError(preview ? errorText(cause) : t("contacts.admin.csvInvalid")); }
+    finally { setBusy(false); }
+  }
+  return <Modal className="ct-modal" labelledBy="ct-csv-title" onClose={() => { if (!busy) onClose(); }}>
+    <form onSubmit={submit}>
+      <h2 id="ct-csv-title">{t("contacts.admin.csv")}</h2>
+      <p className="ad-hint">{t("contacts.admin.csvLimit")}</p>
+      <fieldset className="ct-fields" disabled={busy}>
+        <label>{t("contacts.admin.csvFile")}<input type="file" accept=".csv,text/csv" onChange={event => void read(event.target.files?.[0])}/></label>
+        <label>{t("contacts.admin.csvAudience")}
+          <SelectControl value={department} onChange={event => { setDepartment(event.target.value); setPreview(undefined); }}>
+            <option value="">{t("contacts.admin.csvAll")}</option>
+            {departments.map(item => <option key={item.id} value={item.id}>{item.displayPath || item.name}</option>)}
+          </SelectControl>
+        </label>
+      </fieldset>
+      {preview && <div role="status">
+        <p>{t("contacts.admin.csvSummary", { count: preview.pending, duplicates: preview.existing })}</p>
+        <ul>{preview.sample.map((item, index) => <li key={index}>{item.name} {item.email}</li>)}</ul>
+      </div>}
+      {error && <p role="alert" className="ad-error">{error}</p>}
+      <div className="ad-actions">
+        <button type="button" className="ad-button" disabled={busy} onClick={onClose}>{t("contacts.cancel")}</button>
+        <button className="ad-button primary" disabled={busy || !csv || preview?.pending === 0} type="submit">{t(preview ? "contacts.admin.csvConfirm" : "contacts.admin.csvPreview")}</button>
+      </div>
+    </form>
+  </Modal>;
+}
+
 export default function AdminContacts() {
   const t = useT();
+  const models = useModelsConfigured();
+  const [importing, setImporting] = useState(false);
+  const [next, setNext] = useState<string>();
   const [contacts, setContacts] = useState<SharedExternalContact[]>([]);
   const [departments, setDepartments] = useState<DeptSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,14 +104,15 @@ export default function AdminContacts() {
   const [notes, setNotes] = useState("");
   const [deptIds, setDeptIds] = useState<string[]>([]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (after?: string) => {
     setLoading(true);
     try {
       const [ext, depts] = await Promise.all([
-        callCapability<{ contacts: SharedExternalContact[] }>("contacts.external.list", { limit: 100 }),
+        callCapability<{ contacts: SharedExternalContact[]; next?: string }>("contacts.external.list", { limit: 20, ...(after && { after }) }),
         callCapability<{ departments: DeptSummary[] }>("organization.department.list", {}).catch(() => ({ departments: [] })),
       ]);
-      setContacts(ext.contacts);
+      setContacts(current => after ? [...current, ...ext.contacts] : ext.contacts);
+      setNext(ext.next);
       setDepartments(depts.departments);
     } catch (cause) {
       setError(errorText(cause));
@@ -71,11 +145,17 @@ export default function AdminContacts() {
     setBusy(true);
     setError("");
     try {
+      const original = editing && editing !== "new" ? editing : undefined;
+      const emails = original?.emails.slice(1) ?? [];
+      const phones = original?.phones.slice(1) ?? [];
+      const firstPhone = original?.phones[0];
+      if (email.trim()) emails.unshift(email.trim());
+      if (phone.trim()) phones.unshift(firstPhone?.value === phone.trim() ? firstPhone : { value: phone.trim(), kind: firstPhone?.kind });
       const contact = {
-        name: { full: full.trim() },
-        emails: email.trim() ? [email.trim()] : [],
-        phones: phone.trim() ? [{ value: phone.trim() }] : [],
-        addresses: [],
+        name: { ...original?.name, full: full.trim() },
+        emails,
+        phones,
+        addresses: original?.addresses ?? [],
         ...(company.trim() ? { company: company.trim() } : {}),
         ...(jobTitle.trim() ? { title: jobTitle.trim() } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
@@ -123,7 +203,13 @@ export default function AdminContacts() {
         <h1>{t("contacts.admin.title")}</h1>
         <p className="ad-lead">{t("contacts.admin.lead")}</p>
       </div>
-      <button type="button" className="ad-button primary" onClick={() => openEditor("new")}><Plus size={16}/>{t("contacts.admin.create")}</button>
+      <div className="ad-actions">
+        <button type="button" className="ad-button primary" onClick={() => openEditor("new")}><Plus size={16}/>{t("contacts.admin.create")}</button>
+        <button type="button" className="ad-button" onClick={() => setImporting(true)}>{t("contacts.admin.csv")}</button>
+        {models && <button type="button" className="ad-button" onClick={() => askSecretary({
+          adminContext: { app: "admin", page: window.location.hash.split("/")[3] }, surfaceId: "#/admin/p/contacts.external", prompt: t("contacts.admin.askPrompt"),
+        })}>{t("contacts.admin.ask")}</button>}
+      </div>
     </header>
     {error && !editing && !deleting && <p className="ad-error" role="alert">{error}</p>}
     {notice && <p role="status" className="ct-notice">{notice}</p>}
@@ -143,6 +229,12 @@ export default function AdminContacts() {
       </div>
     )}
 
+    {next && <button className="ad-button" disabled={loading} type="button" onClick={() => void load(next)}>{t("contacts.admin.moreContacts")}</button>}
+    {importing && <ImportContacts departments={departments} onClose={() => setImporting(false)} onDone={result => {
+      setImporting(false);
+      setNotice(t("contacts.admin.csvDone", { count: result.created, duplicates: result.existing }));
+      void load();
+    }}/>}
     {editing && <Modal className="ct-modal" labelledBy="ct-admin-editor" onClose={() => { if (!busy) setEditing(null); }}>
       <form onSubmit={save}>
         <h2 id="ct-admin-editor">{t(editing === "new" ? "contacts.admin.create" : "contacts.admin.edit")}</h2>

@@ -26,6 +26,24 @@ The Google Cloud reference was a supplied 5118×2592 image. In image pixels, the
 
 At 1440×900 the workspace uses a 272 px rail, a 16 px end inset, a 4 px selection rule and a 20 px content radius. The shared surface and primary tokens keep the theme and organization colors. The [Google Admin measurements](#shell) supply the 40 px section rows and 14/20 px labels. Child rows start at 32 px to give wrapped labels room, with text at 56 and 76 px. The menu button frees the rail's space for wide tables. At 390×844 the same groups use the [phone drawer](#the-admin-console-on-a-phone) and 48 px minimum targets.
 
+### Organization and project navigation (ADM-01, ADM-02, ID-01, W15)
+
+The navigation rail and phone drawer identify the active organization and administration scope. The switcher uses active memberships from the session. Deployment administrators can also open the organization directory. Switching reloads Admin Home so a link to a member, group or department stays in its original organization. The server checks membership again before changing the session.
+
+Apps → Automation & projects → Projects controls who can create a project. The decision rights and type editors are absent from navigation, Home and search, including when governance is enabled. Existing authorized bookmarks still reach those settings under the same suite and privilege checks. Projects retains approval and outcome records.
+
+Manage shared drives opens Drive’s New shared drive dialog. The link is consumed on arrival so a reload after cancellation shows the list. An effective restriction on creating shared drives appears in place of the shortcut.
+
+### Settings panels and directory lookups (ADM-01, ADM-02, CHAT-072, SITE-12, BP50)
+
+Home summarizes the effective settings the administrator may read. The upload and document review cards link to their setting pages. A document worktree is the prerequisite for holding an agent's edits for review. The organization switch and the agent policy have separate owners.
+
+Mail, Chat and Notifications register their own panels. The selected panel has a URL, a heading and a short explanation. The shared tab list uses 48 px controls, scrolls horizontally within the page on a phone and reveals the selected tab on navigation. Setup choices use a 12 px gap and 16 px inset. The home summary uses two columns on phones. The controls and colors follow the console measurements below.
+
+Chat lists conversations without their members. Opening one fetches its roster in pages of 20. The mail picker searches active members by department, name or address and displays 20 results at a time. Sites searches the organization's untrashed Site files by name, independent of the owner's identity. Designating one transfers it to the organization's shared drive. Only published content is shown at the company home.
+
+Shared external contacts accept a Google Contacts or Outlook CSV. Administrators check the audience, counts and sample before confirming. Repeated addresses are skipped. The secretary shortcut is offered when a model is configured and follows the existing administration permissions.
+
 ### Finding and changing settings (ADM-01, ADM-02)
 
 Home lets an administrator collapse the setup checklist to reach the section cards. Search results identify each page’s section and each setting’s module. Apps › Overview filters services by their localized names. On pages with multiple settings, a separate filter matches the label, description or key. It reports the number of matches. Clearing an empty result returns focus to the filter. Filtering or searching the console preserves an unfinished edit. Escape cancels the edit and returns focus to Change.
@@ -143,7 +161,7 @@ Account › Data regions and Reporting › Operations were built with G9 on 2026
 At 390 px the facts table's first column narrows to 120px, the forms use one column, and each table scrolls inside itself; `tests/regions.spec.ts` checks that the document is no wider than the screen, in Chinese. That test was written and not run when this was recorded.
 ## Calls (R8)
 
-The **Apps → Mobile push** page uses the Admin console's existing credential cards, table and status controls. It shows the organization switch and each provider's configuration state. An administrator can edit write-only credentials, check the manufacturer call gateway without contacting a phone, and send a test notification to their own registered devices. An accepted provider receipt and an observed phone notification have separate [verification steps](../protocols/rtc/README.md).
+**Apps → Notifications → Mobile push** groups credentials by provider. Its diagnostics show APNs, FCM and configured providers, with the other channels available on demand. An administrator can edit write-only credentials, check the manufacturer call gateway without contacting a phone, and send a test notification to their own registered devices. An accepted provider receipt and an observed phone notification have separate [verification steps](../protocols/rtc/README.md).
 
 Apps › Calls was built with R8 on 2026-11-25. Google's console was **not opened** for it: the agent that built it had no browser, so Apps › Google Workspace › Google Meet was not captured at 1440×900 or 390×844 and no new measure was taken. It follows what was read of Google Meet's settings on 2026-11-23 ([Apps](#apps)) and the console's own tables, rows and buttons, already measured; whoever reviews the pull request puts the two side by side and records what differs.
 
@@ -178,7 +196,7 @@ Account › Cluster was built with N2 on 2026-11-25, for the deployment's admini
 
 ## Mail (E1)
 
-Admin › Apps › Mail (MAIL-010) is Mail's own settings page: rows of the console's measured settings ("A service's settings" below) above Mail's settings, which the console draws. Before a mail server is connected, a Status row says "Not configured" and three rows offer the ways on: the local test's command, an instance of the organization's own (the settings below), and a production instance by the deployment guide, disabled with the step that brings it (E5). Once connected: the status with "Test the connection" and each check's result, the address, the domains with the number of accounts, and in test mode the test mailboxes, with "Open in Web Mail" disabled until E2.
+Admin › Apps › Mail (MAIL-010) opens on connection status and setup choices. Domains links to domain verification and explains the separate DNS changes needed for delivery. External accounts explains Google and Microsoft consent and both servers required by the iCloud preset. Saving connection settings refreshes provider availability in place. Members authorize their own mailboxes in Mail. Mailboxes, Routing & security, Migration, Delivery and Mail server each have their own panel. The server panel keeps connection guidance and the local test command in a disclosure. Only account-related panels request address lists. The server still accepts calls without a panel for clients that need the full overview.
 
 Not measured: Gmail's page in Google's console (Apps › Google Workspace › Gmail, whose closed cards are listed under "Apps" below) was not captured or compared for E1, since the session that built it had no access to Google's products. Its sizes, colors and spacing are the console's measured ones, and the comparison is left to the review.
 

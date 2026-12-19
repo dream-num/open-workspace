@@ -79,6 +79,11 @@ test("a member given an admin role finds the pages the role reaches, and no othe
         if (role === "services" && href === "#/admin/p/copilot.agents") {
           await expect(page.getByRole("heading", { name: "Organization agents" })).toHaveCount(0);
         }
+        if (role === "services" && href === "#/admin/p/mail.settings") {
+          await page.getByRole("tab", { name: "Domains", exact: true }).click();
+          await expect(page.locator("main")).toContainText("Ask an administrator who manages domains");
+          await expect(page.locator('main a[href="#/admin/p/organization.domains"]')).toHaveCount(0);
+        }
       });
 
       await visit(page, `#/admin/p/${not[0]}`);

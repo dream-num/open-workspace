@@ -516,8 +516,8 @@ function MailUseAsEvidenceButton({ mailboxId, message }: { mailboxId: string; me
   );
 }
 
-function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpen, onToggleAiPanel, onReply, onReplyWithText, onDraftSaved, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, onBlockSender, back, labels, onMove, onLabel, onCreateLabel, changeStar, anchorHighlight, anchorBanner }: {
-  thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string; changeStar?: ChangeStar;
+function Conversation({ thread, targetMessage, mailbox, locale, assistant, timeZone, aiPanelOpen, onToggleAiPanel, onReply, onReplyWithText, onDraftSaved, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, onBlockSender, back, labels, onMove, onLabel, onCreateLabel, changeStar, anchorHighlight, anchorBanner }: {
+  thread: ThreadAnswer; targetMessage?: string; mailbox: Mailbox; locale: string; back: string; changeStar?: ChangeStar;
   assistant?: Availability; timeZone: string; aiPanelOpen: boolean; onToggleAiPanel: () => void;
   labels?: MailLabel[]; onMove: (to: MailMove) => void; onLabel: (label: string, on: boolean) => void; onCreateLabel: () => void;
   onReply: (message: MailMessage, all: boolean, initialText?: string, destination?: string) => void; onReplyWithText: (message: MailMessage, text: string) => void; onDraftSaved: (notice: string) => void;
@@ -528,6 +528,11 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
   anchorBanner?: AnchorBanner;
 }) {
   const t = useT();
+  const target = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // Direct message links can point well below the first message. Part anchors handle their own positioning.
+    if (targetMessage && targetMessage !== thread.messages[0]?.id) target.current?.scrollIntoView({ block: "start" });
+  }, [targetMessage, thread.id]);
   const last = thread.messages[thread.messages.length - 1];
   const groups = last?.groupAddresses ?? [];
   const canSend = mailbox.rights.sendAs;
@@ -564,7 +569,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
     {last && <ThreadAiTools key={`${mailbox.address}:${thread.id}:${last.id}`} mailbox={mailbox.address} message={last} canSend={canSend}
       assistant={assistant} timeZone={timeZone} panelOpen={aiPanelOpen} onTogglePanel={onToggleAiPanel}
       onReplyWithText={onReplyWithText} onDraftSaved={onDraftSaved}/>}
-    {thread.messages.map((message) => <section key={message.id} className="ml-message" aria-label={t("mail.web.messageFrom", { from: message.from })}>
+    {thread.messages.map((message) => <section key={message.id} ref={message.id === targetMessage ? target : undefined} className="ml-message" aria-label={t("mail.web.messageFrom", { from: message.from })}>
       <header>
         <PersonChip name={message.from} size={40} avatarOnly/>
         <div className="ml-message-who">
@@ -1464,6 +1469,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         {!listProblem && !(anchorBanner && !visibleThread) && place.message && !visibleThread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
         {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} assistant={status?.assistant} timeZone={readerZone}
           aiPanelOpen={aiPanel} onToggleAiPanel={() => setAiPanel((open) => !open)} changeStar={changeStar} back={back}
+          targetMessage={mailPath.startsWith("/mail/message/") && !place.anchor ? place.message : undefined}
           anchorHighlight={anchorHighlight} anchorBanner={anchorBanner}
           onReply={reply} onReplyWithText={(message, text) => reply(message, false, text)}
           onDraftSaved={(savedMsg) => { setNotice(savedMsg); loadFolders(); }}

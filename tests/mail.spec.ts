@@ -230,21 +230,27 @@ test("CAL-013: a task opens the original message in its mailbox and drops the su
     await setting(admin, "mail.native.secret", SECRET);
     for (const [user, address] of [[sender, ALICE], [receiver, BOB]]) await call(admin, "mail.admin.binding.set", { user, address, bound: true });
     const subject = "Supplier estimate " + Date.now();
-    await call(alice, "mail.message.send", { mailbox: ALICE, to: [BOB], subject, text: "Review the updated estimate." });
+    await call(bob, "mail.message.send", { mailbox: BOB, to: [ALICE], subject, text: "Previous estimate\n".repeat(90) });
+    const inbox = await call<{ messages: { id: string }[] }>(alice, "mail.message.search", { mailbox: ALICE, folder: "inbox", subject });
+    await call(alice, "mail.message.reply", { mailbox: ALICE, message: inbox.messages[0].id, text: "Review the updated estimate." });
     const { messages } = await call<{ messages: { id: string }[] }>(bob, "mail.message.search", { mailbox: BOB, folder: "inbox", subject });
-    const message = messages[0].id;
+    const thread = await call<{ messages: { id: string; text: string }[] }>(bob, "mail.thread.get", { mailbox: BOB, message: messages[0].id });
+    expect(thread.messages).toHaveLength(2);
+    const message = thread.messages[1].id;
+    expect(thread.messages[1].text).toContain("Review the updated estimate.");
     const task = await call<{ id: string }>(bob, "todos.item.create", {
       title: "Reply to the supplier", source: { type: "mail.mailbox", id: BOB, anchor: { kind: "message", id: message } },
     });
     item = task.id;
     await visit(bob, "#/tasks");
     const row = bob.locator(`[data-task-id="${item}"]`);
-    const link = row.getByRole("link", { name: subject });
+    const link = row.getByRole("link", { name: "Re: " + subject, exact: true });
     await expect(link).toHaveAttribute("href", `#/mail/message/${encodeURIComponent(message)}?mailbox=${encodeURIComponent(BOB)}`);
     await test.info().attach("mail-source", { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
-    await link.getByText(subject).click();
+    await link.getByText("Re: " + subject).click();
     await expect(bob.getByRole("heading", { name: subject, level: 2 })).toBeVisible();
-    await expect(bob.getByText("Review the updated estimate.", { exact: true })).toBeVisible();
+    const reply = bob.locator(".ml-message").filter({ hasText: "Review the updated estimate." });
+    await expect(reply.locator("header").first()).toBeInViewport();
     await test.info().attach("mail-return", { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await call(admin, "mail.admin.binding.set", { user: receiver, address: BOB, bound: false });
     await visit(bob, "#/tasks");

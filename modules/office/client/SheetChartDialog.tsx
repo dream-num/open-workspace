@@ -171,7 +171,7 @@ export function SheetChartDialog({ session, onClose }: EditorDialogProps & { ses
   return <Modal className="app-dialog office-chart-dialog" labelledBy="office-chart-title" onClose={() => { if (!busy) onClose(); }}>
     <div className="office-dialog-head">
       <div className="office-dialog-title">
-        <ChartColumn size={22} aria-hidden/>
+        <ChartColumn size={20} aria-hidden/>
         <h2 id="office-chart-title">{t("office.chart.dialogTitle")}</h2>
       </div>
       <button type="button" className="office-proofread-icon-btn" aria-label={t("workspace.close")} disabled={busy} onClick={onClose}>

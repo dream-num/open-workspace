@@ -942,6 +942,8 @@ export default {
   "flows.actionDescription.office.slide.narrate": "为幻灯片生成讲解词和配套语音。",
   "flows.actionDescription.office.slide.place": "将已经核对的单页草稿放入演示文稿。",
   "flows.actionDescription.office.slide.read": "按顺序读取演示文稿的各页及其内容。",
+  "flows.actionDescription.office.template.builtin.hidden": "查询当前用户不可见的内置模板，管理员也可查询自己移除的模板。",
+  "flows.actionDescription.office.template.org.cover": "读取指定版本的模板封面或查询生成进度。",
   "flows.actionDescription.office.template.org.list": "浏览组织模板库中可使用的模板。",
   "flows.actionDescription.office.template.org.use": "根据选定模板在云端硬盘创建文件。",
   "flows.actionDescription.office.tool.result": "查询后台文档任务的执行状态，成功后读取结果。",

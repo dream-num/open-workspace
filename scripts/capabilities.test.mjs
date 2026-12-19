@@ -54,7 +54,7 @@ test("Studio, agent and notification labels cover the installed registry in both
       for (const [field, schema] of Object.entries(input.properties ?? {})) {
         const target = driveTarget(id, field);
         if (id.startsWith("office.") && ["id", "file", "folder", "sources", "sample", "sourceFileId", "attachments"].includes(field)
-            && !["office.tool.result", "office.template.org.use"].includes(id)) assert.ok(target, `${id}.${field}`);
+            && !["office.tool.result", "office.template.org.use", "office.template.org.cover"].includes(id)) assert.ok(target, `${id}.${field}`);
         if (!target) continue;
         check(flows, driveLabel(target, field, key => key), target);
         assert.ok([schema.type].flat().includes("string") || schema.items?.type === "string", `${id}.${field}`);

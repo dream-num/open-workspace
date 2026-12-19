@@ -545,6 +545,8 @@ export default {
   "flows.event.office.sheet.chart.added": "表格图表已添加",
   "flows.event.office.sheet.imported": "电子表格已导入",
   "flows.event.office.slide.page.added": "幻灯片页面已添加",
+  "flows.event.office.template.type.changed": "模板类型已更改",
+  "flows.event.office.template.visibility.changed": "内置模板可见范围已更改",
   "flows.event.office.template.org.changed": "组织模板已更改",
   "flows.event.office.worktree.created": "工作副本已创建",
   "flows.event.office.worktree.discarded": "工作副本已丢弃",

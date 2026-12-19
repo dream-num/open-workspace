@@ -106,7 +106,7 @@ export function driveTarget(action: string, key: string): DriveTarget | undefine
   if (action.startsWith("office.board.")) return "board";
   if (action === "office.image.isolate") return "source";
   if (action === "office.export.get") return "exported";
-  if (action === "office.tool.result" || action === "office.template.org.use") return;
+  if (action === "office.tool.result" || action === "office.template.org.use" || action === "office.template.org.cover") return;
   return "office";
 }
 

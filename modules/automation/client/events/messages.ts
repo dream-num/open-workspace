@@ -545,6 +545,8 @@ export default {
   "flows.event.office.sheet.chart.added": "Chart added",
   "flows.event.office.sheet.imported": "Spreadsheet imported",
   "flows.event.office.slide.page.added": "Slide page added",
+  "flows.event.office.template.type.changed": "Template type changed",
+  "flows.event.office.template.visibility.changed": "Built-in template visibility changed",
   "flows.event.office.template.org.changed": "Organization template changed",
   "flows.event.office.worktree.created": "Working copy created",
   "flows.event.office.worktree.discarded": "Working copy discarded",

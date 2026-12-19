@@ -6,6 +6,8 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 ## Installed
 
+Projects loads [Sigma 3.0.2](https://www.npmjs.com/package/sigma/v/3.0.2), [React Sigma 5.0.6](https://www.npmjs.com/package/@react-sigma/core/v/5.0.6), [Graphology 0.26.0](https://www.npmjs.com/package/graphology/v/0.26.0), [Graphology Layout 0.6.1](https://www.npmjs.com/package/graphology-layout/v/0.6.1) and [Graphology Types 0.24.8](https://www.npmjs.com/package/graphology-types/v/0.24.8) for interactive large relationship graphs. All are MIT licensed. The browser loads the renderer on demand. Small graphs and the accessible list work without WebGL.
+
 Copilot uses [remark-math 6.0.0](https://www.npmjs.com/package/remark-math/v/6.0.0) for Markdown math delimiters, [Temml 0.14.1](https://www.npmjs.com/package/temml/v/0.14.1) for browser MathML and [Dagre 1.1.8](https://www.npmjs.com/package/@dagrejs/dagre/v/1.1.8) to position diagram nodes. These MIT libraries let the client typeset formulas without web fonts and draw graphs with its own controls. The renderers load on demand. New transitive packages are @dagrejs/graphlib 2.2.4, mdast-util-math 3.0.0, micromark-extension-math 3.1.0, unist-util-remove-position 5.0.0, @types/katex 0.16.8, katex 0.16.47 and commander 8.3.0 (MIT).
 
 Copilot loads [refractor 5.0.0](https://www.npmjs.com/package/refractor/v/5.0.0) (MIT) for syntax highlighting in answers. It provides syntax trees without attaching a document-wide highlighter or rendering HTML strings. The browser fetches the selected grammars with the renderer on demand (21.82 kB gzip). The new transitive packages are hastscript 9.0.3, hast-util-parse-selector 4.0.0 and @types/prismjs 1.26.6 (all MIT).

@@ -197,7 +197,10 @@ export interface FormCoverContent {
   title: string;
   accentColor: string;
   backgroundColor: string;
-  questions: { title: string; type: string; required: boolean }[];
+  headerArtwork?: string;
+  headerImageData?: string;
+  headerPosition?: { x: number; y: number };
+  questions: { title: string; type: string; required: boolean; options?: string[]; scale?: number }[];
 }
 
 /** HTTP endpoints of the optional renderer, relative to WORKSPACE_COVERS_URL (T5). */

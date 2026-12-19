@@ -266,7 +266,7 @@ async function checkTaskActions(page: Page, browser: Browser, phone: boolean) {
       await expect(draft).toHaveValue("Keep my draft");
       if (shared) {
         await expect(page.locator(".ch-task-row", { hasText: title })).toBeVisible();
-        await page.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
+        await page.locator(".ch-tasks").getByRole("button", { name: "Close", exact: true }).click();
       }
       const created = (await tasks(page)).find(item => item.title === title)!;
       expect(created.list).toBe(shared ? "space:" + room : "primary:ada");
@@ -390,6 +390,17 @@ test("AGH-231: only the assignee can accept a private assignment from its task c
     await expect(source).toHaveAttribute("href", "#/chat/c/" + space.id + "/m/" + message);
     await source.click();
     await expect(invitation).toBeVisible();
+
+    // Declining returns the open task to its original owner on the shared board (CAL-012).
+    const second = await call<{ id: string }>(page, "todos.item.create", { list, title: "Review the release notes", proposed: true });
+    await call(page, "todos.item.assign", { item: second.id, to: "bob" });
+    const visibleToGrace = async () => (await call<{ items: { id: string; owner: { id: string } }[] }>(grace, "chat.todos.board", { conversation: space.id }))
+      .items.find(item => item.id === second.id);
+    expect(await visibleToGrace()).toBeUndefined();
+    await bob.locator(".ch-conversation-head").getByRole("button", { name: "任务", exact: true }).click();
+    await bob.getByRole("button", { name: "忽略", exact: true }).click();
+    await expect.poll(async () => (await visibleToGrace())?.owner.id).toBe("ada");
+    await test.info().attach("task-declined-zh", { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
   } finally {
     await grace.close();
     await bob.close();
@@ -457,6 +468,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await gracePanel.getByLabel("Details").fill("Review delivery dates");
       await gracePanel.getByLabel("Due date").fill(friday);
       await gracePanel.getByLabel("Assign to a member").selectOption("bob");
+      await expect(gracePanel.getByText(/Private while pending/)).toBeVisible();
+      await test.info().attach(`task-assign-${viewport.width}`, { body: await grace.screenshot({ animations: "disabled" }), contentType: "image/png" });
       const assigning = grace.waitForRequest(api("todos.item.assign"));
       const release = Promise.withResolvers<void>();
       await grace.route(api("todos.item.assign"), async route => {

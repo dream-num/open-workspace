@@ -814,7 +814,7 @@ export default {
   "chat.tooLong": "消息将超出字数限制。",
   "chat.tasks.new": "创建任务",
   "chat.tasks.spaceHint": "此空间的所有成员都能看到这项任务。",
-  "chat.tasks.invitationHint": "接收前，仅你和指定的负责人可见。",
+  "chat.tasks.invitationHint": "待确认时仅双方可见。对方接受或拒绝后，空间内所有成员都能看到这项任务。",
   "chat.tasks.personalHint": "任务会保存到「我的任务」，不会发送到当前会话。",
   "chat.tasks.column": "标题",
   "chat.tasks.notes": "详情",

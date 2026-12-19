@@ -811,7 +811,7 @@ export default {
   "chat.tooLong": "The message would exceed the character limit.",
   "chat.tasks.new": "Create task",
   "chat.tasks.spaceHint": "Everyone in this space can see this task.",
-  "chat.tasks.invitationHint": "Only you and the assignee can see this task until they accept.",
+  "chat.tasks.invitationHint": "Private while pending. Everyone in this space can see the task once the assignee accepts or declines.",
   "chat.tasks.personalHint": "This task will be saved to My Tasks without posting to the chat.",
   "chat.tasks.column": "Title",
   "chat.tasks.notes": "Details",

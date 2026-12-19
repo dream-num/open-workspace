@@ -93,6 +93,33 @@ export function incompleteEvidence(source: Row) {
     || source.next != null || source.nextCursor || source.hasMore);
 }
 
+/** A single declarative field in a named skill can be quoted after two authorized
+ * reads. Never interpret instructions, linked flows, partial pages or ambiguous names. */
+export function skillLookup(prompt: string) {
+  const request = /^what (?:is the )?([a-z][a-z -]{0,48}) (code|id|reference) (?:is (?:specified|listed) )?in the ([a-z][a-z -]{0,48}) skill\?$/i.exec(prompt.trim());
+  if (!request || request[1].toLowerCase() !== request[3].toLowerCase()) return;
+  const [, , field, name] = request;
+  let selected: string | undefined;
+  return (source: string, items: string[]) => {
+    if (source === "skills") {
+      selected = undefined;
+      try {
+        const entries = items.map(item => JSON.parse(item)).filter(item => item.name?.toLowerCase() === name.toLowerCase());
+        const entry = entries[0];
+        if (entries.length === 1 && !entry.linkedFlow && typeof entry.source === "string" && entry.source.startsWith("skill/")) selected = entry.source;
+      } catch { /* Incomplete records are not evidence. */ }
+      return;
+    }
+    if (source !== selected || items.length !== 1) return;
+    const item = items[0].trim();
+    const block = /\n<skills>\n<skill name="([a-z -]+)">\nWhen it applies: [^\n]*\n\n([^\n]+)\n<\/skill>\n<\/skills>$/i.exec(item);
+    if (block && block[1].toLowerCase() !== name.toLowerCase()) return;
+    const literal = /^(?:for (?:a |the )?([a-z -]+?)(?: check)?, )?(?:the )?(code|id|reference)(?: is|:) ([a-z0-9_-]{2,64})\.?$/i.exec(block?.[2] ?? item);
+    if (literal && (!literal[1] || literal[1].toLowerCase() === name.toLowerCase()) && literal[2].toLowerCase() === field.toLowerCase()
+      && /\d/.test(literal[3])) return literal[3];
+  };
+}
+
 export function exactResult(prompt: string, capability: string, result: unknown, filename?: string, input?: unknown) {
   if (!result || typeof result !== "object") return;
   const source = result as Row;

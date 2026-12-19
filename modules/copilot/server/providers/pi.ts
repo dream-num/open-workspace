@@ -1,7 +1,7 @@
 import { findParameters, readParameters, readPage, READ_CONTEXT, toolPage, type ContextPage, type ToolSearch } from "@open-workspace/server-core/agent-access";
 import { answerBody } from "@open-workspace/copilot-contracts";
 import { namedCell, namedCellResult } from "../sheet-selection.ts";
-import { verifiedLink } from "../search-evidence.ts";
+import { skillLookup, verifiedLink } from "../search-evidence.ts";
 import { copilotMessages } from "../run-messages.ts";
 import { pageResults } from "../context-pages.ts";
 import { materialBudget, preservesFigures, requestCost, textCost } from "@open-workspace/server-core/models";
@@ -611,6 +611,8 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       const cell = !task.requireReadback && !task.sourceRead && !task.authorizeSources && !task.linkEvidence && !task.searchReadback
         && tools.some(tool => tool.name === "office_sheet_read" && tool.capability === "office.sheet.read" && tool.effect === "none")
         ? namedCell(task.prompt) : undefined;
+      const lookup = sources?.skills && task.use === "copilot.chat" && !task.requireReadback && !task.sourceRead
+        && !task.authorizeSources && !task.linkedFlow && !task.linkEvidence && !task.searchReadback ? skillLookup(task.prompt) : undefined;
       const verified = new Map<string, string>();
       const pending = new Map<string, number>();
       const required = new Set<string>();
@@ -640,6 +642,10 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         async execute(call, params) {
           const input = params as ContextPage;
           const page = await readPage(sources, input);
+          if (lookup && !pending.size && !input.offset && input.from === undefined && input.until === undefined && page.items && page.next === undefined) {
+            const value = lookup(input.source, page.items);
+            if (value) verified.set(call, value);
+          }
           if (page.items?.length && pending.get(input.source) === (input.offset ?? 0) &&
               !input.query && input.from === undefined && input.until === undefined) {
             required.add(call);

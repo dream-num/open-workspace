@@ -63,6 +63,23 @@ test("a skill directory keeps its retrieval instructions without advertising abs
   assert.doesNotMatch(reader.description, /UTC|find_workspace_tools|settings/);
 });
 
+test("a skill literal needs a unique directory match and a complete, unambiguous body", async () => {
+  for (const variant of ["plain", "ambiguous", "exception", "unlisted"]) {
+    const read = (source: string) => ({ toolCalls: [{ name: "read_workspace_context", id: source, input: { source } }] });
+    const { models, asked } = scriptedModels([read("skills"), read("skill/a"), { text: "Review needed" }]);
+    const entry = { text: JSON.stringify({ name: "Release", source: "skill/a" }) };
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "What is the release ID in the Release skill?", use: "copilot.chat", maxTurns: 4, context,
+      initialTools: [], contextSources: {
+        skills: async () => variant === "unlisted" ? [] : variant === "ambiguous" ? [entry, entry] : [entry],
+        "skill/a": async () => [{ text: "The ID is ALPHA-01." + (variant === "exception" ? " Except today." : "") }],
+      },
+    }, [], recorder().hooks).done;
+    assert.equal(result.answer, variant === "plain" ? "ALPHA-01" : "Review needed");
+    assert.equal(asked.length, variant === "plain" ? 2 : 3);
+  }
+});
+
 test("a selected worksheet binds identifiers before checks and never accepts a different target", async () => {
   const selectedSheet = { id: "book", sheet: "Sales", sheetId: "native" };
   const tool: AgentTool = {

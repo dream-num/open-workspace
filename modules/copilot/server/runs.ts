@@ -2606,8 +2606,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               }).join("\n\n");
             },
           }),
-          historyTopic, contextSources: pages, history: history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
-          prompt: historyTopic ? prompt + "\nQuote the common sentence verbatim, without adding details." : recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses."
+          historyTopic, contextSources: pages, history: historyTopic ? [{ prompt: historyTopic, answer: previous[0].answer }] : history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
+          prompt: historyTopic ? prompt + "\nAll prior entries share the same statement. Quote only that statement verbatim." : recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses."
             : (setup || meeting) && provider.toolDiscovery && !search ? prompt + "\nIf details are missing, ask one short question naming the task and essential inputs only. Omit greetings, examples and defaults." : prompt,
           ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
           onModelSource: (src) => { live.modelSource = src; },

@@ -65,7 +65,9 @@ test("an administrator sees the cluster, makes a token for a media machine that 
   await expect(page.getByText(/owj_/)).toHaveCount(0);
   await row.getByRole("button", { name: "Revoke the token for media" }).click();
   await expect(row).toContainText("Revoked");
-  await expect(row.getByRole("button")).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Revoke the token for media" })).toHaveCount(0);
+  await row.locator(".pc-trigger").hover();
+  await expect(row.locator(".pc-popup")).toBeInViewport();
 });
 
 test("the cluster page fits a phone", async ({ page }) => {

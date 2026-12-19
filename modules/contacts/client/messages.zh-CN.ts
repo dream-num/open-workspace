@@ -129,6 +129,7 @@ export default {
   "contacts.merged": "联系人已合并。",
   "contacts.back": "返回联系人列表",
   "contacts.details": "联系人详情",
+  "contacts.preview": "查看{name}的名片",
   "contacts.source": "来源",
   "contacts.personal": "个人通讯录",
   "contacts.vcard": "导入的 vCard",

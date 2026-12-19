@@ -633,7 +633,7 @@ export default function Contacts({ app, route }: AppPageProps) {
                 const titleCompany = [row.title, row.company].filter(Boolean).join(", ");
                 return <div key={row.id} className="ct-list-row ct-frequent-row">
                   <span className="ct-name">
-                    <PersonName id={row.saved ? `contact:${row.id}` : `other:${row.id}`} entry={{ name: row.name, picture: row.photo }} label={row.name} defer>
+                    <PersonName id={row.saved ? `contact:${row.id}` : `other:${row.id}`} entry={{ name: row.name, picture: row.photo }} label={t("contacts.preview", { name: row.name })} defer>
                       <span className="ct-avatar">{row.photo ? <img alt="" src={row.photo}/> : initials(row.name)}</span>
                     </PersonName>
                     {row.saved

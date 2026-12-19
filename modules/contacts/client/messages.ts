@@ -126,6 +126,7 @@ export default {
   "contacts.merged": "Contacts merged.",
   "contacts.back": "Back to contacts",
   "contacts.details": "Contact details",
+  "contacts.preview": "View contact card for {name}",
   "contacts.source": "Source",
   "contacts.personal": "Personal address book",
   "contacts.vcard": "Imported vCard",

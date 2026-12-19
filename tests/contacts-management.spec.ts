@@ -63,6 +63,9 @@ test("BP50: personal contact selection, recovery, editing and compact navigation
 
     await page.locator(".ct-sidebar").getByRole("button", { name: "Frequently contacted", exact: true }).click();
     await expect(page.getByRole("button", { name: "Alex Morgan", exact: true })).toBeVisible();
+    await button("View contact card for Alex Morgan").hover();
+    await expect(page.locator(".pc-popup")).toContainText("Alex Morgan");
+    await page.keyboard.press("Escape");
     await expect(page.getByText("alex@example.net", { exact: true })).toBeVisible();
 
     await page.locator(".ct-sidebar").getByRole("button", { name: "My contacts", exact: true }).click();

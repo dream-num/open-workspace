@@ -1,123 +1,9 @@
-import { useMemo, useRef, useState, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { NewMark } from "@open-workspace/client-core/shell";
-import { CircleChevronDown } from "@open-workspace/client-core/ui/icons";
-import { formTemplates, localizeStarter, type FormQuestion, type FormTemplateDefinition, type FormTheme } from "@open-workspace/forms-contracts";
-
-// Resolve a stored key only against bundled assets. The browser loads an image when it is displayed.
-const images = import.meta.glob<string>("./headers/*.webp", { eager: true, query: "?url&no-inline", import: "default" });
-
-function artwork(theme: FormTheme) {
-  if (theme.headerImageUrl || !theme.headerArtwork) return;
-  return images[`./headers/${theme.headerArtwork}.webp`];
-}
-
-function templateName(template: FormTemplateDefinition) {
-  return translateText(`forms.template.form.${template.id}.name`, template.name);
-}
-
-export function FormArtwork({ theme }: { theme: FormTheme }) {
-  const src = artwork(theme);
-  return src ? <img className="fm-header-art" src={src} alt="" /> : null;
-}
-
-export function ArtworkPicker({ theme, onChange }: { theme: FormTheme; onChange: (theme: FormTheme) => void }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const current = artwork(theme);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const choose = (headerArtwork: FormTheme["headerArtwork"]) => {
-    onChange({ ...theme, headerImageUrl: "", headerArtwork });
-    setOpen(false);
-    trigger.current?.focus();
-  };
-  return (
-    <div className="fm-col">
-      <div className="fm-row">
-        <button ref={trigger} type="button" className="fm-btn fm-btn-pill" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {current ? t("forms.builder.changeArt") : t("forms.builder.chooseArt")}
-        </button>
-        {current && (
-          <button type="button" className="fm-btn" onClick={() => choose(null)}>
-            {t("forms.builder.removeArt")}
-          </button>
-        )}
-      </div>
-      {open && (
-        <div className="fm-art-picker">
-          {formTemplates.map((template) => (
-            <button
-              type="button"
-              key={template.id}
-              title={templateName(template)}
-              aria-pressed={current === artwork(template.theme)}
-              onClick={() => choose(template.id)}
-            >
-              <img src={artwork(template.theme)} alt={templateName(template)} loading="lazy" />
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function PreviewAnswer({ question }: { question: FormQuestion }) {
-  if (question.type === "rating" || question.type === "linear_scale") {
-    const stars = question.type === "rating";
-    const count = stars ? question.ratingMax ?? 5 : (question.scaleMax ?? 5) - (question.scaleMin ?? 1) + 1;
-    return (
-      <span className="fm-mini-scale">
-        {Array.from({ length: count }, (_, i) => stars
-          ? <span key={i}>★</span>
-          : <span className="fm-mini-radio" key={i} />)}
-      </span>
-    );
-  }
-  if (question.type === "dropdown") {
-    return (
-      <span className="fm-mini-options fm-mini-select">
-        <span>{question.options?.[0]?.label}</span>
-        <CircleChevronDown size={14} />
-      </span>
-    );
-  }
-  if (question.options?.length) {
-    return (
-      <span className="fm-mini-options">
-        {question.options.slice(0, 2).map((option) => (
-          <span key={option.id}>
-            <span className={question.type === "checkboxes" ? "fm-mini-checkbox" : "fm-mini-radio"} />
-            {option.label}
-          </span>
-        ))}
-      </span>
-    );
-  }
-  return <span className="fm-mini-line" />;
-}
-
-function TemplatePreview({ template, name }: { template: FormTemplateDefinition; name: string }) {
-  // Match the saved form cover: title and first two questions in the first section.
-  const questions = template.questions.filter((question) => question.sectionId === template.sections[0].id).slice(0, 2);
-  return (
-    <div className="fm-template-preview" aria-hidden="true">
-      <div className="fm-mini-page">
-        <img src={artwork(template.theme)} alt="" loading="lazy" />
-        <div className="fm-mini-title">{name}</div>
-        {questions.map((question) => (
-          <div className="fm-mini-question" key={question.id}>
-            <div>
-              <span>{question.title}</span>
-              {question.required && <span className="fm-mini-required">*</span>}
-            </div>
-            <PreviewAnswer question={question} />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
+import { formTemplates, localizeStarter, type FormTemplateDefinition } from "@open-workspace/forms-contracts";
+import { templateName } from "./artwork";
+import { TemplatePreview } from "./TemplatePreview";
 
 const featured = ["event-registration", "customer-feedback", "expense-request", "knowledge-quiz", "employee-pulse"];
 
@@ -177,7 +63,7 @@ export function TemplateGallery({ busy, onBlank, onCreate }: {
               disabled={busy}
               onClick={() => onCreate(tpl.id, name)}
             >
-              <TemplatePreview template={tpl} name={name} />
+              <div className="fm-template-preview"><TemplatePreview template={tpl} /></div>
               <span className="fm-template-title">{name}</span>
               <span className="fm-template-sub">{t("forms.gallery.summary", { category, count: tpl.questions.length })}</span>
             </button>

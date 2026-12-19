@@ -192,9 +192,10 @@ test("an open Sites list follows the saved home revision", async ({ page, reques
   expect(saved.headers()["x-cover-revision"]).toBe(String(version + 1));
 });
 
-test("Forms and Drive show the same persisted image after a question is edited", async ({ page, context, request }) => {
+test("Forms and Drive show the same persisted image after a question or header is edited", async ({ page, context, request }) => {
+  test.setTimeout(90_000);
   const create = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
-    title: "Equipment request cover", templateId: "event-registration",
+    title: "Event registration", templateId: "event-registration",
   } });
   expect(create.ok()).toBe(true);
   const form = await create.json();
@@ -226,16 +227,44 @@ test("Forms and Drive show the same persisted image after a question is edited",
   await expect.poll(() => pixels(formImage)).not.toBe("");
   const before = await pixels(formImage);
   await expect.poll(() => pixels(driveImage)).toBe(before);
+  const template = page.getByRole("button", { name: /Event registration/ }).locator(".fm-template-preview");
+  await template.locator("img").evaluate((img: HTMLImageElement) => img.decode());
+  // Compare the actual crops, allowing for the WebP encoder and different system fonts.
+  const preview = await template.screenshot();
+  const difference = await formImage.evaluate(async (img: HTMLImageElement, data) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 80;
+    canvas.height = 60;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0, 80, 60);
+    const saved = ctx.getImageData(0, 0, 80, 60).data;
+    const gallery = document.createElement("img");
+    gallery.src = data;
+    await gallery.decode();
+    ctx.drawImage(gallery, 1, 1, gallery.width - 2, gallery.height - 2, 0, 0, 80, 60);
+    const shown = ctx.getImageData(0, 0, 80, 60).data;
+    return [0, 20].map((row, i) => {
+      const from = row * 80 * 4;
+      const to = i ? saved.length : 20 * 80 * 4;
+      let distance = 0;
+      for (let n = from; n < to; n++) distance += Math.abs(saved[n] - shown[n]);
+      return distance / (to - from);
+    });
+  }, "data:image/png;base64," + preview.toString("base64"));
+  expect(difference[0]).toBeLessThan(20);
+  expect(difference[1]).toBeLessThan(15);
+  await test.info().attach("template-and-saved-form", { contentType: "image/png", body: await page.screenshot() });
 
   const questions = form.questions.map((q: { title: string }, i: number) => i ? q : { ...q, title: "Department and contact" });
   const changed = await request.post("/workspace-api/capabilities/forms.form.update", { data: {
     id: form.id, expectedVersion: form.version, questions,
   } });
   expect(changed.ok()).toBe(true);
-  await expect.poll(async () => {
+  const expectRefresh = (previous: string) => expect.poll(async () => {
     const current = await pixels(formImage);
-    return Boolean(current && current !== before && current === await pixels(driveImage));
+    return Boolean(current && current !== previous && current === await pixels(driveImage));
   }, { timeout: 30_000 }).toBe(true);
+  await expectRefresh(before);
   const saved = await request.get(url);
   expect(saved.headers()["x-cover-revision"]).toBe(String(form.version + 1));
   expect(await saved.body()).not.toEqual(await initial.body());
@@ -243,4 +272,9 @@ test("Forms and Drive show the same persisted image after a question is edited",
   await Promise.all([page.reload(), drive.reload()]);
   await expect.poll(() => pixels(formImage)).toBe(after);
   await expect.poll(() => pixels(driveImage)).toBe(after);
+  await tool(request, "forms_form_update", { id: form.id, theme: { headerArtwork: null, headerImageData: "data:image/png;base64," + png.toString("base64") } });
+  await expectRefresh(after);
+  const custom = await pixels(formImage);
+  await tool(request, "forms_form_update", { id: form.id, theme: { headerImageData: null } });
+  await expectRefresh(custom);
 });

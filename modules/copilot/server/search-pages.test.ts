@@ -16,6 +16,19 @@ test("a precise request binds the publisher and subject independently of the sea
   assert.equal(read("Title: Index\nURL: https://atlas.example/\n" + page.url + "\n\n---\n\nTitle: Transit maps\nURL: " + page.url), page.url);
 });
 
+test("numbered publications prefer an exact version and recognize a matching series masthead", () => {
+  const title = "Atlas Map Series (AMS) 2.1";
+  const subject = pageIntent("Find the official atlas.example page for " + title + ". Return only its URL.")!;
+  const url = "https://atlas.example/guide/AMS21/";
+  const official = { title: "Atlas https://atlas.example " + title, url };
+  const match = (results: unknown[]) => matchingPage(subject, { outsideOrg: true, data: { results } });
+  assert.equal(match([{ title, url: "https://atlas.example/guide/ams" }, official]), url);
+  assert.equal(match([{ ...official, excerpts: ["# Atlas Map Series\n# " + title] }]), url);
+  assert.equal(match([{ ...official, excerpts: ["# Another Guide\n# " + title] }]), undefined);
+  assert.equal(match([{ ...official, url: url + "?campaign=123" }]), undefined);
+  assert.equal(match([{ ...official, title: "Atlas https://other.example " + title }]), undefined);
+});
+
 test("related pages, snippets, conflicting headings, ambiguous publishers and failures cannot resolve the request", () => {
   assert.equal(read({ results: [index], query: page }), undefined);
   assert.equal(read({ results: [page, { ...page, url: "https://atlas.org/maps" }] }), undefined);

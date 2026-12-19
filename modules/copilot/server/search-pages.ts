@@ -39,6 +39,24 @@ function pages(data: unknown): Page[] {
     && !incompleteEvidence(item));
 }
 
+/** A numbered publication may put its acronym before or after its title.
+ * Require the complete number in the last path segment, including minor versions. */
+function publication(title: string, path: string) {
+  const id = /(?:^| )([a-z]{2,}) (\d+(?: \d+)*)(?: |$)/.exec(title);
+  const slug = /^([a-z]{2,})[-_]?(\d+)$/.exec(path.toLowerCase());
+  if (id && slug && slug[1] === id[1] && slug[2].replace(/^0+/, "") === id[2].replaceAll(" ", "").replace(/^0+/, "")) return id[1];
+}
+
+function conflictingHeadings(text: string, title: string, subject: string, acronym?: string) {
+  const headings = [...text.matchAll(/^#\s+(.+)$/gm)].map(match => words(match[1]));
+  return headings.some((heading, index) => {
+    if (heading === title || heading === subject) return false;
+    // Some publishers prepend the series masthead above the individual publication.
+    const initials = heading.split(" ").map(word => word[0]).join("");
+    return !(index === 0 && acronym && initials === acronym && headings[1] === subject);
+  });
+}
+
 /** A single dedicated result wins. Never construct, shorten or follow an untrusted URL. */
 export function matchingPage(intent: NonNullable<ReturnType<typeof pageIntent>>, source: unknown) {
   const row = source as Row;
@@ -52,19 +70,19 @@ export function matchingPage(intent: NonNullable<ReturnType<typeof pageIntent>>,
     const host = url.hostname.replace(/^www\./, "");
     const [label, suffix, extra] = host.split(".");
     if (host !== intent.publisher && !(label === intent.publisher && suffix && !extra)) continue;
-    const title = words(page.title);
+    // A provider may prefix the title with the publisher and its exact origin.
+    const prefix = /^[a-z0-9-]+ (https:\/\/[^\s/]+)\/? (.+)$/i.exec(page.title);
+    const title = words(prefix && prefix[1] === url.origin ? prefix[2] : page.title);
     const publisher = words(intent.publisher);
     if (title !== intent.title && title !== publisher + " " + intent.title && title !== intent.title + " " + publisher) continue;
-    if (Array.isArray(page.excerpts) && page.excerpts.some(text => {
-      if (typeof text !== "string") return false;
-      for (const [, heading] of text.matchAll(/^#\s+(.+)$/gm)) {
-        if (words(heading) !== intent.title && words(heading) !== title) return true;
-      }
-      return false;
-    })) continue;
+    const path = url.pathname.split("/").filter(Boolean).at(-1) ?? "";
+    const series = publication(intent.title, path);
+    if (series && (url.search || url.hash)) continue;
+    if (Array.isArray(page.excerpts) && page.excerpts.some(text =>
+      typeof text === "string" && conflictingHeadings(text, title, intent.title, series))) continue;
     hosts.add(host);
     matches.add(page.url);
-    if (words(url.pathname.split("/").filter(Boolean).at(-1) ?? "") === intent.title) specific.add(page.url);
+    if (series || words(path) === intent.title) specific.add(page.url);
   }
   const best = specific.size ? specific : matches;
   if (hosts.size === 1 && best.size === 1) return [...best][0];

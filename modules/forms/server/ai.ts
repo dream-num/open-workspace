@@ -423,9 +423,18 @@ export async function summarizeResponsesWithModel(
   // The model classifies local ids. Only the server knows each answer's
   // multiplicity and retrieves quotes from the scrubbed source.
   const rows = corpus.flatMap(({ question, snippets }) => {
-    const counts = new Map<string, number>();
-    for (const answer of snippets) counts.set(answer, (counts.get(answer) ?? 0) + 1);
-    return [...counts].map(([answer, count]) => ({ question, answer, count }));
+    // A trailing case reference after a complete sentence identifies the submission.
+    // Keep the references and original quotes distinct from the feedback being classified.
+    const groups = new Map<string, string[]>();
+    for (const answer of snippets) {
+      const body = answer.replace(/(?<=[.!?])\s+(?:ticket|case|ref(?:erence)?)\s+#?\d+\s*$/i, "");
+      const group = groups.get(body) ?? [];
+      group.push(answer);
+      groups.set(body, group);
+    }
+    return [...groups].map(([body, originals]) => ({
+      question, answer: originals.length === 1 ? originals[0] : body, count: originals.length, originals,
+    }));
   });
   const overviews: string[] = [];
   const allThemes = new Map<string, { theme: string; count: number; examples: string[] }>();
@@ -468,7 +477,10 @@ export async function summarizeResponsesWithModel(
         used.add(id);
         const row = group[id - 1];
         theme.count += row.count;
-        if (theme.examples.length < 5 && !theme.examples.includes(row.answer)) theme.examples.push(row.answer);
+        for (const quote of row.originals) {
+          if (theme.examples.length === 5) break;
+          if (!theme.examples.includes(quote)) theme.examples.push(quote);
+        }
       }
       if (theme.count) allThemes.set(key, theme);
     }

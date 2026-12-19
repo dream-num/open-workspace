@@ -221,6 +221,18 @@ test("option suggestions exclude existing and repeated labels without changing t
   assert.deepEqual(await suggestOptionsWithModel(modelReturning({ options: ["bus"] }), ctx, form, "q1"), []);
 });
 
+test("reference tags retain original quotes and weights while inline numbers remain distinct", async () => {
+  const form = { title: "Survey", questions: [{ id: "q", title: "Feedback", type: "paragraph" }] } as unknown as FormDefinition;
+  const texts = ["Slow. Ticket 111", "Slow. Ticket 112", "See ticket 111", "See ticket 112"];
+  const responses = texts.map(q => ({ answers: { q } })) as unknown as FormResponseView[];
+  const models = modelReturning({ overview: "Issues", themes: [
+    { theme: "Speed", answers: [1] }, { theme: "First", answers: [2] }, { theme: "Second", answers: [3] },
+  ] });
+  const { themes } = await summarizeResponsesWithModel(models, ctx, form, responses);
+  assert.deepEqual(themes.map(t => t.count), [2, 1, 1]);
+  assert.deepEqual(themes.flatMap(t => t.examples), texts);
+});
+
 test("retries classify only missing answers and cannot invent counts or example quotes", async () => {
   const form = { title: "Survey", questions: [{ id: "q", title: "Feedback", type: "paragraph" }] } as unknown as FormDefinition;
   const responses = ["Slow", "Slow", "Offline"].map(q => ({ answers: { q } })) as unknown as FormResponseView[];

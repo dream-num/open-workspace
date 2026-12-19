@@ -69,7 +69,9 @@ function AddPeople({ placeholder, except, disabled, roles, onAdd }: {
         onKeyDown={(event) => { if (!inspectPerson(event) && event.key === "Enter" && suggestions[0]) { event.preventDefault(); setPicked([...picked, suggestions[0]]); setQuery(""); } }}/>
     </div>
     {suggestions.length > 0 && <ul id={list} className="ss-suggestions" role="listbox">
-      {suggestions.map((entry, index) => <li id={list + "-" + index} key={keyOf(entry)} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); setPicked([...picked, entry]); setQuery(""); }}>
+      {suggestions.map((entry, index) => <li id={list + "-" + index} key={keyOf(entry)} role="option" aria-selected={false}
+        aria-label={entry.email ? `${entry.name} ${entry.email}` : entry.name}
+        onMouseDown={(event) => { event.preventDefault(); setPicked([...picked, entry]); setQuery(""); }}>
         {entry.kind === "user" ? <PersonChip id={entry.id} name={entry.name} picture={entry.picture} size={32} avatarOnly defer/> : <span className="ss-avatar" aria-hidden><Users size={18}/></span>}
         <span className="ss-who"><strong>{entry.name}</strong>{entry.email && <small>{entry.email}</small>}</span>
       </li>)}

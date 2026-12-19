@@ -123,7 +123,7 @@ export function SharedAgentPanel({ selected }: { selected?: string }) {
               <span><strong>{entry.name}</strong><small>{entry.purpose}</small></span>
             </span>
             <span className="id-shared-unit">{unit(entry)}</span>
-            <span className="id-shared-owner"><PersonChip id={entry.responsible.id} name={entry.responsible.name} size={24}/></span>
+            <span className="id-shared-owner"><PersonChip id={entry.responsible.id} name={entry.responsible.name} size={24} embedded/></span>
             <Status account={entry}/><ChevronRight size={18}/>
           </button>)}
         </div>}

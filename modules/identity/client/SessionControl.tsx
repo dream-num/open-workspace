@@ -3,6 +3,7 @@ import { useAdminGrants } from "@open-workspace/client-core/admin";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -126,6 +127,7 @@ export default function SessionControl() {
 
   return <>
     <h1>{t("identity.sessions.title")}</h1>
+    {!failure && ((!assigned && !settings) || !members) && <LoadingBar/>}
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
     {saved && !failure && <p className="ad-message" role="status">{saved}</p>}
     {(settings || !assigned) && <><section className="ad-section" aria-labelledby={`${id}-web`}>
@@ -171,6 +173,7 @@ export default function SessionControl() {
       </div>
       {listFailure && <p className="ad-error" role="alert">{t(listFailure)}</p>}
       {ended && !listFailure && <p className="ad-message" role="status">{ended}</p>}
+      {chosen && !sessions && !listFailure && <LoadingBar/>}
       {chosen && sessions && <>
         {!sessions.sessions.length && <p className="ad-message">{t("identity.sessions.members.none", { name: chosen.name })}</p>}
         {sessions.sessions.length > 0 && <div className="id-scroll"><table className="ad-table" aria-label={t("identity.sessions.members.tableOf", { name: chosen.name })}>

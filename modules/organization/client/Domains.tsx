@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Check, Copy } from "@open-workspace/client-core/ui/icons";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import type { OrganizationDomain } from "@open-workspace/core/organization";
@@ -34,6 +35,7 @@ export default function Domains() {
       <button type="button" className="ad-button primary" onClick={() => setAdding(true)}>{t("organization.domains.add")}</button>
     </Heading>
     <Failure text={domains.failure || failure}/>
+    {!domains.answer && !domains.failure && <LoadingBar/>}
     {domains.answer && (domains.answer.length === 0 ? <p className="ad-message">{t("organization.domains.none")}</p>
       : <table className="ad-table og-table" aria-label={t("organization.domains.title")}>
         <thead><tr><th>{t("organization.domains.domain")}</th><th>{t("organization.status")}</th><th>{t("organization.domains.record")}</th>

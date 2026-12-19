@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { RespondentFormView } from "@open-workspace/forms-contracts";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { formsApi, type PublicApiError } from "./api";
 import { FormRunner } from "./FormRunner";
 import "./forms.css";
@@ -46,7 +47,7 @@ export default function PublicForm({ route }: { route: string }) {
     return (
       <div className="fm-shell">
         <div className="fm-canvas">
-          <div className="fm-card" role="status">{t("forms.loading")}</div>
+          <LoadingBar label={t("forms.loading")}/>
         </div>
       </div>
     );

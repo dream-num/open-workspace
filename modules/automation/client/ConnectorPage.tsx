@@ -4,6 +4,7 @@ import { mcpProviderFor, type ConnectorAudience, type ConnectorView } from "@ope
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowLeft } from "@open-workspace/client-core/ui/icons";
 import { audienceKind, AudienceLabel, catalogHref, connectorHref, ConnectorState } from "./ConnectorCatalog";
 import { useLoaded } from "./api";
@@ -43,7 +44,7 @@ export function ConnectorPage({ id, audience, fromList }: { id: string; audience
   };
   const notice = (problem || loaded.error) ? <p className="ad-error" role="alert">{problem || errorText(loaded.error)}</p> : null;
   if (!c) return <section className="cn-details"><a href={catalogHref}>{t("flows.connectors.adminTitle")}</a>{notice}
-    <p role="status">{t(loaded.value || loaded.error ? "flows.connectors.missing" : "flows.loading")}</p></section>;
+    {loaded.value || loaded.error ? <p role="status">{t("flows.connectors.missing")}</p> : <LoadingBar label={t("flows.loading")}/>}</section>;
   const update = (fields: object) => callCapability<ConnectorView>("automation.admin.connector.update", { id, expectedVersion: c.version, ...fields });
   if (audience) return <AudiencePage key={c.version} connector={c} back={back} busy={busy} notice={notice}
     save={(value) => act(() => update({ audience: value }), () => { location.hash = back; })}/>;

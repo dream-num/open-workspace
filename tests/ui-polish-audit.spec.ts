@@ -504,7 +504,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
         const tab = hedy.getByRole("tab", { name: new RegExp(tabName, "i") });
         await tab.click();
         await expect(tab).toHaveAttribute("aria-selected", "true");
-        await expect(hedy.locator(".ad-main [role='status']", { hasText: /Loading/i })).toHaveCount(0);
+        await expect(hedy.locator(".ad-main").getByRole("progressbar", { includeHidden: true })).toHaveCount(0);
         await expect(hedy.locator(".ad-main section, .ad-main .ad-card, .ad-main table").first()).toBeVisible();
         await assertNoOverflowOrRawKeys(hedy, `AI Models › ${tabName}`);
       }

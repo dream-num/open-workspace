@@ -3,6 +3,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ConversionPath, Plus, X } from "@open-workspace/client-core/ui/icons";
 import type { SkillFlow } from "@open-workspace/copilot-contracts";
 
@@ -71,7 +72,7 @@ export function SkillFlows({ selected, disabled, onChange }: {
     </button>}
     {(open || selected.length > 0) && <p className="cp-help">{t("copilot.skills.flowHelp")}</p>}
     {failed && <p role="alert" className="cp-error">{t("copilot.skills.flowFailed")} <button type="button" className="cp-link" onClick={retry}>{t("copilot.skills.retryFlows")}</button></p>}
-    {open && !failed && (!available ? <p role="status">{t("copilot.loading")}</p>
+    {open && !failed && (!available ? <LoadingBar label={t("copilot.loading")}/>
       : !available.length ? <p role="status">{t("copilot.skills.flowEmpty")}</p>
       : <div className="cp-skill-flow-options">{available.map(flow => <button type="button" className="cp-skill-flow" key={flow.id} onClick={() => add(flow)}>
         <ConversionPath size={20}/><span>{flow.name}{inputs(flow)}</span><Plus size={18}/>

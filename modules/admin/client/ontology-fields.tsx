@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowRight, ChevronDown, Link, Plus, Tag, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { mappedKnowledgeFields, type OntologyMapping } from "@open-workspace/core/knowledge";
@@ -31,6 +32,7 @@ function Connection({ outside, update }: Pick<EditProps, "update"> & { outside: 
     return () => controller.abort();
   }, []);
   return <>
+    {!choices && <LoadingBar label={t("admin.loading")}/>}
     <div className="ad-map-grid">
       <label>{t("admin.mappings.connection")}
         <input className="ad-input" list={list} autoComplete="off" maxLength={256} value={outside.connectionId}

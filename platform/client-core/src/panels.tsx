@@ -1,10 +1,11 @@
-import { Component, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { administers } from "@open-workspace/core/organization";
 import { useSession } from "./account";
 import { appName, apps, panelLabel, StaticIdentity, turnedOff, type AppManifest } from "./apps";
 import { useLocale, useT } from "./i18n";
 import { composing } from "./text";
 import { X } from "./ui/icons";
+import { LoadingBar } from "./ui/LoadingBar";
 import { currentPack, loadSkinPart } from "./interface";
 import { getAppShellElement } from "./frames/shell-store";
 import { registerPanelOpener } from "./surface";
@@ -94,7 +95,9 @@ export function AppPanels({ current }: { current: string }) {
       </header>
       <div className="ow-panel-body">
         <PanelErrorBoundary key={shown.id} onClose={() => openPanel(undefined)} errorLabel={t("workspace.panelLoadFailed")} retryLabel={t("workspace.tryAgain")} closeLabel={t("workspace.close")}>
-          <Suspense fallback={null}><shown.panel current={current} onClose={() => openPanel(undefined)}/></Suspense>
+          <Suspense fallback={<LoadingBar label={t("workspace.panelLoading")}/>}>
+            <shown.panel current={current} onClose={() => openPanel(undefined)}/>
+          </Suspense>
         </PanelErrorBoundary>
       </div>
     </aside>}
@@ -109,20 +112,45 @@ export function AppPanels({ current }: { current: string }) {
  */
 
 let open: string | undefined;
+let loading: string | undefined;
 const sideListeners = new Set<() => void>();
+function subscribePanel(listener: () => void) {
+  sideListeners.add(listener);
+  return () => sideListeners.delete(listener);
+}
+function notifyPanels() {
+  for (const listener of sideListeners) listener();
+}
 const set = (id: string | undefined) => {
   open = id;
-  for (const listener of sideListeners) listener();
+  notifyPanels();
 };
 
+/** The fallback unmounts on success, cancellation and errors, including when a different panel takes its place. */
+function PanelLoading({ id }: { id: string }) {
+  const t = useT();
+  useLayoutEffect(() => {
+    loading = id;
+    notifyPanels();
+    return () => {
+      loading = undefined;
+      notifyPanels();
+    };
+  }, [id]);
+  return <div className="side-panel-loading"><LoadingBar label={t("workspace.panelLoading")}/></div>;
+}
 
 export const closePanel = () => set(undefined);
 export const ensurePanelOpen = (id: string) => { openPanel(undefined); set(id); };
 registerPanelOpener(ensurePanelOpen);
-export const togglePanel = (id: string) => { openPanel(undefined); set(open === id ? undefined : id); };
+export const togglePanel = (id: string) => {
+  if (open === id && loading === id) return;
+  openPanel(undefined);
+  set(open === id ? undefined : id);
+};
 /** The id of the app whose panel is open. */
 export function useOpenPanel() {
-  return useSyncExternalStore((listener) => { sideListeners.add(listener); return () => sideListeners.delete(listener); }, () => open);
+  return useSyncExternalStore(subscribePanel, () => open);
 }
 
 const PINNED_KEY = "ow.panels.pinned";
@@ -167,12 +195,14 @@ export function PanelButtons() {
   const shown = usePanelApps();
   usePinnedPanels();
   const current = useOpenPanel();
+  const pending = useSyncExternalStore(subscribePanel, () => loading);
   return <>{shown.filter(isPanelPinned).map((app) => {
     const { icon: Icon, Identity = StaticIdentity, namedLabel } = app.sidePanel!;
+    const busy = current === app.id && pending === app.id;
     return <Identity key={app.id}>{identity => {
       const label = identity && namedLabel ? t(namedLabel, { name: identity.name }) : panelLabel(app, locale);
       return <button type="button" className="panel-button" aria-label={label} data-tooltip={label} aria-pressed={current === app.id}
-        data-panel={app.id} onClick={() => togglePanel(app.id)}><Icon size={24}/></button>;
+        aria-busy={busy || undefined} aria-disabled={busy || undefined} data-panel={app.id} onClick={() => togglePanel(app.id)}><Icon size={24}/></button>;
     }}</Identity>;
   })}</>;
 }
@@ -355,7 +385,7 @@ export function PanelHost() {
       onDoubleClick={onResizeDoubleClick}
     />}
     <PanelErrorBoundary key={app.id} onClose={closePanel} errorLabel={t("workspace.panelLoadFailed")} retryLabel={t("workspace.tryAgain")} closeLabel={t("workspace.close")}>
-      <Suspense fallback={<div className="side-panel-loading" role="status"/>}>
+      <Suspense fallback={<PanelLoading id={app.id}/>}>
         <Panel app={app} close={closePanel} expanded={expanded} toggleExpand={toggleExpand}/>
       </Suspense>
     </PanelErrorBoundary>

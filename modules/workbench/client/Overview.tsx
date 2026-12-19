@@ -5,6 +5,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats, displayNumber } from "@open-workspace/client-core/localization";
 import { displayDate, formatWhen } from "@open-workspace/client-core/model";
 import { Modal, ProductIcon } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CalendarDays, Check, ChevronRight, ClipboardList, FileText, FolderKanban, Mail, MessagesSquare, X } from "@open-workspace/client-core/ui/icons";
 import { activityByDay, categories, linkedWork, monthlyBuckets, workDates, type Activity, type Category, type WorkWindow } from "./activity";
 import type { Results, Row } from "./sources";
@@ -103,8 +104,8 @@ export function Metrics({ summary, data, enabled }: { summary: Overview; data: R
           </div>}
           <small>{status === "ready" ? parts[kind].length ? parts[kind].map((part, i) => <span key={i}>
             {i > 0 && " · "}<button type="button" aria-haspopup="dialog" onClick={() => inspect({ kind, part: i })}>{part.label}</button>
-          </span>) : t(data.agenda === null ? "workbench.partial" : "workbench.loading")
-            : t(status === "loading" ? "workbench.loading" : status === "missing" ? "workbench.mailMissing"
+          </span>) : data.agenda === null ? t("workbench.partial") : <LoadingBar label={t("workbench.loading")}/>
+            : status === "loading" ? <LoadingBar label={t("workbench.loading")}/> : t(status === "missing" ? "workbench.mailMissing"
               : status === "partial" ? "workbench.incomplete" : "workbench.partial")}</small>
         </div>;
       })}
@@ -254,7 +255,7 @@ export function ActivityFeed({ summary, enabled, data, selected, choose, project
     </div>}
     {partial && <p role="status">{t("workbench.partialNote")}</p>}
     {limited && (selected === "mail" || selected === "all") && <p>{t("workbench.limitedMail")}</p>}
-    {!items.length && loading && <p>{t("workbench.loading")}</p>}
+    {!items.length && loading && <LoadingBar label={t("workbench.loading")}/>}
     {!items.length && !loading && !partial && <div className="wb-quiet">
       {empty && selected === "all" ? <>
         <span className="wb-symbol wb-projects"><CalendarDays size={20} aria-hidden/></span>
@@ -306,7 +307,7 @@ export function Communications({ summary, data, channels }: {
         onClick={() => setFilter(id)}>{t(`workbench.inbox.${id}`)}</button>)}
     </div>}
     {failed && <p role="status">{t("workbench.unavailable")}</p>}
-    {!messages.length && !failed && <p>{t(loading ? "workbench.loading" : "workbench.contactEmpty")}</p>}
+    {!messages.length && !failed && (loading ? <LoadingBar label={t("workbench.loading")}/> : <p>{t("workbench.contactEmpty")}</p>)}
     {messages.slice(0, 5).map(item => {
       const sender = item.person || t(`workbench.action.${item.action}`);
       return <a key={item.action + item.href} href={item.href} className={"wb-row wb-tone-" + item.kind}>

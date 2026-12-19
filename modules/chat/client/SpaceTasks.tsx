@@ -4,6 +4,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -171,7 +172,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
         <span>{t("chat.tasks.remindPrivate")}</span>
       </label>)}
     {error && <p className="ch-error" role="alert">{error}</p>}
-    {!board && !error && <p className="ch-note" role="status">{t("chat.loading")}</p>}
+    {!board && !error && <LoadingBar label={t("chat.loading")}/>}
     {board && <div className="ch-tasks-body">
       {pending.length > 0 && <section className="ch-tasks-pending" aria-label={t("chat.tasks.pendingTitle")}>
         <div className="ch-tasks-pending-head">

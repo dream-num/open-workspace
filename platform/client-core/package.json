@@ -89,6 +89,8 @@
     "./ui/EmojiPicker": "./src/ui/EmojiPicker.tsx",
     "./ui/IconButton": "./src/ui/IconButton.tsx",
     "./ui/ListItem": "./src/ui/ListItem.tsx",
+    "./ui/LoadingBar": "./src/ui/LoadingBar.tsx",
+    "./ui/PreviewMedia": "./src/ui/PreviewMedia.tsx",
     "./ui/Menu": "./src/ui/Menu.tsx",
     "./ui/NavItem": "./src/ui/NavItem.tsx",
     "./ui/Popover": "./src/ui/Popover.tsx",

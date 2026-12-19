@@ -5,6 +5,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CircleAlert, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
@@ -220,7 +221,7 @@ export function RequestModal(props: RequestModalProps | ApprovalFormProps) {
               {preview && <span className="ap-pill">{t("approvals.versionBadge", { version: preview.templateVersion })}</span>}
             </div>
 
-            {previewLoading && <p className="ap-muted">{t("approvals.preview.loading")}</p>}
+            {previewLoading && <LoadingBar label={t("approvals.preview.loading")}/>}
             {previewError && (
               <p role="alert" className="ap-error">
                 {previewError}

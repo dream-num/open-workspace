@@ -46,7 +46,8 @@ async function readFrame<T>(path: string, input: object): Promise<T> {
   return body as T;
 }
 
-export const openFrame = (input: { site: string; version?: number; page?: string; language?: string }) => readFrame<Frame>("frame", input);
+export const openFrame = (input: { site: string; version?: number; page?: string; language?: string }) =>
+  readFrame<Frame | { starter: string }>("frame", input.version ? { ...input, allowStarter: true } : input);
 export const frameInfo = (site: string, ticket: string) => readFrame<SiteInfo>("frame-info", { site, ticket });
 export const openPublicFrame = (input: { site?: string; domain?: string; page?: string; language?: string }) => readFrame<Frame>("public-frame", input);
 export const publicFrameInfo = (site: string, ticket: string) => readFrame<SiteInfo>("public-frame-info", { site, ticket });

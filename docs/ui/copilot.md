@@ -87,6 +87,8 @@ This card layout applies to all desktop editors (Docs, Smart Docs, Sheets, Slide
 
 In the Google pack, pages with a product bar also keep the bar full width when the assistant docks. At 1440×900 in Chrome, Chat, Drive, Mail, Calendar and the file home pages kept their 64px bar above the 360px panel. Only the content below the bar gives up space as the panel widens. At 950×844 the Mail and Calendar bars wrapped to 108px and the panel followed their lower edge. Below 600px and in expanded mode the assistant fills the window. Standalone Copilot keeps its own layout.
 
+While the assistant panel loads, the star in the product bar rotates. A [progress bar](README.md#navigation-feedback) appears along the top of the panel if loading takes longer than 180 ms. With reduced motion both stay still. Repeated clicks leave the panel open. Escape cancels opening it.
+
 ## Gemini in Sheets and Slides, its conversations and its settings, measured on 2026-11-24
 
 Read twice that day, in the light theme, in a new spreadsheet, a new presentation and a document; nothing was asked. First at a viewport of 1440×803 in the personal Google account signed in to the owner's Chrome, which has Gemini; then at 1440×900 in the Business Plus test organization, which replicating follows. The two agree in everything but Sheets' panel, and the table says where.

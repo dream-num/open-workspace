@@ -8,6 +8,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { applyPalette, installedPackDescriptors, useAppearance } from "@open-workspace/client-core/interface";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Badge } from "@open-workspace/client-core/ui/Badge";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Dialog } from "@open-workspace/client-core/ui/Dialog";
@@ -81,7 +82,7 @@ export default function InterfacePage(_props: AdminPageProps) {
   useEffect(load, [load]);
 
   if (failure) return <><h1>{t("admin.interface.title")}</h1><p className="ad-message" role="alert">{failure}</p></>;
-  if (!view) return <><h1>{t("admin.interface.title")}</h1><p className="ad-message" role="status">{t("admin.loading")}</p></>;
+  if (!view) return <><h1>{t("admin.interface.title")}</h1><LoadingBar label={t("admin.loading")}/></>;
 
   const activePackMeta = view.installed.find((entry) => entry.id === selectedPack) ?? view.installed[0];
   const packChanged = selectedPack !== view.parts.pack.value;

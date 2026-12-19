@@ -4,6 +4,7 @@ import { loadLocale, locales, missingMessages, pickLocalized, translateText, use
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 import { FALLBACK_LANGUAGE } from "@open-workspace/core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import "./regions.css";
 
 /*
@@ -49,7 +50,7 @@ export default function Operations() {
     <h1>{t("admin.operations.title")}</h1>
     <p className="ad-lead">{t("admin.operations.lead")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
-    {!report && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!report && !failure && <LoadingBar label={t("admin.loading")}/>}
     {report && <>
       <section className="ad-section" aria-labelledby="op-checks">
         <h2 id="op-checks">{t("admin.operations.checks")}</h2>
@@ -89,7 +90,7 @@ export default function Operations() {
             return <tr key={language.tag}>
               <td className="ad-record-title">{language.name} <code className="ad-code">{language.tag}</code></td>
               <td><span className={`ad-status${language.texts === "fallback" ? " rg-degraded" : ""}`}>{language.texts === "fallback" ? t("admin.operations.fallback") : t("admin.operations.ownTexts")}</span></td>
-              <td data-label={t("admin.operations.missing")}>{language.texts === "fallback" ? "" : !own ? t("admin.loading") : own.missing.length === 0 ? t("admin.operations.noneMissing") : <details>
+              <td data-label={t("admin.operations.missing")}>{language.texts === "fallback" ? "" : !own ? <LoadingBar label={t("admin.loading")}/> : own.missing.length === 0 ? t("admin.operations.noneMissing") : <details>
                 <summary>{t("admin.operations.missingCount", { count: own.missing.length })}</summary>
                 <p className="rg-missing">{own.missing.slice(0, 50).map((entry) => <code key={entry.id} className="ad-code">{entry.id}</code>)}</p>
               </details>}</td>

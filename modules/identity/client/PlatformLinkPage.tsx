@@ -8,6 +8,7 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ConsentItems, ConsentPrimaryAction } from "@open-workspace/client-core/ConsentItems";
 import { WorkspaceMark } from "@open-workspace/client-core/shell";
 import { UserText, embedded } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Info } from "@open-workspace/client-core/ui/icons";
 import { translateParts, useT } from "@open-workspace/client-core/i18n";
 
@@ -84,7 +85,7 @@ function Confirmation({ route }: { route: string }) {
         <button type="button" className="secondary" disabled={busy} onClick={() => { sessionStorage.removeItem(route); setStatus("declined"); }}>{t("workspace.cancel")}</button>
         <ConsentPrimaryAction items={items} selected={selected} onClick={() => void confirm()} busy={busy}/>
       </div>
-    </> : <p role="status">{t(`identity.platformLink.${status}`)}</p>}</div>
+    </> : status === "loading" ? <LoadingBar label={t("identity.platformLink.loading")}/> : <p role="status">{t(`identity.platformLink.${status}`)}</p>}</div>
   </div></main>;
 }
 

@@ -2,6 +2,7 @@ import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useMemo, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
 import { memberWelcomeSettings } from "@open-workspace/core/organization";
@@ -165,6 +166,7 @@ export default function AdminSkills() {
     <p className="ad-message cp-skills-switch"><a href="#/admin/copilot">{t("copilot.adminSkills.switch")}</a></p>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {status && <p className="cp-outcome" role="status">{status}</p>}
+    {(!skills || !roles) && !error && <LoadingBar/>}
     {skills && !skills.length && <p className="ad-message">{t("copilot.adminSkills.empty")}</p>}
     {skills && skills.length > 0 && <table className="cp-admin-agents" aria-label={t("copilot.adminSkills.title")}>
       <thead>

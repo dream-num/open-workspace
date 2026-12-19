@@ -1,3 +1,4 @@
+import { LoadingBar } from "../ui/LoadingBar";
 import { displayDate } from "../model";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
@@ -241,14 +242,14 @@ export function PersonCard({ card, onOpenPerson, limited }: { limited?: boolean;
       <span className="sr-only" role="status">{copied ? t("workspace.people.copied") : ""}</span>
     </div>}
     {detail && <DetailPanel key={detail.department ?? detail.id} title={detail.title} back={back}>
-      <Suspense fallback={<span role="status">{t("workspace.picker.loading")}</span>}>
+      <Suspense fallback={<LoadingBar label={t("workspace.picker.loading")}/>}>
         {detail.department && <DepartmentDetails id={detail.department} organization={organizationName}
           open={child => setStack(previous => [...previous, { id: "department", title: child.name, department: child.id }])}/>}
         {detail.id === "groups" && groups.map(group => <PersonName key={group.id} className="pc-member" defer fitViewport id={group.id} entry={group}>
           <Avatar entry={{ ...group, kind: "group" }}/><UserText>{group.name}</UserText>
         </PersonName>)}
         {selected && (SelectedSection ? <SelectedSection key={card.id} card={card as DirectoryCard}/>
-          : <span role="status">{t(SelectedSection === null ? "workspace.people.failed" : "workspace.picker.loading")}</span>)}
+          : SelectedSection === null ? <span role="status">{t("workspace.people.failed")}</span> : <LoadingBar label={t("workspace.picker.loading")}/>)}
       </Suspense>
     </DetailPanel>}
   </div>;

@@ -5,6 +5,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   RETENTION_MAX_DAYS, retentionActions, retentionApps, retentionCapabilities, retentionCheckApps,
@@ -162,7 +163,7 @@ export default function Retention() {
 
     <section className="ad-section" aria-labelledby={rulesHeadingId}>
       <h2 id={rulesHeadingId}>{t("admin.retention.rulesHeading")}</h2>
-      {!rules && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+      {!rules && !failure && <LoadingBar label={t("admin.loading")}/>}
       {rules && rules.length === 0 && <p className="ad-message">{t("admin.retention.noRules")}</p>}
       {rules && rules.length > 0 && <div className="ret-scroll">
         <table className="ad-table ad-records" aria-label={t("admin.retention.rulesHeading")}>
@@ -218,7 +219,7 @@ export default function Retention() {
     <section className="ad-section" aria-labelledby={holdsHeadingId}>
       <h2 id={holdsHeadingId}>{t("admin.retention.holdsHeading")}</h2>
       <p className="ad-hint">{t("admin.retention.holdsHint")}</p>
-      {!holds && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+      {!holds && !failure && <LoadingBar label={t("admin.loading")}/>}
       {holds && holds.length === 0 && <p className="ad-message">{t("admin.retention.noHolds")}</p>}
       {holds && holds.length > 0 && <div className="ret-scroll">
         <table className="ad-table ad-records" aria-label={t("admin.retention.holdsHeading")}>

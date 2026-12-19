@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Dialog } from "@open-workspace/client-core/ui/Dialog";
 import { Check, EllipsisVertical, Image, Link, PenLine, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { Menu } from "@open-workspace/client-core/ui/Menu";
@@ -172,7 +173,7 @@ export function HeaderDialog({ form, onChange, onClose }: {
           </form>
         )}
         {invalid && <span role="alert">{t("forms.builder.invalidUrl")}</span>}
-        {busy && <span role="status">{t("forms.loading")}</span>}
+        {busy && <LoadingBar label={t("forms.loading")}/>}
         {failed && <span role="alert">{url ? t("forms.header.urlFailed") : t("forms.media.failed")}</span>}
         <strong>{t("forms.header.gallery")}</strong>
         <div className="fm-art-picker">

@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowLeft, CircleAlert, CircleCheck, ExternalLink, Globe } from "@open-workspace/client-core/ui/icons";
 import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
 import { externalRecordLocator } from "@open-workspace/core/resource";
@@ -153,7 +154,7 @@ export function ExternalReferenceView({ route }: { route: string }) {
         </div>
       )}
 
-      {loading && <p className="fl-loading" role="status">{t("flows.extref.loading")}</p>}
+      {loading && <LoadingBar label={t("flows.extref.loading")}/>}
       {error && <p className="fl-error" role="alert">{error}</p>}
 
       {!loading && unavailable && (

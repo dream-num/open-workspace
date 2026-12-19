@@ -5,6 +5,7 @@ import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { registerProjectCommunicationPicker } from "@open-workspace/client-core/project-communication";
 import { registerEditorGoalSlot, type EditorGoalSlotProps } from "@open-workspace/client-core/project-identity";
 import { registerMessages } from "@open-workspace/client-core/i18n";
+import { loadDialog, LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
 import sprite from "./product-mark.svg?no-inline";
 
@@ -19,7 +20,7 @@ function LazyEditorGoalSlotRenderer(props: EditorGoalSlotProps) {
   const coreEnabled = useFeatureSuite(FEATURE_SUITES.projectsCore);
   if (!coreEnabled) return null;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<LoadingBar/>}>
       <LazyEditorGoalBar {...props} />
     </Suspense>
   );
@@ -28,7 +29,7 @@ function LazyEditorGoalSlotRenderer(props: EditorGoalSlotProps) {
 registerEditorGoalSlot(LazyEditorGoalSlotRenderer);
 
 registerProjectCommunicationPicker(async (target) => {
-  const { openAddCommunication } = await import("./AddCommunication");
+  const { openAddCommunication } = await loadDialog(import("./AddCommunication"));
   openAddCommunication(target);
 });
 

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { LoadingBar } from "./ui/LoadingBar";
 import { Avatar } from "./PersonAvatar";
 import type { User } from "@open-workspace/core/api";
 import { useSession } from "./account";
@@ -179,6 +180,6 @@ export function AccountMenu({ organization = true, status, children }: {
     offset={10}
     inset={0}
   >
-    <Suspense fallback={<div className="account-panel" role="status"/>}><AccountPanel>{children}</AccountPanel></Suspense>
+    <Suspense fallback={<div className="account-panel"><LoadingBar/></div>}><AccountPanel>{children}</AccountPanel></Suspense>
   </Popover></>;
 }

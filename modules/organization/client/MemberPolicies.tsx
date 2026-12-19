@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import type { AccessReviewByPersonResult, DepartmentAssignment } from "@open-workspace/core/access-review";
 import type { ConfigValue, EffectiveSetting } from "@open-workspace/core/configuration";
 import { capability, Failure, useAnswer, useRefusal } from "./shared";
@@ -88,7 +89,7 @@ export function MemberPolicies({ userId }: { userId: string }) {
   const { label, value, source } = usePolicyLabels();
   const { answer, failure } = useAnswer<Report>("admin.setting.member", { userId });
   const [search, setSearch] = useState("");
-  if (!answer) return failure ? <Failure text={failure}/> : <p role="status">{t("organization.groups.pending")}</p>;
+  if (!answer) return failure ? <Failure text={failure}/> : <LoadingBar label={t("organization.groups.pending")}/>;
   const { names, groups, settings } = answer;
   const rows = settings.filter(p => [p.key, label(p), source(names, p.effective.source, p.effective.sourceDepartment, p.effective.sourceGroups)]
     .join(" ").toLowerCase().includes(search.trim().toLowerCase()))

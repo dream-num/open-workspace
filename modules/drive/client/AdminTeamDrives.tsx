@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CreationPolicy } from "@open-workspace/core/document-management";
 import { useSession } from "@open-workspace/client-core/account";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Plus } from "@open-workspace/client-core/ui/icons";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -70,7 +71,7 @@ export default function AdminTeamDrives() {
         onChange={(event) => setWithoutManagers(event.target.checked)}/>{t("drive.teamDrives.noManagers")}</label>
     </div>
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
-    {!failure && !shown && <p className="ad-message" role="status">{t("drive.teamDrives.loadingList")}</p>}
+    {!failure && !shown && <LoadingBar label={t("drive.teamDrives.loadingList")}/>}
     {shown && !shown.length && <p className="ad-message">{t("drive.teamDrives.noMatching")}</p>}
     {shown && shown.length > 0 && <div className="ad-scroll">
       <table className="ad-table" aria-label={title}>

@@ -12,6 +12,7 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDateTime, formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { ArrowLeft, CircleAlert, CircleCheck, Clock3, ShieldCheck, Download, FlaskConical, History, Maximize, Trash2, X, Undo2, Redo2, ZoomIn, ZoomOut } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
@@ -147,7 +148,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   };
 
   if (loaded.error) return <div className="fl-editor"><p className="fl-error" role="alert">{errorText(loaded.error)}</p><a className="fl-text-button" href={back}>{t("flows.editor.back")}</a></div>;
-  if (!flow || !definition) return <div className="fl-editor"><p className="fl-loading" role="status">{t("flows.loading")}</p></div>;
+  if (!flow || !definition) return <div className="fl-editor"><LoadingBar label={t("flows.loading")}/></div>;
   const editable = Boolean(flow.canEdit);
   const nodes = readFlow(definition);
   const all = [...walk(nodes)];
@@ -423,7 +424,7 @@ function ExportModal({ id, revision, name, onClose }: { id: string; revision: nu
       <button type="button" className={`fl-button ${format === "json" ? "primary" : ""}`} onClick={() => setFormat("json")}>{t("flows.export.json")}</button>
     </div>
     {Boolean(exported.error) && <p className="fl-error" role="alert">{errorText(exported.error)}</p>}
-    {!exported.value && !exported.error && <p className="fl-loading" role="status">{t("flows.loading")}</p>}
+    {!exported.value && !exported.error && <LoadingBar label={t("flows.loading")}/>}
     {exported.value && <textarea className="fl-io-code" aria-label={t("flows.export.content")} readOnly rows={14} value={exported.value.content}/>}
     <div className="fl-describe-actions">
       <button type="button" className="fl-button" onClick={onClose}>{t("flows.cancel")}</button>

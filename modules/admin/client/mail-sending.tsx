@@ -5,6 +5,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { MailSenderView, SenderRecord } from "@open-workspace/core/notification";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import "./regions.css";
 import "./mail.css";
 
@@ -68,7 +69,7 @@ export default function WorkspaceMail() {
     <h1>{t("admin.mail.title")}</h1>
     <p className="ad-lead">{t("admin.mail.lead")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
-    {!view && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!view && !failure && <LoadingBar label={t("admin.loading")}/>}
     {view && <>
       <section className="ad-section" aria-labelledby="om-state">
         <h2 id="om-state">{t("admin.mail.state")}</h2>

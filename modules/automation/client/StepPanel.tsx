@@ -27,6 +27,7 @@ import { kindById } from "@open-workspace/client-core/apps";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, sharedSqlTargets, useAutomationAdminPrivileges, useLoaded } from "./api";
@@ -345,7 +346,7 @@ function ConnectorChoice({ input, reads, onChange, variables, problem }: {
         const added = updated?.operations.find(op => op.reads === reads && !accounts.has(op.connection));
         if (added) onChange({ connector: added.connector, ...(added.kind === "organization" ? { connection: added.connection } : {}) });
       }}/>}
-      {catalog.error ? <p role="alert">{errorText(catalog.error)}</p> : !catalog.value ? <p role="status">{t("flows.loading")}</p>
+      {catalog.error ? <p role="alert">{errorText(catalog.error)}</p> : !catalog.value ? <LoadingBar label={t("flows.loading")}/>
         : !accounts.size && <p className="fl-field-hint">{t("flows.connectors.noMatching")}</p>}
       {problem && <p className="fl-field-problem">{problem.message} {problem.fix}</p>}
     </div>

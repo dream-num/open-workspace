@@ -4,6 +4,7 @@ import { attentionKindName } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   ATTENTION_CARDS_SETTING,
@@ -217,7 +218,7 @@ export default function AdminNotifications({ panel }: { panel?: string }) {
     {error ? <>
       <p className="ad-error" role="alert">{error}</p>
       <button type="button" className="ad-button" onClick={() => void load()}>{t("notifications.admin.retry")}</button>
-    </> : <p role="status">{t("notifications.loading")}</p>}
+    </> : <LoadingBar label={t("notifications.loading")}/>}
   </div>;
 
   return <div className="ad-stack" data-testid="admin-notifications-page">

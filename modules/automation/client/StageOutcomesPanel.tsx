@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useEffect, useMemo, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -82,7 +83,7 @@ export function StageOutcomesPanel() {
 
       {error && <p className="ad-error" role="alert">{error}</p>}
       {loading ? (
-        <p className="ad-message" role="status">{t("flows.stages.loading")}</p>
+        <LoadingBar label={t("flows.stages.loading")}/>
       ) : (
         <>
           {/* Separated 6-class Stage-Time Stacked Bar (Y.2) */}

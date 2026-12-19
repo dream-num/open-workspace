@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { MailBlockedAction, MailBlockedSender } from "@open-workspace/mail-contracts";
@@ -77,7 +78,7 @@ export default function BlockedSendersDialog({ mailbox, onClose, onChanged }: { 
       </form>
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-      {!senders && !error && <p role="status">{t("mail.web.loading")}</p>}
+      {!senders && !error && <LoadingBar label={t("mail.web.loading")}/>}
       {senders && !senders.length && <p className="ml-muted">{t("mail.blocked.empty")}</p>}
       {senders && senders.length > 0 && <ul className="ml-found" aria-label={t("mail.blocked.list")}>
         {senders.map(item => <li key={item.sender}>

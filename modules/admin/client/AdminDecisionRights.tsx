@@ -3,6 +3,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import {
@@ -504,7 +505,7 @@ export default function AdminDecisionRights({ delegatedScopes, roleAssignments }
       </div>
 
       {loading ? (
-        <p className="ad-message" role="status">{t("admin.decisionRights.loading")}</p>
+        <LoadingBar label={t("admin.decisionRights.loading")}/>
       ) : filteredRules.length === 0 ? (
         <p className="ad-message" data-testid="dr-empty">{t("admin.decisionRights.empty")}</p>
       ) : (

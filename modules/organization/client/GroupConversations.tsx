@@ -4,6 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translateParts, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Banner } from "@open-workspace/client-core/ui/Banner";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Chip } from "@open-workspace/client-core/ui/Chip";
@@ -158,7 +159,7 @@ export function ConversationsTab({ group, conversations, search, clearSearch, st
     {!canRead ? <GroupEmpty icon={<Lock size={48}/>} title={t("organization.groups.privateArchive")}>
       <span>{t(`organization.groups.archiveVisibility.${group.settings.archiveVisibility}`)}</span>
     </GroupEmpty> : topics.failure ? <GroupError message={topics.failure} retry={topics.reload}/>
-      : !visible ? <p role="status">{t("organization.loading")}</p>
+      : !visible ? <LoadingBar label={t("organization.loading")}/>
       : !visible.length ? <GroupEmpty icon={filtered ? <Search size={48}/> : <MessageSquare size={48}/>}
         title={t(filtered ? "organization.groups.noMatchingTopics" : "organization.groups.app.noTopics")}>
         {filtered && <Button onClick={reset}>{t("organization.groups.resetFilters")}</Button>}
@@ -252,7 +253,7 @@ function Conversation({ group, summary, manages, canPost, draft, edit, revision,
       <h2 ref={heading} tabIndex={-1}>{summary.subject}</h2>
       <span className="grp-meta"><MessageSquare size={16}/>{t("organization.groups.app.postCount", { count: (topic ?? summary).postCount })}</span>
     </div>
-    {thread.failure ? <GroupError message={thread.failure} retry={thread.reload}/> : !topic ? <p role="status">{t("organization.loading")}</p> : <>
+    {thread.failure ? <GroupError message={thread.failure} retry={thread.reload}/> : !topic ? <LoadingBar label={t("organization.loading")}/> : <>
       {group.settings.collaborativeInbox && topic.moderationState === "approved" &&
         <InboxControls topic={topic} manages={manages} draft={draft} edit={edit} changed={reload}/>}
       <div className="grp-posts">
@@ -331,7 +332,7 @@ function PendingMessage({ topic }: { topic: GroupTopic }) {
   const t = useT();
   const message = useAnswer<Thread>("organization.group.topic.get", { groupId: topic.groupId, topicId: topic.id });
   if (message.failure) return <GroupError message={message.failure} retry={message.reload}/>;
-  if (!message.answer) return <span role="status">{t("organization.loading")}</span>;
+  if (!message.answer) return <LoadingBar label={t("organization.loading")}/>;
   return <p className="grp-post-body">{message.answer.posts[0]?.body}</p>;
 }
 
@@ -346,7 +347,7 @@ export function ModerationTab({ group, search, onChanged, clearSearch }: {
   const changed = () => { topics.reload(); onChanged(); };
   return <section className="grp-panel">
     {topics.failure ? <GroupError message={topics.failure} retry={topics.reload}/> :
-      !visible ? <p role="status">{t("organization.loading")}</p> :
+      !visible ? <LoadingBar label={t("organization.loading")}/> :
       !visible.length ? <GroupEmpty icon={search.trim() ? <Search size={48}/> : <CircleCheck size={48}/>}
         title={t(search.trim() ? "organization.groups.noMatchingTopics" : "organization.groups.app.noPendingModeration")}>
         {search.trim() && <Button onClick={clearSearch}>{t("organization.groups.resetFilters")}</Button>}

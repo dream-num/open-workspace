@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Check, Hand, Play } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { computeTimekeeping, type MeetingAgendaView } from "@open-workspace/core/call-agenda";
@@ -121,7 +122,7 @@ export function AgendaPanel({
   };
 
   if (!view) {
-    return <div className="ma-panel"><p className="ma-empty">{t("meet.agenda.loading")}</p></div>;
+    return <div className="ma-panel"><LoadingBar placement="list" label={t("meet.agenda.loading")}/></div>;
   }
 
   const { agenda, hands, missing } = view;

@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { DraftReason } from "@open-workspace/core/files";
+import { LoadingBar } from "../ui/LoadingBar";
 import { useT } from "../i18n";
 import { Modal } from "../shell";
 import type { DraftDifference } from "./session";
@@ -63,7 +64,7 @@ export function DraftDialog(props: DraftDialogProps) {
   return <Modal className="draft-dialog" labelledBy={title} onClose={close}>
     <h2 id={title}>{t(kept ? "workspace.draft.keptTitle" : "workspace.draft.unsavedTitle")}</h2>
     <p>{t(text)}</p>
-    {compared === "loading" && <p role="status">{t("workspace.draft.comparing")}</p>}
+    {compared === "loading" && <LoadingBar label={t("workspace.draft.comparing")}/>}
     {compared && compared !== "loading" && (compared.same ? <p role="status">{t("workspace.draft.same")}</p>
       : !compared.differences ? <p role="status">{t("workspace.draft.differs")}</p>
         : <table className="draft-compare" aria-label={t("workspace.draft.compareLabel")}>

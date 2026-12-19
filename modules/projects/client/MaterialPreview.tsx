@@ -9,6 +9,8 @@ import { CONTENT_KIND, CONTENT_REVISION, routes } from "@open-workspace/client-c
 import { UserText } from "@open-workspace/client-core/text";
 import { editorsFor, isOfficePreviewable, viewerFor } from "@open-workspace/client-core/uploads";
 import type { GoalBinding } from "@open-workspace/core/projects";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
+import { PreviewMedia } from "@open-workspace/client-core/ui/PreviewMedia";
 import { nativePin, type MaterialSource } from "./material-source";
 import "./material-preview.css";
 
@@ -58,14 +60,14 @@ export default function MaterialPreview({ item, source, compare, onClose }: Prev
 
   if (compare && source && Comparison && revision && (!item.retained || retained)) {
     const leftSnapshot = retained && { fileId: retained.fileId, kind: retained.kind, nativeRevision: revision, snapshot: retained.snapshot };
-    return <Suspense fallback={<p role="status">{t("projects.loading")}</p>}>
+    return <Suspense fallback={<LoadingBar placement="dialog" label={t("projects.loading")}/>}>
       <Comparison fileId={item.resource.id} kind={source.file.kind} left={revision} right={source.current}
         leftSnapshot={leftSnapshot || undefined} onClose={onClose}/>
     </Suspense>;
   }
 
   return <Dialog title={t(compare ? "projects.compare" : "projects.pinned")} className="prj-preview" onClose={onClose}>
-    {retained === undefined ? <p role="status">{t("projects.loading")}</p>
+    {retained === undefined ? <LoadingBar label={t("projects.loading")}/>
       : !retained ? <p role="alert">{t("projects.unavailable")}</p>
       : <div className={compare ? "prj-preview-panes compare" : "prj-preview-panes"}>
         <section>
@@ -115,7 +117,7 @@ function Office({ fileId, name, kind, content }: { fileId: string; name: string;
   const { hostRef, state } = useOfficePreview(file, input, kind, t("projects.noPreview"));
   return <>
     <div ref={hostRef} className="prj-preview-office" data-state={state} hidden={state === "error"}/>
-    {state === "loading" && <p role="status">{t("projects.loading")}</p>}
+    {state === "loading" && <LoadingBar placement="overlay" label={t("projects.loading")}/>}
     {state === "error" && <p role="alert">{t("projects.noPreview")}</p>}
   </>;
 }
@@ -136,7 +138,7 @@ function CurrentUpload({ source }: { source: MaterialSource }) {
     void read().catch(() => null).then(result => { if (!signal.aborted) setBlob(result); });
     return () => controller.abort();
   }, [source]);
-  return blob === undefined ? <p role="status">{t("projects.loading")}</p>
+  return blob === undefined ? <LoadingBar placement="overlay" label={t("projects.loading")}/>
     : blob ? <Upload name={source.file.name} blob={blob}/> : <p role="alert">{t("projects.unavailable")}</p>;
 }
 
@@ -167,10 +169,10 @@ function Upload({ name, blob }: { name: string; blob: Blob }) {
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
   }, [blob, viewer, office]);
   if (office) return <Office fileId="upload" name={name} kind={office} content={blob}/>;
-  if (content === undefined) return <p role="status">{t("projects.loading")}</p>;
+  if (content === undefined) return <LoadingBar placement="overlay" label={t("projects.loading")}/>;
   if (content === null) return <p role="alert">{t("projects.noPreview")}</p>;
-  if (viewer === "image") return <img src={content} alt={name} onError={() => setContent(null)}/>;
-  if (viewer === "pdf") return <iframe src={content} title={name}/>;
+  if (viewer === "image") return <PreviewMedia kind="image" src={content} name={name} onError={() => setContent(null)}/>;
+  if (viewer === "pdf") return <PreviewMedia kind="pdf" src={content} name={name}/>;
   return <article>
     <pre dir="auto">{content}</pre>
     {blob.size > TEXT_LIMIT && <p>{t("projects.previewLimited")}</p>}

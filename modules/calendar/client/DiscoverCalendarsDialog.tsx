@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { calendarApi, type CalendarView } from "./api";
 
@@ -50,7 +51,7 @@ export function DiscoverCalendarsDialog({ onClose, onChanged }: {
       <input type="search" className="cal-search-input" aria-label={t("calendar.team.searchPlaceholder")} placeholder={t("calendar.team.searchPlaceholder")}
         value={query} onChange={(e) => setQuery(e.target.value)}/>
       {problem && <p className="cal-problem" role="alert">{problem}</p>}
-      {loading ? <p className="cal-muted">{t("calendar.team.loading")}</p> : items.length === 0 ? (
+      {loading ? <LoadingBar label={t("calendar.team.loading")}/> : items.length === 0 ? (
         <p className="cal-muted">{t("calendar.team.empty")}</p>
       ) : (
         <ul className="cal-discover-list" aria-label={t("calendar.team.browseTitle")}>

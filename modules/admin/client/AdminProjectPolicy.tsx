@@ -8,6 +8,7 @@ import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import { administers, type Group, type Member } from "@open-workspace/core/organization";
 import { PROJECT_CAPABILITIES, type ProjectInitiationPolicy } from "@open-workspace/core/projects";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import "./decision-rights.css";
 
 type PolicyResponse = { policy: ProjectInitiationPolicy };
@@ -95,7 +96,7 @@ function ProjectPolicy() {
     {error && <p className="ad-error" role="alert">{error}{" "}
       <button type="button" className="ad-button" onClick={() => setReload(reload + 1)}>{t("admin.reload")}</button>
     </p>}
-    {!policy && !error && <p role="status">{t("admin.loading")}</p>}
+    {!policy && !error && <LoadingBar label={t("admin.loading")}/>}
     {policy && <>
       <div className="dr-filters">
         {(["everyone", "scoped"] as const).map((mode) => <label key={mode}>

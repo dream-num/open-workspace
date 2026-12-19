@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
 import {
@@ -98,7 +99,7 @@ export function ExternalMailPolicy() {
     <p className="ad-hint">{label(scope + "Hint")}</p>
     {error ? <p role="alert" className="ad-error">{error}</p> : view ?
       <RuleEditor key={scope + id} query={query} view={view} saved={display} reload={() => choose({ ...query })} busy={busy} setBusy={setBusy}/> :
-      (scope === "organization" || id) && <p className="ad-hint" role="status">{label("loading")}</p>}
+      (scope === "organization" || id) && <LoadingBar label={label("loading")}/>}
   </div>;
 }
 

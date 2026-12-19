@@ -13,6 +13,7 @@ import { PeoplePicker } from "./people/PeoplePicker";
 import { errorText } from "./shell";
 import { askSecretary, providerId } from "./surface";
 import { composing } from "./text";
+import { LoadingBar } from "./ui/LoadingBar";
 import { Clock3, ExternalLink, History, TriangleAlert, X } from "./ui/icons";
 
 /*
@@ -233,8 +234,8 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
       </button>
     </header>
 
+    {loading && <LoadingBar label={t("workspace.attention.loading")}/>}
     <div className="at-drawer-body">
-      {loading && <p className="at-note" role="status">{t("workspace.attention.loading")}</p>}
       {error && <p className="at-warn" role="alert">{error}</p>}
 
       {item && <>

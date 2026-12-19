@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CONTEXT_MAX_RESOURCES } from "@open-workspace/core/surface";
 import { useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -25,7 +26,7 @@ export function DocumentSources({ current, selected, onChange }: { current: stri
     <summary>{selected.length ? t("copilot.sources.count", { count: selected.length }) : t("copilot.sources")}</summary>
     {open && <div>
       <input type="search" aria-label={t("copilot.sources.find")} placeholder={t("copilot.sources.find")} value={query} onChange={event => setQuery(event.target.value)}/>
-      {error ? <p role="alert">{t("copilot.sources.error")}</p> : !shown ? <p role="status">{t("copilot.loading")}</p>
+      {error ? <p role="alert">{t("copilot.sources.error")}</p> : !shown ? <LoadingBar label={t("copilot.loading")}/>
         : !shown.length && <p role="status">{t("copilot.sources.empty")}</p>}
       {shown?.map(file => <label key={file.id}><input type="checkbox" checked={selected.includes(file.id)}
         disabled={!selected.includes(file.id) && selected.length + 1 >= CONTEXT_MAX_RESOURCES}

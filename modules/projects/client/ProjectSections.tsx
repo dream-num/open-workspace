@@ -10,6 +10,7 @@ import { fileAsNow } from "@open-workspace/client-core/storage";
 import { errorText, Modal, ShareDialog } from "@open-workspace/client-core/shell";
 import { Popover } from "@open-workspace/client-core/ui/Popover";
 import { CalendarDays, ChevronDown, Link as LinkIcon, ListChecks, Plus, RefreshCw, Video, X } from "@open-workspace/client-core/ui/icons";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { APPROVAL_REQUEST_RESOURCE } from "@open-workspace/core/approvals";
 import type { ProjectRecord, GoalBinding, GoalReportArtifact } from "@open-workspace/core/projects";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -99,7 +100,7 @@ function PickSource({ goal, kind, busy, select, offset: initial }: {
     <input type="search" aria-label={t("projects.panel.search")} placeholder={t("projects.panel.search")}
       value={query} onChange={(event) => setQuery(event.target.value)}/>
     <div className="psect-picker">
-      {failure ? <p role="alert">{failure}</p> : !results ? <p role="status">{t("projects.panel.loading")}</p>
+      {failure ? <p role="alert">{failure}</p> : !results ? <LoadingBar label={t("projects.panel.loading")}/>
         : !results.length ? <p>{t("projects.panel.noResults")}</p>
         : results.map((item) => <button type="button" key={item.id} disabled={busy} onClick={() => select(item)}>
           <span>{item.title || t(`projects.panel.kind.${item.kind}`)}</span>
@@ -168,7 +169,7 @@ export function ProjectReferencePlan({ referenceId, prepare, clone, busy }: {
   }, [referenceId, loadFlows]);
   if (!referenceId) return null;
   if (failed) return <p>{t("projects.panel.unavailable")}</p>;
-  if (!snapshot || snapshot.id !== referenceId) return <p role="status">{t("projects.panel.loading")}</p>;
+  if (!snapshot || snapshot.id !== referenceId) return <LoadingBar label={t("projects.panel.loading")}/>;
   const names = snapshot.participants.map((person) => person.name).filter(Boolean).join(", ");
   return <div className="psect-plan">
     <h3>{t("projects.panel.plan", { title: snapshot.title })}</h3>
@@ -288,7 +289,7 @@ function Review({ goal, canEdit, busy, perform, reload }: Props & { busy: boolea
     {created && <p role="status"><a href={created.href}>{t("projects.panel.openDraft")}</a></p>}
     <h3>{t("projects.panel.reports")}</h3>
     {failure ? <p role="alert">{failure}<button type="button" onClick={() => setAttempt((value) => value + 1)}>{t("projects.panel.refresh")}</button></p>
-      : !reports ? <p role="status">{t("projects.panel.loading")}</p>
+      : !reports ? <LoadingBar label={t("projects.panel.loading")}/>
       : !reports.length ? <p>{t("projects.panel.noReports")}</p>
       : reports.map((report) => <div key={report.id} className="psect-row">
         <a href={report.href}>{report.title}<small>{when(report.createdAt, locale)}</small></a>
@@ -450,7 +451,7 @@ function Section(props: Props) {
       })}
     </ul>}
     {section === "review" ? <Review {...props} busy={busy} perform={perform}/> : <>
-      {!rows && <p role="status">{t("projects.panel.loading")}</p>}
+      {!rows && <LoadingBar label={t("projects.panel.loading")}/>}
       {section === "progress" && month ? <>
         <ProjectSchedule goal={goal} reload={reload} saved={saved} composer={composer}
           editGoal={goal.canManage && goal.state === "active" ? props.editProject : undefined}

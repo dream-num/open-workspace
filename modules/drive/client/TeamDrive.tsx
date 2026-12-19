@@ -23,6 +23,7 @@ import {
   type TeamDriveServiceAccount,
   type TeamDriveSetting,
 } from "@open-workspace/core/team-drives";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowLeft, Settings, X } from "@open-workspace/client-core/ui/icons";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -351,7 +352,7 @@ export function TeamDrivePanel({ id, administration = false, showSettings = fals
     {failure && <p className="td-error" role="alert">{t(failure.message)}
       {failure.conflict && <button className={button} type="button" disabled={busy} onClick={() => void reload()}>{t("drive.teamDrives.reload")}</button>}
     </p>}
-    {!failure && !drive && <p role="status">{t("drive.teamDrives.loading")}</p>}
+    {!failure && !drive && <LoadingBar label={t("drive.teamDrives.loading")}/>}
     {drive && <>
       {(administration || !showSettings) && <section className="td-section">
         {administration && <Heading>{t("drive.teamDrives.members")}</Heading>}

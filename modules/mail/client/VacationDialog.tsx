@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { createTimeService, dateOf, epochMilliseconds, instant } from "@open-workspace/intl/time";
 import type { VacationReply } from "@open-workspace/mail-contracts/vacation";
@@ -62,7 +63,7 @@ export default function VacationDialog({ mailbox, zone, onClose }: { mailbox: st
       <button type="button" className="ml-round" disabled={saving} aria-label={t("mail.web.dismiss")} onClick={onClose}><X size={20}/></button></header>
     <form onSubmit={save}>
       <div className="ml-vacation-body">
-        {!form && !error && <p role="status">{t("mail.web.loading")}</p>}
+        {!form && !error && <LoadingBar label={t("mail.web.loading")}/>}
         {form && loaded && <>
           <p>{t("mail.vacation.recipient", { mailbox })}</p>
           {loaded.restriction && <p role="status">{t(loaded.restriction === "active_filter" ? "mail.vacation.filter" : "mail.vacation.rich")}</p>}

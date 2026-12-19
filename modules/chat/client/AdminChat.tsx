@@ -5,6 +5,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { AdminForwardRules } from "./ForwardRules";
@@ -56,7 +57,7 @@ function ConversationMembers({ entry }: { entry: Listed }) {
     <summary>{t("chat.admin.roster")}</summary>
     {open && <>
       {error && <p role="alert" className="ad-error">{error}</p>}
-      {busy ? <p role="status">{t("chat.admin.loadingMembers")}</p> : <>
+      {busy ? <LoadingBar label={t("chat.admin.loadingMembers")}/> : <>
         <ul className="ch-admin-members">{members.map((member) => <li key={member.id}>
           <PersonChip id={member.id} name={member.name} size={22}/>{member.role === "manager" ? ` (${t("chat.manager")})` : ""}{member.external ? ` · ${t("chat.external")}` : ""}
           {entry.kind === "space" && member.role !== "manager" && !member.external && <button type="button" className="ad-button" onClick={() => update(callCapability("chat.admin.manager.add", { conversation: entry.id, user: member.id }))}>{t("chat.makeManager")}</button>}
@@ -124,7 +125,7 @@ export default function AdminChat({ panel }: { panel?: string }) {
     {needsRooms && more && <button type="button" className="text-button" disabled={loading} onClick={() => void readConversations(conversations?.at(-1)?.id)}>{t("chat.rules.moreConversations")}</button>}
     {panel === "spaces" && !managesSpaces && <p className="ad-message">{t("chat.admin.spacesDenied")}</p>}
     {panel === "spaces" && managesSpaces && <>
-    {loading && <p role="status">{t("chat.admin.loadingMembers")}</p>}
+    {loading && <LoadingBar label={t("chat.admin.loadingMembers")}/>}
     {managesSpaces && <h2>{t("chat.adminConversations")}</h2>}
     {conversations && !conversations.length && <p className="ad-message">{t("chat.adminNone")}</p>}
     {conversations && conversations.length > 0 && <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("chat.adminConversations")}>

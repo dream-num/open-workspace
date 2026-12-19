@@ -1,3 +1,4 @@
+import { LoadingBar } from "./ui/LoadingBar";
 import { useBrand } from "./brand";
 import { useEffect, useState } from "react";
 import { accountRoutes, type AccountStep, type LinkSummary, type PasskeyCreation } from "@open-workspace/core/accounts";
@@ -45,7 +46,7 @@ export default function Join({ token, user }: { token: string; user?: User }) {
     try { await work(); } catch (failure) { setError(failureText(failure)); } finally { setBusy(false); }
   }
 
-  if (summary === undefined) return <main className="message" role="status">{t("workspace.account.openingLink")}</main>;
+  if (summary === undefined) return <main><LoadingBar label={t("workspace.account.openingLink")}/></main>;
   if (summary === null || summary.kind === "recovery") {
     return <SignInCard title={t("workspace.account.linkEnded")} lead={t("workspace.account.used")}>
       <button type="button" className="primary" onClick={home}>{t("workspace.account.toSignIn")}</button>
@@ -123,7 +124,7 @@ export function Recover({ token }: { token: string }) {
     window.location.assign(window.location.pathname + "#/security");
     window.location.reload();
   };
-  if (summary === undefined) return <main className="message" role="status">{t("workspace.account.openingLink")}</main>;
+  if (summary === undefined) return <main><LoadingBar label={t("workspace.account.openingLink")}/></main>;
   if (summary === null || summary.kind !== "recovery") {
     return <SignInCard title={t("workspace.account.linkEnded")} lead={t("workspace.account.used")}>
       <button type="button" className="primary" onClick={home}>{t("workspace.account.toSignIn")}</button>

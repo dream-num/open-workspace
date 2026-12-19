@@ -21,6 +21,7 @@ import { FeedbackHost } from "./feedback/FeedbackHost";
 import { PanelButtons, PanelHost } from "./panels";
 import { KeptHost } from "./kept";
 import { TooltipHost } from "./TooltipHost";
+import { LoadingBar } from "./ui/LoadingBar";
 import { appShellFrame } from "./frames/own";
 import { useShellContribution, useShellMeta } from "./frames/shell-store";
 import { provideSurface } from "./surface";
@@ -75,7 +76,7 @@ export function Workspace() {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, [inPublicPage]);
-  if (Guest) return <Suspense fallback={<main className="message" role="status"/>}><Guest key={route} route={route}/></Suspense>;
+  if (Guest) return <Suspense fallback={<main><LoadingBar/></main>}><Guest key={route} route={route}/></Suspense>;
   // What must keep running across pages, a call, is held beside them, so that changing the page does not end it.
   return <><WorkspacePage route={route}/><KeptHost/><SessionOverlays/></>;
 }
@@ -127,7 +128,7 @@ function WorkspaceAppShell({
 }: {
   route: string;
   pending: boolean;
-  loading?: ReactNode;
+  loading?: string;
   fallbackMode: "workspace" | "file";
   currentAppId?: string;
   extraBanner?: ReactNode;
@@ -164,7 +165,7 @@ function WorkspaceAppShell({
         <p>{t("workspace.pageLoadFailed")}</p>
         <button type="button" className="primary" onClick={() => location.reload()}>{t("workspace.interface.reloadNow")}</button>
       </main>}>
-        <Suspense fallback={<main className="message" role="status">{loading}</main>}>{children}</Suspense>
+        <Suspense fallback={<main><LoadingBar label={loading ?? t("workspace.loadingPage")}/></main>}>{children}</Suspense>
       </PageBoundary>
     </Shell>
   );
@@ -342,51 +343,51 @@ function WorkspacePage({ route: requested }: { route: string }) {
   useEffect(() => { if (!PageIdentity) document.title = tabTitle; }, [PageIdentity, tabTitle]);
 
   if (/^\/setup(?:[/?]|$)/.test(route) && who !== undefined) {
-    return <Suspense fallback={<main className="message" role="status"/>}><Setup route={route} who={who}/></Suspense>;
+    return <Suspense fallback={<main><LoadingBar/></main>}><Setup route={route} who={who}/></Suspense>;
   }
   const link = linkRoute(route);
   if (link && who !== undefined && (mustSignIn || who?.principal)) {
-    return <Suspense fallback={<main className="message" role="status"/>}>
+    return <Suspense fallback={<main><LoadingBar/></main>}>
       {link.kind === "join" ? <Join token={link.token} user={who?.principal?.user}/> : <Recover token={link.token}/>}
     </Suspense>;
   }
   if (mustSignIn) {
     // Signed in, and the organization requires a second step or a security key first (BP18): that step, and nothing else.
-    return <Suspense fallback={<main className="message" role="status"/>}>{who!.owed ? <SignInOwed owed={who!.owed}/> : <SignIn methods={who!.methods}/>}</Suspense>;
+    return <Suspense fallback={<main><LoadingBar/></main>}>{who!.owed ? <SignInOwed owed={who!.owed}/> : <SignIn methods={who!.methods}/>}</Suspense>;
   }
   if (outside) {
-    return <Suspense fallback={<main className="message" role="status"/>}>
+    return <Suspense fallback={<main><LoadingBar/></main>}>
       <NoOrganization user={who!.principal!.user} invitations={who!.invitations ?? []}/>
     </Suspense>;
   }
 
   const joined = who?.principal?.workspace;
   if (joined && scope && /^\/onboarding(?:[/?]|$)/.test(route)) {
-    return <Suspense fallback={<main className="message" role="status"/>}>
+    return <Suspense fallback={<main><LoadingBar/></main>}>
       <PersonalOnboarding key={scope} scope={scope} workspace={joined} who={who!}/>
     </Suspense>;
   }
   if (/^\/help(?:[/?]|$)/.test(route) && known) {
-    return <><EmergencyStopBanner/><Suspense fallback={<main className="message" role="status"/>}>
+    return <><EmergencyStopBanner/><Suspense fallback={<main><LoadingBar/></main>}>
       <HelpCentre route={route}/>
     </Suspense><FeedbackHost/><TooltipHost/></>;
   }
   if (joined && scope && route === `/welcome/${encodeURIComponent(joined.id)}`) {
-    return <Suspense fallback={<main className="message" role="status"/>}>
+    return <Suspense fallback={<main><LoadingBar/></main>}>
       <MemberWelcome key={scope} scope={scope} workspace={joined} who={who!}/>
     </Suspense>;
   }
   // An app or a device asking for access to the account is answered before anything of the workspace is shown.
   if (/^\/(authorize|device)(\?|$)/.test(route) && who?.principal) {
-    return <Suspense fallback={<main className="message" role="status"/>}><Consent route={route} user={who.principal.user}/></Suspense>;
+    return <Suspense fallback={<main><LoadingBar/></main>}><Consent route={route} user={who.principal.user}/></Suspense>;
   }
   // A tool asking to sign the person out of the workspace is answered here too (K8).
   if (/^\/end-session(\?|$)/.test(route) && who?.principal) {
-    return <Suspense fallback={<main className="message" role="status"/>}><EndSession route={route} user={who.principal.user}/></Suspense>;
+    return <Suspense fallback={<main><LoadingBar/></main>}><EndSession route={route} user={who.principal.user}/></Suspense>;
   }
   // A service the organization turned off says so where its app would be (EXT-11); the server refuses it anyway.
   if (route.startsWith("/first-day/") && who?.principal?.workspace) {
-    return <Suspense fallback={<main className="message" role="status"/>}><FirstDayLink key={scope + route} session={who} route={route}/></Suspense>;
+    return <Suspense fallback={<main><LoadingBar/></main>}><FirstDayLink key={scope + route} session={who} route={route}/></Suspense>;
   }
   const off = (shown: AppManifest | undefined) => shown && (
     turnedOff(shown, who?.servicesOff)
@@ -394,11 +395,13 @@ function WorkspacePage({ route: requested }: { route: string }) {
   )
     ? <main className="message"><h1>{t("workspace.serviceOff", { app: appName(shown) })}</h1><p>{t("workspace.serviceOffHint")}</p><a href="#/files">{t("workspace.backToFiles")}</a></main>
     : undefined;
-  if (!files || (landing && !error)) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
+  if (!files || (landing && !error)) return error
+    ? <main className="message" role="alert">{t(error)}</main>
+    : <main><LoadingBar label={t("workspace.openingYourWorkspace")}/></main>;
   // A file that opens nothing for this person may be one they can ask for: the app that keeps files says how (AGP-033).
   const Unavailable = scope !== "offline" && id ? unavailableFileOf() : undefined;
   const unavailable = <main className="message"><h1>{t(unavailableTitle)}</h1>
-    {Unavailable && id && <Suspense fallback={null}><Unavailable key={id} id={id}/></Suspense>}
+    {Unavailable && id && <Suspense fallback={<LoadingBar/>}><Unavailable key={id} id={id}/></Suspense>}
     <a href="#/files">{t("workspace.backToFiles")}</a></main>;
   if (first === "open") return linked ? <main className="message" role="status"/> : unavailable;
   if (opening) {
@@ -413,7 +416,7 @@ function WorkspacePage({ route: requested }: { route: string }) {
     // The shared editor shell coordinates remounts with open dialogs and pending saves.
     const View = viewFor(kind, form) ?? EditorShell;
     return (
-      <WorkspaceAppShell route={route} pending={pending} loading={kind.editor && t("workspace.loadingEditor")}
+      <WorkspaceAppShell route={route} pending={pending} loading={kind.editor ? t("workspace.loadingEditor") : undefined}
         fallbackMode="file" currentAppId={fileApp?.id} extraBanner={interfaceReloadBanner}>
         <View key={View === EditorShell ? file.id : `${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
       </WorkspaceAppShell>

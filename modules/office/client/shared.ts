@@ -1,5 +1,6 @@
 import { createElement, type ComponentType } from "react";
 import { DriveImage } from "./DriveImage";
+import { loadDialog } from "@open-workspace/client-core/ui/LoadingBar";
 import { DriveAdd, Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
 import { localeNames, locales, nounParams, translate, translateText } from "@open-workspace/client-core/i18n";
 import { appById, describe, kindById } from "@open-workspace/client-core/apps";
@@ -76,7 +77,7 @@ export function notificationSettingsEntry<S extends EditorSession>(): MenuAction
   return {
     id: "tools.notifications", label: "Notification settings",
     blocked: ({ server }) => !server || !sharingHere() ? "offline" : false,
-    run: async ({ app }) => app.openDialog((await import("./NotificationSettingsDialog")).NotificationSettingsDialog),
+    run: async ({ app }) => app.openDialog((await loadDialog(import("./NotificationSettingsDialog"))).NotificationSettingsDialog),
   };
 }
 
@@ -147,7 +148,7 @@ export function fileMenu<S extends EditorSession>({ kind, downloads = [], extras
           id: "file.new.template", label: "From a template",
           blocked: ({ session }) => session.agent ? "agent" : false,
           run: async ({ app }) => {
-            const { TemplatePickerDialog } = await import("./TemplatePickerDialog");
+            const { TemplatePickerDialog } = await loadDialog(import("./TemplatePickerDialog"));
             app.openDialog((props) => createElement(TemplatePickerDialog, { ...props, app }));
           },
         },
@@ -189,14 +190,14 @@ export function fileMenu<S extends EditorSession>({ kind, downloads = [], extras
       { id: "file.details", label: "Details", run: ({ app }) => app.details() },
       // The document's own locale (G6), after Google Sheets' File › Settings; Language above stays the interface's.
       { id: "file.settings", label: "Settings", blocked: ({ server, session }) => session.agent ? "agent" : server ? false : "offline",
-        run: async ({ app }) => app.openDialog((await import("./DocumentSettingsDialog")).DocumentSettingsDialog) },
+        run: async ({ app }) => app.openDialog((await loadDialog(import("./DocumentSettingsDialog"))).DocumentSettingsDialog) },
       // "Agent changes need review" and the document's worktrees (AP5), beside the document's other settings.
       // On a phone it is among the editor's More actions, so that a reviewer merges from there too.
       { id: "file.review", label: "Agent changes", phone: true, blocked: ({ server, session }) => session.agent ? "agent" : server ? reviewBlocked(session.review) : "offline",
-        run: async ({ app }) => app.openDialog((await import("./AgentReviewDialog")).AgentReviewDialog) },
+        run: async ({ app }) => app.openDialog((await loadDialog(import("./AgentReviewDialog"))).AgentReviewDialog) },
       // Every protected part of the document, whom it names and how to ask for access to it (PP1), whatever the editor.
       { id: "file.parts", label: "Protected parts", phone: true, blocked: ({ server, session, kind }) => session.agent ? "agent" : kind === "pdf" ? "unsupported" : server ? false : "offline",
-        run: async ({ app }) => app.openDialog((await import("./ProtectedParts")).ProtectedPartsDialog) },
+        run: async ({ app }) => app.openDialog((await loadDialog(import("./ProtectedParts"))).ProtectedPartsDialog) },
       { id: "file.language", label: "Language", children: locales.map((locale) => ({
         id: `file.language.${locale}`, label: localeNames[locale], literal: true,
         checked: (context) => context.locale === locale, run: ({ app }) => app.setLocale(locale),
@@ -256,7 +257,7 @@ export function helpMenu<S extends EditorSession>(session: S, showPhoneLimits = 
     { id: "help.docs", label: "Univer documentation", run: () => window.open("https://docs.univer.ai", "_blank", "noopener") },
     ...(showPhoneLimits ? [{
       id: "help.phoneFeatures", label: "Feature availability on phones", phone: true,
-      run: async ({ app }: Context<S>) => app.openDialog((await import("./PhoneFeaturesDialog")).PhoneFeaturesDialog),
+      run: async ({ app }: Context<S>) => app.openDialog((await loadDialog(import("./PhoneFeaturesDialog"))).PhoneFeaturesDialog),
     }] : []),
     commandEntry(session, "help.shortcuts", "Keyboard shortcuts", "base-ui.operation.toggle-shortcut-panel",
       { shortcut: "Mod+/", reason: "unsupported" }),

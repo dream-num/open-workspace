@@ -1,6 +1,7 @@
 import { attentionDefaultText } from "@open-workspace/client-core/attention";
 import { Suspense, useEffect, useState } from "react";
 import { kindById, type FileRevisions } from "@open-workspace/client-core/apps";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { callCapability, capabilityLabel, capabilityText } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -298,7 +299,7 @@ function CompareEdit({ edit }: { edit: DirectSecretaryEditView }) {
   if (!Comparison || edit.beforeRevision < 1 || edit.afterRevision <= edit.beforeRevision) return null;
   return <>
     <Button variant="outlined" onClick={() => setOpen(true)}>{t("copilot.pending.compareEdit")}</Button>
-    {open && <Suspense fallback={<span role="status">{t("copilot.loading")}</span>}>
+    {open && <Suspense fallback={<LoadingBar placement="dialog" label={t("copilot.loading")}/>}>
       <Comparison fileId={edit.fileId} kind={edit.fileKind} left={edit.beforeRevision} right={edit.afterRevision}
         fixedLabels={{
           left: t("copilot.pending.beforeEdit", { revision: String(edit.beforeRevision) }),

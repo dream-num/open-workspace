@@ -5,6 +5,7 @@ import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackContro
 import { useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   Clock3,
   FileText,
@@ -225,7 +226,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
         {error && <p className="dc-error" role="alert">{error}</p>}
 
         {loading ? (
-          <p className="dc-muted" role="status">{t("projects.brief.loading")}</p>
+          <LoadingBar label={t("projects.brief.loading")}/>
         ) : !activeBrief ? (
           modelsConfigured ? (
             <p className="dc-muted" data-testid="decision-brief-empty">{t("projects.brief.emptyReady")}</p>

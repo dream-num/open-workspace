@@ -9,6 +9,7 @@ import { sha256Of } from "@open-workspace/client-core/sha256";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { filesChanged, listFiles } from "@open-workspace/client-core/storage";
 import { UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useLoaded } from "./api";
 
@@ -27,7 +28,7 @@ export function ReportDeliveryPage({ report }: { report: ReviewedReport }) {
   const [chosen, setChosen] = useState("");
   const flow = choices.find(item => item.id === chosen) ?? (choices.length === 1 ? choices[0] : undefined);
   return <main className="fl-main"><h1>{t("flows.report.propose")}</h1>
-    {flows.error ? <p role="alert">{errorText(flows.error)}</p> : !flows.value ? <p role="status">{t("flows.loading")}</p>
+    {flows.error ? <p role="alert">{errorText(flows.error)}</p> : !flows.value ? <LoadingBar label={t("flows.loading")}/>
       : !choices.length ? <p>{t("flows.report.noFlow")}</p> : choices.length > 1 && <label className="fl-conn-field">{t("flows.report.deliveryFlow")}
         <SelectControl value={chosen} onChange={event => setChosen(event.target.value)}><option value="">{t("flows.report.chooseFlow")}</option>
           {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.name} · {choice.service!.name}</option>)}</SelectControl></label>}

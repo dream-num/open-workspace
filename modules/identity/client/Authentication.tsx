@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { memberPasskeys, secondStepReset, signInRequirementKeys } from "@open-workspace/core/accounts";
@@ -156,6 +157,7 @@ export default function Authentication() {
 
   return <>
     <h1>{t("identity.auth.title")}</h1>
+    {!failure && (!settings || (group && !groupSettings) || (member && !passkeys)) && <LoadingBar/>}
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
     {saved && !failure && <p className="ad-message" role="status">{saved}</p>}
     <section className="ad-section id-auth-card" aria-labelledby={`${id}-two`}>

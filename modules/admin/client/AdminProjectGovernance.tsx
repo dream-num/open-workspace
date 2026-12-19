@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { DECISION_CAPABILITIES, type OutcomeStepDefinition } from "@open-workspace/core/project-records";
 import "./project-admin.css";
@@ -484,7 +485,7 @@ export default function AdminProjectGovernance() {
       <section className="da-card">
         <h2>{t("admin.projects.typesHeading", { count: filtered.length })}</h2>
         {loading ? (
-          <p className="da-muted">{t("admin.decisions.loading")}</p>
+          <LoadingBar label={t("admin.decisions.loading")}/>
         ) : filtered.length === 0 ? (
           <p className="da-muted">{t("admin.decisions.emptyTypes")}</p>
         ) : (

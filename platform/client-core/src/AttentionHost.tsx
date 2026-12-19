@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { LoadingBar } from "./ui/LoadingBar";
 import { dismissAttentionSnackbar, useAttentionSnackbar, useOpenAttentionDetailId } from "./attention";
 import { loadSkinPart } from "./interface";
 import { useT } from "./i18n";
@@ -15,7 +16,7 @@ export function AttentionHost() {
   const snackbar = useAttentionSnackbar();
 
   return <>
-    {openId && <Suspense fallback={null}>
+    {openId && <Suspense fallback={<LoadingBar placement="dialog"/>}>
       <AttentionDetailPanel id={openId}/>
     </Suspense>}
     {snackbar && <div className="at-snackbar" role="status" aria-live="polite" data-testid="attention-snackbar">

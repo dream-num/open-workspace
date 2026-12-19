@@ -1,3 +1,4 @@
+import { LoadingBar } from "../ui/LoadingBar";
 import { SelectControl } from "../ui/Select";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import {
@@ -121,7 +122,7 @@ export function FileAccessDialog({ check: given, targets, share, title, texts = 
   const kept = (entry: FileAccessEntry) => entry.cannotOpen.filter((recipient) => recipient.shareable === false && (canShare || !recipient.unknown));
   return <Modal labelledBy={titleId} className="fp-access" onClose={onCancel}>
     <h2 id={titleId}>{typeof title === "function" ? title(check) : title ?? t(titles[accessTitle(check)])}</h2>
-    {!check && !error && <p role="status">{t("workspace.picker.loading")}</p>}
+    {!check && !error && <LoadingBar label={t("workspace.picker.loading")}/>}
     {check?.external && <p className="fp-warning" role="alert"><CircleAlert size={18} aria-hidden/>{texts.external ?? t("workspace.fileAccess.external")}</p>}
     {lacking.length > 0 && <ul className="fp-lacking" aria-label={t("workspace.fileAccess.whoCannot")}>
       {lacking.map((entry) => <li key={entry.file.id} data-file={entry.file.id}>

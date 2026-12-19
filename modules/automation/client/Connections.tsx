@@ -12,6 +12,7 @@ import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Link, Plus } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./flows.css";
@@ -86,7 +87,7 @@ function SharedResources({ nodes }: { nodes: boolean }) {
   return <section className="cn-resources">
     <h2>{t(nodes ? "flows.hub.nodes" : "flows.hub.http")}</h2>
     {list.error ? <p className="cn-error" role="alert">{t("flows.hub.loadFailed")}</p>
-      : !list.value ? <p role="status">{t("flows.loading")}</p>
+      : !list.value ? <LoadingBar label={t("flows.loading")}/>
       : !list.value.length && <p className="cn-note">{t(nodes ? "flows.datasync.step.noNodes" : "flows.panel.noConnections")}</p>}
     {list.value?.map(entry => <article className="cn-card" key={entry.id}>
       <header><Link size={24}/><div><h3>{entry.name}</h3>
@@ -189,7 +190,7 @@ function ConnectionList({ manager, tab, inline }: { manager?: ConnectionManagerP
       {signingIn && <p role="status">{t("flows.hub.signIn")}</p>}
       {landed && <p className={landed === "connected" ? "cn-note" : "cn-error"} role="status">{t(landed === "connected" ? "flows.connectors.landedConnected" : "flows.connectors.landedNot")}</p>}
       {problem && <p className="cn-error" role="alert">{problem}</p>}
-      {tab === "nodes" ? <SharedResources nodes/> : !shown ? !problem && <p role="status">{t("flows.loading")}</p>
+      {tab === "nodes" ? <SharedResources nodes/> : !shown ? !problem && <LoadingBar label={t("flows.loading")}/>
         : !shown.length && tab ? <p className="cn-note">{t(tab === "mine" ? "flows.hub.emptyMine" : tab === "shared" ? "flows.hub.emptyShared" : "flows.connectors.noneOffered")}</p>
         : !shown.length && !listed?.mayAdd ? <p className="cn-note">{t("flows.connectors.noneOffered")}</p>
         : shown.map((connector) => <section key={connector.id} className="cn-card" aria-labelledby={`cn-${connector.id}`}>
@@ -423,7 +424,7 @@ function PersonalDataConnectionsSection() {
       </div>
     </header>
     {problem && <p className="cn-error" role="alert">{problem}</p>}
-    {!connections ? !problem && <p className="cn-row" role="status">{t("flows.loading")}</p> : connections.length === 0
+    {!connections ? !problem && <LoadingBar label={t("flows.loading")}/> : connections.length === 0
       ? <p className="cn-row">{t("flows.datasync.personal.empty")}</p>
       : <div className="fl-ds-personal-list">
         {connections.map((conn) => <div key={conn.id} className="fl-ds-personal-item">

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ChevronLeft, ChevronRight } from "@open-workspace/client-core/ui/icons";
 import type { AppointmentSlot, PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
 import { addDays } from "@open-workspace/intl/time";
@@ -106,7 +107,7 @@ export function BookingGrid({ date, today, zone, page, navigate, choose, search,
         </div>)}
       </div>
       <button className="cb-next" aria-label={t("calendar.next.day")} onClick={() => navigate(addDays(date, columns))}><ChevronRight size={20}/></button>
-      {!page || searching ? <p role="status">{t("calendar.booking.loading")}</p> : !days.some(day => day.slots.length) &&
+      {!page || searching ? <LoadingBar label={t("calendar.booking.loading")}/> : !days.some(day => day.slots.length) &&
         <div className="cb-empty"><p role="status">{t(exhausted ? "calendar.booking.yearEmpty" : "calendar.booking.rangeEmpty")}</p>
           {!exhausted && <button onClick={() => search(addDays(date, columns))}>{t("calendar.booking.jump")}</button>}
         </div>}

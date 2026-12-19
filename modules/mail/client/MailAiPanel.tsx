@@ -5,6 +5,7 @@ import type { Availability } from "@open-workspace/core/capability";
 import { MAIL_AI_QUESTION_LIMIT, type MailAiAskResult, type MailAiCrmContextResult } from "@open-workspace/mail-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { RefreshCw, Search, X } from "@open-workspace/client-core/ui/icons";
 import { mailApi } from "./api";
 
@@ -156,7 +157,7 @@ export function MailAiPanel({
             <RefreshCw size={16}/>
           </button>
         </header>
-        {crmLoading && <p className="ml-muted" role="status">{t("mail.ai.crm.loading")}</p>}
+        {crmLoading && <LoadingBar label={t("mail.ai.crm.loading")}/>}
         {crmProblem && <p className="ml-problem" role="alert">{crmProblem}</p>}
         {crm && !crm.configured && <div className="ml-ai-crm-empty">
           <p className="ml-muted">{crm.reason || t("mail.ai.crm.unconfigured")}</p>

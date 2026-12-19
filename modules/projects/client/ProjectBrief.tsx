@@ -6,6 +6,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CircleCheck, MessagesSquare, TriangleAlert } from "@open-workspace/client-core/ui/icons";
 import { PROJECT_CAPABILITIES, type ProjectDigest, type ProjectRecord, type ProjectSignal } from "@open-workspace/core/projects";
 import { ProjectQuestions } from "./ProjectGraph";
@@ -106,7 +107,7 @@ export function ProjectBrief({ goal, facts, pending }: { goal: ProjectRecord; fa
         const list = signals.filter(item => item.kind === kind);
         return <div key={kind} className="pb-section" data-kind={kind}>
           <h3><Icon size={17}/>{t(`projects.brief.${kind}`)} {!!list.length && <span>{list.length}</span>}</h3>
-          {!list.length && <p>{t(loading ? "projects.summary.loading" : partial ? "projects.brief.partial" : empty)}</p>}
+          {!list.length && (loading ? <LoadingBar label={t("projects.summary.loading")}/> : <p>{t(partial ? "projects.brief.partial" : empty)}</p>)}
           {list.slice(0, expanded ? list.length : 2).map((item, index) => <div key={item.href + index}>
             <a href={item.href} title={item.text}><div dir="auto">{item.summary || item.text}</div></a>
             <small>{item.summary && <>{t("projects.brief.ai")} · </>}

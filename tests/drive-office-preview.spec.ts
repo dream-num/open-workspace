@@ -42,7 +42,17 @@ test("uploads Office original, previews read-only without duplicating, confirms 
   const originalBytes = await (await request.get(`${SERVER}/workspace-api/files/${upload!.id}/content`)).body();
 
   // 2. Double-clicking prices.xlsx opens inline read-only Office preview without creating any duplicate.
-  await originalCard.dblclick();
+  const previewLoad = Promise.withResolvers<void>();
+  await page.route("**/OfficePreview-*.js", async route => {
+    await previewLoad.promise;
+    await route.continue();
+  });
+  const loading = page.getByRole("progressbar", { name: "Loading read-only preview of prices…" });
+  try {
+    await originalCard.dblclick();
+    await expect(loading).toBeVisible();
+    await expect(loading).toBeEmpty();
+  } finally { previewLoad.resolve(); }
   await expect(page.getByRole("heading", { name: "prices.xlsx" })).toHaveText("prices");
   await expect(page.getByTestId("drive-preview-original-badge")).toHaveText("XLSX · Original · Read-only");
   const pendingDownload = page.waitForEvent("download");
@@ -55,6 +65,7 @@ test("uploads Office original, previews read-only without duplicating, confirms 
   await expect(previewHost).toBeVisible({ timeout: 30_000 });
   await expect(previewHost).toHaveAttribute("data-readonly", "true");
   await expect(previewHost).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+  await expect(loading).toBeHidden();
   const previewCanvas = previewHost.locator('canvas[id^="univer-sheet-main-canvas_"]');
   await expect(previewCanvas).toBeVisible({ timeout: 30_000 });
   const formulaBar = previewHost.locator('[data-u-comp="formula-bar"]');

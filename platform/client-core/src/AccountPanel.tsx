@@ -29,6 +29,7 @@ import {
 } from "./self-identity";
 import { AppDisplayName, appPath, errorText, ProductIcon } from "./shell";
 import { filesPlace } from "./storage";
+import { LoadingBar } from "./ui/LoadingBar";
 import {
   Building,
   Check,
@@ -296,7 +297,7 @@ export default function AccountPanel({ children }: { children?: ReactNode }) {
           </div>
 
           {loadingProfile ? (
-            <p className="account-note" role="status" style={{ margin: 0 }}>{t("workspace.profile.loading")}</p>
+            <LoadingBar label={t("workspace.profile.loading")}/>
           ) : (
             <>
               <div className="profile-avatar-row">

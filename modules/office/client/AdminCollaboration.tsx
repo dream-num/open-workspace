@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { resetLicenseCache } from "./license";
 import { parseLicenseUpload } from "./license-file";
 import "./admin-doc-mgmt.css";
@@ -53,7 +54,7 @@ export default function AdminCollaboration() {
   return <>
     <h1>{t("office.admin.title")}</h1>
     <p className="ad-lead">{t("office.admin.lead")}</p>
-    {!license && !licenseError && <p role="status">{t("office.admin.loading")}</p>}
+    {!license && !licenseError && <LoadingBar label={t("office.admin.loading")}/>}
     {nodes && <section className="ad-setting" aria-labelledby="office-admin-collaboration">
       <div className="ad-setting-head">
         <h3 id="office-admin-collaboration">{t("office.admin.collaboration.title")}</h3>

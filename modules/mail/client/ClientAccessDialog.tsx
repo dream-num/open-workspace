@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { X } from "@open-workspace/client-core/ui/icons";
 import type { MailAccessPolicy, MailAppPassword } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
@@ -99,7 +100,7 @@ export default function ClientAccessDialog({ mailbox, onClose }: { mailbox: stri
       <button type="button" className="ml-round" onClick={handleClose} aria-label={t("mail.web.dismiss")}><X size={20}/></button></header>
     <div className="ml-vacation-body">
       <p>{t("mail.access.help", { mailbox })}</p>
-      {!policy && !error && <p role="status">{t("mail.web.loading")}</p>}
+      {!policy && !error && <LoadingBar label={t("mail.web.loading")}/>}
       {error && <p role="alert">{error}</p>}
       {policy && <div className="ml-access-sections">
         <section className="ml-access-card" aria-label={t("mail.access.imapHeading")}>

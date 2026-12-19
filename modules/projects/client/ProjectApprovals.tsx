@@ -5,6 +5,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDateTime } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Link as LinkIcon, Plus, RefreshCw, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
@@ -128,12 +129,12 @@ function StartRequest({ goal, templates, requests, close, done }: {
     done();
   }
   if (!Form) return <p role="alert">{t("projects.approval.unavailable")}</p>;
-  return <Suspense fallback={<p role="status">{t("projects.panel.loading")}</p>}>
+  return <Suspense fallback={<LoadingBar placement="dialog" label={t("projects.panel.loading")}/>}>
     <Form templates={templates} initialTitle={goal.title} onClose={close} onSubmit={submit}
       testIds={{ dialog: "goal-start-approval-modal", template: "goal-approval-template-select", submit: "goal-approval-submit-btn" }}
       supplement={(fields) => <>
         <EarlierRequest {...fields} requests={requests}/>
-        {!materials ? <p role="status">{t("projects.panel.loading")}</p>
+        {!materials ? <LoadingBar label={t("projects.panel.loading")}/>
           : materials.length > 0 && <div className="ap-field">
             <span>{t("projects.approval.materials")}</span>
             {materials.map(({ binding, name, version }) => {
@@ -196,7 +197,7 @@ function LinkRequest({ goal, close, done }: { goal: ProjectRecord; close(): void
       value={query} onChange={(event) => setQuery(event.target.value)}/>
     {error && <p role="alert">{error}</p>}
     <div className="psect-picker">
-      {!found ? !error && <p role="status">{t("projects.panel.loading")}</p>
+      {!found ? !error && <LoadingBar label={t("projects.panel.loading")}/>
         : !found.length ? <p>{t("projects.panel.noResults")}</p>
         : found.map((item) => <button type="button" key={item.id} disabled={busy} onClick={() => void link(item.id)}>
           <span>{item.title}</span>
@@ -301,7 +302,7 @@ function ApprovalList({ goal, canEdit, reload }: Props) {
       </div>
     </div>
     {failure && <p role="alert">{failure}</p>}
-    {!rows ? <p role="status">{t("projects.panel.loading")}</p> : !rows.length ? <p>{t("projects.approval.empty")}</p>
+    {!rows ? <LoadingBar label={t("projects.panel.loading")}/> : !rows.length ? <p>{t("projects.approval.empty")}</p>
       : <ul className="psect-list">{rows.map(({ binding, request }) => {
         const active = request?.steps.find((step) => step.status === "active");
         return <li key={binding.id} className="psect-row" data-testid={request && "goal-oa-approval-" + request.id}>

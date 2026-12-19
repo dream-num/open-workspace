@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { OntologyGraphEdge, OntologyGraphNode, OntologyGraphView } from "@open-workspace/core/knowledge";
@@ -271,6 +272,7 @@ export default function OntologyGraph({
 
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
 
+    {!graph && !failure && <LoadingBar label={t("admin.loading")}/>}
     {graph && <div className="ad-onto-viewport">
       <svg
         className="ad-onto-svg"

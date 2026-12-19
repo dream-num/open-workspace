@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { readPicture } from "@open-workspace/client-core/pictures";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Dialog } from "@open-workspace/client-core/ui/Dialog";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { isSafeHttpUrl, validImageData, type FormLayoutBlock, type FormQuestion, type FormQuestionType } from "@open-workspace/forms-contracts";
@@ -121,7 +122,7 @@ export function ImportDialog({ formId, onInsert, onClose, onFields }: {
           {forms.map((f) => <option key={f.id} value={f.id}>{f.title}</option>)}
         </SelectControl>
         {!loading && !error && !forms.length && <span>{t("forms.builder.noForms")}</span>}
-        {loading && <span role="status">{t("forms.loading")}</span>}
+        {loading && <LoadingBar label={t("forms.loading")}/>}
         {error && <div role="alert" className="fm-banner fm-banner-error">{error}</div>}
         {items.map((item) => {
           const id = item.id;
@@ -237,7 +238,7 @@ export function MediaDialog({ block, onSave, onClose }: MediaDialogProps) {
               {buttons}
             </div>
             <small>{t("forms.media.copy")}</small>
-            {busy && <span role="status">{t("forms.loading")}</span>}
+            {busy && <LoadingBar label={t("forms.loading")}/>}
             {failed && <span role="alert">{t("forms.media.failed")}</span>}
           </>
         )}

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { MailConnectKind, MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
@@ -464,7 +465,7 @@ function MailPanel({ panel, settingsRevision }: Pick<AdminPageProps, "panel" | "
       </ol>
       <p className="ad-actions"><a className="ad-button" href="#/admin/p/mail.settings/delivery">{t("mail.admin.checkDns")}</a></p>
     </>}
-    {!overview && !error && <p role="status">{t("mail.admin.loading")}</p>}
+    {!overview && !error && <LoadingBar label={t("mail.admin.loading")}/>}
     {overview && <>
       {panel === "overview" && <>
         <Row id="state" title={t("mail.admin.server")} hint={t("mail.admin.serverHint")}>

@@ -3,6 +3,8 @@ import { useOfficePreview } from "@open-workspace/client-core/editor/office-prev
 import { useT } from "@open-workspace/client-core/i18n";
 import { can, formatBytes, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { fileAsNow, readContent } from "@open-workspace/client-core/storage";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
+import { PreviewMedia } from "@open-workspace/client-core/ui/PreviewMedia";
 import { ExternalLink, Play, ProgressActivity, X } from "@open-workspace/client-core/ui/icons";
 import { editorsFor, isOfficePreviewable, uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { routes } from "@open-workspace/core/api";
@@ -53,7 +55,7 @@ function OfficePreview({ file, content }: { file: WorkspaceFile; content: Extrac
   const { hostRef, state } = useOfficePreview(file, content.source, content.kind, t("chat.media.noPreview"));
   return <>
     <div ref={hostRef} className="ch-preview-office" data-state={state} hidden={state === "error"}/>
-    {state === "loading" && <p role="status">{t("chat.loading")}</p>}
+    {state === "loading" && <LoadingBar placement="overlay" label={t("chat.loading")}/>}
     {state === "error" && <p role="alert">{t("chat.media.noPreview")}</p>}
   </>;
 }
@@ -73,9 +75,9 @@ function DocumentPreview({ file, local }: { file: WorkspaceFile; local?: File })
     }, () => { if (live) setContent({ type: "unavailable" }); });
     return () => { live = false; if (url) URL.revokeObjectURL(url); };
   }, [file, local]);
-  if (!content) return <p role="status">{t("chat.loading")}</p>;
+  if (!content) return <LoadingBar placement="overlay" label={t("chat.loading")}/>;
   if (content.type === "office") return <OfficePreview file={file} content={content}/>;
-  if (content.type === "pdf") return <iframe title={file.name} src={content.url}/>;
+  if (content.type === "pdf") return <PreviewMedia kind="pdf" src={content.url} name={file.name}/>;
   if (content.type === "text") return <article><pre>{content.text}</pre>{content.truncated && <p>{t("chat.media.truncated")}</p>}</article>;
   return <p role="status">{t("chat.media.noPreview")}</p>;
 }
@@ -109,12 +111,11 @@ function PreviewDialog({ file, state, local, src, driveHref, onClose }: Preview 
       <button type="button" autoFocus className="ch-lightbox-btn" aria-label={close} title={close} onClick={onClose}><X size={20}/></button>
     </header>
     <div className="ch-file-stage">
-      {state === "checking" ? <p role="status">{t("chat.loading")}</p>
+      {state === "checking" ? <LoadingBar placement="overlay" label={t("chat.loading")}/>
         : state === "unavailable" ? <p role="status">{t("chat.media.noPreview")}</p>
         : failed ? <p role="alert">{t(video ? "chat.media.videoError" : "chat.media.noPreview")}</p>
         : !src ? <DocumentPreview file={file} local={local}/>
-        : video ? <video src={src} controls playsInline autoPlay onError={() => setFailed(true)}/>
-        : <audio src={src} controls autoPlay onError={() => setFailed(true)}/>}
+        : <PreviewMedia kind={video ? "video" : "audio"} src={src} name={file.name} autoPlay onError={() => setFailed(true)}/>}
     </div>
   </dialog>, document.body);
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { DescribedRelation, DescribedType, EntityNeighbourhood, EntitySearchResult, OntologyDescription } from "@open-workspace/core/knowledge";
@@ -36,6 +37,7 @@ function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
       <button className="ad-button" disabled={!words.trim()}>{t("admin.ontology.find")}</button>
     </form>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
+    {!failure && ((search && !sample) || (entity && !related)) && <LoadingBar label={t("admin.loading")}/>}
     {sample && (sample.entities.length ? <label>{t("admin.ontology.example")} <SelectControl className="ad-input" value={entity} onChange={event => { setFailure(""); setEntity(event.target.value); }}>
       <option value="">{t("admin.ontology.choose")}</option>
       {sample.entities.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
@@ -108,6 +110,7 @@ export default function Ontology({ workspace, revision, onOpenMapping, onDraftCr
     <section className="ad-map-catalog" aria-label={t("admin.ontology.title")}>
       <h2>{t("admin.ontology.title")}</h2>
       {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
+      {!catalog && !failure && <LoadingBar label={t("admin.loading")}/>}
       {catalog && <div className="ad-card">
         <div><label>{t("admin.ontology.term")} <SelectControl className="ad-input" value={chosen} onChange={event => setChosen(event.target.value)}>
           <optgroup label={t("admin.ontology.types")}>{catalog.types.map(item => <option key={item.id}>{item.id}</option>)}</optgroup>

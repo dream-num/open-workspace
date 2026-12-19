@@ -7,6 +7,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayTimeZone } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
 import { focusSecretaryComposer } from "@open-workspace/client-core/surface";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CalendarDays, Check, ChevronRight, ClipboardList, FileText, FolderKanban, Link as LinkIcon, ListChecks, MessagesSquare, Radar, Search, Users, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { PROJECT_CAPABILITIES, type ProjectRecord, type ProjectSuggestion } from "@open-workspace/core/projects";
@@ -115,7 +116,8 @@ function Candidates({ id, choose }: { id: string; choose(id: string): void }) {
     return () => controller.abort();
   }, [id]);
   return <div className="pg-candidates">
-    {!items?.length && <p role="status">{t(error ? "projects.graph.error" : items ? "projects.graph.none" : "projects.summary.loading")}</p>}
+    {!items && !error && <LoadingBar label={t("projects.summary.loading")}/>}
+    {!items?.length && (error || items) && <p role="status">{t(error ? "projects.graph.error" : "projects.graph.none")}</p>}
     {items?.length === 200 && <p role="status">{t("projects.graph.limit")}</p>}
     {items?.map(row => <div key={row.id}>
       <FolderKanban size={18}/><strong>{row.title}</strong>
@@ -301,12 +303,12 @@ export function ProjectGraph({ goal, refresh }: { goal: ProjectRecord; refresh()
     {lines.some(edge => edge.inferred) && <small className="pg-inferred">{t("projects.graph.hint")}</small>}
     {unavailable && <p role="status">{t("projects.graph.fallback")}</p>}
     {(failed || data?.incomplete) && <p role="status">{t("projects.graph.error")} <button type="button" onClick={refresh}>{t("projects.graph.retry")}</button></p>}
-    {!data && !failed && <p role="status">{t("projects.summary.loading")}</p>}
+    {!data && !failed && <LoadingBar label={t("projects.summary.loading")}/>}
     {data && !groups.length && <p role="status">{t("projects.graph.empty")}</p>}
     {data && focus && <div className="pg-layout">
       <div className="pg-field">
         {!list && dense ? <GraphBoundary fallback={fallback}>
-          <Suspense fallback={<p role="status">{t("projects.graph.arrange")}</p>}>
+          <Suspense fallback={<LoadingBar label={t("projects.graph.arrange")}/>}>
             <LargeProjectGraph groups={groups} projects={data.projects} selected={focus} choose={choose} bundles={bundles} lines={lines} mode={mode} fallback={fallback} filter={value => { setCategory(value); setPage(0); }}/>
           </Suspense>
         </GraphBoundary> : <div className={list ? "pg-list" : "pg-map"} key={list ? current : "map"}>

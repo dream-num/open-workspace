@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { BookOpen, Clock3, Search, ShieldCheck, TriangleAlert } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { DECISION_SCOPES, type DecisionScope } from "@open-workspace/core/project-records";
@@ -182,7 +183,7 @@ export function PrecedentSearchPanel({
       )}
 
       {loading ? (
-        <p className="dc-muted" role="status">{t("projects.precedents.loading")}</p>
+        <LoadingBar label={t("projects.precedents.loading")}/>
       ) : results.length === 0 ? (
         <p className="dc-empty" data-testid="precedent-search-empty">{t("projects.precedents.empty")}</p>
       ) : (

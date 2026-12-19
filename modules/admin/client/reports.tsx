@@ -3,6 +3,7 @@ import { activityCalendar, displayDate } from "@open-workspace/client-core/model
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ChevronDown } from "@open-workspace/client-core/ui/icons";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -473,7 +474,7 @@ export function Audit({ route }: { route?: string } = {}) {
     </form>
     <p className="ad-hint">{t("admin.audit.copiesLeft")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
-    {!records && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!records && !failure && <LoadingBar label={t("admin.loading")}/>}
     {records && (records.length === 0 ? <p className="ad-message">{t("admin.audit.none")}</p> : <div className="ad-scroll"><table className="ad-table ad-records ad-audit-table" aria-label={t("admin.audit.title")}>
       <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.about")}</th><th>{t("admin.audit.ids")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th><th><span className="ad-hidden">{t("admin.audit.details")}</span></th></tr></thead>
       <tbody>{records.map((record) => {
@@ -619,7 +620,7 @@ export function Tasks() {
         </tr>)}</tbody>
       </table></div>
     </section>}
-    {!tasks && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!tasks && !failure && <LoadingBar label={t("admin.loading")}/>}
     {tasks && (tasks.length === 0 ? <p className="ad-message">{t("admin.tasks.none")}</p> : <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("admin.tasks.title")}>
       <thead><tr><th>{t("admin.tasks.what")}</th><th>{t("admin.tasks.state")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.tasks.asked")}</th><th>{t("admin.tasks.attempts")}</th><th><span className="ad-hidden">{t("admin.tasks.actions")}</span></th></tr></thead>
       <tbody>{tasks.map((task) => <tr key={task.id}>

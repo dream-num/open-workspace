@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Users as AudienceIcon } from "@open-workspace/client-core/ui/icons";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import type { Department } from "@open-workspace/core/departments";
@@ -31,7 +32,7 @@ export default function TargetAudiences(_props: AdminPageProps) {
       </button>}
     </Heading>
     <Failure text={audiences.failure}/>
-    {!audiences.answer && !audiences.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+    {!audiences.answer && !audiences.failure && <LoadingBar label={t("organization.loading")}/>}
     {audiences.answer && (audiences.answer.length === 0
       ? <p className="ad-message">{t("organization.audiences.none")}</p>
       : <div className="ad-scroll">

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { composing } from "../text";
 import { useSession } from "../account";
 import { emojiProvider, type EmojiPickerProps } from "../emoji";
+import { LoadingBar } from "./LoadingBar";
 import { useComponent } from "./useComponent";
 import "./emoji-picker.css";
 
@@ -34,7 +35,7 @@ export function EmojiPicker(props: EmojiPickerProps) {
     document.addEventListener("keydown", escape, true);
     return () => document.removeEventListener("keydown", escape, true);
   }, [Picker, onClose, trigger]);
-  if (session === undefined || Picker === undefined) return null;
+  if (session === undefined || Picker === undefined) return <LoadingBar placement="dialog"/>;
   return Picker ? <Picker {...props}/> : <BasicPicker {...props}/>;
 }
 

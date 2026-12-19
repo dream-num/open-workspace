@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { pushServices, type PushService, type PushTestDelivery } from "@open-workspace/core/notification";
 import { sendTest } from "./data";
 
@@ -55,6 +56,7 @@ export default function PushDiagnostics() {
     </div>
     <section className="ad-section" aria-labelledby="nt-push-credentials">
       <h2 id="nt-push-credentials">{t("notifications.push.credentials")}</h2>
+      {!status && !error && <LoadingBar/>}
       {status && <>
         <p className="ad-message">{t(status.push ? "notifications.push.enabled" : "notifications.push.disabled")}</p>
         <div className="ad-scroll"><table className="ad-table" aria-label={t("notifications.push.credentials")}><thead><tr>

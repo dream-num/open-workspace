@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { BookOpen, Check, History, Layers, Link, Plus, Search } from "@open-workspace/client-core/ui/icons";
 import OntologyFields from "./ontology-fields";
 import RecurringTopics from "./recurring-topics";
@@ -142,7 +143,8 @@ export default function OntologyMappings({
         <button type="button" className="ad-button primary" disabled={busy} onClick={() => add("type")}><Plus size={18}/>{t("admin.mappings.addType")}</button>
       </div>}
     </div>
-    {failure && <p className="ad-error" role="alert">{t(failure)} <button type="button" className="ad-button" onClick={() => setReload(n => n + 1)}>{t("admin.mappings.reload")}</button></p>}
+    {failure && <p className="ad-error" role="alert">{t(failure)} <button type="button" className="ad-button" onClick={() => { setFailure(""); setReload(n => n + 1); }}>{t("admin.mappings.reload")}</button></p>}
+    {!state && !failure && <LoadingBar label={t("admin.loading")}/>}
     {suggestions && state && <RecurringTopics key={workspace + ":" + state.revision} workspace={workspace} revision={state.revision} dirty={dirty || busy} onDraft={next => {
       setSelected(Math.max(0, next.mappings.length - 1)); setFilter("");
       setState(next); setMappings(next.mappings); setReview(undefined); setVersion(undefined); setFailure(""); onPublished(next.revision);

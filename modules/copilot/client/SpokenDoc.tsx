@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { readUpload } from "@open-workspace/client-core/storage";
 import { describeSurface, surfaceGeneration, watchSurface } from "@open-workspace/client-core/surface";
 import { openDocument } from "@open-workspace/copilot-contracts";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { capability } from "./availability";
 import type { OpenDoc } from "./DocDraft";
 
@@ -162,7 +163,7 @@ export function SpokenDoc({ doc, onClose }: { doc: OpenDoc; onClose(): void }) {
   return <section className="cp-plan" aria-label={t("copilot.spokenDoc.title")}>
     <h2 className="cp-plan-title">{t("copilot.spokenDoc.title")}</h2>
     <p className="cp-plan-note">{t("copilot.spokenDoc.intro")}</p>
-    {loading && <p role="status">{t("copilot.loading")}</p>}
+    {loading && <LoadingBar label={t("copilot.loading")}/>}
     {spoken && <article className="cp-spoken-card" aria-label={t("copilot.spokenDoc.audioCard")}>
       <div className="cp-spoken-head">
         <a className="cp-link" href={`#/file/${encodeURIComponent(spoken.file.id)}`}>{spoken.file.name}</a>

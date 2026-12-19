@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { trackPosition } from "./support/track-position";
 import { call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { clearAttention } from "./support/workspace";
 
 /*
  * BP62 End-to-End (Chrome on production build):
@@ -18,6 +19,83 @@ async function clearNotifications(page: import("@playwright/test").Page) {
     await call(page, "notifications.notification.remove", { ids: notifications.map((n) => n.id) });
   }
 }
+
+test("scrolling the full inbox keeps the account navigation, tabs and status filters in view", async ({ page, request }) => {
+  await clearAttention(request);
+  try {
+    for (let i = 0; i < 16; i++) {
+      const response = await request.post("/workspace-api/capabilities/notifications.attention.create", {
+        data: { kind: "notifications.notice", title: `Inbox item ${i}`, level: "P2", decision: false },
+      });
+      expect(response.ok()).toBeTruthy();
+    }
+    await page.goto("/#/notifications");
+    const account = page.getByRole("navigation", { name: "Account settings" });
+    const tabs = page.getByRole("navigation", { name: "Notifications", exact: true });
+    const inbox = page.getByRole("region", { name: "Notifications", exact: true });
+    const unread = inbox.getByRole("button", { name: "Unread", exact: true });
+    const items = inbox.getByRole("listitem");
+    await expect(items).toHaveCount(16);
+    const top = () => Promise.all([account, tabs].map(item => item.evaluate(el => el.getBoundingClientRect().top)));
+    const initial = await top();
+    await items.last().scrollIntoViewIfNeeded();
+    await expect(items.first()).not.toBeInViewport();
+    expect(await top()).toEqual(initial);
+    await expect(unread).toBeInViewport();
+    await unread.click();
+    await expect(unread).toHaveAttribute("aria-pressed", "true");
+    await expect(items.first()).toBeInViewport();
+    await tabs.getByRole("link", { name: "Notification settings" }).click();
+    const phones = page.getByRole("heading", { name: "Phones", exact: true });
+    await phones.scrollIntoViewIfNeeded();
+    await expect(phones).toBeInViewport();
+    expect(await top()).toEqual(initial);
+  } finally { await clearAttention(request); }
+});
+
+test("Tasks signals a loading assistant and ignores repeated clicks until the panel opens", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/#/tasks");
+  const button = page.locator('button[data-panel="copilot"]');
+  const panel = page.locator('aside[data-panel="copilot"]');
+  const bar = panel.getByRole("progressbar", { name: "Opening panel…" });
+  const resume = Promise.withResolvers<void>();
+  await page.route("**/Panel-*.js", async route => {
+    await resume.promise;
+    await route.continue();
+  });
+  try {
+    await button.click();
+    await expect(button).toHaveAttribute("aria-busy", "true");
+    await expect(bar).toBeVisible();
+    await expect(bar).toBeEmpty();
+    await expect(bar).toHaveCSS("pointer-events", "none");
+    const sweep = () => bar.evaluate(el => getComputedStyle(el, "::before").animationName);
+    expect(await sweep()).toBe("ow-loading-sweep");
+    const bounds = await panel.boundingBox();
+    const line = await bar.boundingBox();
+    expect(line!.height).toBe(3);
+    expect(Math.abs(line!.width - bounds!.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(line!.y - bounds!.y)).toBeLessThanOrEqual(1);
+    await expect(button.locator("img")).toHaveCSS("animation-name", "ow-panel-opening");
+    await button.dispatchEvent("click");
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(button.locator("img")).toHaveCSS("animation-name", "none");
+    await expect(bar).toBeVisible();
+    expect(await sweep()).toBe("none");
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(button).not.toHaveAttribute("aria-busy", "true");
+    await button.click();
+    await expect(button).toHaveAttribute("aria-busy", "true");
+  } finally { resume.resolve(); }
+  await expect(panel.getByRole("heading").first()).toBeVisible();
+  await expect(bar).toBeHidden();
+  await expect(button).not.toHaveAttribute("aria-busy", "true");
+  await button.click();
+  await expect(panel).toBeHidden();
+});
 
 test("Part K: P0 card appears immediately, Bell opens Detail Panel without leaving page, and confirming syncs Card, Bell and snackbar", async ({ browser }) => {
   test.setTimeout(120_000);

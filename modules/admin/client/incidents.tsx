@@ -8,6 +8,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary } from "@open-workspace/client-core/surface";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { TriangleAlert } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds, adminRoleCapabilities, type AdminMeResult } from "@open-workspace/core/admin-roles";
@@ -414,7 +415,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
 
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {notice && <p className="ad-message" role="status">{notice}</p>}
-    {loading && !incidents && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {loading && !incidents && <LoadingBar label={t("admin.loading")}/>}
 
     {incidents && (incidents.length === 0 ? <p className="ad-message">{t("admin.aiops.none")}</p> : (
       <div className="al-scroll">

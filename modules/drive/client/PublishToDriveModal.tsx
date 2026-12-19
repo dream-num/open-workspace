@@ -14,6 +14,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CircleCheck, Lock, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
@@ -162,7 +163,7 @@ export default function PublishToDriveModal({ file, onClose, onSubmitted }: Publ
       </div>
     ) : !drives ? (
       <>
-        <p className="dr-labels-empty" role="status">{t("drive.publish.loading")}</p>
+        <LoadingBar label={t("drive.publish.loading")}/>
         <div className="dialog-actions">
           <button type="button" className="text-button" onClick={onClose}>{t("drive.close")}</button>
         </div>

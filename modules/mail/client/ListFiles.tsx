@@ -5,6 +5,7 @@ import { Cover, hasCover } from "@open-workspace/client-core/covers";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { fileAsNow } from "@open-workspace/client-core/storage";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { FileType } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MailAttachment, MailCard, MailSummary } from "@open-workspace/mail-contracts";
@@ -16,22 +17,23 @@ type Hover = { item: RowFile; anchor: HTMLElement; read?: () => Promise<Blob> };
 const keyOf = (item: RowFile) => item.kind === "attachment" ? "a:" + item.file.blobId : "c:" + item.card.file;
 
 function AttachmentCover({ target }: { target: AttachmentTarget }) {
-  const { loaded } = useAttachment(target);
-  if (!loaded) return null;
+  const { loaded, error } = useAttachment(target);
+  if (!loaded) return error ? null : <LoadingBar/>;
   return loaded.type.split(";")[0].toLowerCase() === "application/pdf"
     ? <iframe tabIndex={-1} title={target.file.name} src={loaded.url + "#page=1&toolbar=0&navpanes=0&view=Fit"}/>
     : <img src={loaded.url} alt=""/>;
 }
 
 function DriveCover({ id }: { id: string }) {
-  const [file, setFile] = useState<WorkspaceFile>();
+  const [file, setFile] = useState<WorkspaceFile | null>();
   useEffect(() => {
     let active = true;
-    const refresh = () => void fileAsNow(id).then(found => { if (active) setFile(found ?? undefined); }, () => { if (active) setFile(undefined); });
+    const refresh = () => void fileAsNow(id).then(found => { if (active) setFile(found); }, () => { if (active) setFile(null); });
     refresh();
     const timer = window.setInterval(refresh, 3000);
     return () => { active = false; clearInterval(timer); };
   }, [id]);
+  if (file === undefined) return <LoadingBar/>;
   return file && hasCover(file) ? <Cover file={file}>{null}</Cover> : null;
 }
 

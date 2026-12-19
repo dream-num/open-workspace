@@ -11,6 +11,7 @@ import { can, contentRevision, type WorkspaceFile } from "@open-workspace/client
 import { download } from "@open-workspace/client-core/shell";
 import { fileAsNow, readContent } from "@open-workspace/client-core/storage";
 import { UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { Download, ExternalLink, Mail, ProgressActivity, Reply } from "@open-workspace/client-core/ui/icons";
 import { coverTargetFor } from "@open-workspace/core/api";
@@ -74,7 +75,7 @@ export function OutputFile({ id }: { id: string }) {
     return () => { active = false; };
   }, [id, scope, version]);
   if (resolved === null) return <span role="status">{t("copilot.output.unavailable")}</span>;
-  if (!resolved || resolved.scope !== scope || resolved.file.id !== id) return <ProgressActivity className="cp-spin" size={18}/>;
+  if (!resolved || resolved.scope !== scope || resolved.file.id !== id) return <LoadingBar label={t("copilot.loading")}/>;
   const { file } = resolved;
   async function save() {
     if (saving || !scope || scope !== sessionScope(currentSession())) return;
@@ -124,7 +125,7 @@ export function OutputFile({ id }: { id: string }) {
       {Picker && <IconButton icon={Reply} className="cp-output-forward" label={t("copilot.output.chat")} onClick={() => choose(true)}/>}
     </div>}
     {failure && <div role="alert" className="cp-output-error">{failure}</div>}
-    {choosing && Picker && <Suspense fallback={<ProgressActivity className="cp-spin" size={18}/>}>
+    {choosing && Picker && <Suspense fallback={<LoadingBar placement="dialog"/>}>
       <Picker onClose={() => choose(false)} onFound={conversation => {
         choose(false);
         openFileDraft(conversationRoute(conversation), file, resolved.scope);

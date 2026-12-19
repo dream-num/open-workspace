@@ -1,3 +1,4 @@
+import { LoadingBar } from "./ui/LoadingBar";
 import { Suspense, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -100,6 +101,6 @@ export function KeptHost() {
   }, []);
   return <>
     <div ref={own} className="ow-kept-dock"/>
-    {[...held].map(([slot, part]) => createPortal(<Suspense fallback={null}>{part.node}</Suspense>, part.element, `${slot}:${part.key}`))}
+    {[...held].map(([slot, part]) => createPortal(<Suspense fallback={<LoadingBar/>}>{part.node}</Suspense>, part.element, `${slot}:${part.key}`))}
   </>;
 }

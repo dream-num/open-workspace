@@ -242,7 +242,7 @@ test("CHAT-004, CHAT-040: a long space shows text and reactions before visible c
     await expect(row(53).getByRole("button", { name: "👍 1", exact: true })).toBeInViewport();
     await expect(log.getByRole("article")).toHaveCount(50);
     await expect(row(3)).toHaveCount(0);
-    await expect(row(52).getByRole("status", { name: "Loading…" })).toBeInViewport();
+    await expect(row(52).getByRole("progressbar", { name: "Loading…" })).toBeInViewport();
     await expect.poll(() => batches).toEqual([[rows[52].id]]);
     preview.resolve();
     await expect(row(52).getByRole("group", { name })).toBeVisible();

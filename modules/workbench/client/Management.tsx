@@ -3,6 +3,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { displayNumber } from "@open-workspace/client-core/localization";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ArrowLeft, CalendarDays, ChevronRight, CircleCheck, ClipboardList, Cloud, FolderKanban, MessageSquare, RefreshCw, ShieldCheck, Sparkles, Users, Workflow } from "@open-workspace/client-core/ui/icons";
 import { adminRoleEvents } from "@open-workspace/core/admin-roles";
@@ -115,7 +116,7 @@ export function Management({ sources, me, files, query, clearQuery }: Props) {
       </div>
       {list(rows.slice(0, limit))}
       {rows.length > limit && <button type="button" onClick={() => setLimit(n => n + 20)}>{t("workbench.loadMore")}</button>}
-      {loading && <p role="status">{t("workbench.loading")}</p>}
+      {loading && <LoadingBar label={t("workbench.loading")}/>}
       {!loading && !rows.length && !missing.length && <div className="wb-duty-empty">
         <span className="wb-symbol wb-calendar"><ClipboardList size={24} aria-hidden/></span>
         <p role="status">{t(term ? "workbench.manage.noMatch" : "workbench.manage.empty")}</p>

@@ -5,6 +5,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { Modal } from "@open-workspace/client-core/shell";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   Archive, Building, ChevronDown, ChevronRight, FolderInput, FolderPlus, GitBranch, MessageSquare, PenLine, Plus, RefreshCw, ShieldCheck, Upload, Users as UsersIcon,
 } from "@open-workspace/client-core/ui/icons";
@@ -404,7 +405,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
       </button>}
     </Heading>
     <Failure text={failure}/>
-    {!departments && !failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+    {!departments && !failure && <LoadingBar label={t("organization.loading")}/>}
 
     {departments && (allDepartments.length === 0 && !includeArchived
       ? <div className="og-dept-empty">

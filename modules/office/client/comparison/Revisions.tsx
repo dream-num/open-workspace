@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { comparisonInput, type Revision, type RevisionPair } from "../compare-revisions";
 import { fileRevisions } from "../file-revisions";
@@ -64,7 +65,7 @@ function ReadPair({ fileId, kind, left, right, leftSnapshot, fixedLabels, label 
     return () => controller.abort();
   }, [fileId, kind, left, right, leftSnapshot, attempt]);
 
-  if (input === undefined) return <p className="oc-status" role="status">{t("office.comparison.loading")}</p>;
+  if (input === undefined) return <LoadingBar label={t("office.comparison.loading")}/>;
   if (!input) return <div className="oc-status">
     <p role="alert">{t("office.comparison.unavailable")}</p>
     <button type="button" className="text-button" onClick={() => retry(n => n + 1)}>{t("workspace.tryAgain")}</button>

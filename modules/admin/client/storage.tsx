@@ -5,6 +5,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   BYTES_PER_GB, BYTES_PER_KB, BYTES_PER_MB, BYTES_PER_TB, adminStorageCapabilities, formatStorageBytes,
@@ -231,7 +232,7 @@ export default function Storage() {
     <p className="ad-lead">{t("admin.storage.lead")}</p>
     {failure && <p className="ad-message" role="alert">{failure}</p>}
     {notice && <p className="ad-message" role="status">{notice}</p>}
-    {!overview && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!overview && !failure && <LoadingBar label={t("admin.loading")}/>}
 
     {overview && <>
       <div className="stg-grid">

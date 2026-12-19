@@ -6,6 +6,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { displayTimeZone } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { Video } from "@open-workspace/client-core/ui/icons";
 import { DISCUSSION_EVENT, DISCUSSION_ROOM, type ProjectRecord, type TaskDiscussion } from "@open-workspace/core/projects";
@@ -148,7 +149,7 @@ export function useScheduleSurface(goal: ProjectRecord, tasks: ProjectItem[], vi
   }
   function calendar(request?: Request) {
     if (!Calendar || !goal.scheduleId) return null;
-    return <Suspense fallback={<p>{t("projects.panel.loading")}</p>}>
+    return <Suspense fallback={<LoadingBar label={t("projects.panel.loading")}/>}>
       <div className="pt-native">
         <Calendar scope={goal.scheduleId} date={request?.date ?? date} writable={writable}
           people={people} request={request} {...sources} onDateChange={request ? undefined : setActiveDate}

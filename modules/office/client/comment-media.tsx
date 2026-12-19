@@ -11,6 +11,7 @@ import {
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -41,13 +42,13 @@ interface ThreadDetails {
 type ReadThread = (threadId?: string, afterPending?: boolean) => Promise<ThreadDetails>;
 
 function useThread(read: ReadThread, unit: string, thread?: string, attachments?: readonly string[]) {
-  const [details, setDetails] = useState<ThreadDetails>();
+  const [details, setDetails] = useState<ThreadDetails | null>();
   const sequence = useRef(0);
   const refresh = useCallback((afterPending = false) => {
     const request = ++sequence.current;
     return read(thread, afterPending).then((answer) => {
       if (request === sequence.current) setDetails(answer);
-    }, () => { if (request === sequence.current) setDetails(undefined); });
+    }, () => { if (request === sequence.current) setDetails(null); });
   }, [read, thread]);
   const currentAttachments = JSON.stringify(attachments);
   useEffect(() => {
@@ -98,6 +99,7 @@ function MediaAttachment({ file, kind }: { file: AvailableAttachment; kind: "ima
   const video = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const href = "#" + documentRoute(file.id);
   const src = routes.fileContent(encodeURIComponent(file.id));
   if (failed) {
@@ -106,7 +108,8 @@ function MediaAttachment({ file, kind }: { file: AvailableAttachment; kind: "ima
       aria-label={t("office.comments.openWithoutPreview", { name: file.name })}><Icon size={24} aria-hidden/></a>;
   }
   if (kind === "image") return <a className="office-comment-media" href={href} target="_blank" rel="noopener">
-    <img src={src} alt={file.name} loading="lazy" onError={() => setFailed(true)}/>
+    {!loaded && <LoadingBar placement="overlay"/>}
+    <img src={src} alt={file.name} loading="lazy" onLoad={() => setLoaded(true)} onError={() => setFailed(true)}/>
   </a>;
 
   function showFrame(player: HTMLVideoElement) {
@@ -120,8 +123,9 @@ function MediaAttachment({ file, kind }: { file: AvailableAttachment; kind: "ima
     void player.play().catch((cause: Error) => { if (cause.name !== "AbortError") setFailed(true); });
   }
   return <div className={playing ? "office-comment-media is-playing" : "office-comment-media"}>
+    {!loaded && <LoadingBar placement="overlay"/>}
     <video ref={video} controls={playing} playsInline preload="metadata" src={src} aria-label={file.name}
-      onLoadedMetadata={(event) => showFrame(event.currentTarget)} onPlay={() => setPlaying(true)} onError={() => setFailed(true)}
+      onLoadedMetadata={(event) => { setLoaded(true); showFrame(event.currentTarget); }} onPlay={() => setPlaying(true)} onError={() => setFailed(true)}
       onEnded={(event) => { setPlaying(false); showFrame(event.currentTarget); }}/>
     {!playing && <button type="button" className="office-comment-play" aria-label={t("office.comments.playVideo", { name: file.name })}
       onMouseDown={(event) => event.preventDefault()} onClick={play}><Play size={20} aria-hidden/></button>}
@@ -145,6 +149,7 @@ function ReplyAttachment({ quote, read }: { quote: IThreadCommentReplyAttachment
   const [failed, setFailed] = useState<string>();
   const files = details?.threads[0]?.comments.find((item) => item.commentId === quote.commentId)?.attachments;
   const file = files?.[0];
+  if (details === undefined && quote.attachments?.length) return <LoadingBar/>;
   if (!file) return <Paperclip size={16} aria-hidden/>;
   if (file.state === "restricted") return <span className="office-quote-file">{t("office.comments.unavailableAttachment")}</span>;
   const media = { name: file.name, mediaType: file.mimeType };
@@ -208,6 +213,7 @@ function ComposerTools({ tools, read }: { tools: IThreadCommentEditorToolsProps;
     } catch (cause) { setError(errorText(cause)); }
   }
   return <div className="office-comment-tools" onClick={(event) => event.stopPropagation()}>
+    {attachments.some(id => !files.has(id)) && <LoadingBar/>}
     {attachments.length > 0 && <ul className="office-comment-attachments" aria-label={t("office.comments.attachments")}>
       {attachments.map((id) => {
         const file = files.get(id);
@@ -301,6 +307,7 @@ function CommentFooter({ row, read, setReaction }: { row: IThreadCommentItemFoot
     aria-haspopup="dialog" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}><SmilePlus size={18}/></button>;
   return <div className="office-comment-footer" onClick={(event) => event.stopPropagation()}>
     {row.text && <CommentTranslationResult unitId={row.unitId} subUnitId={row.subUnitId} threadId={row.threadId} commentId={row.commentId} text={row.text}/>}
+    {details === undefined && !!row.attachments?.length && <LoadingBar/>}
     {attachments.length > 0 && <div className="office-comment-attachments" role="group" aria-label={t("office.comments.attachments")}>
       {attachments.map((file, index) => <AttachmentCard key={file.state === "available" ? file.id : index} file={file}/>)}
     </div>}

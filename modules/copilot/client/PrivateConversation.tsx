@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Mic, Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { VoiceState } from "@open-workspace/core/voice";
 import { conversationChanged, copilotSessionRemoved, COPILOT_VOICE_USE, type AgentConversation, type RunSourceSelection } from "@open-workspace/copilot-contracts";
@@ -104,6 +105,6 @@ export default function PrivateConversation() {
       recorder: (selection, sent) => <Recorder session={conversation.session} generation={conversation.generation} selection={selection}
         sent={async () => { sent(); await thread.store.open(conversation.session); }}/>,
     }}/> : failure ? <p role="alert">{failure} <button type="button" onClick={() => void (conversation ? thread.load() : load())}>{t("workspace.tryAgain")}</button></p>
-      : <p role="status">{t("copilot.loading")}</p>}
+      : <LoadingBar label={t("copilot.loading")}/>}
   </section>;
 }

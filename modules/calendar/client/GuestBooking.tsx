@@ -2,6 +2,7 @@ import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { deviceTimeZone } from "@open-workspace/client-core/localization";
 import { Modal } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
@@ -187,8 +188,9 @@ function Available({ id }: { id: string }) {
           <TextField type={q.type === "phone" ? "tel" : "text"} autoComplete={q.type === "phone" ? "tel" : "off"} required={q.required}
             pattern={q.required ? ".*\\S.*" : undefined} maxLength={300} disabled={pending} value={responses.get(q.id) ?? ""}
             onChange={e => setResponses(new Map(responses).set(q.id, e.target.value))}/></label>)}
-        <label>{challenge ? t("calendar.booking.verification", { prompt: challenge.prompt }) : t("calendar.booking.verificationLoading")}
-          <input inputMode="numeric" autoComplete="off" required maxLength={32} disabled={pending || !challenge} value={challengeAnswer} onChange={e => setChallengeAnswer(e.target.value)}/></label>
+        {!challenge && !notice && <LoadingBar label={t("calendar.booking.verificationLoading")}/>}
+        {challenge && <label>{t("calendar.booking.verification", { prompt: challenge.prompt })}
+          <input inputMode="numeric" autoComplete="off" required maxLength={32} disabled={pending} value={challengeAnswer} onChange={e => setChallengeAnswer(e.target.value)}/></label>}
         {notice && <p role="alert">{notice}</p>}
         <div className="cb-actions">
           <Button disabled={pending} onClick={close}>{t("calendar.cancel")}</Button>

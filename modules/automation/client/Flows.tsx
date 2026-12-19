@@ -5,6 +5,7 @@ import { Modal, Popover } from "@open-workspace/client-core/shell";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { currentPack, useSidebarHeaderAction } from "@open-workspace/client-core/interface";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { BookOpen, CircleCheckBig, Compass, ConversionPath, LayoutGrid, Link, Menu, Plus } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
@@ -102,7 +103,7 @@ export default function Flows({ app, route }: AppPageProps) {
       <FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div> :
     <div key={library ? "library" : place} className={`fl-main ${library || contributed || place === "catalog" ? "fl-library" : ""} ${place === "skills" ? "fl-skills" : ""}`}>
       {problem && <p role="alert" className="fl-error">{problem}</p>}
-      {place === "catalog" ? <CapabilityLibrary key={sessionScope(session)}/> : place === "connections" ? <StudioConnections tab={id}/> : contributed ? <Suspense fallback={<p role="status">{t("flows.loading")}</p>}>
+      {place === "catalog" ? <CapabilityLibrary key={sessionScope(session)}/> : place === "connections" ? <StudioConnections tab={id}/> : contributed ? <Suspense fallback={<LoadingBar label={t("flows.loading")}/>}>
         {Content ? <Content base={`/flows/${place}`} route={route}/> : <p role="status">{t("flows.nav.unavailable")}</p>}
       </Suspense> : library ? <main>
         <h1>{t("flows.nav.label")}</h1>

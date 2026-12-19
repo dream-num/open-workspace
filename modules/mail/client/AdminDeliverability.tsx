@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type {
@@ -27,7 +28,7 @@ function statusClass(status: DeliverabilityStatus): string {
 /** Admin › Apps › Mail: Deliverability & DNS live verification, copy-paste DNS records, and outside test send (BP42). */
 export function DeliverabilityAdmin({ overview }: { overview: MailOverview }) {
   const t = useT();
-  const [orgDomains, setOrgDomains] = useState<string[]>([]);
+  const [orgDomains, setOrgDomains] = useState<string[]>();
   const [domain, setDomain] = useState("");
   const [mailHost, setMailHost] = useState("");
   const [outboundIp, setOutboundIp] = useState("");
@@ -53,7 +54,7 @@ export function DeliverabilityAdmin({ overview }: { overview: MailOverview }) {
 
   const domainOptions = [...new Set([
     ...overview.domains.map((entry) => entry.toLowerCase()),
-    ...orgDomains,
+    ...(orgDomains ?? []),
   ])].sort();
 
   useEffect(() => {
@@ -199,6 +200,7 @@ export function DeliverabilityAdmin({ overview }: { overview: MailOverview }) {
       </div>
     </form>
 
+    {(!orgDomains || loadingRecords) && <LoadingBar/>}
     {error && <p className="ad-error" role="alert">{error}</p>}
 
     {report && <>

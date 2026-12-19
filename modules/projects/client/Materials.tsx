@@ -9,6 +9,7 @@ import { displayDate, displayDateTime, trashedIds, type WorkspaceFile } from "@o
 import { errorText, filePath, ProductIcon } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { uploadIcon } from "@open-workspace/client-core/uploads";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { FilePlus } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { ProjectRecord, GoalBinding } from "@open-workspace/core/projects";
@@ -156,7 +157,7 @@ function Material({ item, source, busy, remove }: {
     </div>
     <small title={displayDateTime(item.addedAt, locale)}>{detail}</small>
     <div className="prj-actions">
-      {source === undefined ? <span role="status">{t("projects.loading")}</span> : <>
+      {source === undefined ? <LoadingBar label={t("projects.loading")}/> : <>
         {href ? <a className="po-view" href={href} target="_blank" rel="noopener" onClick={event => {
           // Keep the native deep link available in a new tab. The retained copy also
           // works when the editor has already aged this revision out of its history.
@@ -173,7 +174,7 @@ function Material({ item, source, busy, remove }: {
       </>}
       {remove && <button type="button" className="text-button po-unlink" disabled={busy} onClick={remove}>{t("projects.unlink")}</button>}
     </div>
-    {preview && <Suspense fallback={<span role="status">{t("projects.loading")}</span>}>
+    {preview && <Suspense fallback={<LoadingBar placement="dialog" label={t("projects.loading")}/>}>
       <MaterialPreview item={item} {...preview} onClose={() => setPreview(undefined)}/>
     </Suspense>}
   </li>;
@@ -219,7 +220,7 @@ function ChooseRevision({ file, close, add }: {
         {history.map(value => <option key={value} value={value}>{t("projects.older", { revision: String(value) })}</option>)}
       </SelectControl>
     </label> : source ? <p>{t("projects.saved", { date: displayDateTime(source.current, locale) })}</p>
-      : !error && <p role="status">{t("projects.loading")}</p>}
+      : !error && <LoadingBar label={t("projects.loading")}/>}
     <p className="prj-muted">{t("projects.accessNote")}</p>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="dialog-actions">

@@ -4,6 +4,7 @@ import { firstFace, randomFace, agentPersonaIds, type AgentPersona } from "@open
 import { sharedAgentCapabilities as ops, type SharedAgent, type SharedAgents, type SharedAgentUpdate } from "@open-workspace/core/service-account";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Dialog } from "@open-workspace/client-core/ui/Dialog";
 import { ArrowLeft, ChevronRight, Plus, RefreshCw } from "@open-workspace/client-core/ui/icons";
@@ -103,7 +104,7 @@ export function SharedAgentPanel({ selected }: { selected?: string }) {
 
     {failure && <p role="alert" className="error">{failure}</p>}
     {!failure && saved && !busy && !dirty && <p role="status">{t("identity.shared.saved")}</p>}
-    {!data && !failure && <p role="status">{t("identity.agents.loading")}</p>}
+    {!data && !failure && <LoadingBar label={t("identity.agents.loading")}/>}
     {data && !editing && <>
       <div className="id-shared-row id-shared-tools">
         {!!data.accounts.length && <TextField type="search" placeholder={t("identity.shared.filter")} aria-label={t("identity.shared.filter")}

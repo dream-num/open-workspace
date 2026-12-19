@@ -3,6 +3,7 @@ import { displayDateTime } from "@open-workspace/client-core/model";
 import { lazy, useCallback, useEffect, useState } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
@@ -264,7 +265,7 @@ export function TaskOverview({ work, files, includeSchedule }: { work: ReturnTyp
   const heldByMonthlyBudget = status?.state === "idle" && status.failures.some(failure => failure.budgetPeriod === "month");
 
   return <>
-      {status === undefined && <p role="status">{t("copilot.loading")}</p>}
+      {status === undefined && <LoadingBar label={t("copilot.loading")}/>}
       {status === null && <>
         <p className={modelsConfigured ? "cp-error" : "ag-empty"} role={modelsConfigured ? "alert" : "status"}>{error || t("copilot.work.noAgent")}</p>
         <PendingChangesPanel changes={changes}/>

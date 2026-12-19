@@ -6,6 +6,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { BookOpen, ChevronDown, ChevronUp, Copy, Plus, UserPlus } from "@open-workspace/client-core/ui/icons";
 import { readSkillFlows, writeSkillFlows } from "@open-workspace/copilot-contracts";
 import { administers } from "@open-workspace/core/organization";
@@ -68,7 +69,7 @@ export function SkillEditor({ id, onClose, onOpen }: { id: string; onClose?: () 
     setError(""); setNote("");
     try { const view = await changeSkill(capability, input); take(view); setNote(said); return view; } catch (failure) { setError(errorText(failure)); return undefined; }
   };
-  if (!skill) return <section className="cp-skill" role="status">{error || t("copilot.loading")}</section>;
+  if (!skill) return <section className="cp-skill">{error ? <p role="status">{error}</p> : <LoadingBar label={t("copilot.loading")}/>}</section>;
   const changed = text.name !== skill.name || text.description !== skill.description || text.instructions !== skill.instructions;
   return <section className="cp-skill" aria-label={skill.name}>
     {onClose && <button type="button" className="cp-link" onClick={onClose}>{t("copilot.back")}</button>}

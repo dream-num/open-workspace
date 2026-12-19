@@ -4,6 +4,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ssoProviderCapabilities as ops, type SsoProtocol, type SsoProvider } from "@open-workspace/core/sso";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SignInAppsSection } from "./SignInApps";
 import "./apps.css";
 
@@ -72,7 +73,7 @@ export default function SingleSignOn() {
         <button type="button" className="ad-button primary" onClick={() => setEditing("new")}>{t("identity.ssoPage.addProvider")}</button>
       </div>
       {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
-      {!providers && !failure && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
+      {!providers && !failure && <LoadingBar label={t("identity.sa.loading")}/>}
       {providers && providers.length === 0 && <p className="ad-message">{t("identity.ssoPage.noneProviders")}</p>}
       {providers && providers.length > 0 && <div className="id-scroll"><table className="ad-table" aria-label={t("identity.ssoPage.providersHeading")}>
         <thead><tr>

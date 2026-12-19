@@ -3,6 +3,7 @@ import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { SetupStepProps } from "@open-workspace/client-core/setup";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { MessageSquare } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { setupCapabilities } from "@open-workspace/core/setup";
@@ -200,7 +201,7 @@ export function AgentIdentityStep({
       canTalk={canTalk}
       onSkipIntro={() => save(false)}
     />}
-    {!agent && !error && <p role="status">{t("copilot.loading")}</p>}
+    {!agent && !error && <LoadingBar label={t("copilot.loading")}/>}
     {(error || failure) && <p className="setup-error" role="alert">{error || failure}</p>}
     <div className="setup-actions">
       {onLater && <button type="button" onClick={() => void onLater()} disabled={saving}>{t("workspace.setup.later")}</button>}
@@ -245,7 +246,7 @@ export function AgentWorkAndSkillsStep({
       <p className="setup-lead">{t("copilot.setup.workSkills.description")}</p>
     </>}
     {agent && <SetupPreferences key={agent.id} agentId={agent.id}/>}
-    {!agent && !error && <p role="status">{t("copilot.loading")}</p>}
+    {!agent && !error && <LoadingBar label={t("copilot.loading")}/>}
     {error && <p className="setup-error" role="alert">{error}</p>}
     <div className="setup-actions">
       {onLater && <button type="button" onClick={() => void onLater()} disabled={busy}>{t("workspace.setup.later")}</button>}
@@ -309,7 +310,7 @@ export default function SetupAgent({ step, done, later }: SetupStepProps) {
       canTalk={canTalk}
       onSkipIntro={() => keep(false)}
     />}
-    {!agent && !error && <p role="status">{t("copilot.loading")}</p>}
+    {!agent && !error && <LoadingBar label={t("copilot.loading")}/>}
     {(error || failure) && <p className="setup-error" role="alert">{error || failure}</p>}
     {agent && <SetupPreferences key={agent.id} agentId={agent.id}/>}
     <div className="setup-actions">

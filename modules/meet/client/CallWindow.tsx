@@ -5,6 +5,7 @@ import { inCall } from "@open-workspace/client-core/capture/call-presence";
 import { canFloat, floatingWindow, openFloating, type Floating } from "@open-workspace/client-core/floating";
 import { formFactor } from "@open-workspace/client-core/form-factor";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { floatingChoice } from "./call/floating-choice";
 import { keptCall, roomKey } from "./call/kept";
 import "./mini-call.css";
@@ -66,7 +67,7 @@ function RequestedCall({ id, answer, dismiss }: { id?: string; answer: boolean; 
   if (request && opening === undefined) return null;
   return <>
     {opening && createPortal(<div className="mc-float mc-float-loading" role="status">{t("meet.room.joining")}</div>, opening.document.body)}
-    {id && <Suspense fallback={null}>
+    {id && <Suspense fallback={<LoadingBar placement="dialog"/>}>
       <div className="meet mc-window" role="region" aria-label={t("meet.mini.region")} hidden={!!opening}>
         <KeptRoom kind="call" id={id} answer={answer} phone={false} dismiss={dismiss} takeFloating={opening ? takeFloating : undefined}/>
       </div>

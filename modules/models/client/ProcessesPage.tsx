@@ -5,6 +5,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
@@ -60,7 +61,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
   const principal = useSession()?.principal;
   const deployment = Boolean(principal?.scopes.includes("admin"));
   const [adminMe, setAdminMe] = useState<AdminMeResult | null | undefined>(undefined);
-  const [processes, setProcesses] = useState<ProcessCatalogEntry[]>([]);
+  const [processes, setProcesses] = useState<ProcessCatalogEntry[]>();
   const [departments, setDepartments] = useState<DeptSummary[]>([]);
   const [selectedSlug, setSelectedSlug] = useState("");
   const [selectedDeptId, setSelectedDeptId] = useState("");
@@ -342,7 +343,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
     {/* Process Catalog */}
     <section className="ad-card md-learning-card" aria-label={t("models.processes.catalogTitle")}>
       <h2>{t("models.processes.catalogTitle")}</h2>
-      {processes.length === 0 ? <p className="ad-message">{t("models.processes.none")}</p> : (
+      {!processes ? !failure && <LoadingBar/> : processes.length === 0 ? <p className="ad-message">{t("models.processes.none")}</p> : (
         <table className="ad-table md-table">
           <thead><tr>
             <th>{t("models.name")}</th><th>{t("models.processes.source")}</th><th>{t("models.actions")}</th>
@@ -357,6 +358,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
     </section>
 
     {/* Process Map + Outcome Measures */}
+    {selectedSlug && !mapData && !failure && <LoadingBar/>}
     {mapData && (
       <section className="ad-card md-learning-card md-process-map" aria-label={t("models.processes.mapTitle")}>
         <div className="md-heading">
@@ -747,7 +749,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
             </SelectControl>
           </label>
         </div>
-        {traces.length === 0 ? <p className="ad-message">{t("models.processes.noTraces")}</p> : (
+        {traceBusy ? <LoadingBar/> : traces.length === 0 ? <p className="ad-message">{t("models.processes.noTraces")}</p> : (
           <table className="ad-table md-table">
             <thead><tr>
               <th>{t("models.processes.traceTime")}</th>

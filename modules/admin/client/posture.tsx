@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   postureCategories, postureSeverities, securityPostureCapability,
@@ -55,7 +56,7 @@ export default function SecurityPosture() {
     <p className="ad-lead">{t("admin.posture.lead")}</p>
 
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
-    {!report && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!report && !failure && <LoadingBar label={t("admin.loading")}/>}
 
     {report && <>
       <section className="sp-hero" aria-label={t("admin.posture.scoreLabel")}>

@@ -3,6 +3,7 @@ import { appName } from "@open-workspace/client-core/apps";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { arrangeNavigation, NAVIGATION_SEPARATOR } from "@open-workspace/client-core/navigation";
 import { appPath, useOfferedWorkspaceEntries } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { AtSign, FileText, House, Mail, MessageSquare, Send, Star } from "@open-workspace/client-core/ui/icons";
 import { MeetDialog, MeetMenu, useMeetDialog, type MeetAction, type Schedule } from "./MailMeet";
 import "./mail.css";
@@ -111,7 +112,7 @@ function CommunicationRail({ unread = 0, inbox, folders, meetings, current, sele
           <a href="#/chat"><House size={20}/>{t("workspace.interface.chatHome")}</a>
           <a href="#/chat/mentions"><AtSign size={20}/>{t("workspace.interface.chatMentions")}</a>
           <a href="#/chat/starred"><Star size={20}/>{t("workspace.interface.chatStarred")}</a>
-          {Recent && <Suspense fallback={<p role="status">{t("mail.web.loading")}</p>}><Recent/></Suspense>}
+          {Recent && <Suspense fallback={<LoadingBar label={t("mail.web.loading")}/>}><Recent/></Suspense>}
         </>;
       }
       if (app.id === "meet") shortcuts = meetings;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   MAX_SEAT_LIMIT, MAX_SEAT_WARNING_PERCENT, MIN_SEAT_LIMIT, MIN_SEAT_WARNING_PERCENT,
   seatEnforcements, type SeatEnforcement, type SeatOverview,
@@ -51,6 +52,7 @@ export default function Account() {
   return <>
     <Heading title={t("organization.account.title")} lead={t("organization.account.lead")}/>
     <Failure text={organization.failure}/>
+    {!organization.answer && !organization.failure && <LoadingBar/>}
     {organization.answer && <form className="og-card" onSubmit={(event) => {
       event.preventDefault();
       setFailure(""); setSaved(false);
@@ -100,6 +102,7 @@ export default function Account() {
 
     {organization.answer?.headIds && <BusinessHeads ids={organization.answer.headIds} onSaved={organization.reload}/>}
 
+    {(organization.answer || organization.failure) && !seats.answer && !seats.failure && <LoadingBar/>}
     {seats.answer && <section className="og-section" aria-labelledby="og-seats-heading">
       <h2 id="og-seats-heading">{t("organization.seats.title")}</h2>
       <p className="ad-hint">{t("organization.seats.lead")}</p>
@@ -194,6 +197,7 @@ function BusinessHeads({ ids, onSaved }: { ids: string[]; onSaved: () => void })
     <h2 id="og-business-heads">{t("organization.account.heads")}</h2>
     <p className="ad-hint">{t("organization.account.headsLead")}</p>
     <Failure text={failure}/>
+    {!members && !failure && <LoadingBar/>}
     {members && <div className="og-card ad-setting og-business-heads">
       <div className="ad-setting-head">{ids.length ? <ul className="og-dept-heads">
         {ids.map(id => {

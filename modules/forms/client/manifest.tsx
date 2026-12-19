@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import type { AppManifest, MiniatureProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { registerMessages } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { FORM_KIND, FORM_RESOURCE_TYPE, type FormDefinition } from "@open-workspace/forms-contracts";
 import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
 import sprite from "./product-mark.svg?no-inline";
@@ -16,7 +17,7 @@ registerMessages("forms", {
 const TemplatePreview = lazy(() => import("./TemplatePreview"));
 
 function FormMiniature(props: MiniatureProps) {
-  return <Suspense fallback={null}><TemplatePreview {...props} /></Suspense>;
+  return <Suspense fallback={<LoadingBar/>}><TemplatePreview {...props} /></Suspense>;
 }
 
 export const forms: AppManifest = {

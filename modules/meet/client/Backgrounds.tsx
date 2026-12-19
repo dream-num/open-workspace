@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { BlurOn, Check, ImagePlus, Undo2, VideoOff, X } from "@open-workspace/client-core/ui/icons";
 import { colors, places, readBackground, type Background, type Backgrounds, type Photo } from "./call/background";
 import { type MediaPreferencesState, videoFilterOf } from "./call/enhancement";
@@ -43,8 +44,8 @@ export function BackgroundPreview({ track, mirror, filter }: { track?: MediaStre
 export function BackgroundStatus({ effects }: { effects: Effects }) {
   const t = useT();
   if (effects.mode === "off" || effects.status === "idle" || effects.status === "ready") return null;
-  const preparing = effects.status !== "failed" && effects.status !== "reduced";
-  return <div className="mefx-status" role="status" data-preparing={preparing}>
+  if (effects.status !== "failed" && effects.status !== "reduced") return <LoadingBar label={t(`meet.effects.${effects.status}`)}/>;
+  return <div className="mefx-status" role="status">
     {t(`meet.effects.${effects.status}`)}
     {effects.status === "failed" && <button type="button" disabled={effects.busy} onClick={() => effects.select(effects.mode)}>{t("meet.effects.retry")}</button>}
   </div>;
@@ -106,7 +107,7 @@ export function BackgroundPanel({ effects, track, mirror, onClose, prefs, onChan
     <div className="mefx-view">
       <BackgroundPreview track={track} mirror={mirror} filter={videoFilterOf(prefs.appearanceTouchUp, prefs.lightingAdjustment)}/>
     </div>
-    {reading ? <div className="mefx-status" role="status" data-preparing="true">{t("meet.effects.image")}</div>
+    {reading ? <LoadingBar label={t("meet.effects.image")}/>
       : (track || effects.status === "failed") && <BackgroundStatus effects={effects}/>}
     <div className="mefx-tabs">
       <button type="button" aria-pressed={!appearance} onClick={() => setAppearance(false)}>{t("meet.effects.backgrounds")}</button>

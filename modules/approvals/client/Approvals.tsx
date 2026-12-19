@@ -9,6 +9,7 @@ import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import {
@@ -413,7 +414,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
               {notice && <p className="ap-notice">{notice}</p>}
 
               {loading ? (
-                <p className="ap-muted">{t("approvals.loading")}</p>
+                <LoadingBar label={t("approvals.loading")}/>
               ) : items.length === 0 ? (
                 <div className="ap-empty">
                   {embedded && <CircleCheckBig size={48}/>}

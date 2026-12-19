@@ -4,6 +4,7 @@ import { CapabilityRefusal, callCapability } from "@open-workspace/client-core/c
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { Member } from "@open-workspace/core/organization";
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
@@ -51,7 +52,7 @@ export function OrganizationApprovals({ flow, revision, onChange, onClose }: {
   }
   return <Modal className="file-dialog fl-conn-dialog" labelledBy="fl-approval-heading" onClose={() => { if (!busy) onClose(); }}>
     <h2 id="fl-approval-heading">{t("flows.orgApprovals.title")}</h2>
-    {directory.error ? <p role="alert">{errorText(directory.error)}</p> : !directory.value ? <p role="status">{t("flows.loading")}</p> : <>
+    {directory.error ? <p role="alert">{errorText(directory.error)}</p> : !directory.value ? <LoadingBar label={t("flows.loading")}/> : <>
       <label className="fl-conn-field">{t("flows.orgApprovals.account")}
         <SelectControl value={account} disabled={Boolean(active) || busy} onChange={event => setAccount(event.target.value)}>
           <option value="">{t("flows.orgApprovals.chooseAccount")}</option>

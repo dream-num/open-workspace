@@ -6,6 +6,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry, Channel } from "@open-workspace/core/capability";
 import { administers } from "@open-workspace/core/organization";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { DeveloperApps } from "./developer-apps";
 import { DeveloperEvents } from "./developer-events";
 import { Subscriptions } from "./developer-subscriptions";
@@ -56,7 +57,7 @@ function Catalog() {
         value={query} onChange={(event) => { setQuery(event.target.value); setOpened(undefined); }}/>
     </div>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
-    {!entries && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!entries && !failure && <LoadingBar label={t("admin.loading")}/>}
     {matches && (matches.length ? <div className="ad-developer-scroll">
       <table className="ad-table ad-records ad-developer-catalog" aria-label={t("admin.developer.capabilities")}>
         <thead><tr><th>{t("admin.audit.capability")}</th><th>{t("admin.developer.availability")}</th></tr></thead>
@@ -88,7 +89,7 @@ export default function Developer({ route }: AdminPageProps) {
   const workspace = `${principal?.user.id ?? ""}:${principal?.workspace?.id ?? ""}`;
   return <>
     <h1>{t("admin.admin.console.developers.name")}</h1>
-    {session === undefined ? <p className="ad-message" role="status">{t("admin.loading")}</p>
+    {session === undefined ? <LoadingBar label={t("admin.loading")}/>
       : principal?.kind === "person" && (principal.scopes.includes("admin") || administers(principal.workspace?.role))
         ? <>
           <nav className="ad-developer-nav" aria-label={t("admin.admin.console.developers.name")}>

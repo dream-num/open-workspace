@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { refreshSession, switchWorkspace, useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Building } from "@open-workspace/client-core/ui/icons";
 import type { Organization } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader } from "./shared";
@@ -36,6 +37,7 @@ export default function Organizations() {
       <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><Building size={16}/>{t("organization.organizations.create")}</button>
     </Heading>
     <Failure text={organizations.failure || failure}/>
+    {!organizations.answer && !organizations.failure && <LoadingBar/>}
     {organizations.answer && <div className="og-table-wrap"><table className="ad-table ad-records og-table" aria-label={t("organization.organizations.title")}>
       <thead><tr><th>{t("organization.name")}</th><th>{t("organization.organizations.members")}</th><th>{t("organization.account.joining")}</th>
         <th>{t("organization.organizations.created")}</th><th><span className="og-hidden">{t("organization.actions")}</span></th></tr></thead>

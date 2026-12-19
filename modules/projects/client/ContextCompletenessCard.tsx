@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { fetchContextCompleteness, type ContextCompletenessReport } from "./governance-api";
 
 /*
@@ -65,7 +66,7 @@ export function ContextCompletenessCard({ decisionId, refreshKey = 0 }: ContextC
         )}
       </div>
 
-      {loading && !report && <p style={{ fontSize: 13, margin: "8px 0 0" }}>{t("projects.completeness.loading")}</p>}
+      {loading && !report && <LoadingBar label={t("projects.completeness.loading")}/>}
       {error && <p role="alert" style={{ fontSize: 13, color: "var(--ow-color-error)", margin: "8px 0 0" }}>{error}</p>}
 
       {report && (

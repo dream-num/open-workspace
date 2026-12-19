@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Dialog } from "@open-workspace/client-core/ui/Dialog";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { Search, Table } from "@open-workspace/client-core/ui/icons";
@@ -113,7 +114,7 @@ export function TableFieldsDialog({ baseFileId, tableId, existing, onClose }: Ta
           setRetry(retry + 1);
         }}>{t("forms.fields.reload")}</button>
       </div>}
-      {loading && <span role="status">{t("forms.loading")}</span>}
+      {loading && <LoadingBar label={t("forms.loading")}/>}
       {schema && !loading && <>
         <div className="fm-fields-source">
           <Table size={18} aria-hidden />

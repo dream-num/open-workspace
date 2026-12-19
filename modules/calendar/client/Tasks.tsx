@@ -1,4 +1,5 @@
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
@@ -285,7 +286,7 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
       }}>
       {problem && <p className="cal-problem" role="alert" data-anchor-status={anchorUnavailable ? "unavailable" : undefined}>{problem}</p>}
       {anchorNotice && <p className="cal-anchor-notice" role="status" data-anchor-status="moved">{anchorNotice}</p>}
-      {!loadedLists && !problem && <div className="cal-card" role="status">{t("calendar.tasksPanel.loading")}</div>}
+      {!loadedLists && !problem && <LoadingBar label={t("calendar.tasksPanel.loading")}/>}
       {view === "all" && pending.length > 0 && <section className="cal-card cal-pending" aria-label={t("calendar.tasks.pendingCount", { count: pending.length })}>
         <h2>{t("calendar.tasks.pendingCount", { count: pending.length })}</h2>
         <ul>{pending.map((todo) => <li key={todo.id} className="cal-todo-row" data-task-id={todo.id} data-anchor-highlight={highlightedTask?.taskId === todo.id ? "true" : undefined}>

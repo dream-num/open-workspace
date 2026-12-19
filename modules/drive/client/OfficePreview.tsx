@@ -1,10 +1,9 @@
-import { Download, ProgressActivity, RefreshCw } from "@open-workspace/client-core/ui/icons";
+import { Download, RefreshCw } from "@open-workspace/client-core/ui/icons";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import { useOfficePreview } from "@open-workspace/client-core/editor/office-preview";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { Kind, WorkspaceFile } from "@open-workspace/client-core/model";
 import { uploadIcon } from "@open-workspace/client-core/uploads";
-import { fileLabel } from "./FileName";
 
 export interface OfficePreviewProps {
   file: WorkspaceFile;
@@ -39,12 +38,6 @@ export default function OfficePreview({ file, blob, editorKind, passage, onSnaps
         hidden={state === "error"}
       />
       {passageStatus === "unavailable" && <p role="status" className="dv-note">{t("drive.citationChanged")}</p>}
-      {state === "loading" && (
-        <div className="dv-office-loading" role="status" data-testid="drive-office-preview-loading">
-          <ProgressActivity size={24} className="dv-spinner" aria-hidden/>
-          <span>{t("drive.preview.loadingOffice", { name: fileLabel(file).name })}</span>
-        </div>
-      )}
       {state === "error" && (
         <div className="dv-card dv-office-error" role="alert" data-testid="drive-office-preview-error">
           <Icon size={48} aria-hidden/>

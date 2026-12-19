@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   Check,
   ChevronDown,
@@ -730,7 +731,7 @@ export function DecisionEvidencePanel({
       )}
 
       {loading && !data ? (
-        <p className="dc-muted" role="status">{t("projects.evidence.loading")}</p>
+        <LoadingBar label={t("projects.evidence.loading")}/>
       ) : !data || data.groups.length === 0 ? (
         <p className="dc-muted">{t("projects.evidence.empty")}</p>
       ) : (

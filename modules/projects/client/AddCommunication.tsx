@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { isProjectCommunication } from "@open-workspace/client-core/project-communication";
 import { useProjectIdentity } from "@open-workspace/client-core/project-identity";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { anchorQuoteOf, type PinnedAnchor } from "@open-workspace/core/anchors";
@@ -86,7 +87,7 @@ function AddCommunication({ target, close }: { target: PinnedAnchor; close(): vo
       <p>{t("projects.communication.privacy")}</p>
       {error && <p role="alert">{error}</p>}
       {!quote ? <p role="alert">{t("projects.communication.noText")}</p>
-        : !projects ? !error && <p role="status">{t("projects.panel.loading")}</p>
+        : !projects ? !error && <LoadingBar label={t("projects.panel.loading")}/>
         : !projects.length ? <><p>{t("projects.communication.none")}</p>
           <a href="#/projects" onClick={close}>{t("projects.communication.browse")}</a></>
         : <>

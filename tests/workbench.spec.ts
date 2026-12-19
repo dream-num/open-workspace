@@ -186,7 +186,7 @@ test("Workbench opens real tasks and projects without a secretary and isolates a
   await search.clear();
   await expect(taskLink).toBeVisible();
   const calendar = page.getByRole("region", { name: "Next 7 days" });
-  await expect(calendar.getByText("Loading…")).toHaveCount(0);
+  await expect(calendar.getByRole("progressbar", { includeHidden: true })).toHaveCount(0);
   await expect(calendar.getByText(/Couldn’t load/)).toHaveCount(0);
   await page.route("**/capabilities/calendar.event.list", route => route.fulfill({ status: 503, json: {} }));
   await page.getByRole("button", { name: "Refresh", exact: true }).click();

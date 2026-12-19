@@ -1,6 +1,7 @@
 import { Suspense, useState } from "react";
 import { appById } from "@open-workspace/client-core/apps";
 import { formFactor } from "@open-workspace/client-core/form-factor";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { chatApi } from "./api";
 
 const base = "/meet/call";
@@ -34,7 +35,7 @@ export function useChatCalls(scope: string) {
       throw error;
     }
   }
-  const placement = ready && CallWindow && <Suspense fallback={null}>
+  const placement = ready && CallWindow && <Suspense fallback={request ? <LoadingBar placement="dialog"/> : null}>
     <CallWindow key={request?.key} base={base} route={request?.route ?? base}/>
   </Suspense>;
   return { ready, open, start, placement };

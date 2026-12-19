@@ -6,6 +6,7 @@ import {
   type EditNotificationLevel,
   type ResourceNotificationSubscription,
 } from "@open-workspace/core/notification";
+import { LoadingBar } from "../ui/LoadingBar";
 import { callCapability } from "../capabilities.ts";
 import { Dialog } from "../home/dialogs.tsx";
 import { useT } from "../i18n/index.ts";
@@ -77,6 +78,7 @@ export function FileNotificationDialog({ fileId, onClose, onSaved }: FileNotific
 
   return <Dialog className="ow-file-notif" title={t("workspace.fileNotifications.title")} onClose={() => { if (!saving) onClose(); }}>
     <form className="ow-file-notif-form" onSubmit={save}>
+      {loading && <LoadingBar/>}
       <div className="ow-file-notif-group" role="radiogroup" aria-labelledby={`file-notif-comments-label-${fileId}`}>
         <h3 id={`file-notif-comments-label-${fileId}`}>{t("workspace.fileNotifications.comments")}</h3>
         {(["all", "yours", "none"] as const).map((level) => (

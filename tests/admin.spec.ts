@@ -13,6 +13,32 @@ import { SERVER, startEmpty, tool } from "./support/workspace";
  */
 test.beforeEach(startEmpty);
 
+for (const outcome of ["success", "failure"]) {
+  test(`Admin keeps navigation available and clears the report loading bar on ${outcome}`, async ({ page }) => {
+    const resume = Promise.withResolvers<void>();
+    const report = "**/workspace-api/capabilities/region.operations.get";
+    await page.route(report, async route => {
+      await resume.promise;
+      if (outcome === "failure") await route.fulfill({ status: 503, json: { code: "unavailable" } });
+      else await route.continue();
+    });
+    const main = page.getByRole("main");
+    const bar = main.getByRole("progressbar", { name: "Loading…" });
+    try {
+      // Wait for the data request so the module import fallback cannot satisfy the assertions.
+      await Promise.all([page.waitForRequest(report), page.goto("/#/admin/p/region.operations")]);
+      await expect(main.getByRole("heading", { name: "Operations", level: 1 })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Admin" })).toBeVisible();
+      await expect(bar).toHaveCSS("height", "3px");
+      await expect(bar).toHaveCSS("opacity", "1");
+      await expect(bar).toBeEmpty();
+    } finally { resume.resolve(); }
+    if (outcome === "failure") await expect(main.getByRole("alert")).toBeVisible();
+    else await expect(main.locator("#op-checks")).toBeVisible();
+    await expect(bar).toHaveCount(0);
+  });
+}
+
 test("the compact Admin drawer keeps focus and gives the page the full window width", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/admin/p/automation.connectors");

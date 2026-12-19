@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Check, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Layers, Paperclip, Search, X } from "@open-workspace/client-core/ui/icons";
 import { CONTEXT_MAX_RESOURCES } from "@open-workspace/core/surface";
 import { rememberProject, useMatchingProjects } from "./ProjectMentions";
@@ -192,7 +193,7 @@ export function ComposerMenu(props: Props) {
           disabled={item.disabled} onClick={item.pick}>
           {item.icon}<span>{item.name}</span>{item.detail && <small>{item.detail}</small>}{item.checked && <Check size={16}/>}
         </button>)}
-        {loading && <div role="status">{t("copilot.loading")}</div>}
+        {loading && <LoadingBar label={t("copilot.loading")}/>}
         {failed && <button className="cp-menu-item" type="button" role="menuitem"
           onClick={kind === "project" ? projects.next : kind === "skill" ? () => void loadSkills(true) : sources.refresh}>{t("workspace.tryAgain")}</button>}
         {!loading && !failed && !items.length && <div role="status">{t(kind === "project" ? "copilot.project.empty" : kind === "skill" ? "copilot.composer.noSkills" : "copilot.source.empty")}</div>}

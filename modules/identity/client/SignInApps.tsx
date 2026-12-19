@@ -4,6 +4,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { signInServiceRoutes, ssoAppCapabilities as ops, ssoClaims, type SsoApp, type SsoAppIssue, type SsoClaim } from "@open-workspace/core/sign-in-service";
 import { ssoAppTemplates } from "@open-workspace/core/sso";
@@ -68,7 +69,7 @@ export function SignInAppsSection() {
     </div>}
     {issuer && <p className="id-note">{t("identity.sso.issuer", { issuer })}</p>}
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
-    {!apps && !failure && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
+    {!apps && !failure && <LoadingBar label={t("identity.sa.loading")}/>}
     {apps && !apps.length && <p className="ad-message">{t("identity.sso.none")}</p>}
     {apps && apps.length > 0 && <div className="id-scroll"><table className="ad-table" aria-label={t("identity.sso.heading")}>
       <thead><tr>

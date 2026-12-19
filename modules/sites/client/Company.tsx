@@ -8,6 +8,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { COMPANY_HOME, companyHomeEvents, HOME_PAGE, siteResourceAddress, type CompanyHome, type SiteNavigationItem } from "@open-workspace/sites-contracts";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
 
@@ -57,13 +58,13 @@ export default function Company({ app, route }: AppPageProps) {
     brand={home ? { name: home.name, logo: home.logo } : undefined}
     barNavigation={navigation}
   >
-    {(home || failure?.code === "not_found") && apps().map(({ id, companyHome: Entry }) => Entry && <Suspense key={id} fallback={null}><Entry/></Suspense>)}
+    {(home || failure?.code === "not_found") && apps().map(({ id, companyHome: Entry }) => Entry && <Suspense key={id} fallback={<LoadingBar/>}><Entry/></Suspense>)}
     {failure ? <main className="message ss-company-message" role="alert">
       <h1>{failure.code === "not_found" ? t("sites.company.none") : failure.code === "forbidden" ? t("sites.company.needAccess") : t("sites.cannotOpen")}</h1>
       <p>{failure.code === "not_found" ? t("sites.company.noneHint") : failure.code === "forbidden" ? t("sites.company.needAccessHint") : failure.message}</p>
       {failure.code === "not_found" && administrator ? <a href="#/admin/p/sites.settings">{t("sites.company.setUp")}</a> : <a href="#/files">{t("sites.company.backToFiles")}</a>}
     </main>
-      : !home ? <main className="message ss-company-message" role="status">{t("sites.opening")}</main>
+      : !home ? <main><LoadingBar label={t("sites.opening")}/></main>
       : home.release === null ? <main className="message ss-company-message">
         <h1>{t("sites.company.notPublished")}</h1>
         <p>{t("sites.company.notPublishedHint")}</p>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -71,6 +72,7 @@ export default function Passwords() {
 
   return <>
     <h1>{t("identity.passwords.title")}</h1>
+    {!settings && !failure && <LoadingBar/>}
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
     {saved && !failure && <p className="ad-message" role="status">{saved}</p>}
     <section className="ad-section" aria-labelledby={`${id}-policy`}>

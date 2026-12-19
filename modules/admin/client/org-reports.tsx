@@ -3,6 +3,7 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Lock } from "@open-workspace/client-core/ui/icons";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -189,12 +190,12 @@ export default function OrganizationReports() {
     </div>
 
     {failure && <p className="ad-error" role="alert">{failure}</p>}
-    {loading && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {loading && <LoadingBar label={t("admin.loading")}/>}
 
     {tab === "trends" && trends && !loading && (trends.suppressed
       ? <PrivateReport minimum={trends.minimumGroupSize}/>
       : !trends.totals || !trends.series
-      ? <p className="ad-message" role="status">{trends.message ?? t("admin.loading")}</p>
+      ? trends.message ? <p className="ad-message" role="status">{trends.message}</p> : <LoadingBar label={t("admin.loading")}/>
       : <>
       <div className="rp-metrics" aria-label={t("admin.reports.summaryHeading")}>
         <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.activeUsers")}</span><span className="rp-metric-value">{trends.totals.activeUsers}</span></div>
@@ -256,7 +257,7 @@ export default function OrganizationReports() {
     {tab === "apps" && apps && !loading && (
       <section className="ad-section">
         {apps.suppressed ? <PrivateReport minimum={apps.minimumGroupSize}/> : !apps.apps ? (
-          <p className="ad-message" role="status">{apps.message ?? t("admin.loading")}</p>
+          apps.message ? <p className="ad-message" role="status">{apps.message}</p> : <LoadingBar label={t("admin.loading")}/>
         ) : <>
         <p className="ad-hint">{t("admin.reports.appsSummary", { active: apps.activeMembers ?? 0, total: apps.totalMembers })}</p>
         <div className="rp-scroll">

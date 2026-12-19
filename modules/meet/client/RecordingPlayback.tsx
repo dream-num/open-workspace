@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { RecordingView, Transcript, TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { RecordingPlayer, type RecordingPosition } from "./RecordingPlayer";
 import { useT } from "@open-workspace/client-core/i18n";
 import { passageTarget, replayClocks } from "./recording-timeline";
@@ -69,7 +70,7 @@ export function RecordingPlayback({ recording, compact = false, target }: { reco
         </div>
       )}
     </section>}
-    <Suspense fallback={null}>{target && "summary" in target ? <RecordingMinutes transcript={target.transcript} recording={recording} clocks={clocks} play={play} target={target}/>
+    <Suspense fallback={<LoadingBar/>}>{target && "summary" in target ? <RecordingMinutes transcript={target.transcript} recording={recording} clocks={clocks} play={play} target={target}/>
       : !target && <RecordingTranscript recording={recording} clocks={clocks} media={media} play={play} compact={compact}/>}</Suspense>
   </div>;
 }

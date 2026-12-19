@@ -9,6 +9,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { RefreshCw } from "@open-workspace/client-core/ui/icons";
 import "./feedback.css";
 
@@ -78,7 +79,7 @@ export default function AdminFeedback(_props: AdminPageProps) {
       {error && <p className="ad-error" role="alert">{error}</p>}
 
       {loading ? (
-        <p role="status">{t("admin.feedback.loading")}</p>
+        <LoadingBar label={t("admin.feedback.loading")}/>
       ) : issues.length === 0 ? (
         <p className="ad-message" data-testid="admin-feedback-empty">{t("admin.feedback.empty")}</p>
       ) : (
@@ -120,7 +121,7 @@ export default function AdminFeedback(_props: AdminPageProps) {
 
           <section className="ad-fb-detail" aria-live="polite">
             {loadingDetail ? (
-              <p role="status">{t("admin.feedback.loading")}</p>
+              <LoadingBar label={t("admin.feedback.loading")}/>
             ) : !selected ? (
               <p className="ad-lead">{t("admin.feedback.selectPrompt")}</p>
             ) : (

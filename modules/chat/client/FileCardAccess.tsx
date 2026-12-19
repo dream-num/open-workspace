@@ -5,6 +5,7 @@ import { isDriveFileCardType } from "@open-workspace/client-core/resource-links"
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Check, ChevronDown } from "@open-workspace/client-core/ui/icons";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { chatApi } from "./api";
@@ -202,7 +203,7 @@ export function FileCardAccess({
           </div>
         )}
         {sharingFile && (
-          <Suspense fallback={null}>
+          <Suspense fallback={<LoadingBar placement="dialog"/>}>
             <ShareDialog
               file={sharingFile}
               files={[sharingFile]}

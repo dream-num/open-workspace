@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useEffect, useState } from "react";
 import type { CreationPolicy, OrgTemplateSummary } from "@open-workspace/core/document-management";
 import { describe } from "@open-workspace/client-core/apps";
@@ -50,7 +51,7 @@ export function OrgTemplatesModal({
   return <Modal className="dr-details" labelledBy="dr-org-templates-title" onClose={onClose}>
     <h2 id="dr-org-templates-title">{t("drive.orgTemplates.title")}</h2>
     {error && <p className="dr-labels-error" role="alert">{error}</p>}
-    {!templates ? <p className="dr-labels-empty">{t("drive.orgTemplates.loading")}</p>
+    {!templates ? !error && <LoadingBar placement="list" label={t("drive.orgTemplates.loading")}/>
       : templates.length === 0 ? <p className="dr-labels-empty">{t("drive.orgTemplates.empty")}</p>
         : <ul className="dr-org-templates-list">
           {templates.map((tpl) => {

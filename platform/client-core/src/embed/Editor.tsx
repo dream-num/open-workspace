@@ -6,6 +6,7 @@ import type { EditorSession } from "../editor/session";
 import { formFactor } from "../formFactor";
 import { getLocale, loadLocale, useT } from "../i18n";
 import { ProductIcon } from "../shell";
+import { LoadingBar } from "../ui/LoadingBar";
 import { ArrowLeft } from "../ui/icons";
 import { EmbedRequestError, type EmbedConnection } from "./connection";
 
@@ -185,10 +186,11 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
       {connection.host === "app" && <button className="emb-back" type="button" aria-label={t("workspace.close")} title={t("workspace.close")}
         onClick={() => close.current()}><ArrowLeft size={24} className="ow-mirror"/></button>}
       <ProductIcon kind={kind} size={28}/><h1>{name}</h1>
-      <span role="status">{t(state === "ready" && access === "read" ? "workspace.embedReadOnly" : labels[state])}</span>
+      {state !== "loading" && <span role="status">{t(state === "ready" && access === "read" ? "workspace.embedReadOnly" : labels[state])}</span>}
       {access === "edit" && ["ready", "saved", "error", "saving"].includes(state) && <button onClick={() => save.current()}>{t("workspace.embedSave")}</button>}
       {state === "conflict" && <button onClick={() => setAttempt((value) => value + 1)}>{t("workspace.embedReload")}</button>}
     </header>
+    {state === "loading" && <LoadingBar label={t(labels.loading)}/>}
     <div className="emb-canvas" ref={host} hidden={state === "unavailable"}/>
   </main>;
 }

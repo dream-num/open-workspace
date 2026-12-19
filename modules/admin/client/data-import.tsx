@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import ImportWizard, { type ImportTargetMember } from "@open-workspace/client-core/export-import";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import type { Member } from "@open-workspace/core/organization";
 
 /*
@@ -12,7 +13,7 @@ import type { Member } from "@open-workspace/core/organization";
 
 export default function DataImport() {
   const t = useT();
-  const [members, setMembers] = useState<ImportTargetMember[]>([]);
+  const [members, setMembers] = useState<ImportTargetMember[]>();
 
   useEffect(() => {
     let active = true;
@@ -43,6 +44,6 @@ export default function DataImport() {
         {t("admin.dataImport.viewAudit")}
       </a>
     </div>
-    <ImportWizard mode="admin" members={members} />
+    {members ? <ImportWizard mode="admin" members={members} /> : <LoadingBar label={t("admin.loading")}/>}
   </>;
 }

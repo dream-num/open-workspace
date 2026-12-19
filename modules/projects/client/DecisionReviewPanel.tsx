@@ -2,6 +2,7 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { DecisionState } from "@open-workspace/core/project-records";
 import {
@@ -172,7 +173,7 @@ export function DecisionReviewPanel({
       {notice && <p role="status" style={{ fontSize: 13, color: "var(--ow-color-on-success-container)", margin: "8px 0 0" }}>{notice}</p>}
 
       {loading ? (
-        <p style={{ fontSize: 13, marginTop: 8 }}>{t("projects.review.loading")}</p>
+        <LoadingBar label={t("projects.review.loading")}/>
       ) : !activeReview ? (
         <div style={{ marginTop: 8 }}>
           <p style={{ fontSize: 13, margin: "0 0 8px" }}>{t("projects.review.noneScheduled")}</p>

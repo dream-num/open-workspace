@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { formatBytes, isDocument } from "@open-workspace/client-core/model";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CircleAlert, Lock, ProgressActivity, X } from "@open-workspace/client-core/ui/icons";
 import { extension, uploadFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { routes } from "@open-workspace/core/api";
@@ -122,6 +123,7 @@ export function PendingAttachmentTray({ items, onRemove, disabled }: {
 function TurnImageAttachment({ att }: { att: RunAttachment }) {
   const t = useT();
   const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const href = `#${documentRoute(att.id)}`;
   if (broken) {
     return <a className="cp-turn-att-card" role="listitem" href={href} target="_blank" rel="noopener noreferrer" title={att.name} aria-label={t("copilot.attachments.openFile", { name: att.name })}>
@@ -133,7 +135,8 @@ function TurnImageAttachment({ att }: { att: RunAttachment }) {
     </a>;
   }
   return <a className="cp-turn-att-image" role="listitem" href={href} target="_blank" rel="noopener noreferrer" title={att.name} aria-label={t("copilot.attachments.openFile", { name: att.name })}>
-    <img src={routes.fileContent(att.id)} alt={att.name} loading="lazy" onError={() => setBroken(true)}/>
+    {!loaded && <LoadingBar placement="overlay" label={t("workspace.resourceCard.loading")}/>}
+    <img src={routes.fileContent(att.id)} alt={att.name} loading="lazy" onLoad={() => setLoaded(true)} onError={() => setBroken(true)}/>
   </a>;
 }
 

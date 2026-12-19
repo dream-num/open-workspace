@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { getLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./public-https.css";
 
@@ -142,7 +143,7 @@ export default function PublicHttps() {
   return <div className="ad-https">
     <h1 id="https-title">{t("admin.admin.console.https.name")}</h1>
     {error && <p className="ad-error" role="alert">{error}</p>}
-    {!state && !error && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!state && !error && <LoadingBar label={t("admin.loading")}/>}
     {state && !state.supported && <p className="ad-lead">{t("admin.https.unsupported")}</p>}
     {state?.supported && <>
       {state.startupFailure && <p role="alert" className="ad-error">{t("admin.https.startup")}</p>}

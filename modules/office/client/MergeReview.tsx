@@ -9,6 +9,7 @@ import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import type { HistoricalSnapshotPayload } from "./historical-snapshot";
 import { buildSelectiveSnapshot, canSelectDraftChanges, comparisonOf } from "./compare";
 import type { OfficeKind } from "./kinds";
@@ -179,14 +180,14 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
           <ul>{pendingChange.computedFacts.summaryLines.map((line) => <li key={line}>{line}</li>)}</ul>
           {pendingChange.requireDetailReasons.length > 0 && <p className="office-settings-limit">{pendingChange.requireDetailReasons.join(" · ")}</p>}
         </div>}
-        {phase.at === "loading" && !error && <p className="office-review-status" role="status">{t("office.review.reviewLoading")}</p>}
+        {phase.at === "loading" && !error && <LoadingBar label={t("office.review.reviewLoading")}/>}
         {phase.at === "shown" && <p className="office-review-status" role="status">{t(phase.behind ? "office.review.reviewBehind" : "office.review.reviewFits")}</p>}
         {phase.at === "conflict" && <p className="office-review-status office-review-status-warn" role="status">{t("office.review.reviewConflict")}{phase.message ? ` (${phase.message})` : ""}</p>}
         {phase.at === "merged" && <p className="office-review-status" role="status">{t("office.review.reviewMerged")}</p>}
         <h3 id={`${id}-changes`}>{t("office.review.reviewChanges")}</h3>
         {phase.at === "shown" && Boolean(proposal?.theirs && proposal.mine) &&
           <button type="button" className="text-button" onClick={() => setComparing(true)}>{t("office.comparison.title")}</button>}
-        {comparing && phase.at === "shown" && proposal && <Suspense fallback={<p role="status">{t("office.comparison.loading")}</p>}>
+        {comparing && phase.at === "shown" && proposal && <Suspense fallback={<LoadingBar placement="dialog" label={t("office.comparison.loading")}/>}>
           <CompareDraft file={file} snapshots={proposal} revision={revision}
             worktree={phase.behind || rejectedSet.size ? undefined : worktree.id} onClose={() => setComparing(false)}
             review={{ pendingId: pendingChange?.id, busy, error, note, setNote, ready, excluded: rejectedSet.size,

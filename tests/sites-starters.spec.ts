@@ -1,11 +1,47 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { resetPreferences, setLanguage } from "./support/localization";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 async function capability<T>(request: APIRequestContext, id: string, input: object): Promise<T> {
   const response = await request.post(`/workspace-api/capabilities/${id}`, { data: input });
   expect(response.ok(), `${id}: ${await response.text()}`).toBe(true);
   return response.json() as Promise<T>;
 }
+
+test("the gallery opens its bundled examples in a workspace without a Sites hostname", async ({ page }) => {
+  test.setTimeout(120_000);
+  const server = await freshServer(`${CORE},files,drive,office,exchange,sites`, "off", { WORKSPACE_SITES_ORIGIN: "" });
+  try {
+    await page.goto(server.link);
+    await makeAdministrator(page);
+    await skipStarterPack(page);
+    await page.getByRole("button", { name: "Open the workspace" }).click();
+    const frame = page.frameLocator("iframe.ss-frame");
+    for (const name of ["Audience growth", "Architecture studio", "Employee services"]) {
+      await page.goto(server.origin + "/#/sites");
+      await page.getByRole("button", { name: "Template gallery" }).click();
+      const gallery = page.getByRole("region", { name: "Start a new site" });
+      if (name === "Audience growth") {
+        await gallery.getByRole("button", { name: "Preview Audience growth" }).click();
+        await page.getByRole("dialog").getByRole("button", { name: "Use template" }).click();
+      } else {
+        await gallery.getByRole("button", { name }).filter({ hasText: name }).click();
+      }
+      await expect(page.getByText(/^Template preview\./)).toBeVisible();
+      await expect(frame.locator("h1").first()).toBeVisible();
+      expect(await frame.locator("body").evaluate(() => [window.origin, "workspace" in window])).toEqual(["null", false]);
+      if (name === "Audience growth") await expect(frame.locator(".metrics strong").first()).toHaveText("93,391");
+      if (name === "Architecture studio") {
+        await expect(frame.locator(".cover")).toHaveCSS("background-image", /data:image\/webp/);
+        await frame.locator("header nav a").first().click();
+        await expect(frame.locator("#house")).toBeInViewport();
+        await expect.poll(() => frame.locator("#house img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      }
+    }
+    await frame.getByRole("searchbox").fill("badge");
+    await expect(frame.getByText("Pick up a badge", { exact: false })).toBeVisible();
+  } finally { await server.stop(); }
+});
 
 for (const [template, title] of [["growth", "Audience growth"], ["revenue", "Revenue report"]]) {
   test(`${title} creates a separate sample sheet and follows changes after publication (SITE-03 to SITE-06)`, async ({ page, request }) => {

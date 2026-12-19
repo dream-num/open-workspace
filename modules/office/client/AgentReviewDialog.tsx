@@ -9,6 +9,7 @@ import type { EditorDialogProps } from "@open-workspace/client-core/editor/sessi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { MergeReview } from "./MergeReview";
 import "./settings.css";
 
@@ -113,7 +114,7 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
       onBack={() => setReviewing(undefined)} onDone={() => { setReviewing(undefined); void load().catch((cause) => setError(messageOf(cause))); }}/>;
   }
   return <Dialog className="office-settings office-review" title={t("office.review.title")} onClose={onClose}>
-    {!setting && !error && <p role="status">{t("office.review.loading")}</p>}
+    {!setting && !error && <LoadingBar label={t("office.review.loading")}/>}
     {setting && <>
       <div className="office-settings-field office-settings-check">
         <input id={`${id}-enabled`} type="checkbox" checked={asked ?? setting.enabled} disabled={locked || busy} aria-describedby={`${id}-help ${id}-reason`}

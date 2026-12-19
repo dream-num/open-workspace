@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -107,7 +108,7 @@ export function AppointmentSchedules({ calendars, zone, date, firstDay, create, 
         setRows(undefined); setProblem(""); setStale(false); withdraw(undefined); select(event.target.value);
       }}>{calendars.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</SelectControl></label>
       {feedback}
-      {!rows && !problem && <p role="status">{t("calendar.schedule.loading")}</p>}
+      {!rows && !problem && <LoadingBar label={t("calendar.schedule.loading")}/>}
       {rows?.length === 0 && <p>{t("calendar.schedule.empty")}</p>}
       <ul className="cal-schedule-list">{rows?.map(row => <li key={row.id}>
         <div><strong>{row.title}</strong><span>{t(row.publicId ? "calendar.schedule.published" : "calendar.schedule.draft")}</span></div>

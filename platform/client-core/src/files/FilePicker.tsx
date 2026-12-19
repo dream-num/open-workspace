@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type { FilePickerOptions, FilePickerResult } from "@open-workspace/core/file-sending";
+import { LoadingBar } from "../ui/LoadingBar";
 import { useLocale, useT } from "../i18n";
 import { formatWhen, isMine, type WorkspaceFile } from "../model";
 import { nameFilter } from "../names";
@@ -287,9 +288,10 @@ export function FilePicker(props: FilePickerProps) {
         </ul>}
       </div>
         : !failed && <>
+          {!rows && <LoadingBar placement="overlay" label={t("workspace.picker.loading")}/>}
           <ul ref={list} className="fp-list" role="listbox" aria-label={t(`workspace.picker.${searching ? "results" : tab}`)} aria-multiselectable={Boolean(options.multiple)} aria-busy={!rows}
             tabIndex={rows?.length ? -1 : 0} onKeyDown={onListKey}>{shown?.map(row)}</ul>
-          <p className="fp-status" role="status" hidden={Boolean(rows?.length)}>{!rows ? t("workspace.picker.loading") : rows.length ? "" : t(searching ? "workspace.picker.noMatches" : "workspace.picker.empty")}</p>
+          {rows?.length === 0 && <p className="fp-status" role="status">{t(searching ? "workspace.picker.noMatches" : "workspace.picker.empty")}</p>}
         </>}
     </div>
     <footer className="fp-foot">

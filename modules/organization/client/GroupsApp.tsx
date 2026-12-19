@@ -8,6 +8,7 @@ import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Banner } from "@open-workspace/client-core/ui/Banner";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
@@ -255,7 +256,7 @@ function AllGroupsView({ query, view, clear, browse }: { query: string; view: Vi
     <GroupError message={error} retry={!groups ? reload : undefined}/>
     {partial && <GroupError message={t("organization.groups.starredUnavailable")} retry={reload}/>}
     {notice && <Banner tone="success">{notice}</Banner>}
-    {!groups && !error && <p role="status">{t("organization.loading")}</p>}
+    {!groups && !error && <LoadingBar label={t("organization.loading")}/>}
     {groups && !count && !partial && <GroupEmpty icon={emptyIcon} title={t(searching
       ? view === "stars" ? "organization.groups.noMatchingTopics" : "organization.groups.app.empty"
       : `organization.groups.emptyView.${view}`)}>
@@ -512,7 +513,7 @@ function GroupDetailView({ id, tab, setTab, topic, search, clearSearch, view }: 
     <a className="og-back" href="#/groups"><ArrowLeft size={18}/>{t(`organization.groups.app.filter.${view}`)}</a>
     <GroupError message={error} retry={!group ? () => setRefresh(n => n + 1) : undefined}/>
     {notice && <Banner tone="success">{notice}</Banner>}
-    {!group && !error && <p className="grp-meta" role="status">{t("organization.loading")}</p>}
+    {!group && !error && <LoadingBar label={t("organization.loading")}/>}
     {group && <>
       <div className="grp-toolbar">
         <div className="grp-identity">
@@ -670,7 +671,7 @@ function MembersTab({ group, manages, owns, membershipBlocked, search, onChanged
       onSubmit={() => callCapability("organization.group.joinrequest.decide", { groupId: id, requestId: rejecting.id, decision: "reject" }).then(reload)}>
       <p>{t("organization.groups.requestImpact", { group: group.name })}</p>
     </FormDialog>}
-    {!current.answer && !current.failure && <p role="status">{t("organization.loading")}</p>}
+    {!current.answer && !current.failure && <LoadingBar label={t("organization.loading")}/>}
     {!showExpanded && members.answer && !members.failure && <GroupRoster expanded={false} members={members.answer}
       query={search} groupPath="#/groups/" groupName={group.name}
       role={member => owns && !group.automatic ? (

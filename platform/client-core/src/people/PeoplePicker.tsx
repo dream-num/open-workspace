@@ -4,6 +4,7 @@ import {
 } from "@open-workspace/core/address-book";
 import { SEARCH_LIMIT, type DirectoryEntry, type DirectoryKind } from "@open-workspace/core/people";
 import { Avatar } from "./DirectoryAvatar";
+import { LoadingBar } from "../ui/LoadingBar";
 import { useT } from "../i18n";
 import { inspectPerson, PersonName } from "./PersonCard";
 import { sessionScope, useSession } from "../account";
@@ -211,7 +212,7 @@ export function PeopleList({ id, label, results, active, loading, failed, more, 
   }
   return <ul id={id} role="listbox" aria-label={label} className="pp-list">
     {rows}
-    {!results.length && <li role="presentation" className="pp-end">{loading ? t("workspace.people.searching") : failed ? t("workspace.people.failed") : t("workspace.people.none")}</li>}
+    {!results.length && <li role="presentation" className="pp-end">{loading ? <LoadingBar label={t("workspace.people.searching")}/> : failed ? t("workspace.people.failed") : t("workspace.people.none")}</li>}
     {results.length > 0 && !loading && <li role="presentation" className="pp-end">{more ? t("workspace.people.typeMore") : t("workspace.people.noMore")}</li>}
   </ul>;
 }

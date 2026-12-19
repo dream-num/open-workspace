@@ -5,6 +5,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowLeft } from "@open-workspace/client-core/ui/icons";
 import type { MeetingSummary, RecordingView, Transcript } from "@open-workspace/core/call-artifacts";
 import {
@@ -57,7 +58,7 @@ export function MinutesSource({ summary, item, revision, evidence }: { summary: 
   const notes = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", summary);
   const source = useRecordingResult<Transcript>("transcription.transcript.get", "transcript", notes.result?.transcriptRef.id, notes.result?.sourceRevision);
   if (notes.problem || source.problem) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
-  if (!notes.result || !source.result) return <p role="status">{t("meet.recordingFile.loading")}</p>;
+  if (!notes.result || !source.result) return <LoadingBar label={t("meet.recordingFile.loading")}/>;
   const point = notes.result.structuredResult[item];
   const segment = evidence === undefined ? undefined : point?.evidence[evidence]?.segmentId;
   if (!point || (evidence !== undefined && !segment) || (revision !== undefined && notes.result.revision !== revision) || !source.result.recordingRef) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
@@ -80,7 +81,7 @@ export function TranscriptSource({ target }: { target: TranscriptAnchorRouteTarg
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetKey]);
 
-  if (!resolved) return <p role="status">{t("meet.recordingFile.loading")}</p>;
+  if (!resolved) return <LoadingBar label={t("meet.recordingFile.loading")}/>;
   if (resolved.status === "unavailable") {
     return <p role="alert" data-anchor-status="unavailable">{t("meet.transcript.citationUnavailable")}</p>;
   }
@@ -196,7 +197,7 @@ function RecordingReader({ file, back, target, initialRecording, anchorQuery }: 
         <a className="mr-file-back" href={back} aria-label={t("meet.recordingFile.back")} title={t("meet.recordingFile.back")}><ArrowLeft size={20}/></a>
         <h1>{file.name}</h1>
       </div>
-      {!found && <p role="status">{t("meet.recordingFile.loading")}</p>}
+      {!found && <LoadingBar label={t("meet.recordingFile.loading")}/>}
       {found?.problem && <p role="alert" className="mr-problem">{found.problem}</p>}
       {queryUnavailable && <p role="alert" className="mr-problem" data-anchor-status="unavailable">{t("meet.transcript.citationUnavailable")}</p>}
       {recording && <>

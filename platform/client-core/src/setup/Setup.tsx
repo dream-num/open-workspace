@@ -1,3 +1,4 @@
+import { LoadingBar } from "../ui/LoadingBar";
 import { useBrand } from "../brand";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@open-workspace/core/api";
@@ -146,7 +147,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     await next(step.id);
   };
 
-  if (state === undefined) return <main className="setup" role="status"><AuroraStage intensity="subtle"/>{t("workspace.setup.opening")}</main>;
+  if (state === undefined) return <main className="setup"><AuroraStage intensity="subtle"/><LoadingBar label={t("workspace.setup.opening")}/></main>;
   if (state === null) return <main className="setup" role="alert"><AuroraStage intensity="subtle"/>{t("workspace.setup.unavailable")}</main>;
   // Before the administrator exists, only whoever opened the link has a session: that is who goes on (SET-002).
   const holder = Boolean(principal && !state.administrator);
@@ -187,14 +188,14 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     body = <section className="setup-step"><BlurTitle as="h1" text={t("workspace.setup.notAdministrator")}/>
       <div className="setup-actions"><button type="button" className="primary" onClick={openWorkspace}>{t("workspace.setup.open")}</button></div></section>;
   } else if (!view) {
-    body = <p role="status">{t("workspace.setup.opening")}</p>;
+    body = <LoadingBar label={t("workspace.setup.opening")}/>;
   } else if (!shown) {
     const waiting = view.steps.filter((step) => step.state === "later" || step.state === "todo").length;
     body = <section className="setup-step">
       <BlurTitle as="h1" text={t("workspace.setup.finishedTitle")}/>
       <p className="setup-lead">{waiting ? t("workspace.setup.leftLead", { count: waiting }) : t("workspace.setup.finishedLead")}</p>
       {adminPages().map(({ id, setupCompletion: Complete }) => Complete &&
-        <Suspense key={JSON.stringify([id, principal.user.id, principal.workspace?.id])} fallback={null}><Complete servicesOff={who?.servicesOff}/></Suspense>)}
+        <Suspense key={JSON.stringify([id, principal.user.id, principal.workspace?.id])} fallback={<LoadingBar/>}><Complete servicesOff={who?.servicesOff}/></Suspense>)}
       <div className="setup-actions">
         <a href="#/onboarding" onClick={packChanged ? (event) => { event.preventDefault(); openTarget("#/onboarding"); } : undefined}>{t(modelReady ? "workspace.setup.personalize" : "workspace.setup.personalizeProfile")}</a>
         <button type="button" className="primary" autoFocus onClick={openWorkspace}>{t("workspace.setup.open")}</button>
@@ -204,7 +205,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     const Step = pages.get(shown.id);
     const deferrable = !shown.required;
     body = Step
-      ? <Suspense fallback={<p role="status">{t("workspace.setup.opening")}</p>}>
+      ? <Suspense fallback={<LoadingBar label={t("workspace.setup.opening")}/>}>
         <Step step={shown} done={() => void next(shown.id)} alive={() => setAlive(true)} {...(deferrable ? { later: () => void later(shown)() } : {})}/>
       </Suspense>
       : <section className="setup-step">
@@ -330,7 +331,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
             </div>
           </div>
           {canAsk && Help && <div id="setup-panel-help" role="tabpanel" aria-labelledby="setup-tab-help" hidden={!showingHelp}>
-            {showingHelp && <Suspense fallback={<p role="status">{t("workspace.setup.opening")}</p>}><Help route=""/></Suspense>}
+            {showingHelp && <Suspense fallback={<LoadingBar label={t("workspace.setup.opening")}/>}><Help route=""/></Suspense>}
           </div>}
         </div>
       </div>

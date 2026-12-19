@@ -7,6 +7,7 @@ import type {
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { RotateCw, TriangleAlert } from "@open-workspace/client-core/ui/icons";
 import { useLoaded } from "./api";
 
@@ -114,7 +115,7 @@ export function ConnectionHealthPanel({ onMutated }: { onMutated?: () => void })
       {health.error ? <p className="ad-error" role="alert">{errorText(health.error)}</p> : null}
 
       {!health.value ? (
-        !health.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
+        !health.error && <LoadingBar label={t("flows.loading")}/>
       ) : !healthList.length ? (
         <p className="ad-message">{t("flows.health.empty")}</p>
       ) : (
@@ -249,7 +250,7 @@ export function ConnectionHealthPanel({ onMutated }: { onMutated?: () => void })
         <p className="ad-lead">{t("flows.health.telemetryLead")}</p>
         {telemetry.error ? <p className="ad-error" role="alert">{errorText(telemetry.error)}</p> : null}
         {!telemetry.value ? (
-          !telemetry.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
+          !telemetry.error && <LoadingBar label={t("flows.loading")}/>
         ) : !agents.length ? (
           <p className="ad-message">{t("flows.health.telemetryEmpty")}</p>
         ) : (

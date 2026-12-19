@@ -1,5 +1,6 @@
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Tabs } from "@open-workspace/client-core/ui/Tabs";
 import { AccessSource, EffectiveRow, Publications, ResourceLabel } from "./AccessDetails";
 import { reviewResources } from "./reviewResources";
@@ -333,7 +334,7 @@ function Review({ group, person }: { group: string; person: string }) {
       </section>
     )}
 
-    {loading && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+    {loading && <LoadingBar label={t("organization.loading")}/>}
 
     {tab === "person" && personResult && !loading && (
       <div className="og-review-results">
@@ -535,7 +536,7 @@ function ResourceGrants({ query }: { query: { type: string; id: string } }) {
   const t = useT();
   const { answer, failure } = useAnswer<AccessReviewGrant[]>("authorization.review.resource", query);
   if (failure) return <Failure text={failure}/>;
-  if (!answer) return <p role="status">{t("organization.loading")}</p>;
+  if (!answer) return <LoadingBar label={t("organization.loading")}/>;
   const grants = answer.filter(row => !row.publication);
   const links = answer.flatMap(row => row.publication ? [row.publication] : []);
   type Person = NonNullable<AccessReviewGrant["people"]>[number];

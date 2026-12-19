@@ -4,6 +4,7 @@ import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { formFactor } from "@open-workspace/client-core/form-factor";
 import { translate, type Locale } from "@open-workspace/client-core/i18n";
+import { createLoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import type { OfficeKind } from "./kinds";
 import type { EditorSession } from "./session";
@@ -190,12 +191,9 @@ export async function mountHistoricalSnapshotOverlay(options: {
   const canvasHost = document.createElement("div");
   canvasHost.className = "office-historical-canvas univer-host";
   canvasHost.dataset.testid = "historical-snapshot-canvas";
-  const loading = document.createElement("p");
-  loading.className = "office-historical-loading";
-  loading.textContent = translate("office.snapshot.loading", locale);
-  canvasHost.appendChild(loading);
+  const loading = createLoadingBar(translate("office.snapshot.loading", locale));
 
-  overlay.append(banner, canvasHost);
+  overlay.append(banner, loading, canvasHost);
   hostParent.appendChild(overlay);
 
   try {
@@ -203,7 +201,6 @@ export async function mountHistoricalSnapshotOverlay(options: {
     if (disposed) return { dispose };
     const product = await load(kind as OfficeKind);
     if (disposed) return { dispose };
-    canvasHost.replaceChildren();
     const syntheticFile: WorkspaceFile = {
       id: payload.fileId,
       name: payload.name,
@@ -228,6 +225,7 @@ export async function mountHistoricalSnapshotOverlay(options: {
       return { dispose };
     }
     session = mounted;
+    loading.remove();
 
     // Best-effort focus on the exact pinned cell, range, paragraph, or slide inside the historical snapshot.
     if (focus && mounted.focusPassage) {

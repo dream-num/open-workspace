@@ -3,6 +3,7 @@ import { useModelsConfigured, useSession } from "@open-workspace/client-core/acc
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Lock, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
 import type { EffectiveSetting } from "@open-workspace/core/configuration";
 import { administers } from "@open-workspace/core/organization";
@@ -201,7 +202,7 @@ export function SetupPreferences({ agentId }: { agentId: string }) {
 
     {error && <p role="alert" className="setup-error">{error}</p>}
 
-    {pickerOpen && modelsConfigured && <Suspense fallback={null}>
+    {pickerOpen && modelsConfigured && <Suspense fallback={<LoadingBar placement="dialog"/>}>
       <SkillPickerModal
         agentId={agentId}
         existing={existing}

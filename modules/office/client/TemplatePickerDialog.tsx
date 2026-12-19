@@ -5,6 +5,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { TemplatePicture } from "@open-workspace/client-core/covers";
 import type { AppActions, EditorDialogProps } from "@open-workspace/client-core/editor/session";
 import { nounParams, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { nameFilter } from "@open-workspace/client-core/names";
@@ -156,7 +157,7 @@ export function TemplatePickerDialog({ file, onClose, app }: EditorDialogProps &
 
       {tab === "org" && (
         orgTemplates === undefined
-          ? <p className="office-tools-note" role="status">{t("office.templates.loading")}</p>
+          ? <LoadingBar label={t("office.templates.loading")}/>
           : orgShown.length === 0
             ? <p className="office-tools-note" role="status">
               {t(orgTemplates.length === 0 ? "workspace.templates.organizationEmpty" : "workspace.templates.noMatches")}

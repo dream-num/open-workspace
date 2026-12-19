@@ -16,6 +16,7 @@ import type { SiteAssets } from "./assets.ts";
 import type { Bindings } from "./bindings.ts";
 import { markPageParts } from "./page-parts.ts";
 import { bridgeScript } from "./bridge.ts";
+import { starterPreview } from "./starter-preview.ts";
 import type { Drafts } from "./drafts.ts";
 import { homeInfo } from "./home.ts";
 import { visitorLanguage, withLanguage } from "./languages.ts";
@@ -400,7 +401,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     return await repository.project(workspace, given) ?? await repository.projectAt(workspace, given);
   }
 
-  app.post<{ Body: { site: string; version?: number; page?: string; language?: string } }>(`${API}/sites/frame`, {
+  app.post<{ Body: { site: string; version?: number; page?: string; language?: string; allowStarter?: boolean } }>(`${API}/sites/frame`, {
     preHandler: allow("read"),
     schema: {
       summary: "An address on the Site's origin that shows a Site to the caller", tags: ["sites"],
@@ -410,6 +411,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
         properties: {
           site: { type: "string", minLength: 1, maxLength: 80, description: "The Site's id, or the name of its published address." },
           version: { type: "integer", minimum: 1, description: "A version of the draft to preview. Left out, the published site." },
+          allowStarter: { type: "boolean", description: "Accept the bundled example for an unchanged gallery draft when there is no Sites hostname." },
           page: { type: "string", maxLength: 200, description: "The page to open, such as about.html. Left out, the home page." },
           language: { type: "string", minLength: 2, maxLength: 64, description: "The language the visitor chose among the Site's. Left out, or one the Site does not have: their settings' language, else their browser's, else the Site's default." },
         },
@@ -418,9 +420,8 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   }, async (request, reply) => {
     const who = contextFor(request.principal!, "page", request.id);
     const at = await origin();
-    if (!at) {
-      return reply.code(503).send({ code: "not_configured", message: "Sites are not served yet: the deployment sets the origin they are served from, WORKSPACE_SITES_ORIGIN, apart from the workspace's own." });
-    }
+    const unavailable = () => reply.code(503).send({ code: "not_configured", message: "Sites are not served yet: the deployment sets the origin they are served from, WORKSPACE_SITES_ORIGIN, apart from the workspace's own." });
+    if (!at && (!request.body.allowStarter || !request.body.version || (request.body.page && request.body.page !== HOME_PAGE))) return unavailable();
     try {
       const found = await siteNamed(who.workspace, request.body.site);
       const id = found?.id ?? request.body.site;
@@ -435,6 +436,12 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       const number = release?.version ?? asked!;
       const version = await drafts.version(who.workspace, id, number);
       if (!version) return reply.code(404).send({ code: "not_found", message: `The draft has no version ${number}.` });
+      if (!at) {
+        if (version.settings.bindings?.length) return unavailable();
+        const starter = starterPreview(entry.templateId, entry.name, version.files);
+        if (!starter) return unavailable();
+        return reply.header("Cache-Control", "no-store").send({ starter });
+      }
       const host = workspaceOrigin(request);
       if (!host || new URL(host).hostname === new URL(at).hostname) {
         return reply.code(503).send({ code: "not_configured", message: "Sites and the workspace require different hostnames." });

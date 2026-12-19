@@ -41,6 +41,13 @@ export function sheetLookup(prompt: string) {
   return "rows" as const;
 }
 
+function renderCell(value: unknown, limit: number) {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const answer = /[\\[\]<>`~\n]/.test(text) ? "~~~\n" + JSON.stringify(text).replaceAll("~", "\\u007e") + "\n~~~" : text;
+  if (answer.length <= limit && text.trim()) return answer;
+  return;
+}
+
 /** Render a direct read from the authorized snapshot. Never ask a model to
  * reconstruct values from a handle, a truncated preview or another sheet. */
 export function sheetReadback(prompt: string, output: unknown, limit: number): string | null | undefined {
@@ -55,10 +62,7 @@ export function sheetReadback(prompt: string, output: unknown, limit: number): s
     const value = values[lookup.row - first]?.[lookup.column - column(start[1])];
     // A verified blank needs no re-read. Missing coordinates still need a matching range.
     if (value === undefined || value === null) return value;
-    const text = typeof value === "string" ? value : JSON.stringify(value);
-    const answer = /[\\[\]<>`~\n]/.test(text) ? "~~~\n" + JSON.stringify(text).replaceAll("~", "\\u007e") + "\n~~~" : text;
-    if (answer.length <= limit && text.trim()) return answer;
-    return;
+    return renderCell(value, limit);
   }
   const { sheet, sheets } = output as { sheet?: string; sheets?: { name: string; rows: number; columns: number }[] };
   const dimensions = Array.isArray(sheets) && sheets.find(item => item.name === sheet);
@@ -124,4 +128,26 @@ export function selectedSheet(action: SheetAction, context?: ResolvedContext) {
       return input;
     },
   };
+}
+
+/** Only a literal, unqualified single-cell request names both coordinates and file.
+ * Named sheets, calculations and references to the current selection have other rules. */
+export function namedCell(prompt: string) {
+  const request = /^(?:please\s+)?(?:what is in|read|show|get)\s+(?:cell\s+)?([a-z]{1,3}[1-9]\d{0,6})\s+(?:of|in|from) (?:the )?(?:spreadsheet|workbook|sheet) (?:with )?id[ :=]+([\w-]+)[?.!,]\s*(?:read it and )?(?:return|give|show) only (?:its|the|that cell's) (?:exact )?value[.!]?$/i.exec(prompt.trim());
+  if (request) return { id: request[2], cell: request[1].toUpperCase() };
+}
+
+export function namedCellResult(request: { id: string; cell: string }, args: unknown, text: string, limit: number) {
+  const input = args as Record<string, unknown>;
+  const matches = (range: unknown) => typeof range === "string" &&
+    (range.toUpperCase() === request.cell || range.toUpperCase() === request.cell + ":" + request.cell);
+  if (input?.id !== request.id || !matches(input.range) || Object.keys(input).some(key => !["id", "range", "includeSheets"].includes(key))) return;
+  let row: Record<string, unknown>;
+  try { row = JSON.parse(text); } catch { return; }
+  if (!row || row.note || row.error || row.isError || row.failed || row.next || row.truncated || row.source || row.injectionFlagged
+    || (row.id !== undefined && row.id !== request.id) || (row.range !== undefined && !matches(row.range))) return;
+  const values = row.values;
+  if (!Array.isArray(values) || values.length !== 1 || !Array.isArray(values[0]) || values[0].length !== 1) return;
+  const value = values[0][0];
+  if (typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) return renderCell(value, limit);
 }

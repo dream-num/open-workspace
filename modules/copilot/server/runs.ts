@@ -1,4 +1,5 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
+import { matchingPage, pageIntent } from "./search-pages.ts";
 import { evidenceLinks, exactResult, lookupSources, requestsExactLink, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, groupMailPolicy, groupMailPreview, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
@@ -298,6 +299,8 @@ interface Live {
   mailReview?: ReturnType<typeof addressReview>;
   contextSources?: ContextSources;
   linkEvidence?: Set<string>;
+  page?: ReturnType<typeof pageIntent>;
+  pageMiss?: boolean;
   incompleteRead?: boolean;
   searchQuotes?: Map<string, string | undefined>;
   lookupSheet?: { name: string; id?: string };
@@ -1062,7 +1065,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         field: { type: "string", enum: passageFields, description: "Use formula for spreadsheet expressions. By default searches values and other visible text." },
         query: { type: "string", minLength: 1, maxLength: 2000 }, type: { enum: types }, cursor: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 10 },
       }, required: types.length === 1 ? ["query"] : ["query", "type"], additionalProperties: false } }),
-      ...(as ? { request: as.request, title: as.title } : {}),
+      ...(as ? { request: as.request, title: as.title, webSearch: webSearch(as) } : {}),
       ...(live.flowProposal && entry.id === live.flowProposal.save ? live.flowProposal.saveTool : {}),
       async execute(call, given, signal) {
         const supplied = as ? as.request(given) : given;
@@ -1280,8 +1283,18 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (quotes !== undefined) live.searchQuotes.set(entry.id, quotes);
           }
           if (entry.id === "automation.connection.read" && live.conversation && !live.bounded && !live.shared && !sources
-            && !live.background && !connector && requestsExactLink(live.record.prompt)) {
+            && !live.background && !connector && (live.page || requestsExactLink(live.record.prompt))) {
             live.linkEvidence ??= new Set();
+            if (live.page) {
+              const link = as && webSearch(as) ? matchingPage(live.page, material) : undefined;
+              if (link) {
+                live.linkEvidence.add(link);
+                return { text: link, isError: false, readback: link };
+              }
+              if (live.pageMiss) return { text: (await copilotMessages(live.base))("copilot.lookup.sources"), isError: true, incompleteSource: true };
+              live.pageMiss = true;
+              return { text: "No matching page. Retry with the quoted title and publisher. Do not return a related page.", isError: true };
+            }
             for (const link of evidenceLinks(material)) live.linkEvidence.add(link);
           }
           const serialized = JSON.stringify(material ?? null);
@@ -2324,9 +2337,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows,
           bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable || scopedDiscovery || linkedDiscovery,
         );
-        const tools = previewList ? availableTools.filter(tool => tool.effect === "none")
+        const page = searchable && live.conversation && !meeting && !live.shared && !live.background && !storedAttachments?.length ? pageIntent(prompt) : undefined;
+        if (page) {
+          live.page = page;
+          live.linkEvidence = new Set();
+        }
+        const tools = page ? availableTools.filter(tool => tool.webSearch && (!page.provider || tool.name.split("__")[0] === page.provider))
+          : previewList ? availableTools.filter(tool => tool.effect === "none")
           : lookup ? availableTools.filter(tool => lookup.has(tool.capability) || tool.capability === "mail.mailbox.list") : availableTools;
-        if (includePlan && !lookup) tools.push(planTool(live));
+        if (includePlan && !lookup && !page) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         if (sources && !tools.length) throw new WorkspaceError("forbidden", sourceUnavailable);
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: sources || bounded || connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
@@ -2427,7 +2446,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // unbound examples that ask the model to fill those identifiers again.
         const sheetTarget = live.lookupSheet && target?.resource.type === FILE_RESOURCE
           ? { id: target.resource.id, sheet: live.lookupSheet.name, sheetId: live.lookupSheet.id } : undefined;
-        const purpose = lookup || live.lookupSheet ? "lookup" : recap && pages?.history ? "recap" : "general";
+        const purpose = lookup || page || live.lookupSheet ? "lookup" : linkedDiscovery && live.binding ? "linked" : recap && pages?.history ? "recap" : "general";
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT, purpose),
           privateChat && !sources ? await options.work?.conversation?.context(context) : "",
@@ -2446,12 +2465,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           reviewedAddress ? "The initial mail_external_get in this turn is the fresh read. Check it before acting. Do not repeat a successful read until after saving. A reviewConflict requires a new confirmation." : "",
           discard ? "Acknowledge withdrawal of the unsaved group mail proposal in one sentence. No settings changed and no mail was sent." : "",
           listPolicy && !runbook ? "Changing group email delivery or send-as permissions requires a workspace administrator. A group owner or manager role alone is insufficient." : "",
+          page ? "Search the web using the publisher and quoted subject. The application verifies the page title and URL. Only send public search terms." :
           live.linkEvidence ? "For an exact URL, compare multiple search results. Prefer the dedicated page over a general index. Return only a URL present in the results." : "",
           pages && !profile.items.language.value && !input.language && /\p{Script=Han}{2}/u.test(prompt) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prompt)
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",
           pages ? "" : serverSkillsBlock(serverSkills, discover),
           lookup ? "Select the sources and query in a single tool call without any accompanying text. The application displays the verified results." : "",
-          purpose === "lookup" ? "" : linkedDiscovery ? "The person selected a Studio skill with a linked flow. Read the skills directory, then read the matching linkedFlow entry by its exact source for the flow ID and revision. Inspect the linked flow for its input fields. For a requested dispatch use the linked flow with the supplied values. Never substitute another operation. Ask for missing inputs." :
+          purpose === "lookup" ? "" : purpose === "linked" ? "The selected skill's flow and revision are already bound. Inspect its fields. For a requested dispatch use the supplied values once. Ask for missing inputs. Never substitute another operation." : linkedDiscovery ? "The person selected a Studio skill with a linked flow. Read the skills directory, then read the matching linkedFlow entry by its exact source for the flow ID and revision. Inspect the linked flow for its input fields. For a requested dispatch use the linked flow with the supplied values. Never substitute another operation. Ask for missing inputs." :
           discover ? `Answer self-contained questions directly. Skip preambles before calls. Ask for missing details in one short question. The open app is background context only. Use tools only when the request needs workspace data or actions. If the required tool is missing, call ${FIND_TOOLS} with its exact name or English keywords to load matching tools for the next step.` : "",
           interactive && purpose === "general" ? answerFormat(storedAttachments, loadedImages?.inlineIds) : "",
         ].filter(Boolean).join("\n\n");
@@ -2540,7 +2560,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               question: prompt, policy: profile.policy?.text,
               dates: timing.time?.mentions.flatMap(m => m.state === "resolved" || m.state === "clarified" ? [{ text: m.text, meaning: m.meaning }] : []),
             } }),
-          system, ...(sourceRead && { sourceRead }), ...(linkedDiscovery && live.binding && { linkedFlow: live.binding.flow }),
+          system, ...(sourceRead && { sourceRead }), ...(linkedDiscovery && live.binding && {
+            linkedFlow: live.binding.flow, flowQueued: (call: string) => live.queuedFlows?.has(call) === true,
+          }),
           ...(reviewedAddress && { initialRead: { name: toolName("mail.external.get"), input: { scope: "address", id: reviewedAddress } } }),
           // A normal conversation acquires evidence only after the first successful search.
           get authorizeSources() { return answerSources(record) ? authorize : undefined; },

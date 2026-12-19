@@ -74,7 +74,7 @@ const presentation = [
 ].join("\n");
 
 /** The part that does not change between runs of the same person, so that it can be cached. */
-export function instructions(profile: ProfileInEffect, context: ExecutionContext, agent?: AgentSelf, asked?: string, includePersonalInstructions = true, setup = false, purpose: "general" | "lookup" | "recap" = "general"): string {
+export function instructions(profile: ProfileInEffect, context: ExecutionContext, agent?: AgentSelf, asked?: string, includePersonalInstructions = true, setup = false, purpose: "general" | "lookup" | "recap" | "linked" = "general"): string {
   // A name the person wrote in their own agent.md stands, as C1 has it; otherwise the agent's own name, which its person
   // gives it (WSA-001), comes before a name the organization gave every assistant. Two places name it: DESIGN.md, Open.
   const name = (profile.items.name.source === "person" ? profile.items.name.value : undefined) ?? agent?.name ?? profile.items.name.value ?? "Copilot";

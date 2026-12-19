@@ -29,6 +29,8 @@ export interface AgentTool {
   request?(input: unknown): unknown;
   /** How a proposal or a question names the call, where the capability's own description would not say which. */
   title?: string;
+  /** An approved outside search operation, distinct from fetch and extraction. */
+  webSearch?: boolean;
   /** Runs the capability as the run's person; the text is what the model reads of the answer. */
   execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; readback?: string; pending?: { source: string; offset: number }; incompleteSource?: true }>;
 }
@@ -81,6 +83,8 @@ export interface AgentTask {
   searchReadback?(): string | undefined;
   /** Only a uniquely linked, explicitly selected Studio skill can supply these identifiers. */
   linkedFlow?: { id: string; revision: number };
+  /** The run owns the authoritative queue receipt and its localized response. */
+  flowQueued?(call: string): boolean;
   /** An explicit app shortcut needs this authorized read before publishing an answer. */
   sourceRead?: {
     name: string;

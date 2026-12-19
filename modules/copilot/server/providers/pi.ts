@@ -1,5 +1,6 @@
 import { findParameters, readParameters, readPage, READ_CONTEXT, toolPage, type ContextPage, type ToolSearch } from "@open-workspace/server-core/agent-access";
 import { answerBody } from "@open-workspace/copilot-contracts";
+import { namedCell, namedCellResult } from "../sheet-selection.ts";
 import { verifiedLink } from "../search-evidence.ts";
 import { copilotMessages } from "../run-messages.ts";
 import { pageResults } from "../context-pages.ts";
@@ -584,6 +585,9 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       let publishedRead = false;
       // Keep pi's argument validation and the normal capability gates for the whole run.
       const visible = task.initialTools && tools.length ? new Set([...task.initialTools, FIND_TOOLS]) : undefined;
+      const cell = !task.requireReadback && !task.sourceRead && !task.authorizeSources && !task.linkEvidence && !task.searchReadback
+        && tools.some(tool => tool.name === "office_sheet_read" && tool.capability === "office.sheet.read" && tool.effect === "none")
+        ? namedCell(task.prompt) : undefined;
       const verified = new Map<string, string>();
       const pending = new Map<string, number>();
       const required = new Set<string>();
@@ -592,7 +596,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       const parallel = (tool: AgentTool) => !!task.searchReadback && tool.effect === "none" && isSourceSearch(tool.name)
         && tool.name === tool.capability.replaceAll(".", "_");
       const registered = tools.map(tool => piTool(tool, parallel(tool), (call, result) => {
-        if (result.readback) verified.set(call, result.readback);
+        if (!cell && result.readback) verified.set(call, result.readback);
         if (result.pending) {
           pending.set(result.pending.source, result.pending.offset);
           required.add(call);
@@ -642,6 +646,10 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         async afterToolCall({ toolCall, args, result, isError }) {
           const tool = byName.get(toolCall.name);
           if (tool) await hooks.after({ id: toolCall.id, tool, input: args }, { text: textOf(result.content), isError });
+          if (cell && !isError && tool?.name === "office_sheet_read") {
+            const value = namedCellResult(cell, args, textOf(result.content), materialBudget);
+            if (value) verified.set(toolCall.id, value);
+          }
           if (isError && (result.terminate || toolCall.name === "call_workspace_tool")) {
             incompleteSource = result.terminate ? textOf(result.content) : (await copilotMessages(task.context))("copilot.lookup.operation");
           }
@@ -654,7 +662,13 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           // must not send an already verified value back through free-form generation.
           const calls = message.content.filter(part => part.type === "toolCall")
             .filter(call => !visible || call.name !== FIND_TOOLS);
-          const reading = task.searchReadback?.() ?? (calls.length === 1 && !task.sourceRead && !task.authorizeSources && verified.get(calls[0].id));
+          const single = calls.length === 1 ? calls[0] : undefined;
+          // The run renders the queue receipt. A model continuation cannot change
+          // that result and could request a second dispatch.
+          if (task.linkedFlow && single?.name === "automation_flow_run" && task.flowQueued?.(single.id)) return { action: "end" };
+          const direct = single && !task.sourceRead ? verified.get(single.id) : undefined;
+          const reading = task.linkEvidence ? direct && verifiedLink(direct, task.linkEvidence)
+            : task.searchReadback?.() ?? (!task.authorizeSources && direct);
           verified.clear();
           if (reading) {
             // A search can acquire citations during the turn. Recheck them before emitting any evidence.
@@ -684,7 +698,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       agent.subscribe((event) => {
         // Tool selection can include plausible-looking speculation before any
         // data has been read. Only finishTurn may publish a direct lookup.
-        if ((task.requireReadback || task.searchReadback || task.linkEvidence) && (event.type === "message_update" || event.type === "message_end")) return;
+        if ((cell || task.requireReadback || task.searchReadback || task.linkEvidence) && (event.type === "message_update" || event.type === "message_end")) return;
         if (event.type === "message_start" && event.message.role === "assistant") message = randomUUID();
         else if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
           // Wait for the stop reason before showing text that could precede an outside call.
@@ -714,7 +728,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (incompleteSource) return { answer: "", state: "failed" as const, error: incompleteSource };
         if (last?.stopReason === "error") return { answer: required.size ? "" : answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
-        if (task.linkEvidence) {
+        if (task.linkEvidence && !publishedRead) {
           const link = last?.stopReason === "stop" && verifiedLink(textOf(last.content), task.linkEvidence);
           if (!link || limited) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
           try { await task.authorizeSources?.(); } catch {
@@ -724,7 +738,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           return { answer: link, state: "done" as const };
         }
         if (task.searchReadback && !publishedRead) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
-        if (task.requireReadback && !publishedRead) {
+        if ((cell || task.requireReadback) && !publishedRead) {
           return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.cells") };
         }
         if (task.authorizeSources && !publishedRead) {

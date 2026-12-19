@@ -405,6 +405,15 @@ export interface LibraryManagement {
   types: LibraryType[];
 }
 
+/** Removing a built-in only hides its gallery entry for this audience. */
+export type HiddenStarter = Pick<LibraryType, "kind" | "id" | "scope" | "departmentId">;
+
+export interface TemplateCover {
+  state: "queued" | "ready" | "unavailable" | "failed";
+  image?: string;
+  crop?: string;
+}
+
 export interface OrgTemplateSummary {
   id: string;
   kind: OrgTemplateKind;
@@ -427,6 +436,22 @@ export interface OrgTemplateSummary {
 }
 
 export const officeTemplateEvents = {
+  visibility: {
+    type: "office.template.visibility.changed",
+    version: 1,
+    resource: "office.template",
+    description: "An administrator removed or restored a built-in gallery entry for an audience.",
+    data: {
+      type: "object", required: ["id", "kind", "scope", "hidden"],
+      properties: {
+        id: { type: "string", description: "The starter id." },
+        kind: { enum: [...ORG_TEMPLATE_KINDS], description: "The starter editor." },
+        scope: { enum: [...TEMPLATE_SCOPES], description: "The affected audience." },
+        departmentId: { type: "string", description: "The affected department, when applicable." },
+        hidden: { type: "boolean", description: "Whether the entry is removed for this audience." },
+      },
+    },
+  },
   typeChanged: {
     type: "office.template.type.changed",
     version: 1,

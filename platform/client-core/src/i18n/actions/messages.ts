@@ -698,6 +698,7 @@ export default {
   "workspace.capability.projects.project.archive": "Archive project",
   "workspace.capability.projects.project.bind": "Link a project resource",
   "workspace.capability.projects.project.create": "Create project",
+  "workspace.capability.projects.project.digest": "View project discussion summary",
   "workspace.capability.projects.project.get": "View project",
   "workspace.capability.projects.project.list": "List projects",
   "workspace.capability.projects.project.participants.set": "Set project participants",

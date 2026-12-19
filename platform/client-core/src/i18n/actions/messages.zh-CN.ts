@@ -698,6 +698,7 @@ export default {
   "workspace.capability.projects.project.archive": "归档项目",
   "workspace.capability.projects.project.bind": "关联项目资源",
   "workspace.capability.projects.project.create": "创建项目",
+  "workspace.capability.projects.project.digest": "查看项目讨论摘要",
   "workspace.capability.projects.project.get": "查看项目",
   "workspace.capability.projects.project.list": "列出项目",
   "workspace.capability.projects.project.participants.set": "设置项目参与人",

@@ -239,8 +239,9 @@ export function supportedNumber(answer: string, excerpts: readonly string[]) {
 function articleCount(count: NonNullable<PageIntent["count"]>, excerpts: string[]) {
   if (!/^[a-z ]+$/.test(count.subject) || !/^[a-z]+$/.test(count.unit)) return;
   const digits = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+  const unit = count.unit.endsWith("s") ? count.unit.slice(0, -1) + "s?" : count.unit;
   const sentence = new RegExp("(?:^|[.!?]\\s+)" + count.subject + " (?:has|have) (\\d{1,16}|" + digits.join("|")
-    + ") (?:(?:small|large|known|main|natural) )?" + count.unit + "\\b", "gi");
+    + ") (?:(?:small|large|known|main|natural) )?" + unit + "\\b", "gi");
   const values = new Set<string>();
   for (const excerpt of excerpts) {
     for (const line of excerpt.split(/\r?\n/)) {
@@ -249,6 +250,7 @@ function articleCount(count: NonNullable<PageIntent["count"]>, excerpts: string[
         const value = match[1].toLowerCase();
         const index = digits.indexOf(value);
         const amount = index < 0 ? value : String(index);
+        if (values.size && !values.has(amount)) return;
         const tail = text.slice(match.index + match[0].length);
         // Require a complete statement. Items may also be explicitly
         // named in apposition. Reject comparisons, partial counts, lists

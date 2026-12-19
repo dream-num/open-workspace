@@ -110,11 +110,11 @@ export const FEATURE_SUITES_CATALOG: readonly FeatureSuiteDefinition[] = [
     requires: ["projects.core"],
     requiresModel: false,
     name: "Project governance",
-    summary: "Enterprise decision rights matrix, autonomous agent decisions, 11-type catalog, S.1 reporting, legal holds, one-action stances, lineage graph, and bitemporal outcome editor.",
+    summary: "Apply existing governance rules to project records and review how outcomes changed over time.",
     includes: [
-      "Admin › Directory › Decision rights matrix and bounded autonomous agent decisions (without review)",
-      "Admin › Apps › Projects (11-type catalog & BP21 legal holds) and Admin › Reporting › Projects (S.1)",
-      "One-action stances & 7 IM buttons, PROV-O 'Explain lineage', 'My inferred positions', and 'As known at' outcome editor",
+      "Existing decision rules and limits on delegated agent actions",
+      "Legal holds on records and project reports in Admin",
+      "Participant positions, source history and outcomes as of a selected date",
     ],
   },
   {

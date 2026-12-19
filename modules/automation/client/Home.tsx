@@ -3,7 +3,7 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { starterSummary } from "@open-workspace/core/approval-starters";
 import { approvalStarterTemplates } from "@open-workspace/core/approvals";
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { type FlowDocument, type FlowRunSummary, type FlowView } from "@open-workspace/automation-contracts";
 import type { FlowTemplate } from "@open-workspace/automation-contracts/ai";
 import { startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
@@ -110,6 +110,10 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
   const prompt = useRef<HTMLTextAreaElement>(null);
   const drafts = offered.value?.drafting;
   const ready = drafts?.state === "ready";
+  // Wait for React to re-enable the field before returning focus to a rejected description.
+  useEffect(() => {
+    if (help && ready && !drafting) prompt.current?.focus();
+  }, [help, ready, drafting]);
   const describe = async () => {
     if (!words.trim() || drafting) return;
     setDrafting(true);
@@ -124,7 +128,6 @@ export function Discover({ compact, approvals }: { compact?: boolean; approvals?
       const correction = clarification(error);
       if (correction) {
         setHelp(correction);
-        requestAnimationFrame(() => prompt.current?.focus());
       } else if (code === "not_enabled") setProblem(t("flows.describe.disabled"));
       else if (code === "not_configured") setProblem(t("flows.describe.unavailable"));
       else if (code === "rate_limited" || code === "unavailable") setProblem(t("flows.describe.busy"));

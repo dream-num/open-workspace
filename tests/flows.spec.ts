@@ -556,7 +556,15 @@ test.describe("Flows in a workspace of one's own", () => {
         await canvas.evaluate(box => { box.scrollTop = box.scrollHeight; });
         await fit.click();
         await expect(canvas).toHaveJSProperty("scrollTop", 0);
-        await expect(canvas.locator(".fl-root")).toBeInViewport({ ratio: 1 });
+        // A transformed chart can report a fractional intersection ratio even when all four edges fit.
+        const chart = canvas.locator(".fl-root");
+        await expect(chart).toBeInViewport();
+        await expect.poll(() => chart.evaluate(root => {
+          const bounds = root.getBoundingClientRect();
+          const frame = root.closest(".fl-canvas")!.getBoundingClientRect();
+          return bounds.left >= Math.max(frame.left, 0) && bounds.right <= Math.min(frame.right, innerWidth)
+            && bounds.top >= Math.max(frame.top, 0) && bounds.bottom <= Math.min(frame.bottom, innerHeight);
+        })).toBe(true);
       }
     }
   });

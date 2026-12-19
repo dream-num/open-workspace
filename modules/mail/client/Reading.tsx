@@ -3,7 +3,7 @@ import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { useSession } from "@open-workspace/client-core/account";
 import { describe } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
-import { Cover } from "@open-workspace/client-core/covers";
+import { Cover, RestrictedFileCover } from "@open-workspace/client-core/covers";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
@@ -444,7 +444,7 @@ export function FileCard({ card }: { card: MailCard }) {
   }, [card, visible, refresh]);
   if (file === null || (file === undefined && card.access !== "open")) {
     return <a ref={link} className="ml-card restricted" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.restrictedLabel")}>
-      <span className="ml-card-cover" aria-hidden="true"><Lock size={48}/></span>
+      <RestrictedFileCover/>
       <span className="ml-card-name"><Lock size={16} aria-hidden="true"/><span>{t("mail.card.restricted")}</span></span>
     </a>;
   }

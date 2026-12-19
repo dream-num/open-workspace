@@ -592,6 +592,8 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Fwd: Notes/ }).click();
     const files = grace.getByRole("group", { name: "Files in this message" });
     const restricted = files.getByRole("link", { name: /Restricted file/ });
+    await expect(restricted.locator(".ow-restricted-file-cover svg")).toBeVisible();
+    await expect(restricted.locator("img")).toHaveCount(0);
     await expect(restricted).toContainText("You don't have access to this file");
     await expect(restricted).not.toContainText("Budget 2027");
     await expect(restricted).toHaveAttribute("href", new RegExp(`/#/file/${sheet}$`));
@@ -613,6 +615,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: graceId }, role: "viewer" });
     const open = files.getByRole("link", { name: /Open Budget 2027/ });
     await expect(open).toContainText("Budget 2027");
+    await expect(open.locator(".ow-restricted-file-cover")).toHaveCount(0);
     const [tab] = await Promise.all([grace.context().waitForEvent("page"), open.click()]);
     await expect(tab).toHaveURL(new RegExp(`#/file/${sheet}`));
     await tab.close();
@@ -662,6 +665,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
       await (await oldReply).finished();
       await grace.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       await expect(restricted).toBeVisible();
+      await expect(restricted.locator(".ow-restricted-file-cover svg")).toBeVisible();
       await expect(files.locator("img")).toHaveCount(0);
       await expect(files).not.toContainText("Budget 2027 revised");
       expect([403, 404]).toContain((await grace.request.get(fileUrl)).status());

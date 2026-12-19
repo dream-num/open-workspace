@@ -211,9 +211,9 @@
 .ml-card:hover, .ml-card:focus-visible { border-color: var(--ow-color-primary); box-shadow: var(--ow-elevation-control); outline: 0; }
 .ml-card-cover { display: grid; place-items: center; height: 120px; overflow: hidden; background: var(--ow-color-page); color: var(--ow-color-success); }
 .ml-card-cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.ml-card.restricted .ml-card-cover { color: var(--ow-color-on-surface-muted); }
 .ml-card-name { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-top: 1px solid var(--ow-color-divider-soft); font: 500 14px/20px var(--ow-font-family-display); }
-.ml-card-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ml-card:not(.restricted) .ml-card-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ml-card.restricted .ml-card-name { height: auto; min-height: 40px; padding-block: 6px; overflow-wrap: anywhere; }
 .ml-card-name svg { flex: none; color: var(--ow-color-success); }
 .ml-card.restricted .ml-card-name svg { color: var(--ow-color-on-surface-muted); }
 .ml-delivery { margin-block: 12px 0; margin-inline-start: 56px; }

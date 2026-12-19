@@ -43,10 +43,16 @@ function pages(data: unknown): Page[] {
  * Require the complete number in the last path segment, including minor versions. */
 function publication(title: string, path: string) {
   const id = /(?:^| )([a-z]{2,}) (\d+(?: \d+)*)(?: |$)/.exec(title);
-  const slug = /^([a-z]{2,})[-_]?(\d+)$/.exec(path.toLowerCase());
+  let segment: string;
+  try { segment = decodeURIComponent(path).toLowerCase(); } catch { return false; }
+  const slug = /^([a-z]{2,})[-_]?(\d+(?:[._-]\d+)*)(?:\.html?|\.pdf)?$/.exec(segment);
   if (!id || !slug || slug[1] !== id[1]) return;
-  const digits = id[2].replaceAll(" ", "").replace(/^0+/, "");
-  return slug[2].replace(/^0+/, "") === digits ? id[1] : false;
+  const expected = id[2].split(" ");
+  const actual = slug[2].split(/[._-]/);
+  if (actual.length === 1 && expected.length > 1) return actual[0] === expected.join("") ? id[1] : false;
+  if (actual.length !== expected.length) return false;
+  const normalize = (part: string) => part.replace(/^0+(?=\d)/, "");
+  return actual.every((part, i) => normalize(part) === normalize(expected[i])) ? id[1] : false;
 }
 
 function conflictingHeadings(text: string, title: string, subject: string, acronym?: string) {

@@ -25,7 +25,11 @@ test("numbered publications prefer an exact version and recognize a matching ser
   assert.equal(match([{ title, url: "https://atlas.example/guide/ams" }, official]), url);
   assert.equal(match([{ ...official, excerpts: ["# Atlas Map Series\n# " + title] }]), url);
   assert.equal(match([{ ...official, excerpts: ["# Another Guide\n# " + title] }]), undefined);
-  assert.equal(match([{ ...official, url: url.replace("AMS21", "AMS20") }]), undefined);
+  for (const slug of ["AMS20", "AMS2.0", "AMS-2-0", "AMS_2_0", "AMS2%2E0", "AMS-2.0.html", "AMS2.10"]) {
+    assert.equal(match([{ ...official, url: url.replace("AMS21", slug) }]), undefined);
+  }
+  const dotted = url.replace("AMS21", "AMS2.1");
+  assert.equal(match([{ ...official, url: dotted }]), dotted);
   assert.equal(match([{ ...official, url: url + "?campaign=123" }]), undefined);
   assert.equal(match([{ ...official, title: "Atlas https://other.example " + title }]), undefined);
 });

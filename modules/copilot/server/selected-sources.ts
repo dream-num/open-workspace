@@ -7,14 +7,25 @@ import { fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-c
 import { OPERATIONS, type UsableOperation } from "./connections.ts";
 import type { StoredRun } from "./repository.ts";
 import { captureSourceRead, verifySourceRead, type SelectedReadProof } from "./source-evidence.ts";
+import { projectEvidence } from "./project-evidence.ts";
 
 export type SelectedConnection = Extract<RunSourceSelection, { kind: "connection" }>;
 export interface SelectedRunSources {
   sourceSelection: RunSourceSelection[];
+  projectDigest?: string;
   /** One credential generation per selected account, captured before admitting the turn. Old unbound rows fail closed. */
   accounts?: { connector: string; connection: string; authorization: string }[];
   connections: SelectedReadProof[];
   passages: { id: string; digest: string }[];
+}
+
+/** Keep offsets stable while showing neither the name nor a stale deep link during verification. */
+export function maskedQuestion(prompt: string, selection: RunSourceSelection[]) {
+  const spans = selection.flatMap(item => item.kind === "project" ? item.mentions ?? [] : []);
+  for (const { start, end } of spans) {
+    prompt = prompt.slice(0, start) + "@" + "…".repeat(end - start - 1) + prompt.slice(end);
+  }
+  return prompt;
 }
 
 export const sourceSearch = knowledgeCapabilities.search.id;
@@ -34,19 +45,25 @@ export function answerSources(record: StoredRun): SelectedRunSources | undefined
 }
 
 export function sameSelection(kept: SelectedRunSources | undefined, request: RunSourceSelection[] = []) {
-  const keys = (items: RunSourceSelection[]) => items.map(item => item.kind === "workspace" ? JSON.stringify([item.type]) : JSON.stringify([item.connector, item.connection])).sort();
+  const keys = (items: RunSourceSelection[]) => items.map(item => item.kind === "project" ? JSON.stringify(["project", item.projectId, item.linkedSince]) : item.kind === "workspace" ? JSON.stringify([item.type]) : JSON.stringify([item.connector, item.connection])).sort();
   return JSON.stringify(keys(kept?.sourceSelection ?? [])) === JSON.stringify(keys(request)) &&
     request.every(item => item.kind !== "connection" || !item.authorization || kept?.accounts?.some(account =>
       account.connector === item.connector && account.connection === item.connection && account.authorization === item.authorization));
 }
 
-export function newSelection(selection: RunSourceSelection[]): SelectedRunSources {
+export function newSelection(selection: RunSourceSelection[], prompt?: string): SelectedRunSources {
   if (!Array.isArray(selection) || !selection.length || selection.length > CONTEXT_MAX_RESOURCES ||
-      selection.some(item => !item || (item.kind === "workspace" ? !item.type : item.kind !== "connection" || !item.connector || !item.connection)))
+      selection.some(item => !item || (item.kind === "project" ? !item.projectId : item.kind === "workspace" ? !item.type : item.kind !== "connection" || !item.connector || !item.connection)))
     throw new WorkspaceError("invalid_input", "Choose one or more available sources for this conversation.");
-  const sourceSelection = selection.map((item): RunSourceSelection => item.kind === "workspace" ? { kind: item.kind, type: item.type } :
+  if (selection.some(item => item.kind === "project") && selection.some(item => item.kind === "connection")) throw unavailable();
+  const spans = selection.flatMap(item => item.kind === "project" ? item.mentions ?? [] : []).sort((a, b) => a.start - b.start);
+  if (spans.some(({ start, end }, i) => !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start + 1 ||
+      (i > 0 && spans[i - 1]!.end > start) || (prompt !== undefined && (end > prompt.length || prompt[start] !== "@")))) throw unavailable();
+  const sourceSelection = selection.map((item): RunSourceSelection => item.kind === "project"
+    ? { kind: item.kind, projectId: item.projectId, ...(item.linkedSince && { linkedSince: item.linkedSince }), ...(item.mentions?.length && { mentions: item.mentions }) }
+    : item.kind === "workspace" ? { kind: item.kind, type: item.type } :
     { kind: item.kind, connector: item.connector, connection: item.connection });
-  if (new Set(sourceSelection.map(item => JSON.stringify(item))).size !== sourceSelection.length)
+  if (new Set(sourceSelection.map(item => JSON.stringify(item.kind === "project" ? [item.kind, item.projectId] : item))).size !== sourceSelection.length)
     throw new WorkspaceError("invalid_input", "Choose each source once.");
   return { sourceSelection, connections: [], passages: [] };
 }
@@ -155,7 +172,8 @@ function rememberEvidence(saved: SelectedRunSources["passages"], passages: Knowl
 export async function currentCitations(state: SelectedRunSources, registry: CapabilityRegistry, context: ExecutionContext): Promise<RunSourceCitation[]> {
   await requireSelected(state, registry, context);
   if (!state.sourceSelection.length && (await registry.agentDecision(context, { id: sourceSearch, effect: "none" })).decision === "forbidden") throw unavailable();
-  const citations: RunSourceCitation[] = [];
+  const evidence = await projectEvidence(state, registry, context);
+  const citations: RunSourceCitation[] = evidence?.citations ?? [];
   for (const proof of state.connections) {
     if (!await verifySourceRead(proof, registry, context)) throw unavailable();
     citations.push(...proof.citations);
@@ -168,7 +186,7 @@ export async function currentCitations(state: SelectedRunSources, registry: Capa
   }
   const seen = new Set<string>();
   return citations.filter(hit => {
-    const key = hit.kind === "workspace" ? hit.passage.id :
+    const key = hit.kind === "project" ? "project/" + hit.projectId : hit.kind === "workspace" ? hit.passage.id :
       JSON.stringify([hit.connector, hit.connection, hit.recordId ?? hit.href ?? [hit.operation, hit.label]]);
     if (seen.has(key)) return false;
     seen.add(key);

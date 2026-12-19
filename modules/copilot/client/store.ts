@@ -1,4 +1,4 @@
-import type { SkillToken } from "./PromptDraft";
+import type { PromptToken } from "./project-references";
 import { useSyncExternalStore } from "react";
 import { currentSession, session as whoIsHere } from "@open-workspace/client-core/account";
 import { callCapability, capabilityLabelKey, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -103,8 +103,10 @@ export const running = (conversation: Conversation) => conversation.turns.find((
 /** A setup conversation and the regular panel follow their own sessions, turns and decisions. */
 export function createConversationStore(mode: "regular" | "setup" | "identity" | "private") {
   const voiceOwner = Symbol(mode);
+  // Both views use the same conversation. Switching views must not silently restore a cleared scope.
+  const exitedProject: { current?: string } = {};
   // The panel and full page take turns editing the same unsent question in this tab.
-  const draft: { current?: { scope: string; text: string; tokens?: SkillToken[]; dictated: boolean; selected: RunSourceSelection[] } } = {};
+  const draft: { current?: { scope: string; text: string; tokens?: PromptToken[]; dictated: boolean; selected: RunSourceSelection[] } } = {};
   let generation = 0;
   let state: Conversation = { turns: [] };
   // The id of the conversation the first message will begin, once a file was uploaded for it: both go to one place.
@@ -389,7 +391,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     update(runId, turn => turn.proofreading === "review" ? { ...turn, proofreading: "dismissed" } : turn);
   }
   const dismissError = () => set({ ...state, error: undefined });
-  return { voiceOwner, draft, get generation() { return generation; }, useConversation, say, stop, answer, startOver, open, remove, pin, refreshSummary, uploadFolder, checkedAnswers, dismissError, dismissCorrections, discardSummary };
+  return { voiceOwner, draft, exitedProject, get generation() { return generation; }, useConversation, say, stop, answer, startOver, open, remove, pin, refreshSummary, uploadFolder, checkedAnswers, dismissError, dismissCorrections, discardSummary };
 }
 
 export const conversationStore = createConversationStore("regular");

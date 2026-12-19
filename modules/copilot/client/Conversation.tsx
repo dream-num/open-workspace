@@ -5,6 +5,8 @@ import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Card } from "@open-workspace/client-core/ui/Card";
 import { appById, appName } from "@open-workspace/client-core/apps";
+import { CONTEXT_MAX_RESOURCES } from "@open-workspace/core/surface";
+import { PROJECT_CAPABILITIES, type ProjectRecord } from "@open-workspace/core/projects";
 import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
 import { composing, UserText } from "@open-workspace/client-core/text";
 import { callCapability, capabilityLabel } from "@open-workspace/client-core/capabilities";
@@ -16,7 +18,7 @@ import { ADMIN_CONTEXT_PROVIDER, clearSecretaryFocus, consumeSecretaryPrompt, de
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
-import { ArrowUp, Build, CircleAlert, CircleCheck, Clock3, CloudUpload, FileText, FolderOpen, Layers, MessageSquare, Mic, Paperclip, Pencil, Pin, PinOff, Plus, Presentation, ProgressActivity, RefreshCw, ShieldCheck, SpellCheck, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowUp, Build, CircleAlert, CircleCheck, Clock3, CloudUpload, FileText, MessageSquare, Mic, Pencil, Pin, PinOff, Plus, Presentation, ProgressActivity, RefreshCw, ShieldCheck, SpellCheck, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { MAX_COPILOT_ATTACHMENTS, PendingAttachmentTray, TurnAttachments, type PendingAttachment } from "./AttachmentCards";
@@ -46,9 +48,11 @@ import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
 import { NoticeCard } from "./NoticeCard";
 import { DocumentSources } from "./DocumentSources";
+import { selections, starterProjects, type PromptToken } from "./project-references";
 import { PromptField, usePromptDraft } from "./PromptDraft";
 import { PromptText, SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { SkillIcon } from "./SkillChip";
+import { ComposerMenu } from "./ComposerMenu";
 import { useSkills } from "./skill-store";
 import { TimeNote } from "./TimeNote";
 import { SelectedSources, SourceCitations, SourcePicker } from "./TurnSources";
@@ -410,7 +414,10 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
       <p className="cp-ask-elsewhere">{t("copilot.ask.elsewhere")} <a href={turn.ask.link ?? `#/requests/${encodeURIComponent(turn.ask.id)}`}>{t("copilot.ask.open")}</a></p>
     </Card>}
     {run.state === "failed" && !showOutputs && <p className="cp-failed" role="alert"><strong>{t("copilot.failed")}</strong> {run.error}</p>}
-    {run.state === "done" && run.error && <p className="cp-note" role="note">{run.error}</p>}
+    {run.state === "done" && run.error && <p className="cp-note" role="note">
+      {run.sourceSelection?.some(s => s.kind === "project") && !run.sourceCitations?.some(c => c.kind === "project")
+        ? t("copilot.project.cannotVerify") : run.error}
+    </p>}
     {run.state === "cancelled" && <p className="cp-note" role="note">{t("copilot.cancelled")}</p>}
   </article>;
 }
@@ -458,6 +465,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const setupNeeded = available?.state === "not_enabled" || available?.state === "not_configured";
   const prompt = usePromptDraft(edited);
   const { text: draft, tokens, field } = prompt;
+  const [plusOpen, setPlusOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const identity = sessionScope(who);
   const scope = !setupStore && identity && who?.principal?.workspace?.role !== "guest"
@@ -465,9 +473,16 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const hasSources = conversation.turns.some(turn => turn.run.sourceSelection?.length || turn.run.searchSources);
   const showsNotice = privateThread?.notices.some(notice => notice.preparation || notice.minutes || notice.todo || notice.followup || notice.report || notice.highlight);
   useSourceRefresh(hasSources ? store.checkedAnswers : undefined, showsNotice ? privateThread?.refresh : undefined);
-  const turnSources = useTurnSources(scope, picking || hasSources || draft.includes("@"));
+  const turnSources = useTurnSources(scope, plusOpen || picking || hasSources || draft.includes("@"));
   const { setSelected } = turnSources;
-  const limited = turnSources.selected.length > 0;
+  const { text: outgoing, refs } = prompt.serialized();
+  const [exitAfter, setExitAfter] = useState(store.exitedProject.current);
+  const previousRun = conversation.turns.at(-1)?.run;
+  const inherited = previousRun && exitAfter !== previousRun.id ? previousRun.sourceSelection?.filter(item => item.kind === "project") ?? [] : [];
+  const projects: RunSourceSelection[] = refs.length ? selections(refs, outgoing)
+    : inherited.map(({ projectId, linkedSince }) => ({ kind: "project", projectId, linkedSince }));
+  const limited = turnSources.selected.length > 0 || projects.length > 0;
+  const selection = [...turnSources.selected, ...projects];
   const page = useActiveContext(!setupStore && !privateThread && !limited);
   // Only offer actions that can use this conversation's source. A pin can outlive the page it came from.
   const active = conversation.binding && page.resolved && !matchesPage(conversation.binding, page.resolved)
@@ -584,7 +599,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       if (pending?.scope === scope) {
         prompt.reset(pending.text, pending.tokens);
         setDictated(pending.dictated);
-        setSelected(pending.selected);
+        setSelected(pending.selected.filter(s => s.kind !== "project"));
       }
       return;
     }
@@ -594,7 +609,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     }
     prompt.reset(saved.text, saved.tokens);
     setDictated(saved.dictated);
-    setSelected(saved.selected);
+    setSelected(saved.selected.filter(s => s.kind !== "project"));
     setPicking(true);
   }, [scope, setSelected, store]);
   const beforeAuthorize = () => {
@@ -609,7 +624,6 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const settled = useRef(0);
   // While this view shows the conversation, a new answer may be read aloud; when it goes, the reading ends.
   useEffect(() => attend(store.voiceOwner), [store]);
-  const [plusOpen, setPlusOpen] = useState(false);
   const plusRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!plusOpen) return;
@@ -681,9 +695,9 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     setProposal(undefined);
     setTidying(false);
   }
-  function resetComposer(text: string) {
+  function resetComposer(text: string, chips: PromptToken[] = []) {
     settleVoice();
-    prompt.reset(text);
+    prompt.reset(text, chips);
     setDictated(false);
     setSelected([]);
     setSources(undefined);
@@ -707,6 +721,11 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
         if (typeof requested === "object" && "summarize" in requested) {
           atEnd.current = true;
           void say(requested.prompt, "text", undefined, undefined, { attachments: [requested.summarize], summarizeAttachment: true });
+        } else if (typeof requested === "object" && requested.projects?.length) {
+          store.startOver();
+          previousGeneration.current = store.generation;
+          const initial = starterProjects(requested.projects, requested.starter);
+          resetComposer(initial.text, initial.tokens);
         } else if (typeof requested === "object") prompt.fillIfEmpty(requested.starter);
         else if (requested) resetComposer(requested);
         requestAnimationFrame(prompt.focus);
@@ -729,6 +748,11 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
 
   const offerSources = Boolean(scope) && !going;
   const sourceConflict = attachments.length || documents.length ? t("copilot.source.removeFiles") : undefined;
+  const unavailableProject = !refs.length && inherited.length > 0 && previousRun?.state === "done" &&
+    !previousRun.sourceCitations?.some(c => c.kind === "project");
+  const hasConnection = turnSources.selected.some(s => s.kind === "connection");
+  const projectConflict = unavailableProject || (projects.length > 0 && (sourceConflict || hasConnection));
+  const tooManySources = selection.length > CONTEXT_MAX_RESOURCES;
   const attachmentsAllowed = !setupStore && !limited;
   const canAttach = attachmentsAllowed && !blocked && !submitting && !going;
   useEffect(() => {
@@ -887,6 +911,23 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     if (event.dataTransfer.files?.length) void uploadLocalFiles(event.dataTransfer.files);
   };
   const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
+    const pasted = event.clipboardData.getData("text/plain").trim();
+    const element = field.current;
+    if (element && offerSources && !sourceConflict && !hasConnection && /^(https?:\/\/|#\/projects\/p\/)/.test(pasted) && URL.canParse(pasted, location.href)) {
+      const url = new URL(pasted, location.href);
+      const id = /^#\/projects\/p\/([\w-]+)(?:\?.*)?$/.exec(url.hash)?.[1];
+      if (id && url.origin === location.origin && url.pathname === location.pathname) {
+        event.preventDefault();
+        const { selectionStart: start, selectionEnd: end } = element;
+        const generation = store.generation;
+        void callCapability<ProjectRecord>(PROJECT_CAPABILITIES.goalGet, { projectId: id }).catch(() => undefined).then(project => {
+          if (field.current !== element || element.value !== draft || store.generation !== generation) return;
+          if (project?.id === id) prompt.replace(start, end, "@" + project.title + " ", { kind: "project", projectId: id });
+          else prompt.replace(start, end, pasted);
+        });
+        return;
+      }
+    }
     if (!canAttach) return;
     const dt = event.clipboardData;
     if (!dt) return;
@@ -909,9 +950,9 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   // How often the composer itself sent: the voice input is made anew then, see below.
   const [sends, setSends] = useState(0);
   const canSendAttachments = !going && readyAttachments.length > 0;
-  const canSubmit = !blocked && !submitting && !hasUploadingAttachments && (Boolean(draft.trim()) || canSendAttachments) && (going || turnSources.ready);
-  const deliver = (text: string, input: PromptInput, action?: SurfaceAction) => {
-    if (blocked || submitting || hasUploadingAttachments) return false;
+  const canSubmit = !tooManySources && !projectConflict && !blocked && !submitting && !hasUploadingAttachments && (Boolean(draft.trim()) || canSendAttachments) && (going || turnSources.ready);
+  const deliver = (text: string, input: PromptInput, action?: SurfaceAction, sources = selection) => {
+    if (blocked || submitting || hasUploadingAttachments || tooManySources || projectConflict || (going && projects.length)) return false;
     const outgoingAttachments = !going && !action && readyAttachments.length ? readyAttachments : undefined;
     const effectiveText = text.trim() ? text : (outgoingAttachments ? t("copilot.attachments.defaultPrompt") : "");
     if (!effectiveText.trim()) return false;
@@ -919,7 +960,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     if (!going && limited) {
       if (!turnSources.ready || action || sourceConflict) return false;
       setSubmitting(true);
-      void say(effectiveText, input, undefined, undefined, { sourceSelection: turnSources.selected }).then(accepted => {
+      void say(effectiveText, input, undefined, undefined, { sourceSelection: sources }).then(accepted => {
         if (accepted) resetComposer("");
       }).finally(() => { setSubmitting(false); requestAnimationFrame(prompt.focus); });
       return true;
@@ -965,7 +1006,14 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
    */
   const heard = (text: string, ending: VoiceEnding, cursor: number, said: VoiceHeard) => {
     const land = () => {
-      if (ending === "send") return void deliver(prompt.serialize(text), "voice");
+      if (ending === "send") {
+        const spoken = prompt.serialized(text);
+        // Dictation can move a chip before React receives the new draft.
+        if (refs.length === spoken.refs.length) {
+          const sources = refs.length ? [...turnSources.selected, ...selections(spoken.refs, spoken.text)] : selection;
+          return void deliver(spoken.text, "voice", undefined, sources);
+        }
+      }
       prompt.update(text, cursor);
       setDictated(true);
     };
@@ -992,18 +1040,12 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
       });
   };
   const mention = useSkillMention(prompt, offerSources && !sourceConflict && !picking ? {
-    onlySources: limited,
-    options: (turnSources.catalog?.entries ?? []).filter(option => !turnSources.chosen.has(sourceKey(option.selection)) && turnSources.canAdd(option)),
+    projectScope: hasConnection ? undefined : scope, onlySources: limited && !projects.length,
+    options: (turnSources.catalog?.entries ?? []).filter(option =>
+      (!projects.length || option.selection.kind !== "connection") && selection.length < CONTEXT_MAX_RESOURCES &&
+      !turnSources.chosen.has(sourceKey(option.selection)) && turnSources.canAdd(option)),
     add: turnSources.add,
   } : undefined);
-  const insertSkillMention = () => {
-    setPlusOpen(false);
-    const el = field.current;
-    const pos = el?.selectionStart ?? draft.length;
-    const before = draft.slice(0, pos);
-    const prefix = before && !/\s$/.test(before) ? " " : "";
-    prompt.replace(pos, el?.selectionEnd ?? pos, prefix + "@");
-  };
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     // The microphone owns Enter while it listens.
     if (event.defaultPrevented || composing(event) || prompt.keys(event) || mention.keys(event)) return;
@@ -1018,7 +1060,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     surfaceAction(key)?.field === "chatAction" && (key !== "draftChatReply" || active.resolved)) : [];
   const suggestions = setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : chatShortcuts.length ? chatShortcuts : suggestionsFor(active.resolved);
   const first = who?.principal?.user.name.split(" ")[0];
-  const voiceSelection = going ? [] : turnSources.selected;
+  const voiceSelection: RunSourceSelection[] = going ? [] : selection.map(item =>
+    item.kind === "project" ? { kind: "project", projectId: item.projectId, linkedSince: item.linkedSince } : item);
   const privateRecorder = privateThread && !submitting && (going || turnSources.ready)
     ? privateThread.recorder(voiceSelection, () => setSelected(previous => previous.filter(item => !voiceSelection.includes(item)))) : null;
   // Mount the Level 3 inline feedback request bar ONLY on the single latest completed turn or
@@ -1218,7 +1261,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
               onClick={() => {
                 const start = field.current?.selectionStart ?? draft.length;
                 const prefix = start && !/\s/.test(draft[start - 1]) ? " " : "";
-                prompt.replace(start, field.current?.selectionEnd ?? start, prefix + `@${skill.name} `, true);
+                prompt.replace(start, field.current?.selectionEnd ?? start, prefix + `@${skill.name} `, { kind: "skill" });
               }}
             >
               <SkillIcon size={14}/>
@@ -1278,6 +1321,20 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     />}
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <div className="cp-dock">
+      {tooManySources && <div className="cp-source-status" role="alert">{t("copilot.project.limit", { count: CONTEXT_MAX_RESOURCES })}</div>}
+      {projectConflict && !unavailableProject && <div className="cp-source-status" role="alert">{t("copilot.project.conflict")}</div>}
+      {!refs.length && inherited.length > 0 && <div className="cp-project-scope">
+        <span role="status">{unavailableProject ? t("copilot.project.pickAgain") : t("copilot.project.inherit", { projects: inherited.map(p => {
+          const source = previousRun?.sourceCitations?.find(c => c.kind === "project" && c.projectId === p.projectId);
+          return source?.kind === "project" ? "@" + source.title : t("copilot.project.unavailable");
+        }).join(" · ") })}</span>
+        <button type="button" className="cp-link" onClick={() => {
+          store.exitedProject.current = previousRun?.id;
+          setExitAfter(previousRun?.id);
+        }}>{t("copilot.project.exit")}</button>
+      </div>}
+      {!limited && ((previousRun && exitAfter === previousRun.id)) &&
+        <div className="cp-project-scope" role="status">{t("copilot.project.workspace")}</div>}
       {source && <SourceBar active={active} source={source} binding={conversation.binding} disabled={blocked || Boolean(going) || submitting} store={store}/>}
       {files && <details className="cp-context cp-source-list">
         <summary>{t("copilot.sight.driveDocuments", { count: files.length })}</summary>
@@ -1296,11 +1353,11 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
         }}
       />
       <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
-        {!picking && <SkillMenu mention={mention}/>}
+        {!picking && !plusOpen && <SkillMenu mention={mention}/>}
         {offerSources && <SelectedSources sources={turnSources} disabled={submitting}/>}
         <PendingAttachmentTray items={attachments} onRemove={removeAttachment} disabled={submitting}/>
         <PromptField draft={prompt} label={promptLabel} disabled={unavailable || submitting}
-          controls={mention.options.length ? mention.id : undefined} selected={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
+          controls={mention.options.length || mention.status ? mention.id : undefined} selected={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
           onKeyDown={keys} onPaste={handlePaste} onBlur={mention.close}/>
         <div className="cp-composer-bar">
           <div className="cp-composer-start cp-menu-wrap" ref={plusRef}>
@@ -1316,30 +1373,12 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
             >
               <Plus size={24} aria-hidden/>
             </button>
-            {plusOpen && <div className="cp-popover-menu cp-composer-menu" role="menu" aria-label={t("copilot.composer.add")}>
-              {(canAttach || searchOnly) && <>
-                <button type="button" role="menuitem" className="cp-menu-item" disabled={!canAttach} title={removeSources}
-                  onClick={() => { setPlusOpen(false); fileInputRef.current?.click(); }}>
-                  <Paperclip size={20} aria-hidden/>
-                  <span>{t("copilot.composer.uploadFromComputer")}</span>
-                </button>
-                <button type="button" role="menuitem" className="cp-menu-item" disabled={!canAttach} title={removeSources}
-                  onClick={() => { setPlusOpen(false); setDrivePickerOpen(true); }}>
-                  <FolderOpen size={20} aria-hidden/>
-                  <span>{t("copilot.composer.addFromDrive")}</span>
-                </button>
-                <hr className="cp-menu-divider"/>
-              </>}
-              <button type="button" role="menuitem" className="cp-menu-item" disabled={searchOnly} title={removeSources} onClick={insertSkillMention}>
-                <SkillIcon size={20}/>
-                <span>{t("copilot.composer.skills")}</span>
-              </button>
-              {offerSources && <button type="button" role="menuitem" className="cp-menu-item" aria-haspopup="dialog"
-                disabled={Boolean(sourceConflict)} title={sourceConflict} onClick={() => { setPlusOpen(false); setPicking(true); }}>
-                <Layers size={20} aria-hidden/>
-                <span>{t("copilot.composer.sources")}</span>
-              </button>}
-            </div>}
+            {plusOpen && <ComposerMenu prompt={prompt} sources={turnSources} offerSources={offerSources}
+              projectScope={offerSources && !sourceConflict && !hasConnection ? scope : undefined}
+              selectedProjects={projects.flatMap(item => item.kind === "project" ? [item.projectId] : [])}
+              sourceConflict={sourceConflict} canAttach={canAttach} removeSources={removeSources}
+              close={() => setPlusOpen(false)} upload={() => fileInputRef.current?.click()}
+              drive={() => setDrivePickerOpen(true)} manage={() => setPicking(true)}/>}
           </div>
           {!blocked && (privateThread ? privateRecorder : <Suspense fallback={null}>
             <VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} richEditor={prompt.editor} onText={heard} showSettings={false} {...(hints.length ? { hints } : {})}/>
@@ -1350,7 +1389,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
         </div>
       </form>
       <div className="cp-notice">
-        {searchOnly ? <p className="cp-context" role="status" data-sight="content">{t(tokens.length ? "copilot.source.skipSkills" : "copilot.source.only")}</p> : <>
+        {searchOnly && !projects.length ? <p className="cp-context" role="status" data-sight="content">{t(tokens.length ? "copilot.source.skipSkills" : "copilot.source.only")}</p> : <>
           {showPage && !source && !files && <ContextChip {...active}/>}
           <p>{t("copilot.notice")}</p>
         </>}

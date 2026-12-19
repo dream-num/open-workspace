@@ -207,6 +207,8 @@ test("the @ list floats above the composer and distinguishes skills from app sou
     await add.click();
     await expect(menu.getByRole("menuitem", { name: "技能" })).toBeDisabled();
     await expect(menu.getByRole("menuitem", { name: "从设备上传" })).toBeDisabled();
+    await menu.getByRole("menuitem", { name: "应用与账号" }).click();
+    await expect(menu.getByRole("menuitemcheckbox", { name: "日历活动" })).toBeChecked();
     await menu.getByRole("menuitem", { name: "选择搜索来源" }).click();
     const picker = page.getByRole("dialog", { name: "来源", exact: true });
     await expect(picker.getByRole("checkbox", { name: "日历活动" })).toBeChecked();

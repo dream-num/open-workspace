@@ -40,11 +40,17 @@ const ref: JsonSchema = { type: "object", required: ["workspace", "type", "id"],
 const sourceId = { type: "string", minLength: 1, maxLength: 200 };
 const sourceSelection: JsonSchema = {
   type: "array", minItems: 1, maxItems: CONTEXT_MAX_RESOURCES, uniqueItems: true,
-  description: "Read only these outside accounts and workspace source types for this private question. Use the exact IDs from automation.connection.operations and knowledge.source.list.",
+  description: "Read only these projects, outside accounts and workspace source types for this private question. Use the exact IDs from automation.connection.operations and knowledge.source.list.",
   items: { oneOf: [
     { type: "object", additionalProperties: false, required: ["kind", "connector", "connection"], properties: { kind: { const: "connection" }, connector: sourceId, connection: sourceId,
       authorization: { ...sourceId, description: "The opaque authorization generation shown when this account was selected. Refuse if it has changed." } } },
     { type: "object", additionalProperties: false, required: ["kind", "type"], properties: { kind: { const: "workspace" }, type: sourceId } },
+    { type: "object", additionalProperties: false, required: ["kind", "projectId"], properties: {
+      kind: { const: "project" }, projectId: sourceId,
+      linkedSince: { type: "integer", minimum: 0, description: "Only include sources linked since this instant in epoch milliseconds." },
+      mentions: { type: "array", items: { type: "object", additionalProperties: false, required: ["start", "end"],
+        properties: { start: { type: "integer", minimum: 0 }, end: { type: "integer", minimum: 1 } } } },
+    } },
   ] },
 };
 const sourceCitations: JsonSchema = {
@@ -53,6 +59,11 @@ const sourceCitations: JsonSchema = {
     { type: "object", additionalProperties: false, required: ["kind", "connector", "connection", "operation", "label"], properties: {
       kind: { const: "connection" }, connector: sourceId, connection: sourceId, operation: sourceId,
       label: { type: "string" }, recordId: { type: "string" }, href: { type: "string", pattern: "^https://" },
+    } },
+    { type: "object", additionalProperties: false, required: ["kind", "projectId", "title", "items"], properties: {
+      kind: { const: "project" }, projectId: sourceId, title: { type: "string" },
+      items: { type: "array", items: { type: "object", additionalProperties: false, required: ["label", "href"],
+        properties: { label: { type: "string" }, href: { type: "string", pattern: "^#/" } } } },
     } },
     { type: "object", additionalProperties: false, required: ["kind", "passage"], properties: { kind: { const: "workspace" }, passage: knowledgePassageSchema } },
   ] },

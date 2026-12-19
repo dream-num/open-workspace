@@ -13,7 +13,7 @@ type Sources = ReturnType<typeof useTurnSources>;
 export function SourceIcon({ option, size = 20 }: { option?: SourceOption; size?: number }) {
   if (option?.app) return <ProductIcon kind={option.app} size={size} menu/>;
   if (option?.selection.kind === "connection") return <Link size={size}/>;
-  switch (option?.selection.type) {
+  switch (option?.selection.kind === "workspace" ? option.selection.type : undefined) {
     case "minutes.summary": return <ClipboardList size={size}/>;
     case "transcription.transcript": return <FileAudio size={size}/>;
     case "automation.externalRef": return <ExternalLink size={size}/>;
@@ -85,6 +85,10 @@ export function SourceCitations({ citations, sources }: { citations?: RunSourceC
   const passages = citations.flatMap(c => c.kind === "workspace" ? [c.passage] : []);
   const outside = citations.filter(c => c.kind === "connection");
   return <section className="cp-source-citations" aria-label={t("copilot.source.cited")}><h3>{t("copilot.source.cited")}</h3>
+    {citations.filter(c => c.kind === "project").map(c => <div className="cp-project-evidence" key={c.projectId}>
+      <a href={"#/projects/p/" + encodeURIComponent(c.projectId)}>{c.title}</a>
+      {c.items.map((item, index) => <a key={index} href={item.href}>{item.label}</a>)}
+    </div>)}
     {passages.length > 0 && <PassageLinks passages={passages} name={p => sources?.get(sourceKey({ kind: "workspace", type: p.resource.type }))?.name} newTab/>}
     {outside.length > 0 && <ul>{outside.map((c, i) => {
       const href = externalRecordLocator(c.href, true), id = externalRecordLocator(c.recordId);

@@ -441,13 +441,23 @@ export function matchesPassage(expected: DocumentPassage, input: Record<string, 
     range.revision === expected.range.revision && range.segment === expected.range.segment;
 }
 
+/** UTF-16 offsets refer to the submitted prompt. A follow-up can inherit a project without repeating its name. */
+export interface ProjectSelection {
+  kind: "project";
+  projectId: string;
+  linkedSince?: number;
+  mentions?: { start: number; end: number }[];
+}
+
 /** Personal secretary sources chosen for one question. Connection IDs bind the precise remote account. */
 export type RunSourceSelection =
+  | ProjectSelection
   | { kind: "connection"; connector: string; connection: string; authorization?: string }
   | { kind: "workspace"; type: string };
 
 /** A source the server read and can still verify for the person viewing this turn. */
 export type RunSourceCitation =
+  | { kind: "project"; projectId: string; title: string; items: { label: string; href: string }[] }
   | ({ kind: "connection"; connector: string; connection: string; operation: string } & ExternalRecordReference)
   | { kind: "workspace"; passage: KnowledgePassage };
 

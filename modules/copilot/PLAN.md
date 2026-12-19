@@ -181,6 +181,7 @@ Needs: WA1, F2. Requirements: WSA-006; FLW-016 where it names skills; AGF-018 fo
 | Id | Scenario | Held by |
 | --- | --- | --- |
 | WAT-29 | A skill described to the agent, drafted, named and made off; turned on, @ and its name applies it and the answer names it; turned off, @ no longer offers it | `apps/api/src/skills.test.ts` over HTTP and MCP on both databases; `tests/skills.spec.ts` in Chrome |
+| WSA-006, AGF-033 | A skill and two projects selected in the same @ menu retain their distinct identities through editing and reopening. Revoking access hides the scoped answer. | `tests/project-context.spec.ts` in Chrome |
 | WAT-30 | Shared with Bob, who has a copy that is off; "Brand voice" published and offered to everyone; a skill that says to send outside the company: the agent's rules hold as without it and the refusal names the rule; people's own skills switched off | `apps/api/src/skills.test.ts`; `tests/skills.spec.ts` for publishing and unpublishing in Chrome. Mail is not built: the rule is held on the fixture's capability that leaves the workspace (`copilot.agentExternalActions`), and `copilot.policy.explain` for `mail.message.send` |
 | FAT-14 | A skill chosen in an Ask step; the run's answer follows it and names it; off, the checks before turning on name the step | `apps/api/src/skills.test.ts`, `modules/automation/server/ai.test.ts`; `tests/skills.spec.ts` in Chrome |
 

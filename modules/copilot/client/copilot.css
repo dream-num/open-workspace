@@ -18,7 +18,30 @@
 .cp-popover-menu { position: absolute; top: calc(100% + 6px); inset-inline-end: 0; z-index: 30; min-width: 204px; padding: 6px;
   border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface);
   box-shadow: var(--ow-elevation-menu); display: flex; flex-direction: column; gap: 2px; }
-.cp-composer-menu { top: auto; bottom: calc(100% + 8px); inset-inline-start: 0; inset-inline-end: auto; min-width: 216px; }
+.cp-composer-start.cp-menu-wrap { position: static; }
+.cp-composer-menu { --cp-row: 37px; top: auto; bottom: calc(100% + 9px); inset-inline-start: -1px; inset-inline-end: auto; box-sizing: border-box;
+  width: min(244px, 100%); min-width: 0; padding: 5px; gap: 0; border-radius: var(--ow-radius-16); overflow: auto; overscroll-behavior: contain; }
+.cp-composer-menu .cp-menu-item { min-width: 0; min-height: var(--cp-row); flex-shrink: 0; padding-block: 4px; font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-regular); }
+.cp-composer-menu .cp-menu-item > svg, .cp-composer-menu .product-icon { flex-shrink: 0; }
+.cp-composer-menu .cp-menu-item > span:not(.product-icon), .cp-composer-menu small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-composer-menu .cp-menu-item > span:not(.product-icon) { flex: 1; min-width: 0; }
+.cp-composer-menu small { max-width: 45%; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.cp-composer-menu .cp-menu-item[aria-checked="true"] > svg:last-child { color: var(--ow-color-primary); }
+.cp-composer-menu .cp-menu-head { display: flex; align-items: center; flex-shrink: 0; }
+.cp-composer-menu .cp-menu-head .cp-menu-item { width: auto; font-weight: var(--ow-font-weight-medium); }
+.cp-composer-menu .cp-menu-head .cp-icon { margin-inline-start: auto; flex-shrink: 0; }
+.cp-composer-menu .cp-menu-head input { background: transparent; color: var(--ow-color-on-surface); min-width: 0; flex: 1; border: 0; font: inherit; }
+.cp-composer-menu .cp-menu-choices { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0; max-height: calc(6 * var(--cp-row)); }
+.cp-composer-menu .cp-menu-head:has(input) ~ .cp-menu-choices { height: calc(6 * var(--cp-row)); }
+.cp-composer-menu .cp-menu-head input::-webkit-search-cancel-button { display: none; }
+.cp-composer-menu .cp-menu-head input:focus-visible { outline: none; box-shadow: inset 0 -2px var(--ow-color-focus-ring); }
+.cp-composer-menu .cp-menu-head input { height: var(--cp-row); padding-block: 0; }
+.cp-composer-menu .cp-menu-head:has(input) .cp-menu-item { padding-inline: 8px; }
+.cp-composer-menu .cp-menu-choices [role="status"] { padding: 9px 10px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
+@media (pointer: coarse) {
+  .cp-composer-menu { --cp-row: 44px; }
+  .cp-composer-menu .cp-menu-head input { font-size: var(--ow-font-size-16); }
+}
 .cp-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; padding-block: 8px; padding-inline: 10px; border: 0;
   border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface); cursor: pointer; text-align: start;
   font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body);
@@ -289,11 +312,12 @@
 .cp-conversation .cp-composer :is(textarea, .cp-prompt-field):focus,
 .cp-conversation .cp-composer :is(textarea, .cp-prompt-field):focus-visible { outline: none; box-shadow: none; }
 .cp-prompt-field { white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; }
-.cp-skill-token { display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; max-width: 100%; padding-inline: 7px; box-sizing: border-box;
-  border-radius: var(--ow-radius-8); color: var(--ow-color-primary); background: var(--ow-color-primary-container);
+:is(.cp-skill-token, .cp-inline-project) { display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; max-width: 100%; padding-inline: 7px; box-sizing: border-box;
+  border-radius: var(--ow-radius-8); color: var(--ow-color-primary); background: color-mix(in srgb, currentColor 11%, var(--ow-color-surface));
   font-weight: var(--ow-font-weight-medium); }
-.cp-skill-token > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.cp-prompt .cp-skill-token { background: var(--ow-color-surface); }
+.cp-skill-token { color: var(--ow-color-tertiary); }
+:is(.cp-skill-token, .cp-inline-project) > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.cp-prompt :is(.cp-skill-token, .cp-inline-project) { background: color-mix(in srgb, currentColor 6%, var(--ow-color-surface)); }
 .cp-composer:has(.cp-selected-source) .cp-skill-token { background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); }
 .cp-composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
 .cp-composer-start { margin-inline-end: auto; }
@@ -790,10 +814,11 @@ button.cp-skill-flow:hover { background: var(--ow-color-secondary-container); }
 .cp-skill-card strong { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .cp-link { align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); cursor: pointer; text-decoration: none; }
 .cp-skill-file { max-width: 720px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
-.cp-mention { position: absolute; z-index: 30; inset-inline: -1px; bottom: calc(100% + 8px); box-sizing: border-box;
-  padding: 6px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--ow-color-outline-variant);
+.cp-mention { display: flex; flex-direction: column; position: absolute; z-index: 30; inset-inline: -1px; bottom: calc(100% + 8px); box-sizing: border-box;
+  padding: 6px; overflow: hidden; border: 1px solid var(--ow-color-outline-variant);
   border-radius: var(--ow-radius-12); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-popup);
   color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-mention [role="listbox"] { position: relative; overflow: auto; overscroll-behavior: contain; }
 .cp-mention [role="group"] + [role="group"] { margin-block-start: 6px; padding-block-start: 4px; border-block-start: 1px solid var(--ow-color-outline-variant); }
 .cp-mention-label { padding: 4px 10px; color: var(--ow-color-on-surface-variant);
   font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
@@ -1335,3 +1360,21 @@ a.cp-turn-att-card:focus-visible { outline: 2px solid var(--ow-color-focus-ring)
 @media (max-width: 540px) {
   .ag-proposal[data-capability="automation.flow.create"] .ag-buttons > a { width: 100%; min-height: 32px; }
 }
+
+.cp-project-scope, .cp-project-evidence { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 6px 12px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.cp-project-evidence { padding-inline: 0; display: grid; justify-items: start; gap: 5px; }
+.cp-project-evidence a { overflow-wrap: anywhere; text-decoration: none; }
+.cp-project-evidence a:hover { text-decoration: underline; }
+.cp-project-evidence a:first-child { font-weight: 600; }
+.cp-inline-project > svg { flex-shrink: 0; }
+.cp-mention .cp-mention-action { color: var(--ow-color-primary); }
+.cp-mention .cp-mention-back {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; border: 0;
+  font: inherit; color: var(--ow-color-on-surface-variant); cursor: pointer; background: transparent;
+}
+.cp-mention-preview { display: flex; align-items: center; justify-content: space-between; flex: 1; gap: 10px; }
+.cp-mention-preview small { flex-shrink: 0; max-width: 45%; }
+.cp-mention .cp-mention-back:hover { background: var(--ow-color-surface-tonal); border-radius: var(--ow-radius-8); }
+.cp-mention-status { padding: 8px 10px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.cp-prompt a.cp-inline-project { text-decoration: none; }
+.cp-prompt a.cp-inline-project:hover { text-decoration: underline; }

@@ -1,18 +1,19 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { ProjectChip } from "./ProjectMentions";
+import { serializePrompt, type Mention, type PromptToken } from "./project-references";
 import { SkillChip } from "./SkillChip";
 
-export interface SkillToken { start: number; end: number }
-interface Draft { text: string; tokens: SkillToken[] }
+interface Draft { text: string; tokens: PromptToken[] }
 interface Edit extends Draft { caret: number }
 
-function splice(draft: Draft, start: number, end: number, value: string, skill = false): Edit {
+function splice(draft: Draft, start: number, end: number, value: string, mention?: Mention): Edit {
   const before = draft.tokens.filter(token => token.end <= start);
   const after = draft.tokens.filter(token => token.start >= end);
   const caret = start + value.length, shift = caret - end;
-  if (skill) before.push({ start, end: caret });
+  if (mention) before.push({ start, end: caret, ...mention });
   return {
     text: draft.text.slice(0, start) + value + draft.text.slice(end),
-    tokens: before.concat(after.map(token => ({ start: token.start + shift, end: token.end + shift }))),
+    tokens: before.concat(after.map(token => ({ ...token, start: token.start + shift, end: token.end + shift }))),
     caret,
   };
 }
@@ -31,7 +32,7 @@ function offset(root: HTMLElement, node: Node, at: number) {
   range.selectNodeContents(root);
   range.setEnd(node, at);
   let length = range.toString().length;
-  for (const chip of root.querySelectorAll("[data-skill]")) if (range.intersectsNode(chip)) length++;
+  for (const chip of root.querySelectorAll("[data-mention]")) if (range.intersectsNode(chip)) length++;
   return length;
 }
 
@@ -39,10 +40,10 @@ function place(root: HTMLElement, caret: number) {
   root.focus();
   const selection = window.getSelection();
   for (const leaf of root.children) {
-    const skill = leaf.hasAttribute("data-skill");
-    const length = leaf.textContent.length + (skill ? 1 : 0);
+    const chip = leaf.hasAttribute("data-mention");
+    const length = leaf.textContent.length + (chip ? 1 : 0);
     if (caret <= length) {
-      if (skill) {
+      if (chip) {
         const range = document.createRange();
         range.selectNode(leaf);
         range.collapse(!caret);
@@ -69,7 +70,7 @@ export function usePromptDraft(onEdit: (text: string) => void) {
   const typing = useRef<number | undefined>(undefined);
   const focus = () => (editor.current ?? field.current)?.focus();
 
-  function reset(text: string, tokens: SkillToken[] = []) {
+  function reset(text: string, tokens: PromptToken[] = []) {
     undo.current = [];
     redo.current = [];
     typing.current = undefined;
@@ -102,14 +103,14 @@ export function usePromptDraft(onEdit: (text: string) => void) {
     typing.current = insert ? next : undefined;
     redo.current = [];
   }
-  function replace(start: number, end: number, value: string, skill = false) {
+  function replace(start: number, end: number, value: string, mention?: Mention) {
     // A partial selection and a delete at either boundary must take the whole mention.
     for (const token of draft.tokens) {
       if (start > token.start && start < token.end) start = token.start;
       if (end > token.start && end < token.end) end = token.end;
     }
-    const next = splice(draft, start, end, value, skill);
-    if (skill || draft.tokens.length || undo.current.length || redo.current.length)
+    const next = splice(draft, start, end, value, mention);
+    if (mention || draft.tokens.length || undo.current.length || redo.current.length)
       remember(end, next.caret, start === end && value.length === 1);
     apply(next);
   }
@@ -163,20 +164,11 @@ export function usePromptDraft(onEdit: (text: string) => void) {
     if (cursor !== undefined) edit.caret = cursor;
     apply(edit);
   }
-  function serialize(text = draft.text) {
-    // Typing or dictating directly before a chip must not turn it into an email-like string.
-    // Add the boundary only when sending so it never moves the caret or enters undo history.
+  function serialized(text = draft.text) {
     const { tokens } = text === draft.text ? draft : changed(draft, text);
-    let result = "", from = 0;
-    for (const { start } of tokens) {
-      if (start && text[start] === "@" && !/\s/.test(text[start - 1])) {
-        result += text.slice(from, start) + " ";
-        from = start;
-      }
-    }
-    return result + text.slice(from);
+    return serializePrompt(text, tokens);
   }
-  return { ...draft, field, editor, caret, setCaret, focus, reset, fillIfEmpty, update, serialize, replace, history, keys, typed };
+  return { ...draft, field, editor, caret, setCaret, focus, reset, fillIfEmpty, update, serialized, serialize: (text?: string) => serialized(text).text, replace, history, keys, typed };
 }
 
 /** Keep the plain textarea as the shared voice input's selection mirror, as in the Chat composer. */
@@ -185,7 +177,7 @@ export function PromptField({ draft, label, disabled, controls, selected, onKeyD
   onKeyDown(event: KeyboardEvent<HTMLElement>): void; onPaste(event: ClipboardEvent<HTMLElement>): void; onBlur(): void;
 }) {
   const { text, tokens, editor, field, replace, history, setCaret } = draft;
-  const ime = useRef<SkillToken | undefined>(undefined);
+  const ime = useRef<{ start: number; end: number } | undefined>(undefined);
   const [revision, reset] = useState(0);
   useLayoutEffect(() => {
     const root = editor.current;
@@ -239,12 +231,16 @@ export function PromptField({ draft, label, disabled, controls, selected, onKeyD
         reset(value => value + 1);
         if (range) replace(range.start, range.end, event.data);
       }}>
-      {tokens.map(({ start, end }, index) => {
+      {tokens.map((token, index) => {
+        const { start, end } = token;
         const from = tokens[index - 1]?.end ?? 0;
+        const mention = text.slice(start, end - 1).trimStart();
         return <Fragment key={start}>
           {start > from && <span>{text.slice(from, start)}</span>}
-          <span contentEditable={false} data-skill="">
-            {text[start] === " " && " "}<SkillChip mention={text.slice(start, end - 1).trimStart()}/>{" "}
+          <span contentEditable={false} data-mention={token.kind}>
+            {text[start] === " " && " "}{token.kind === "project"
+              ? <ProjectChip mention={mention}/>
+              : <SkillChip mention={mention}/>}{" "}
           </span>
         </Fragment>;
       })}

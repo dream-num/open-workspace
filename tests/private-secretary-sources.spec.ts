@@ -10,6 +10,7 @@ import { startModelStub, STUB_KEY } from "./support/model-stub.mjs";
 async function openSources(container: Locator) {
   await expect(container.getByRole("button", { name: "Sources", exact: true })).toHaveCount(0);
   await container.getByRole("button", { name: "Add to prompt", exact: true }).click();
+  await container.getByRole("menuitem", { name: "Apps and accounts", exact: true }).click();
   await container.getByRole("menuitem", { name: "Choose search sources", exact: true }).click();
 }
 
@@ -87,7 +88,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a member selec
       await field.fill(question);
       await openSources(panel);
       await expect(picker.getByRole("searchbox")).toBeFocused();
-      for (const name of ["External records", "Project records", "Projects", "Policies"])
+      for (const name of ["External records", "Project records", "Project overviews", "Policies"])
         await expect(picker.getByRole("checkbox", { name, exact: true })).toBeVisible();
       await picker.getByRole("checkbox", { name: "Meeting minutes" }).check();
       await picker.getByRole("searchbox").fill("Sales records");

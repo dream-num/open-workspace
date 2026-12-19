@@ -1,21 +1,22 @@
-import type { SkillToken } from "./PromptDraft";
+import type { PromptToken } from "./project-references";
 import type { conversationStore } from "./store";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { appById, appName, apps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { PROJECT_EVENTS } from "@open-workspace/core/projects";
 import { CONTEXT_MAX_RESOURCES } from "@open-workspace/core/surface";
 import { meetingPreviewSourceChanges, secretarySourceChanges, type RunSourceSelection } from "@open-workspace/copilot-contracts";
 
 export interface SourceOption { selection: RunSourceSelection; name: string; detail: string; app?: string }
-export const sourceKey = (item: RunSourceSelection) => JSON.stringify(item.kind === "workspace" ? [item.kind, item.type] : [item.kind, item.connector, item.connection]);
+export const sourceKey = (item: RunSourceSelection) => JSON.stringify(item.kind === "project" ? [item.kind, item.projectId] : item.kind === "workspace" ? [item.kind, item.type] : [item.kind, item.connector, item.connection]);
 export const sourceName = (option: SourceOption) => [option.name, option.detail].filter(Boolean).join(" · ");
 const sourceChanges = ["authorization.access.changed", "knowledge.indexing.changed", "automation.connector.changed", "automation.connection.connected", "automation.connection.disconnected", "automation.connection.changed"];
 
 const sourceEvents = [...meetingPreviewSourceChanges, "minutes.summary.edited", "recording.recording.deleted", "authorization.access.changed", "todos.item.changed", "todos.item.assigned", "todos.item.completed", "todos.item.deleted", "todos.item.dismissed", "todos.list.deleted", ...secretarySourceChanges];
 
-const answerEvents = [...new Set([...sourceEvents, ...sourceChanges])];
+const answerEvents = [...new Set([...sourceEvents, ...sourceChanges, ...Object.values(PROJECT_EVENTS)])];
 
 /** Recheck visible answers and notices after a permission change or a return to this tab. */
 export function useSourceRefresh(answers?: typeof conversationStore.checkedAnswers, load?: () => Promise<void>) {
@@ -83,7 +84,7 @@ async function options(t: ReturnType<typeof useT>) {
     labels.add(label);
   }
   for (const option of entries) if (repeated.has(sourceName(option))) {
-    const id = option.selection.kind === "connection" ? option.selection.connection : option.selection.type;
+    const id = option.selection.kind === "connection" ? option.selection.connection : option.selection.kind === "project" ? option.selection.projectId : option.selection.type;
     option.detail = [option.detail, id].filter(Boolean).join(" · ");
   }
   const error = [outside, operations, workspace].some(result => result.status === "rejected" && result.reason?.code !== "not_found");
@@ -147,7 +148,7 @@ export function useTurnSources(identity: string | undefined, requested: boolean)
 }
 
 const draftKey = "ows.privateSecretary.sourceAuthorization";
-interface PendingDraft { scope: string; session?: string; text: string; tokens?: SkillToken[]; dictated: boolean; selected: RunSourceSelection[] }
+interface PendingDraft { scope: string; session?: string; text: string; tokens?: PromptToken[]; dictated: boolean; selected: RunSourceSelection[] }
 
 /** Kept in this tab only, for a sign-in that leaves the workspace. Never restore another person's or an earlier secretary's conversation. */
 export function saveSourceDraft(draft: PendingDraft) { sessionStorage.setItem(draftKey, JSON.stringify(draft)); }
@@ -162,6 +163,8 @@ export function takeSourceDraft(scope: string): PendingDraft | undefined {
         !Array.isArray(draft.selected) || draft.selected.length > CONTEXT_MAX_RESOURCES) return;
     if (!Array.isArray(draft.tokens) || !draft.tokens.every((token, i, tokens) => token && Number.isInteger(token.start) &&
       Number.isInteger(token.end) && token.start >= (tokens[i - 1]?.end ?? 0) && token.end > token.start + 2 &&
+      (token.kind === "skill" || token.kind === "project" && typeof token.projectId === "string" && !!token.projectId &&
+        (token.linkedSince === undefined || Number.isFinite(token.linkedSince))) &&
       (draft.text[token.start] === "@" || draft.text.startsWith(" @", token.start)) && draft.text[token.end - 1] === " ")) delete draft.tokens;
     if (draft.selected.every(s => s && ((s.kind === "workspace" && typeof s.type === "string") ||
       (s.kind === "connection" && typeof s.connection === "string" && typeof s.connector === "string" && (s.authorization === undefined || typeof s.authorization === "string"))))) return draft;

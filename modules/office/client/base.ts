@@ -6,7 +6,7 @@ import { UniverBasesPlugin } from "@univerjs-pro/bases";
 import { UniverBaseDashboardPlugin } from "@univerjs-pro/bases-dashboard";
 import { UniverBaseDashboardUIPlugin } from "@univerjs-pro/bases-dashboard-ui";
 import { UniverBasesThreadCommentUIPlugin } from "@univerjs-pro/bases-thread-comment-ui";
-import { IBaseUIStateService, UniverBasesUIPlugin } from "@univerjs-pro/bases-ui";
+import { UniverBasesUIPlugin } from "@univerjs-pro/bases-ui";
 import { WORKER_INIT_LICENSE } from "@univerjs-pro/license";
 import { IAttachmentIoService } from "@univerjs-pro/resources";
 import { UniverProFormulaEnginePlugin } from "@univerjs-pro/engine-formula";
@@ -40,7 +40,6 @@ import { recentPeople, searchPeople } from "@open-workspace/client-core/people/d
 import { ClipboardList } from "@open-workspace/client-core/ui/icons";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
-import { formatBaseRecordSummary } from "./evidence-anchor";
 import { basePeopleProvider } from "./base-people";
 import { phoneFor } from "./phone";
 import { rebindSnapshotUnitId } from "./snapshot-unit";
@@ -128,15 +127,7 @@ const localePacks = {
   ]),
 };
 
-export interface ActiveBaseRecord {
-  tableId: string;
-  tableName: string;
-  recordId: string;
-  summary: string;
-}
-
 export interface BaseSession extends EditorSession {
-  activeRecord: () => ActiveBaseRecord | undefined;
   openForm?: () => void;
   createForm?: () => void;
 }
@@ -235,47 +226,6 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
         if (window.location.search) window.history.replaceState(null, "", window.location.pathname + window.location.hash);
       },
       preview: () => base.getTables().map((table) => table.getName()).join("\n").slice(0, 300),
-      activeRecord: () => {
-        const ui = api.getBaseUI();
-        const selection = ui.getSelection();
-        let detailRecordId: string | undefined;
-        let detailTableId: string | undefined;
-        try {
-          const uiState = univer.__getInjector().get(IBaseUIStateService).getState();
-          const detail = uiState.openPanels.recordDetail;
-          if (detail && detail.mode === "existing") {
-            detailRecordId = detail.recordId;
-            detailTableId = detail.tableId;
-          }
-        } catch {
-          // Optional detail panel state unavailable.
-        }
-        const selectionRecordId = selection && "recordId" in selection && selection.recordId
-          ? selection.recordId
-          : selection?.type === "grid-cell"
-            ? selection.selectedRecordIds?.[0]
-            : undefined;
-        const tableId = detailTableId
-          ?? selection?.tableId
-          ?? ui.getActiveTableId()
-          ?? base.getTables()[0]?.getId();
-        if (!tableId) return undefined;
-        const table = base.getTableById(tableId);
-        if (!table) return undefined;
-        const recordId = detailRecordId ?? selectionRecordId ?? table.getRecords()[0]?.getId();
-        if (!recordId) return undefined;
-        const record = table.getRecordById(recordId);
-        if (!record) return undefined;
-        const fields = table.getFields().map((f) => ({ id: f.getId(), name: f.getName() }));
-        const values = record.getValues() as Record<string, unknown>;
-        const summary = formatBaseRecordSummary(fields, values, table.getPrimaryFieldId());
-        return {
-          tableId,
-          tableName: table.getName(),
-          recordId,
-          summary,
-        };
-      },
       zoom: () => undefined,
       watermark: watermarkControl(api),
     };

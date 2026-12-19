@@ -661,9 +661,6 @@ audio.mr-player { background: transparent; }
 .mr-minutes-list > li > strong { color: var(--ow-color-on-surface-variant); font: 500 14px/20px var(--ow-font-family-body); }
 .mr-minutes-list > li > strong + p { margin: 4px 0 8px; font: 400 16px/24px var(--ow-font-family-body); }
 .mr-citations { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 14px; color: var(--ow-color-on-surface-variant); }
-.mr-transcript li > .mr-evidence-menu { position: absolute; inset-block-start: 8px; inset-inline-end: 0; }
-.mr-evidence-menu .popover-trigger { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); }
-.mr-evidence-menu .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
 
 .mr-transcript ol { list-style: none; padding: 0; }
 .mr-transcript li { margin-block: 16px; }
@@ -673,7 +670,6 @@ audio.mr-player { background: transparent; }
 .mr-follow label { display: inline-flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-36); cursor: pointer; }
 .mr-transcript .mr-passages { overflow-y: auto; overscroll-behavior: contain; max-height: min(54vh, 440px); margin: 0; border-block: 1px solid var(--ow-color-outline-variant); }
 .mr-transcript .mr-passages li { margin: 0; padding: 10px 14px; border-inline-start: 4px solid transparent; }
-.mr-transcript li:has(> .mr-evidence-menu) { position: relative; padding-inline-end: 44px; }
 .mr-passages li + li { border-block-start: 1px solid var(--ow-color-divider-soft); }
 .mr-transcript .mr-passages li[data-current] { background: var(--ow-color-primary-container); border-inline-start-color: var(--ow-color-primary); }
 .mr-transcript .mr-passages li[data-anchor-highlight="true"] { background: var(--ow-color-warning-container); border-inline-start-color: var(--ow-color-primary); }

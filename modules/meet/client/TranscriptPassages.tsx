@@ -11,7 +11,7 @@ import { TranscriptPassage } from "./TranscriptPassage";
 import { currentPassages, passageTarget, type ReplayClocks } from "./recording-timeline";
 
 export function TranscriptPassages({ transcript, clocks, media, play, refresh, highlightedSegmentId }: {
-  transcript: Transcript; clocks: ReplayClocks; media: HTMLMediaElement | null; play(object: string, seconds: number): void; refresh(): void; highlightedSegmentId?: string; callId?: string;
+  transcript: Transcript; clocks: ReplayClocks; media: HTMLMediaElement | null; play(object: string, seconds: number): void; refresh(): void; highlightedSegmentId?: string;
 }) {
   const t = useT();
   const [query, setQuery] = useState(""), [page, setPage] = useState<(TranscriptMatches & { query: string })>();

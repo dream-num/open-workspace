@@ -25,7 +25,6 @@ import { editorTheme, syncEditorTheme } from "./theme";
 import { registerDocListCommands } from "./doc-list";
 import { pickFormatParagraph } from "./doc-list-plan";
 import { documentSurface } from "./doc-surface";
-import { extractDocParagraphFromStream, type ExtractedDocParagraph } from "./evidence-anchor";
 import type { EditorSession, MountEditor } from "./session";
 import { findHeadingOffset } from "./link-target";
 import { IDrawingManagerService } from "@univerjs/drawing";
@@ -56,8 +55,6 @@ export interface DocSession extends EditorSession {
   wordCount: WordCountControls;
   /** Non-modal right-side Spelling and grammar review panel with live canvas wavy underlines. */
   proofread: ProofreadControls;
-  /** Reads the selected span or enclosing non-empty paragraph for "Use as evidence" (BP91). */
-  activeParagraph: () => (ExtractedDocParagraph & { segmentId?: string }) | undefined;
   /** Increases (+1) or decreases (-1) list nesting level for list items, or paragraph left indent for plain paragraphs. */
   indent: (delta: 1 | -1) => Promise<boolean>;
   /** Applies an automatic line spacing multiplier (e.g. 1, 1.15, 1.5, 2) to the selected paragraph(s). */
@@ -398,22 +395,6 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         createElement(DocWordCountOverlay, { controls: wordCount, openDialog }),
         createElement(DocProofreadPanel, { file: currentFile, flush, controls: proofread }),
       ),
-      activeParagraph: () => {
-        const range = selections.getActiveTextRange();
-        const snapshot = document.save();
-        const segmentId = range?.segmentId?.trim() || undefined;
-        const body = segmentId
-          ? (snapshot.headers?.[segmentId] ?? snapshot.footers?.[segmentId])?.body
-          : snapshot.body;
-        const stream = body?.dataStream ?? "";
-        const extracted = extractDocParagraphFromStream(
-          stream,
-          range?.startOffset ?? 0,
-          range?.endOffset ?? range?.startOffset ?? 0,
-        );
-        if (!extracted) return undefined;
-        return segmentId ? { ...extracted, segmentId } : extracted;
-      },
       // A stored document may be in the other format, from the time one product offered both.
       belongsTo: pageless() === (flavor === DocumentFlavor.MODERN) ? undefined : pageless() ? "smartdoc" : "doc",
     };

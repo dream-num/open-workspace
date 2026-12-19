@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sharedCooldowns } from "./repository.ts";
 import type { ClusterRecord, ClusterRepository, NodeRecord, TokenRecord } from "./repository.ts";
 
 /* What every store of the cluster does, run against each (memory here, both databases in platform/database). */
@@ -104,6 +105,19 @@ export function clusterRepositoryContract(name: string, make: () => ClusterRepos
     assert.equal((await store.revokeToken("t3", 30))?.revokedAt, 20, "revoked once");
     assert.equal(await store.spendToken("t3", 21), false, "revoked");
     assert.equal(await store.revokeToken("none", 1), undefined);
+  });
+
+  test(`${name}: retry deadlines survive a new process and concurrent shorter waits (N7)`, async () => {
+    const store = await make();
+    const one = sharedCooldowns(store);
+    const two = sharedCooldowns(store);
+    assert.equal(await one.remaining("a"), 0);
+    const before = await store.now();
+    await Promise.all([one.extend("a", 60_000), two.extend("a", 10_000)]);
+    await two.extend("a", 1000);
+    assert.ok((await store.lease("cooldown:a"))!.expiresAt >= before + 60_000);
+    assert.ok(await sharedCooldowns(store).remaining("a") > 0);
+    assert.equal(await two.remaining("b"), 0);
   });
 
   test(`${name}: a lease is held by one machine at a time, renewed by it, let go by it alone, and taken over once it lapsed (N7)`, async () => {

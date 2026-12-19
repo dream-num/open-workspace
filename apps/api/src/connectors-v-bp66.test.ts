@@ -95,7 +95,16 @@ async function startFakeSearch() {
       if (req.url?.startsWith("/mcp/")) {
         if (!body.method) { res.writeHead(405).end(); return; }
         if (body.id === undefined) { res.writeHead(202).end(); return; }
+        if (req.url === "/mcp/wait") {
+          res.writeHead(429, { "Retry-After": "60" }).end();
+          return;
+        }
         const parallel = req.url.endsWith("parallel");
+        if (body.method === "initialize" && (req.url === "/mcp/down" ||
+          (parallel && state.requests.filter(entry => entry.path === req.url && entry.body.method === "initialize").length === 1))) {
+          res.writeHead(502).end();
+          return;
+        }
         const name = parallel ? "web_search" : "web_search_exa";
         const params = body.params as { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> };
         const args = params?.arguments;
@@ -109,6 +118,16 @@ async function startFakeSearch() {
               : { isError: true, content: [{ type: "text", text: "Sensitive upstream failure" }] };
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }));
+        return;
+      }
+      if (req.url === "/quota") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { code: "RATE_LIMIT_EXCEEDED" } }));
+        return;
+      }
+      if (req.url === "/busy") {
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "60" });
+        res.end(JSON.stringify({ error: "busy" }));
         return;
       }
       if (req.url === "/unavailable" || req.url === "/error") {
@@ -214,6 +233,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
 
     const server = await accountsServer(t, {
+      WORKSPACE_METRICS: "127.0.0.1:0",
       WORKSPACE_DATABASE: engine,
       ...(engine === "postgres" ? { WORKSPACE_DATABASE_URL: await pgServer!.database() } : {}),
       WORKSPACE_TESTING: "1",
@@ -246,7 +266,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await ok("automation.admin.connector.remove", { id: generic.id });
     }
 
-    for (const path of ["/unavailable", "/error"]) {
+    for (const path of ["/unavailable", "/error", "/busy", "/quota"]) {
       const bad = await ok<{ id: string; health?: unknown }>("automation.admin.connector.create", {
         presetId: "tavily", kind: "http", name: "Unhealthy search", address: fakeSearch.url + path,
         audience: { everyone: true }, apiKey: SEARCH_API_KEY,
@@ -254,21 +274,45 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(bad.health, undefined);
       const before = fakeSearch.requests.length;
       const checked = await server.capability("automation.connector.check", { connector: bad.id }, bob);
-      assert.equal(checked.status, 503);
+      const limited = path === "/busy" || path === "/quota";
+      assert.equal(checked.status, limited ? 429 : 503);
       const refreshed = await ok<{ ok: boolean; connector: { health: { ok: boolean } } }>("automation.admin.connector.refresh", { id: bad.id });
       assert.equal(refreshed.ok, false);
       assert.equal(refreshed.connector.health.ok, false);
-      assert.equal(fakeSearch.requests.length - before, 2);
+      assert.equal(fakeSearch.requests.length - before, limited ? 1 : 2);
       assert.doesNotMatch(JSON.stringify([checked.body, refreshed]), /internal diagnostic|Invalid evidence/);
       await ok("automation.admin.connector.remove", { id: bad.id });
     }
 
+    const metricsUrl = (await server.server.notes()).map(note => /Metrics for Prometheus at (http:\S+\/metrics)\./.exec(note)?.[1]).find(Boolean);
+    assert.ok(metricsUrl);
+    const metrics = await (await fetch(metricsUrl)).text();
+    assert.match(metrics, /workspace_module_measure\{module="automation",measure="search_rate_limited_total"\} 2\b/);
+    assert.match(metrics, /workspace_module_measure\{module="automation",measure="search_cooldown_blocked_total"\} 2\b/);
+    assert.match(metrics, /workspace_module_measure\{module="copilot",measure="search_evidence_hits_total"\} 0\b/);
+    assert.ok(!metrics.includes(SEARCH_API_KEY));
     assert.ok(outsidePort);
+    for (const apiKey of [SEARCH_API_KEY, SEARCH_API_KEY + " "]) {
+      const wait = await server.capability("automation.admin.connector.create", {
+        presetId: "parallel", name: "Busy catalog", address: fakeSearch.url + "/mcp/wait",
+        audience: { everyone: true }, apiKey,
+      }, ada);
+      assert.equal(wait.status, 429);
+    }
+    assert.equal(fakeSearch.requests.filter(entry => entry.path === "/mcp/wait").length, 1);
+    const down = await server.capability("automation.admin.connector.create", {
+      presetId: "parallel", name: "Unavailable catalog", address: fakeSearch.url + "/mcp/down",
+      audience: { everyone: true }, apiKey: SEARCH_API_KEY,
+    }, ada);
+    assert.equal(down.status, 503);
+    assert.deepEqual(fakeSearch.requests.filter(entry => entry.path === "/mcp/down").map(entry => entry.body.method), ["initialize", "initialize"]);
     for (const presetId of ["parallel", "exa"]) {
       const provider = await ok<{ id: string }>("automation.admin.connector.create", {
         presetId, name: presetId, address: fakeSearch.url + "/mcp/" + presetId,
         audience: { everyone: true }, apiKey: SEARCH_API_KEY,
       });
+      const starts = fakeSearch.requests.filter(entry => entry.path === "/mcp/" + presetId && entry.body.method === "initialize");
+      assert.equal(starts.length, presetId === "parallel" ? 2 : 1);
       const search = (query: string) => outsidePort!.search({
         workspace: "default", actor: { kind: "person", id: "ada", name: "Ada" }, scopes: ["read"], channel: "http", requestId: presetId,
       }, { connectionId: provider.id, query, userPrompt: query, limit: 2 });

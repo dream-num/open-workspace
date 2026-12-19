@@ -143,6 +143,38 @@ export interface ClusterRepository {
 
 export const CLUSTER_REPOSITORY = token<ClusterRepository>("workspace.cluster-repository", "the cluster's roster and tokens");
 
+/** A narrow view of cluster storage. Callers supply an opaque digest, never credentials. */
+export interface SharedCooldowns {
+  remaining(key: string): Promise<number>;
+  extend(key: string, delayMs: number): Promise<number>;
+}
+
+export const SHARED_COOLDOWNS = token<SharedCooldowns>("workspace.shared-cooldowns", "shared retry deadlines");
+
+export function sharedCooldowns(store: ClusterRepository): SharedCooldowns {
+  const prefix = "cooldown:";
+  let sweptAt: number | undefined;
+  return {
+    async remaining(key) {
+      const lease = await store.lease(prefix + key);
+      return lease ? Math.max(0, lease.expiresAt - await store.now()) : 0;
+    },
+    async extend(key, delayMs) {
+      const at = await store.now();
+      const until = at + delayMs;
+      // Use the proposed deadline as both the takeover threshold and the
+      // holder identity. The atomic lease upsert can replace a shorter
+      // deadline, and a same-holder renewal can only write the same value.
+      const lease = await store.takeLease(prefix + key, String(until), until, until);
+      if (sweptAt === undefined || at - sweptAt >= 60_000) {
+        sweptAt = at;
+        await store.forgetLeases(prefix, at);
+      }
+      return Math.max(0, lease.expiresAt - at);
+    },
+  };
+}
+
 /** The store in memory, for tests and for a server without a database. */
 export function memoryCluster(clock: () => number = Date.now): ClusterRepository {
   let cluster: ClusterRecord | undefined;

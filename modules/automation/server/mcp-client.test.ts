@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { mcpProviderFor, mcpProviders } from "@open-workspace/automation-contracts/connectors";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { RetryLater } from "@open-workspace/server-core/tasks";
+import { memoryCluster, sharedCooldowns } from "@open-workspace/server-core/cluster/repository";
+import { createSearchGuard } from "./search-guard.ts";
 import { createMcpClient } from "./mcp-client.ts";
 import { outsideRecords } from "./outside-records.ts";
 
@@ -131,6 +133,58 @@ test("a built-in MCP service registers a public client with only the workspace c
   assert.equal(posted.length, 1);
 });
 
+test("a second search client blocks the same grant across workers until the database clock expires", async () => {
+  let at = 1000;
+  const store = memoryCluster(() => at);
+  let sent = 0;
+  function worker() {
+    const searchGuard = createSearchGuard(() => at, sharedCooldowns(store));
+    const client = createMcpClient({
+      now: () => at, searchGuard,
+      rules: async () => ({ privateNetworks: false, loopback: false }),
+      transport: async () => {
+        sent++;
+        return { status: 429, headers: { "retry-after": "60" }, text: "", truncated: false };
+      },
+    });
+    return { open: (key: string) => client.open("https://index.example/mcp", undefined, undefined, key), measures: searchGuard.measures };
+  }
+  const first = worker();
+  const second = worker();
+  await assert.rejects(first.open("one"), RetryLater);
+  at += 1000;
+  await assert.rejects(second.open("one"), (error: unknown) => error instanceof RetryLater && error.afterMs === 59_000);
+  assert.equal(sent, 1);
+  assert.equal(first.measures().search_rate_limited_total, 1);
+  assert.equal(second.measures().search_cooldown_blocked_total, 1);
+  assert.equal(second.measures().search_requests_total, 0);
+  await assert.rejects(second.open("two"), RetryLater);
+  at += 59_000;
+  await assert.rejects(second.open("one"), RetryLater);
+  assert.equal(sent, 3);
+});
+
+test("catalog discovery respects provider cooldowns and timeouts without a second attempt", async () => {
+  const searchGuard = createSearchGuard(() => 0);
+  let status = 429;
+  const client = createMcpClient({
+    searchGuard,
+    rules: async () => ({ privateNetworks: false, loopback: false }),
+    transport: async () => ({ status, headers: { "retry-after": "60" }, text: "", truncated: false }),
+  });
+  const discover = (catalogGrant: string) => client.tools("https://search.example/mcp", undefined, { catalogGrant });
+  await assert.rejects(discover("one"), RetryLater);
+  await assert.rejects(discover("one"), RetryLater);
+  status = 504;
+  await assert.rejects(discover("two"));
+  const counters = searchGuard.measures();
+  assert.equal(counters.search_catalog_retries_total, 0);
+  assert.equal(counters.search_catalog_failures_total, 3);
+  assert.equal(counters.search_requests_total, 2);
+  assert.equal(counters.search_timeouts_total, 1);
+  assert.equal(counters.search_cooldown_blocked_total, 1);
+});
+
 test("search cooldown is per grant and stops requests before another handshake", async () => {
   let now = 0;
   let status = 429;
@@ -189,8 +243,9 @@ test("search cooldown is per grant and stops requests before another handshake",
 });
 
 test("a search cannot wait beyond its budget for a JSON-RPC reply after HTTP acceptance", { timeout: 3000 }, async () => {
+  const searchGuard = createSearchGuard(Date.now);
   const client = createMcpClient({
-    timeoutMs: 200,
+    timeoutMs: 200, searchGuard,
     rules: async () => ({ privateNetworks: false, loopback: false }),
     transport: async request => {
       const { method, params, id } = JSON.parse(request.body!);
@@ -201,6 +256,7 @@ test("a search cannot wait beyond its budget for a JSON-RPC reply after HTTP acc
   });
   const session = await client.open("https://search.example/mcp", undefined, undefined, "grant");
   try { await assert.rejects(session.tools(), { code: "unavailable" }); } finally { await session.close(); }
+  assert.equal(searchGuard.measures().search_timeouts_total, 1);
 });
 
 test("search initialization and discovery spend the same timeout and never publish a partial response", async () => {
@@ -232,7 +288,16 @@ test("search initialization and discovery spend the same timeout and never publi
 
 test("a fresh catalog and its invocation share one handshake and recheck the grant before sending arguments", async () => {
   const methods: string[] = [];
+  let withdraw = false;
+  let permitted = true;
   const client = createMcpClient({
+    searchGuard: createSearchGuard(Date.now, {
+      remaining: async () => {
+        if (withdraw) permitted = false;
+        return 0;
+      },
+      extend: async () => assert.fail(),
+    }),
     rules: async () => ({ privateNetworks: false, loopback: false }),
     transport: async request => {
       const { method, params, id } = JSON.parse(request.body!);
@@ -250,16 +315,17 @@ test("a fresh catalog and its invocation share one handshake and recheck the gra
       return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id, result }), headers: { "content-type": "application/json" }, truncated: false };
     },
   });
-  const session = await client.open("https://tools.example/mcp", undefined, { traceparent: "test-parent" });
+  const session = await client.open("https://tools.example/mcp", undefined, { traceparent: "test-parent" }, "grant");
   try {
     const [tool] = await session.tools();
     assert.equal(tool.reads, true);
     const result = await session.call(tool.name, { query: "sample" }, async () => { methods.push("grant"); }, { traceparent: "test-parent" });
     assert.equal(result.data, "answer");
     assert.deepEqual(methods, ["initialize", "notifications/initialized", "tools/list", "grant", "tools/call"]);
-    // An earlier grant on this connection cannot authorize a later call.
+    // The grant is withdrawn during the next shared store check.
+    withdraw = true;
     await assert.rejects(session.call(tool.name, { query: "private" }, async () => {
-      throw new WorkspaceError("forbidden", "Access was withdrawn.");
+      if (!permitted) throw new WorkspaceError("forbidden", "Access was withdrawn.");
     }), (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden");
     assert.equal(methods.filter(method => method === "tools/call").length, 1);
   } finally {

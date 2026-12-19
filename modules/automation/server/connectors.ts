@@ -38,6 +38,8 @@ import { connectorAudience } from "./mentionable.ts";
 import { workspaceReturn } from "./connector-return.ts";
 import { dataKinds, notAllowed } from "./kinds.ts";
 import { agentCardRules, fetchAgentCard } from "./agent-card.ts";
+import type { SharedCooldowns } from "@open-workspace/server-core/cluster/repository";
+import { createSearchGuard } from "./search-guard.ts";
 import { createMcpClient, fingerprint, oauthSdk, SignInNeeded, type ListedTool, type Presented } from "./mcp-client.ts";
 import { enforceOutboundDlp } from "./outbound-dlp.ts";
 import { failedResponse, type OutsideTransport } from "./outside.ts";
@@ -280,6 +282,7 @@ export function enrichOperationView(operation: ConnectorOperation): ConnectorOpe
 }
 
 export interface ConnectorsOptions {
+  cooldowns?: SharedCooldowns;
   questions?: Connections["questions"];
   repository: AutomationRepository;
   secrets: SecretStore;
@@ -342,7 +345,8 @@ class Held extends Error {
 export function startConnectors(options: ConnectorsOptions) {
   const { repository, secrets, events, audit, settings } = options;
   const now = options.now ?? Date.now;
-  const mcp = createMcpClient({ now, rules: options.rules, ...(options.transport ? { transport: options.transport } : {}) });
+  const searchGuard = createSearchGuard(now, options.cooldowns);
+  const mcp = createMcpClient({ now, searchGuard, rules: options.rules, ...(options.transport ? { transport: options.transport } : {}) });
 
   const administering = (context: ExecutionContext) => {
     if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators manage its connectors.", { hint: ADMIN_HINT });
@@ -1340,14 +1344,18 @@ export function startConnectors(options: ConnectorsOptions) {
     return { kind: "none" };
   }
   /** Reads the tools of a server being added, as nobody, or with the key a person adding their own server gives. */
-  async function firstTools(address: string, signIn: SignInInput, key?: string): Promise<ListedTool[] | undefined> {
+  async function firstTools(address: string, signIn: SignInInput, key?: string, catalogGrant?: string): Promise<ListedTool[] | undefined> {
     const shown: Presented = key ? { header: signIn.kind === "key" && signIn.header ? signIn.header : "authorization", value: signIn.kind === "key" && signIn.header ? key : `Bearer ${key}` } : undefined;
     try {
-      return await mcp.tools(address, shown);
+      return await mcp.tools(address, shown, { catalogGrant });
     } catch (error) {
       // A server that asks everyone to sign in shows its tools to a signed-in connection: they are read at the first one.
       if (error instanceof SignInNeeded && !key) return undefined;
       if (error instanceof SignInNeeded) throw new WorkspaceError("not_configured", "The service did not accept this key.");
+      if (catalogGrant && error instanceof RetryLater) {
+        if (!error.unavailable) throw new WorkspaceError("rate_limited", "The outside service rate limited this request.");
+        throw new WorkspaceError("unavailable", "The outside service did not return a tool catalog.");
+      }
       throw error;
     }
   }
@@ -1379,6 +1387,7 @@ export function startConnectors(options: ConnectorsOptions) {
     if (input.crm?.authHeader) checkedHeaderName(input.crm.authHeader);
     const safeApiKey = checkedSecretValue(input.apiKey, "API key");
     const safePersonalKey = checkedSecretValue(input.key, "Key");
+    const rawKey = own ? (safePersonalKey ?? safeApiKey) : safeApiKey;
     const safeClientSecret = checkedSecretValue(input.clientSecret, "Client secret");
     if (input.code?.sourceType === "github" && input.code.repository && !isValidGithubRepository(input.code.repository)) {
       throw new WorkspaceError("invalid_input", "GitHub repository must use owner/repo format.");
@@ -1473,27 +1482,14 @@ export function startConnectors(options: ConnectorsOptions) {
         }];
       }
     } else {
-      const providedKey = own ? (input.key ?? input.apiKey) : input.apiKey;
-      listed = await firstTools(address, configured ?? requested, providedKey).catch((error) => {
-        if (preset) return undefined;
-        throw error;
-      });
-      if (listed?.length) {
-        initialOps = merged([], listed, true, []).operations;
-      } else if (preset) {
-        initialOps = preset.operations.map((op) => ({
-          name: op.name,
-          title: op.name,
-          description: op.description,
-          input: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" } } },
-          reads: op.reads,
-          state: "allowed" as const,
-          approvedAt: at,
-          seenAt: at,
-        }));
-      } else {
-        initialOps = [];
+      // Preset descriptions are not the remote catalog. Do not pre-approve
+      // guessed names or schemas after a failed handshake.
+      const grant = preset ? sha256(JSON.stringify(["catalog", context.workspace, preset.id, address, context.actor.id, rawKey ?? ""])) : undefined;
+      listed = await firstTools(address, configured ?? requested, rawKey, grant);
+      if (preset && !listed?.length && (listed || requested.kind === "none")) {
+        throw new WorkspaceError("unavailable", "The outside service did not return a tool catalog.");
       }
+      initialOps = listed?.length ? merged([], listed, true, []).operations : [];
     }
     const requestedAllow = kind === "mcp"
       ? (input.allow ?? (own
@@ -1548,7 +1544,6 @@ export function startConnectors(options: ConnectorsOptions) {
       if (flaggedDiscovered.length) await notifyPoisoning(context, connector, flaggedDiscovered, "detected");
     }
     // A person who gives their key when adding their own connector is connected with it at once.
-    const rawKey = own ? (safePersonalKey ?? safeApiKey) : safeApiKey;
     if (own && rawKey && signIn.kind === "key") {
       await connectWith(connector, context, { key: rawKey }, listed);
     } else if (!own && rawKey && signIn.kind === "key") {
@@ -2439,6 +2434,7 @@ export function startConnectors(options: ConnectorsOptions) {
   ];
 
   const outsideConnectionsPort = createOutsideConnectionsPort({
+    searchGuard, grantOf,
     repository,
     audit,
     traces: options.traces,
@@ -2456,7 +2452,7 @@ export function startConnectors(options: ConnectorsOptions) {
 
   return {
     capabilities,
-    outsideConnectionsPort, usable,
+    outsideConnectionsPort, usable, measures: searchGuard.measures,
     async probe(context: ExecutionContext, id: string) {
       const connector = await repository.connector(context.workspace, id);
       if (!connector || !connector.enabled || connector.kind === "agent") return;

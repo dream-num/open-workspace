@@ -342,7 +342,7 @@ class Held extends Error {
 export function startConnectors(options: ConnectorsOptions) {
   const { repository, secrets, events, audit, settings } = options;
   const now = options.now ?? Date.now;
-  const mcp = createMcpClient({ rules: options.rules, ...(options.transport ? { transport: options.transport } : {}) });
+  const mcp = createMcpClient({ now, rules: options.rules, ...(options.transport ? { transport: options.transport } : {}) });
 
   const administering = (context: ExecutionContext) => {
     if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators manage its connectors.", { hint: ADMIN_HINT });
@@ -1039,7 +1039,8 @@ export function startConnectors(options: ConnectorsOptions) {
       // The server is read before each call, so that what it says of the tool now is what was allowed (AGF-022).
       let listed: ListedTool[];
       try {
-        session = await mcp.open(connector.address, shown, mergedHeaders);
+        const searchGrant = kind === "read" && connector.presetId ? grantOf(connector, link) : undefined;
+        session = await mcp.open(connector.address, shown, mergedHeaders, searchGrant);
         listed = await session.tools();
       } catch (error) {
         if (error instanceof SignInNeeded && link) throw new Lapsed(`${connector.name} did not take the sign-in: it ended or was taken back.`, link);

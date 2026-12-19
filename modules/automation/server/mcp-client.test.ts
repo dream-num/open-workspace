@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mcpProviderFor, mcpProviders } from "@open-workspace/automation-contracts/connectors";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { RetryLater } from "@open-workspace/server-core/tasks";
 import { createMcpClient } from "./mcp-client.ts";
 import { outsideRecords } from "./outside-records.ts";
 
@@ -128,6 +129,73 @@ test("a built-in MCP service registers a public client with only the workspace c
   registration = "https://other.example/register";
   await assert.rejects(client.registerPublicClient(address, callback), /Automatic registration failed/);
   assert.equal(posted.length, 1);
+});
+
+test("search cooldown is per grant and stops requests before another handshake", async () => {
+  let now = 0;
+  let status = 429;
+  let header: string | undefined = "60";
+  const methods: string[] = [];
+  const client = createMcpClient({
+    now: () => now,
+    rules: async () => ({ privateNetworks: false, loopback: false }),
+    transport: async request => {
+      const { id, method, params } = JSON.parse(request.body!);
+      methods.push(method);
+      if (method === "initialize") {
+        const result = { protocolVersion: params.protocolVersion, serverInfo: { name: "Index", version: "1" }, capabilities: { tools: {} } };
+        return { status: 200, headers: { "content-type": "application/json" }, text: JSON.stringify({ jsonrpc: "2.0", id, result }), truncated: false };
+      }
+      if (method === "notifications/initialized") return { status: 202, headers: {}, text: "", truncated: false };
+      assert.equal(method, "tools/call");
+      return { status, headers: { "retry-after": header }, text: "not evidence", truncated: false };
+    },
+  });
+  const open = (grant: string) => client.open("https://search.example/mcp", undefined, undefined, grant);
+  const limited = (ms: number) => (error: unknown) => error instanceof RetryLater && error.afterMs === ms && !error.unavailable;
+  const lookup = async (grant: string) => {
+    const session = await open(grant);
+    try { await session.call("search", {}); } finally { await session.close(); }
+  };
+  await assert.rejects(lookup("one"), limited(60_000));
+  now = 1_000;
+  await assert.rejects(open("one"), limited(59_000));
+  assert.equal(methods.length, 3);
+  header = undefined;
+  await assert.rejects(lookup("two"), limited(30_000));
+  assert.equal(methods.length, 6);
+  now = 60_000;
+  status = 503;
+  header = new Date(70_000).toUTCString();
+  await assert.rejects(lookup("one"), limited(10_000));
+  assert.equal(methods.length, 9);
+});
+
+test("search initialization and discovery spend the same timeout and never publish a partial response", async () => {
+  for (const truncated of [false, true]) {
+    let now = 0;
+    const budgets: number[] = [];
+    const client = createMcpClient({
+      now: () => now, timeoutMs: 1000,
+      rules: async () => ({ privateNetworks: false, loopback: false }),
+      transport: async request => {
+        const { method, params, id } = JSON.parse(request.body!);
+        budgets.push(request.timeoutMs);
+        if (method === "notifications/initialized") {
+          now += 300;
+          return { status: 202, headers: {}, text: "", truncated: false };
+        }
+        const result = method === "initialize"
+          ? { protocolVersion: params.protocolVersion, serverInfo: { name: "Index", version: "1" }, capabilities: { tools: {} } }
+          : { tools: [] };
+        now += method === "initialize" ? 400 : truncated ? 10 : 301;
+        return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id, result }), headers: { "content-type": "application/json" }, truncated: method === "tools/list" && truncated };
+      },
+    });
+    const session = await client.open("https://search.example/mcp", undefined, undefined, "grant");
+    try { await assert.rejects(session.tools(), RetryLater); } finally { await session.close(); }
+    assert.deepEqual(budgets, [1000, 600, 300]);
+  }
 });
 
 test("a fresh catalog and its invocation share one handshake and recheck the grant before sending arguments", async () => {

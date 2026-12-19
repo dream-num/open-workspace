@@ -122,7 +122,14 @@ export function supportedNumber(answer: string, excerpts: readonly string[]) {
   const unit = value.length === 1 && ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][Number(value)];
   const literal = value.replace(".", "\\.");
   const pattern = new RegExp("(?<![\\w.,+-])(?:" + literal + (unit ? "|" + unit : "") + ")(?!\\w|[.,]\\d)", "i");
-  if (excerpts.some(text => pattern.test(text))) return value;
+  for (const excerpt of excerpts) {
+    // Ignore link targets, signs and grouped numbers rather than trusting
+    // isolated digits at the edges of a URL or a formatted quantity.
+    const text = excerpt.replace(/\]\([^\n]*?\)|https?:\/\/\S+/gi, " ")
+      .replace(/[+\-\u2212\uff0d\uff0b]\s*\d+(?:[.,]\d+)*/gu, " ")
+      .replace(/\d+(?:[\u00a0\u202f\u2009 '\u2019]\d{3})+(?:[.,]\d+)?/gu, " ");
+    if (pattern.test(text)) return value;
+  }
 }
 
 /** Only publish evidence from a dedicated result. A search hint can never become a link. */

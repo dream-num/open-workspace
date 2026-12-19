@@ -1335,7 +1335,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const serialized = JSON.stringify(material ?? null);
           if ((filename || entry.id === "automation.connection.read") && live.conversation && !live.shared && !live.bounded
             && !live.background && !connector && !sources && !live.searchQuotes && textCost(serialized) <= pageBudget) {
-            const readback = exactResult(live.record.prompt, entry.id, material, filename || undefined, given);
+            const readback = exactResult(live.record.prompt, entry.id, material, filename || undefined, given, as?.operationDescription);
             if (readback === null) return { text: (await copilotMessages(live.base))("copilot.lookup.title"), isError: true, incompleteSource: true };
             if (readback) return { text: serialized, isError: false, readback };
           }

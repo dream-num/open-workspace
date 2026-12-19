@@ -37,10 +37,14 @@ test("a missing response cannot be presented as an empty search and quoted recor
 test("a single lookup code must match the connector and exact outbound selector", () => {
   const ask = "What project code does Atlas report for South? Only the code.";
   const row = { outsideOrg: true, operation: "project_lookup", data: "AT4d229a", connector: "Atlas", sentArguments: { region: "South" } };
-  const read = (change: object) => exactResult(ask, "automation.connection.read", { ...row, ...change });
+  const read = (change: object, description = "Read one project code.") =>
+    exactResult(ask, "automation.connection.read", { ...row, ...change }, undefined, undefined, description);
+  assert.equal(read({ operation: "postal_lookup", data: "ZIP98765" }, "Read one postal code."), undefined);
+  assert.equal(read({}, ""), undefined);
   assert.equal(read({}), row.data);
   for (const change of [
     { connector: "Other" }, { failed: true }, { injectionFlagged: true }, { operation: "list" }, { data: "Error404" },
+    { operation: "postal_lookup", data: "ZIP98765" }, { data: "NotFound404" }, { data: "Unauthorized401" }, { data: "ERR40312" },
     { sentArguments: { region: "North" } }, { sentArguments: { region: "South", page: 1 } }, { data: "AT4 AT5" },
   ]) assert.equal(read(change), undefined);
 });

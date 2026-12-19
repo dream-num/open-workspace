@@ -54,6 +54,9 @@ test("a numeric answer requires evidence from the named page, not a nearby resul
   assert.equal(find({ ...page, url: page.url + "?campaign=5" }).article, undefined);
   assert.equal(find(page, { ...page, url: page.url + "/old" }).article, undefined);
   const evidence = find(page, other).article!.excerpts;
+  assert.equal(supportedNumber("2", ["Total change \u22122"]), undefined);
+  assert.equal(supportedNumber("5", ["5\u202f000 tickets"]), undefined);
+  assert.equal(supportedNumber("42", ["[more](https://atlas.example/article/42/)"]), undefined);
   assert.equal(supportedNumber("2", evidence), "2");
   assert.equal(supportedNumber("19.9", evidence), "19.9");
   for (const answer of ["9", "9.9", "3", "19", "two", "2 or 3"]) assert.equal(supportedNumber(answer, evidence), undefined);

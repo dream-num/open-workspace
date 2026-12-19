@@ -31,6 +31,8 @@ The bell opens on All. Google uses 36px rounded filter buttons with a filled sel
 
 ## Behavior
 
+The full inbox scrolls independently of the account navigation. The page tabs stay at the top of the content pane, with the status filters directly below them. Changing a filter returns the list to the top.
+
 The header reserves a place for the bell while its unread count loads. In the bell and the inbox, the selected filter keeps the same width. The previous result remains visible and inert until the new filter finishes loading. A new filter starts with its first page and manual pagination.
 
 Attention preferences respond immediately and save in click order. The confirmation appears 24px above the bottom of the viewport for four seconds, leaving the switches in place. The digest time and its actions share a vertical center.

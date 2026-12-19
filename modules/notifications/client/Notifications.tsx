@@ -1,5 +1,5 @@
 import { attentionKindName } from "@open-workspace/client-core/attention";
-import { startTransition, useActionState, useEffect, useOptimistic, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useLayoutEffect, useOptimistic, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
@@ -47,7 +47,9 @@ const services: Record<string, string> = { apns: "iOS", fcm: "Android", huawei: 
 export default function Notifications({ app, route }: AppPageProps) {
   const t = useT();
   const settings = route.split("?")[0].split("/")[2] === "settings";
-  return <PageSurface mode="workspace" app={app} className="ph nt-page">
+  const pane = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { pane.current?.scrollTo(0, 0); }, [route]);
+  return <PageSurface mode="workspace" app={app} className="ph nt-page" rootRef={pane}>
     <main className="nt-main">
       <nav className="nt-tabs" aria-label={t("notifications.title")}>
         <a href="#/notifications" aria-current={settings ? undefined : "page"}>{t("notifications.title")}</a>

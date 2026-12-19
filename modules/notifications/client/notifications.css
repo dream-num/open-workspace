@@ -42,9 +42,12 @@
 .nt-more { display: flex; align-items: center; justify-content: center; gap: 4px; width: fit-content; margin: 8px auto 16px; height: var(--ow-control-height-36); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-primary); cursor: pointer;
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 
-.nt-page { min-height: 100vh; background: var(--ow-color-page); }
-.nt-main { max-width: 760px; margin: 0 auto; padding: 8px 16px 48px; }
-.nt-tabs { display: flex; margin: 0 0 16px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+/* The account shell already fills the frame below the product bar. Scroll only its content pane. */
+.ac-content:has(> .nt-page) { position: relative; }
+.ac-content > .nt-page { position: absolute; inset: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.nt-page { --nt-tabs-top: 8px; --nt-tabs-height: calc(var(--nt-tabs-top) + var(--ow-control-height-48)); background: var(--ow-color-page); scroll-padding-block-start: calc(var(--nt-tabs-height) + var(--ow-control-height-56)); }
+.nt-main { max-width: 760px; margin: 0 auto; padding: 0 16px 48px; }
+.nt-tabs { position: sticky; inset-block-start: 0; z-index: 2; display: flex; height: var(--nt-tabs-height); padding-block-start: var(--nt-tabs-top); margin: 0 0 16px; border-bottom: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-page); }
 .ph .nt-tabs a, .nt-tabs a { display: inline-flex; align-items: center; height: var(--ow-control-height-48); margin-bottom: -1px; padding: 0 16px; border-bottom: 3px solid transparent; color: var(--ow-color-on-surface-variant); text-decoration: none;
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .ph .nt-tabs a:hover, .nt-tabs a:hover { background: var(--ow-color-state-hover); }
@@ -75,6 +78,7 @@
 .nt-outline-button { margin: 12px 24px 20px; height: var(--ow-control-height-36); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-primary); cursor: pointer;
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .nt-outline-button:hover, .nt-more:hover { background: var(--ow-color-primary-hover); }
+:root[data-form-factor="mobile"] .nt-page { --nt-tabs-top: 0px; }
 :root[data-form-factor="mobile"] .nt-main { padding: 0 0 32px; }
 :root[data-form-factor="mobile"] .nt-card { border-inline: 0; border-radius: 0; }
 :root[data-form-factor="mobile"] .nt-actions { display: flex; position: static; align-self: center; box-shadow: none; background: transparent; }
@@ -104,8 +108,8 @@
   box-shadow: var(--ow-popover-filter-indicator, none);
 }
 .nt-panel .nt-filter button { padding-inline: 6px; }
-.nt-inbox { border-radius: var(--ow-radius-lg); }
-.nt-inbox > .nt-filter { padding: var(--ow-popover-filter-padding, 12px 16px 0); gap: 4px; }
+.nt-inbox { overflow: clip; border-radius: var(--ow-radius-lg); }
+.nt-inbox > .nt-filter { position: sticky; inset-block-start: var(--nt-tabs-height); z-index: 1; background: var(--ow-color-surface); padding: var(--ow-popover-filter-padding, 12px 16px 0); gap: 4px; }
 .nt-inbox > .nt-head { gap: 4px; border-block-end-color: var(--ow-color-divider-soft); }
 .nt-inbox .nt-kind-select { margin-inline-end: auto; }
 .nt-day { margin: 0; padding: 16px 18px 4px; color: var(--ow-color-on-surface-variant); font: var(--ow-popover-heading-weight, var(--ow-font-weight-medium)) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); }
@@ -137,6 +141,7 @@
   .nt-panel .nt-bell-filters { padding-inline: 10px; }
 }
 .nt-panel .nt-more, .nt-panel .nt-scroll-status { flex: none; margin: 8px auto; }
+.nt-scroll-status:has([role="progressbar"]) { display: block; inline-size: 100%; }
 .nt-scroll-status { font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
 
 .nt-state-warn { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }

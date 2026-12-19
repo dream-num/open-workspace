@@ -129,3 +129,35 @@ test("a built-in MCP service registers a public client with only the workspace c
   await assert.rejects(client.registerPublicClient(address, callback), /Automatic registration failed/);
   assert.equal(posted.length, 1);
 });
+
+test("a fresh catalog and its invocation share one handshake and recheck the grant before sending arguments", async () => {
+  const methods: string[] = [];
+  const client = createMcpClient({
+    rules: async () => ({ privateNetworks: false, loopback: false }),
+    transport: async request => {
+      const { method, params, id } = JSON.parse(request.body!);
+      methods.push(method);
+      assert.equal(request.headers.traceparent, "test-parent");
+      let result: object;
+      if (method === "initialize") result = { protocolVersion: params.protocolVersion, serverInfo: { name: "Search", version: "1" }, capabilities: { tools: {} } };
+      else if (method === "notifications/initialized") return { status: 202, text: "", headers: {}, truncated: false };
+      else if (method === "tools/list") result = { tools: [{ name: "lookup", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] };
+      else if (method === "tools/call") {
+        assert.equal(params._meta.traceparent, "test-parent");
+        assert.equal(params.arguments.query, "sample");
+        result = { content: [{ type: "text", text: "answer" }] };
+      } else assert.fail(method);
+      return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id, result }), headers: { "content-type": "application/json" }, truncated: false };
+    },
+  });
+  const session = await client.open("https://tools.example/mcp", undefined, { traceparent: "test-parent" });
+  try {
+    const [tool] = await session.tools();
+    assert.equal(tool.reads, true);
+    const result = await session.call(tool.name, { query: "sample" }, async () => { methods.push("grant"); }, { traceparent: "test-parent" });
+    assert.equal(result.data, "answer");
+    assert.deepEqual(methods, ["initialize", "notifications/initialized", "tools/list", "grant", "tools/call"]);
+  } finally {
+    await session.close();
+  }
+});

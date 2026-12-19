@@ -127,6 +127,21 @@ export function officeRepositoryContract(name: string, make: () => OfficeReposit
     assert.deepEqual(await store.listAiProvenance("other", "sheet-1"), []);
   });
 
+  test(`${name}: a built-in is removed and restored independently for each audience`, async () => {
+    const store = await make();
+    const global = { id: "growth", kind: "site", scope: "deployment" } as const;
+    const team = { ...global, scope: "department", departmentId: "engineering" } as const;
+    assert.equal(await store.setStarterHidden("default", global, true), true);
+    assert.equal(await store.setStarterHidden("other", global, true), false);
+    assert.equal(await store.setStarterHidden("default", team, true), true);
+    assert.deepEqual(await store.hiddenStarters("other"), [global]);
+    assert.equal(await store.setStarterHidden("other", team, false), false);
+    assert.equal(await store.setStarterHidden("other", global, false), true);
+    assert.deepEqual(await store.hiddenStarters("default"), [team]);
+    assert.equal(await store.setStarterHidden("default", team, false), true);
+    assert.deepEqual(await store.hiddenStarters("default"), []);
+  });
+
   test(`${name}: deployment templates are opt-in, versioned and independent of department templates`, async () => {
     const store = await make();
     const common = { workspace: "default", kind: "doc", position: 1, archived: false, version: 1 } as const;

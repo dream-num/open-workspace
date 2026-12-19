@@ -1,3 +1,4 @@
+import type { HiddenStarter } from "@open-workspace/core/document-management";
 import type { AiCellProvenanceRecord, DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, LibraryTypeRecord, OfficeRepository, OrgTemplateRecord, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
 
 /** The Office repository in memory, for tests of what is built on it. */
@@ -8,6 +9,7 @@ export function memoryOffice(): OfficeRepository {
   const worktrees = new Map<string, WorktreeRecord>();
   const spoken = new Map<string, SpokenDocumentRecord>();
   const provenance = new Map<string, AiCellProvenanceRecord>();
+  const hidden = new Map<string, { workspace: string; starter: HiddenStarter }>();
   const types = new Map<string, LibraryTypeRecord>();
   const shared = (entry: OrgTemplateRecord) => entry.typeId && types.get(entry.typeId)?.scope === "deployment";
   const templates = new Map<string, OrgTemplateRecord>();
@@ -101,6 +103,16 @@ export function memoryOffice(): OfficeRepository {
         .slice(0, limit)
         .map(copy);
     },
+    async hiddenStarters(workspace) {
+      return [...hidden.values()].filter(row => row.workspace === workspace || row.starter.scope === "deployment").map(row => copy(row.starter));
+    },
+    async setStarterHidden(workspace, starter, hide) {
+      const at = JSON.stringify([starter.scope === "deployment" ? "" : workspace, starter.kind, starter.id, starter.scope, starter.departmentId]);
+      if (!hide) return hidden.delete(at);
+      if (hidden.has(at)) return false;
+      hidden.set(at, { workspace, starter: copy(starter) });
+      return true;
+    },
     async templateTypes(workspace) {
       return [...types.values()].filter(type => type.workspace === workspace || type.scope === "deployment").map(copy);
     },
@@ -117,7 +129,7 @@ export function memoryOffice(): OfficeRepository {
     async orgTemplates(workspace, filter = {}) {
       return [...templates.values()]
         .filter((entry) => (entry.workspace === workspace || (filter.includeDeployment && shared(entry)))
-          && (!filter.kind || entry.kind === filter.kind)
+          && (!filter.id || entry.id === filter.id) && (!filter.kind || entry.kind === filter.kind)
           && (filter.includeArchived || entry.status === "published"))
         .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id))
         .map(({ snapshot: _snapshot, ...entry }) => copy(entry));

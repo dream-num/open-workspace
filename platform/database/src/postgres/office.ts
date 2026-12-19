@@ -1,5 +1,5 @@
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
-import { deploymentTemplates, templateTypeFromRow, templateTypeValues, type LibraryTypeRow } from "../schema/document-management.ts";
+import { deploymentTemplates, hiddenStarter, type HiddenStarterRow, templateTypeFromRow, templateTypeValues, type LibraryTypeRow } from "../schema/document-management.ts";
 import { orgTemplateColumns, orgTemplateEntryColumns, orgTemplateEntryFromRow, orgTemplateFromRow, orgTemplateValues, type OrgTemplateRow } from "../schema/document-management.ts";
 import {
   aiProvenanceRow, aiProvenanceValues, exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
@@ -128,6 +128,18 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
         [workspace, file, limit],
       )).rows.map(aiProvenanceRow);
     },
+    async hiddenStarters(on, workspace) {
+      const result = await on.query<HiddenStarterRow>("SELECT * FROM office_hidden_starters WHERE workspace_id = $1 OR scope = 'deployment'", [workspace]);
+      return result.rows.map(hiddenStarter);
+    },
+    async setStarterHidden(on, workspace, starter, hidden) {
+      const { kind, id, scope, departmentId = "" } = starter;
+      const statement = hidden
+        ? "INSERT INTO office_hidden_starters (workspace_id, kind, id, scope, department_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING"
+        : "DELETE FROM office_hidden_starters WHERE (workspace_id = $1 OR scope = 'deployment') AND kind = $2 AND id = $3 AND scope = $4 AND department_id = $5";
+      const result = await on.query(statement, [workspace, kind, id, scope, departmentId]);
+      return (result.rowCount ?? 0) > 0;
+    },
     async templateTypes(on, workspace) {
       const result = await on.query<LibraryTypeRow>("SELECT * FROM office_template_types WHERE workspace_id = $1 OR scope = 'deployment'", [workspace]);
       return result.rows.map(templateTypeFromRow);
@@ -145,6 +157,7 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
     async orgTemplates(on, workspace, filter = {}) {
       const clauses = [filter.includeDeployment ? `(workspace_id = $1 OR ${deploymentTemplates})` : "workspace_id = $1"];
       const params: unknown[] = [workspace];
+      if (filter.id) { params.push(filter.id); clauses.push(`id = $${params.length}`); }
       if (filter.kind) { params.push(filter.kind); clauses.push(`kind = $${params.length}`); }
       if (!filter.includeArchived) clauses.push("status = 'published'");
       return (await on.query<OrgTemplateRow>(`SELECT ${orgTemplateEntryColumns.join(", ")} FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id COLLATE "C" ASC`, params)).rows.map(orgTemplateEntryFromRow);

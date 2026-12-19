@@ -1,4 +1,4 @@
-import type { LibraryType, OrgTemplateKind, OrgTemplateSummary } from "@open-workspace/core/document-management";
+import type { HiddenStarter, LibraryType, OrgTemplateKind, OrgTemplateSummary } from "@open-workspace/core/document-management";
 import type { CsvImportRecord, ExportContext, SettingsOrigin } from "@open-workspace/core/office-locale";
 import type { OrgStyleTemplateCandidate } from "@open-workspace/server-core/learning";
 import { token } from "@open-workspace/server-core/module";
@@ -113,12 +113,15 @@ export interface OfficeRepository extends ReviewRepository {
   saveAiProvenance(record: AiCellProvenanceRecord): Promise<AiCellProvenanceRecord>;
   /** Lists recent AI cell provenance records for a file, newest first. */
   listAiProvenance(workspace: string, file: string, limit?: number): Promise<AiCellProvenanceRecord[]>;
+  /** Visibility overrides are separate from uploaded content. */
+  hiddenStarters(workspace: string): Promise<HiddenStarter[]>;
+  setStarterHidden(workspace: string, starter: HiddenStarter, hidden: boolean): Promise<boolean>;
   /** Types owned by this workspace and the types shared deployment-wide. */
   templateTypes(workspace: string): Promise<LibraryTypeRecord[]>;
   createTemplateType(record: LibraryTypeRecord): Promise<void>;
   updateTemplateType(record: LibraryTypeRecord, expectedVersion: number): Promise<boolean>;
   /** Organization template gallery records (BP30; DOCM-004). */
-  orgTemplates(workspace: string, filter?: { kind?: OrgTemplateKind; includeArchived?: boolean; includeDeployment?: boolean }): Promise<OrgTemplateEntry[]>;
+  orgTemplates(workspace: string, filter?: { id?: string; kind?: OrgTemplateKind; includeArchived?: boolean; includeDeployment?: boolean }): Promise<OrgTemplateEntry[]>;
   /** One template with its content. */
   orgTemplate(workspace: string, id: string, includeDeployment?: boolean): Promise<OrgTemplateRecord | undefined>;
   createOrgTemplate(record: OrgTemplateRecord): Promise<void>;

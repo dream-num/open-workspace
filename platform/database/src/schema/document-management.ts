@@ -1,4 +1,4 @@
-import type { LabelDefinition, OrgTemplateKind, OrgTemplateStatus } from "@open-workspace/core/document-management";
+import type { HiddenStarter, LabelDefinition, OrgTemplateKind, OrgTemplateStatus } from "@open-workspace/core/document-management";
 import type { StoredFileLabel } from "@open-workspace/drive-server/repository";
 import type { LibraryTypeRecord, OrgTemplateEntry, OrgTemplateRecord } from "@open-workspace/office-server/repository";
 import type { Migration } from "./migration.ts";
@@ -92,7 +92,31 @@ export const templateLibraryMigration: Migration = {
   id: 868, name: "shared template types and scoped publication", sqlite: library, postgres: library,
 };
 
+const visibility = `
+  CREATE TABLE office_hidden_starters (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK (scope IN ('deployment', 'organization', 'department')),
+    department_id TEXT NOT NULL DEFAULT '',
+    CHECK ((scope = 'department') = (department_id <> '')),
+    PRIMARY KEY (workspace_id, kind, id, scope, department_id)
+  );
+  CREATE UNIQUE INDEX office_hidden_starters_deployment ON office_hidden_starters (kind, id) WHERE scope = 'deployment';
+`;
+
+export const starterVisibilityMigration: Migration = {
+  id: 869, name: "scoped visibility of built-in templates", sqlite: visibility, postgres: visibility,
+};
+
+export interface HiddenStarterRow extends Omit<HiddenStarter, "departmentId"> {
+  department_id: string;
+}
+export const hiddenStarter = ({ kind, id, scope, department_id }: HiddenStarterRow): HiddenStarter =>
+  ({ kind, id, scope, ...(department_id ? { departmentId: department_id } : {}) });
+
 export const documentManagementTables = [
+  "office_hidden_starters",
   "drive_label_definitions",
   "drive_file_labels",
   "office_template_types",

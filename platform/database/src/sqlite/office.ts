@@ -1,5 +1,5 @@
 import type { DocumentLocaleRecord, OfficeRepository } from "@open-workspace/office-server/repository";
-import { deploymentTemplates, templateTypeFromRow, templateTypeValues, type LibraryTypeRow } from "../schema/document-management.ts";
+import { deploymentTemplates, hiddenStarter, type HiddenStarterRow, templateTypeFromRow, templateTypeValues, type LibraryTypeRow } from "../schema/document-management.ts";
 import { orgTemplateColumns, orgTemplateEntryColumns, orgTemplateEntryFromRow, orgTemplateFromRow, orgTemplateValues, type OrgTemplateRow } from "../schema/document-management.ts";
 import {
   aiProvenanceRow, aiProvenanceValues, exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
@@ -92,6 +92,15 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     spokenDocument: readSpoken,
     saveAiProvenance: (record) => { saveProvenance.run(...aiProvenanceValues(record)); return readProvenance(record.workspace, record.id)!; },
     listAiProvenance: (workspace, file, limit = 50) => (listProvenance.all(workspace, file, limit) as AiProvenanceRow[]).map(aiProvenanceRow),
+    hiddenStarters: (workspace) => (sql("SELECT * FROM office_hidden_starters WHERE workspace_id = ? OR scope = 'deployment'")
+      .all(workspace) as HiddenStarterRow[]).map(hiddenStarter),
+    setStarterHidden: (workspace, starter, hidden) => {
+      const { kind, id, scope, departmentId = "" } = starter;
+      const statement = hidden
+        ? "INSERT INTO office_hidden_starters (workspace_id, kind, id, scope, department_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+        : "DELETE FROM office_hidden_starters WHERE (workspace_id = ? OR scope = 'deployment') AND kind = ? AND id = ? AND scope = ? AND department_id = ?";
+      return sql(statement).run(workspace, kind, id, scope, departmentId).changes > 0;
+    },
     templateTypes: (workspace) => (templateTypes.all(workspace) as LibraryTypeRow[]).map(templateTypeFromRow),
     createTemplateType: (record) => void createType.run(...templateTypeValues(record)),
     updateTemplateType: (record, expected) => updateType.run(
@@ -100,6 +109,7 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     orgTemplates: (workspace, filter = {}) => {
       const clauses = [filter.includeDeployment ? `(workspace_id = ? OR ${deploymentTemplates})` : "workspace_id = ?"];
       const params: unknown[] = [workspace];
+      if (filter.id) { clauses.push("id = ?"); params.push(filter.id); }
       if (filter.kind) { clauses.push("kind = ?"); params.push(filter.kind); }
       if (!filter.includeArchived) clauses.push("status = 'published'");
       return (sql(`SELECT ${orgTemplateEntryColumns.join(", ")} FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id ASC`).all(...params) as OrgTemplateRow[]).map(orgTemplateEntryFromRow);

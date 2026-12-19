@@ -80,18 +80,28 @@ function headerMonths(page: Page, title: string) {
     const header = prefix.split(/\b(?:Abstract|Contents|Introduction|References)\b/i)[0];
     const dates: string[] = [];
     const lines = header.replace(/\[([^\]\n]+)\]\([^\n)]*\)/g, "$1").split(/\r?\n/).filter(line => line.trim());
-    let heading = -1;
+    let heading = false;
     const [series, number] = title.split(" ");
     const identifier = series + " " + number;
-    for (const [i, line] of lines.entries()) {
+    for (const line of lines) {
       const normalized = words(line.replace(/\bSTD\s+\d+\s*:/i, ""));
       // Ignore inconsistent identifiers, even on a result with an otherwise correct title.
-      if (normalized.startsWith(series + " ") && /^\d+$/.test(normalized.split(" ")[1]) && normalized.split(" ")[1] !== number) return [];
-      if (normalized === title || normalized === identifier || normalized === "title " + title) heading = i;
+      const [label, value] = normalized.split(" ");
+      if (label === series && /^\d+$/.test(value) && value !== number) return [];
+      if (normalized === title || normalized === identifier) {
+        heading = true;
+        continue;
+      }
+      if (!heading) continue;
+      // A subject tag or a bibliographic table row can separate the identifier
+      // from its date. A new heading or unrelated label ends that association.
+      if (!line.trimStart().startsWith("#") && (normalized === title.slice(identifier.length + 1)
+        || (/^[-*\s]*[A-Z]{2,12}\s*$/.test(line) && title.split(" ").includes(normalized)))) continue;
+      if (/^\s*\|\s*(?:STD|Obsoletes|Updates|Category):\s*\|[^|]+\|\s*$/i.test(line)) continue;
       const field = /^\s*\|?\s*Published:\s*\|?\s*(.*?)\s*\|?\s*$/i.exec(line);
-      if (heading < 0 || (!field && i - heading > 3)) continue;
       const date = /^[-*#\s]*((?:January|February|March|April|May|June|July|August|September|October|November|December) [12]\d{3})\.?\s*$/.exec(field?.[1] ?? line);
       if (date) dates.push(date[1]);
+      else heading = false;
     }
     return dates;
   });

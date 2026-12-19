@@ -25,7 +25,8 @@ test("a missing response cannot be presented as an empty search and quoted recor
   assert.equal(sourceQuotes("drive.file.search", { files: [] }), "");
   for (const status of [{ error: "failed" }, { injectionFlagged: true }, { requiresDetailReview: true }, { truncated: true }]) {
     assert.equal(sourceQuotes("drive.file.search", { files: [{ name: "A" }], ...status }), undefined);
-    assert.equal(sourceQuotes("drive.file.search", { files: [{ name: "A" }, { name: "B", ...status }] }), undefined);
+    const files = Array.from({ length: 5 }, (_, i) => ({ name: "Item " + i }));
+    assert.equal(sourceQuotes("drive.file.search", { files: [...files, { name: "B", ...status }] }), undefined);
   }
   assert.equal(sourceQuotes("drive.file.search", { files: [{ id: "unknown" }] }), undefined);
   assert.equal(sourceQuotes("mail.message.search", {

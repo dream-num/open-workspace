@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { modelBatches, preservesFigures, proofreadingSample, textParts, type Message } from "@open-workspace/server-core/models";
+import { modelBatches, preservesFigures, proofreadingSample, textCost, textParts, type Message } from "@open-workspace/server-core/models";
 import { docBlockSchema, docBlocksText, MAX_BLOCK_TEXT, MAX_BLOCKS, type DocBlock } from "./doc-draft.ts";
 
 /*
@@ -180,7 +180,7 @@ export async function proofreadDocument(text: string, review: (part: string) => 
       // A run may span several chunk boundaries. Fold it once on the first
       // pass only if the resulting source still contains every complete sample.
       const packed = group.join("\n");
-      const shared = compact && group.length === samples.length && compact.length < packed.length
+      const shared = compact && group.length === samples.length && compact.length < packed.length && textCost(compact) <= budget
         && group.every(sample => compact.includes(sample));
       const answer = await review(shared ? compact : packed);
       for (const sample of group) {

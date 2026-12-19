@@ -50,6 +50,10 @@ test("publication dates require the numbered document, publisher and an unambigu
   const doc = { title: "RFC 1234: Air Travel | Site", url: "https://docs.example/info/rfc1234", excerpts: ["# RFC 1234: Air Travel\n- May 1999.\nAbstract\nJune 2021"] };
   const find = (...results: unknown[]) => resolvePage(query, { outsideOrg: true, data: { results } }).answer;
   assert.equal(find(doc), "May 1999");
+  for (const line of ["Date updated", "Crawled", "Revised", "# Unrelated", "Updated:"]) {
+    assert.equal(find({ ...doc, excerpts: ["# RFC 1234: Air Travel\n" + line + "\nMay 1999"] }), undefined);
+    assert.equal(find({ ...doc, excerpts: ["RFC 1234\n" + line + "\nPublished: May 1999"] }), undefined);
+  }
   assert.equal(find({ ...doc, excerpts: ["RFC 4321\nPublished: March 2010"] }), undefined);
   assert.equal(find({ ...doc, excerpts: ["RFC 1234\n\n* Air travel\n\n* May 1999."] }), "May 1999");
   assert.equal(find({ ...doc, excerpts: ["| RFC: | 1234 |\n| Published: | May 1999 |"] }), "May 1999");

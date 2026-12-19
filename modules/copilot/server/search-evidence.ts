@@ -28,9 +28,9 @@ export function sourceQuotes(capability: string, material: unknown) {
   const quotes = new Set<string>();
   for (const row of rows) {
     if (!row || typeof row !== "object" || incompleteEvidence(row)) return;
+    if (quotes.size === 5) continue;
     const parts = source.fields.map(key => row[key]).filter((text): text is string => typeof text === "string" && !!text.trim());
     if (parts.length) quotes.add(parts.join(" — "));
-    if (quotes.size === 5) break;
   }
   if (rows.length && !quotes.size) return;
   return [...quotes].map(text => {

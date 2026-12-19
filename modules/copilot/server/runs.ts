@@ -1091,6 +1091,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       ...(as ? { request: as.request, title: as.title, searchProvider: webSearch(as) ? as.connectorName?.trim().toLowerCase() : undefined } : {}),
       ...(live.flowProposal && entry.id === live.flowProposal.save ? live.flowProposal.saveTool : {}),
       async execute(call, given, signal) {
+        // A failed retry must not satisfy the lookup with an earlier result.
+        if (live.searchQuotes?.has(entry.id)) live.searchQuotes.set(entry.id, undefined);
         const supplied = as ? as.request(given) : given;
         // The audit's record of the call carries this request id: the note of it names the same, for My agents.
         let request: string | undefined;

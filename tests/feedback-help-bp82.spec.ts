@@ -120,6 +120,9 @@ test("BP82: Send feedback redacts screenshot with zero personal data, persists f
   // Toggle Member First Sign-In checklist step & verify progress updates and persists across reload
   const memberGuide = helpPage.getByTestId("help-member-guide");
   await expect(memberGuide).toBeVisible();
+  const projectStep = memberGuide.getByRole("listitem").filter({ has: page.getByTestId("help-member-step-decision") });
+  await expect(projectStep).toContainText("Add a message to a project");
+  await expect(projectStep.getByRole("link")).toHaveAttribute("href", "#/projects");
   await expect(helpPage.getByTestId("help-member-progress")).toContainText("0 of 5");
   await helpPage.getByTestId("help-member-step-decision").check();
   await expect(helpPage.getByTestId("help-member-progress")).toContainText("1 of 5");
@@ -142,6 +145,7 @@ test("BP82: Send feedback redacts screenshot with zero personal data, persists f
   await expect(helpPage.getByTestId("help-concept-featureSuites")).toContainText("功能套件与生效政策");
   await expect(helpPage.getByTestId("help-member-guide")).toContainText("首次登录指南（成员）");
   await expect(helpPage.getByTestId("help-admin-guide")).toContainText("首次配置指南（管理员）");
+  await expect(projectStep).toContainText("将消息添加到项目");
   // Persisted checklist state survived reload
   await expect(helpPage.getByTestId("help-member-step-decision")).toBeChecked();
 

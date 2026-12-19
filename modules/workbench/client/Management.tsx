@@ -117,7 +117,7 @@ export function Management({ sources, me, files, query, clearQuery }: Props) {
       {rows.length > limit && <button type="button" onClick={() => setLimit(n => n + 20)}>{t("workbench.loadMore")}</button>}
       {loading && <p role="status">{t("workbench.loading")}</p>}
       {!loading && !rows.length && !missing.length && <div className="wb-duty-empty">
-        <span className="wb-symbol wb-calendar"><ClipboardList size={22}/></span>
+        <span className="wb-symbol wb-calendar"><ClipboardList size={24} aria-hidden/></span>
         <p role="status">{t(term ? "workbench.manage.noMatch" : "workbench.manage.empty")}</p>
         {term ? <button type="button" onClick={() => { clearQuery(); filter(); }}>{t("workbench.manage.reset")}</button>
           : <div className="wb-duty-links">

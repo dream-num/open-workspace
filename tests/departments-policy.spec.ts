@@ -121,6 +121,7 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
     await orderBox.getByLabel("Add group to priority list").selectOption(pilot.id);
     await orderBox.getByRole("button", { name: "Add group to priority list" }).click();
     await orderBox.getByRole("button", { name: "Save" }).click();
+    await expect(budgetRow).toContainText("Group exception: VIP (priority #1)");
     await expect(orderBox).toContainText("Priority order saved.");
 
     // Reload group page and verify IT policy lock banner names the locking setting

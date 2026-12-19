@@ -342,7 +342,11 @@ export function createEvents(options: {
     })();
   });
 
-  tasks.defineQueue({ name: "events", concurrency: 8, sharesDatabase: true, pageCompletions: true, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 1_000_000, organizationShare: 4 });
+  // Polling for a delivered notification keeps SQLite in foreground mode.
+  // Let one organization's normal share drain even while the reader is waiting.
+  const deliveryShare = 4;
+  tasks.defineQueue({ name: "events", concurrency: 8, sharesDatabase: true, foregroundConcurrency: deliveryShare,
+    pageCompletions: true, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 1_000_000, organizationShare: deliveryShare });
   tasks.define({
     kind: DELIVERY, queue: "events", maxAttempts: 8,
     description: "Hands one event to one subscriber.",

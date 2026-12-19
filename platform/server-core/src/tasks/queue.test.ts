@@ -78,6 +78,41 @@ test("foreground SQLite activity leaves one slot for indexing and restores capac
   assert.equal(indexed, 6);
 });
 
+test("foreground delivery drains a bounded batch without borrowing index slots or exceeding active leases", async () => {
+  const tasks = createTasks({ repository: memoryTasks(), foreground: () => true });
+  let delivered = 0;
+  let indexed = 0;
+  let hold = true;
+  tasks.defineQueue(queue({ name: "delivery", sharesDatabase: true, concurrency: 8, foregroundConcurrency: 4 }));
+  tasks.defineQueue(queue({ name: "index", sharesDatabase: true, concurrency: 8 }));
+  tasks.define(kind(async () => {
+    delivered++;
+    while (hold) await nextTurn();
+  }, { kind: "test.deliver", queue: "delivery" }));
+  tasks.define(kind(async () => { indexed++; }, { kind: "test.index", queue: "index" }));
+  for (let i = 0; i < 8; i++) {
+    await tasks.enqueue("test.deliver", {}, ada);
+    await tasks.enqueue("test.index", {}, ada);
+  }
+  try {
+    await tasks.tick();
+    await nextTurn();
+    assert.equal(delivered, 4);
+    assert.equal(indexed, 1);
+    await tasks.tick();
+    await nextTurn();
+    assert.equal(delivered, 4);
+    assert.equal(indexed, 2);
+  } finally {
+    hold = false;
+    await tasks.idle();
+  }
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(delivered, 8);
+  assert.equal(indexed, 3);
+});
+
 test("database pressure reduces only shared queue leases and recovers on the next pass", async () => {
   const pool = { max: 8, open: 8, idle: 0, waiting: 1 };
   const tasks = createTasks({ repository: memoryTasks(), databasePool: () => pool });

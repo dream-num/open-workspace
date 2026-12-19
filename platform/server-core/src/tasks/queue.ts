@@ -36,6 +36,8 @@ export interface QueueDefinition {
   concurrency: number;
   /** A shared API may reduce new leases for this queue under database pressure. */
   sharesDatabase?: boolean;
+  /** Concurrent leases during foreground SQLite activity. Shared queues default to one. */
+  foregroundConcurrency?: number;
   /** Independent internal tasks can commit their successful leases together. */
   pageCompletions?: boolean;
   /** Limit how much of a workspace's share a background admission may occupy. */
@@ -477,7 +479,10 @@ export function createTasks(options: TaskOptions): Tasks {
       if (state.restingUntil) { state.restingUntil = undefined; state.failures = 0; }
       const active = runningHere.get(queue.name) ?? 0;
       let free = queue.concurrency - active;
-      if (queue.sharesDatabase && options.foreground?.()) free = Math.min(free, 1 - active);
+      if (queue.sharesDatabase && options.foreground?.()) {
+        const limit = Math.min(queue.concurrency, queue.foregroundConcurrency ?? 1);
+        free = limit - active;
+      }
       const pool = queue.sharesDatabase && options.databasePool?.();
       if (pool) {
         // Event delivery and indexing borrow from the same foreground pool. Count their

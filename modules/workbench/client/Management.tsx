@@ -3,7 +3,8 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { displayNumber } from "@open-workspace/client-core/localization";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
-import { ArrowLeft, CalendarDays, ChevronRight, CircleCheck, ClipboardList, FolderKanban, MessageSquare, RefreshCw, ShieldCheck, Users, Workflow } from "@open-workspace/client-core/ui/icons";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { ArrowLeft, CalendarDays, ChevronRight, CircleCheck, ClipboardList, Cloud, FolderKanban, MessageSquare, RefreshCw, ShieldCheck, Sparkles, Users, Workflow } from "@open-workspace/client-core/ui/icons";
 import { adminRoleEvents } from "@open-workspace/core/admin-roles";
 import { departmentEvents } from "@open-workspace/core/departments";
 import { groupBusinessEvents } from "@open-workspace/core/groups";
@@ -13,7 +14,7 @@ import { managementReaders, type Duty, type ManagementData, type ManagementSourc
 import "./management.css";
 
 const icons = {
-  agents: Users, groups: Users, chat: MessageSquare, projects: FolderKanban, drive: FolderKanban,
+  agents: Sparkles, groups: Users, chat: MessageSquare, projects: FolderKanban, drive: Cloud,
   calendar: CalendarDays, approvals: ClipboardList, flows: Workflow, requests: ShieldCheck, admin: ShieldCheck,
 };
 const changes = [
@@ -56,7 +57,7 @@ function useResponsibilities(sources: ManagementSource[], files: WorkspaceFile[]
 function DutyRow({ duty, source }: { duty: Duty; source: ManagementSource }) {
   const t = useT();
   const Icon = icons[source];
-  return <a className="wb-row wb-duty" href={duty.href}>
+  return <a className="wb-row wb-duty" data-duty={duty.role} href={duty.href}>
     <span className={"wb-symbol wb-" + source}><Icon size={18} aria-hidden/></span>
     <span className="wb-copy"><bdi>{duty.title}</bdi>
       <small>{source === "requests" ? duty.detail : <>{t(`workbench.manage.${source}`)}{duty.detail && <> · <bdi>{duty.detail}</bdi></>}</>}</small>
@@ -71,9 +72,10 @@ interface Props {
   me: string;
   files: WorkspaceFile[];
   query: string;
+  clearQuery: () => void;
 }
 
-export function Management({ sources, me, files, query }: Props) {
+export function Management({ sources, me, files, query, clearQuery }: Props) {
   const t = useT();
   const locale = useLocale();
   const { data, refresh } = useResponsibilities(sources, files, me);
@@ -94,35 +96,40 @@ export function Management({ sources, me, files, query }: Props) {
   const filter = (id?: ManagementSource) => { select(id); setLimit(20); };
   return <main className="wb-main wb-management" aria-label={t("workbench.manage.title")}>
     <header className="wb-heading">
-      <a href="#/workbench" className="wb-back"><ArrowLeft size={18}/>{t("workbench.overview")}</a>
+      <a href="#/workbench" className="wb-back wb-return" aria-label={t("workbench.overview")} title={t("workbench.overview")}><ArrowLeft size={20}/></a>
       <h1>{t("workbench.manage.title")}</h1>
       <button type="button" className="wb-refresh" disabled={loading} onClick={refresh}>
         <RefreshCw size={16} aria-hidden/>{t("workbench.refresh")}
       </button>
     </header>
     <section className="wb-primary" aria-label={t("workbench.manage.resources")}>
-      <div className="wb-section-top"><h2>{t("workbench.manage.resources")}</h2>
-        <small>{t("workbench.manage.hint")}</small>
+      <div className="wb-section-top wb-duty-tools">
+        <h2>{t("workbench.manage.resources")}{!loading && all.length > 0 && <small>{displayNumber(all.length)}</small>}</h2>
+        {shown.length > 1 && <SelectControl aria-label={t("workbench.manage.filter")} value={active ?? ""}
+          onChange={event => filter(shown.find(id => id === event.target.value))}>
+          <option value="">{t("workbench.manage.all")}</option>
+          {shown.map(id => <option key={id} value={id}>{t("workbench.manage.appCount", {
+            app: t(`workbench.manage.${id}`), count: data[id]!.rows.length,
+          })}</option>)}
+        </SelectControl>}
       </div>
-      {shown.length > 0 && <div className="wb-duty-tabs">
-        <button type="button" aria-pressed={!active} onClick={() => filter()}>{t("workbench.manage.all")} <span>{displayNumber(all.length)}</span></button>
-        {shown.map(id => <button type="button" key={id} aria-pressed={active === id} onClick={() => filter(id)}>
-          {t(`workbench.manage.${id}`)} <span>{displayNumber(data[id]!.rows.length)}</span>
-        </button>)}
-      </div>}
       {list(rows.slice(0, limit))}
       {rows.length > limit && <button type="button" onClick={() => setLimit(n => n + 20)}>{t("workbench.loadMore")}</button>}
       {loading && <p role="status">{t("workbench.loading")}</p>}
       {!loading && !rows.length && !missing.length && <div className="wb-duty-empty">
         <span className="wb-symbol wb-calendar"><ClipboardList size={22}/></span>
         <p role="status">{t(term ? "workbench.manage.noMatch" : "workbench.manage.empty")}</p>
-        {!term && <a href="#/workbench" className="wb-back">{t("workbench.overview")}<ChevronRight size={16}/></a>}
+        {term ? <button type="button" onClick={() => { clearQuery(); filter(); }}>{t("workbench.manage.reset")}</button>
+          : <div className="wb-duty-links">
+              {sources.includes("groups") && <a href="#/groups" className="wb-back"><Users size={16}/>{t("workbench.manage.openGroups")}</a>}
+              {sources.includes("projects") && <a href="#/projects" className="wb-back"><FolderKanban size={16}/>{t("workbench.manage.openProjects")}</a>}
+            </div>}
       </div>}
       {missing.length > 0 && <p role="alert">{t("workbench.manage.failed", { apps: missing.map(id => t(`workbench.manage.${id}`)).join(" · ") })}</p>}
       {data.projects?.more && <a className="wb-back" href={data.projects.more}>{t("workbench.manage.moreProjects")}</a>}
     </section>
     <aside className="wb-side">
-      <section aria-label={t("workbench.manage.pending")}>
+      {(sources.includes("requests") || sources.includes("groups")) && <section aria-label={t("workbench.manage.pending")}>
         <div className="wb-section-top"><h2>{t("workbench.manage.pending")}</h2>
           {sources.includes("requests") && <a href="#/requests">{t("workbench.manage.requests")}<ChevronRight size={16}/></a>}
         </div>
@@ -130,7 +137,7 @@ export function Management({ sources, me, files, query }: Props) {
         {!loading && !requests.length && data.requests !== null && data.groups !== null && !data.requests?.more &&
           <div className="wb-duty-clear"><CircleCheck size={18}/>{t("workbench.manage.clear")}</div>}
         {data.requests?.more && <a className="wb-back" href={data.requests.more}>{t("workbench.manage.moreRequests")}</a>}
-      </section>
+      </section>}
       {data.agents?.managesAgents && <section aria-label={t("workbench.manage.transfer")}>
         <h2>{t("workbench.manage.transfer")}</h2>
         {list(handovers)}

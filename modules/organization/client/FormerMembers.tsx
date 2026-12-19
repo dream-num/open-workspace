@@ -32,12 +32,16 @@ interface OrgSettingEntry {
   own?: { version: number };
 }
 
-export function useHandover(member: Member, transferring = false, revision = 0, reviewing = false) {
+export function useHandover(member: Member, { transferring = false, revision = 0, reviewing = false }: {
+  transferring?: boolean;
+  revision?: number;
+  reviewing?: boolean;
+} = {}) {
   const t = useT();
   const { whole } = useReader();
   const { answer, failure } = useAnswer<Member[]>(whole ? "organization.member.list" : undefined, { responsibilitiesFor: member.userId }, revision);
   const responsibilities = answer?.find(person => person.userId === member.userId)?.responsibilities;
-  if (!whole || !responsibilities) return { blocked: whole, summary: <Failure text={failure}/> };
+  if (!whole || !responsibilities) return { blocked: whole, loading: whole && !answer && !failure, summary: <Failure text={failure}/> };
   const { organizationHead, departments, groups, assets = [], adminAssignments = [] } = responsibilities;
   const showGrants = !reviewing && adminAssignments.length > 0;
   const needsTransfer = !transferring && assets.some(asset => asset.role === "responsible");

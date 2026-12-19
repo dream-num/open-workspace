@@ -242,14 +242,16 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     await workIn(katherinePage, made.id);
     await openAdminPage(adaPage, "Directory", "Users");
     const row = adaPage.getByRole("table", { name: "Users" }).getByRole("row", { name: /Katherine Johnson/ });
-    await row.getByRole("button", { name: "Suspend" }).click();
+    await row.getByRole("button", { name: /More actions for/ }).click();
+    await adaPage.getByRole("menuitem", { name: "Suspend" }).click();
     await expect(row).toContainText("Suspended");
     const after = await session(katherinePage);
     expect(after.principal.workspace).toEqual({ id: "default", name: "My organization", role: "member" });
     expect((after.workspaces as Summary[]).map((each) => each.id)).not.toContain(made.id);
     expect((await katherinePage.request.put(api("session/workspace"), { data: { workspace: made.id } })).status()).toBe(403);
     expect((await katherinePage.request.get(api("files"))).status()).toBe(200);
-    await row.getByRole("button", { name: "Reactivate" }).click();
+    await row.getByRole("button", { name: /More actions for/ }).click();
+    await adaPage.getByRole("menuitem", { name: "Reactivate" }).click();
     await expect(row).toContainText("Active");
 
     // Ada's other organization is a click away in the account menu. Nothing of the new one is reachable from

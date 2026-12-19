@@ -222,7 +222,8 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
     // A single active group owner must hand over before removal.
     const group = await call<{ id: string }>(grace.page, "organization.group.create", { name: "Delivery leads" });
     await visit(hedy, "#/admin/p/organization.users");
-    await hedy.getByRole("button", { name: "Remove Grace DeptAdmin from the organization" }).click();
+    await hedy.getByRole("button", { name: "More actions for Grace DeptAdmin" }).click();
+    await hedy.getByRole("menuitem", { name: "Remove Grace DeptAdmin from the organization" }).click();
     const remove = hedy.getByRole("dialog", { name: "Remove Grace DeptAdmin?" });
     await expect(remove.getByRole("link", { name: "Delivery leads" })).toBeVisible();
     await expect(remove.getByText(/Only active owner/)).toBeVisible();
@@ -232,7 +233,8 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
     await expect(confirmRemoval).toBeDisabled();
     await remove.getByRole("button", { name: "Cancel" }).click();
     await call(hedy, "organization.group.member.add", { id: group.id, kind: "user", member: owner.userId, role: "owner" });
-    await hedy.getByRole("button", { name: "Remove Grace DeptAdmin from the organization" }).click();
+    await hedy.getByRole("button", { name: "More actions for Grace DeptAdmin" }).click();
+    await hedy.getByRole("menuitem", { name: "Remove Grace DeptAdmin from the organization" }).click();
     await transferDrive.uncheck();
     await expect(confirmRemoval).toBeEnabled();
     await remove.getByRole("button", { name: "Cancel" }).click();

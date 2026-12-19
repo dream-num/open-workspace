@@ -1,5 +1,6 @@
 // The organization pages' messages in English, their source (ICU MessageFormat).
 export default {
+  "organization.users.moreActions": "More actions for {name}",
   "organization.grants.includesDelegation": "This role also allows its holder to delegate administrative access.",
   "organization.grants.business": "Business responsibilities",
   "organization.grants.maintainer": "Shared agent maintainer",

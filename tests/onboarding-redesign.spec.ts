@@ -806,7 +806,9 @@ test("Admin Users & CSV onboarding UX: mail-aware invitations, link regeneration
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(pendingBanner).toContainText("1 member hasn't activated their account yet");
     await expect(fionaRow).toContainText("Active");
-    await expect(fionaRow.getByRole("button", { name: "Recovery link" })).toBeVisible();
+    await fionaRow.getByRole("button", { name: /More actions for/ }).click();
+    await expect(page.getByRole("menuitem", { name: "Recovery link" })).toBeVisible();
+    await page.keyboard.press("Escape");
 
     await pendingBanner.getByRole("button", { name: "Issue activation codes" }).click();
     const batchDialog = page.getByRole("dialog", { name: "Issue activation codes" });

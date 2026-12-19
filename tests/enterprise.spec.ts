@@ -74,7 +74,8 @@ test("removing a member transfers their files to a successor first, with links k
     // Hedy removes her in Directory › Users, transferring her Drive to Ada.
     await visit(hedy, "#/admin");
     await openAdminPage(hedy, "Directory", "Users");
-    await hedy.getByRole("button", { name: "Remove Katherine Johnson from the organization", exact: true }).click();
+    await hedy.getByRole("button", { name: "More actions for Katherine Johnson" }).click();
+    await hedy.getByRole("menuitem", { name: "Remove Katherine Johnson from the organization", exact: true }).click();
     const dialog = hedy.getByRole("dialog", { name: "Remove Katherine Johnson?" });
     await expect(dialog.getByRole("group", { name: "Transfer data" })).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: /Drive and Docs/ })).toBeChecked();

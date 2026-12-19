@@ -12,6 +12,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { ActivityList, type ReadTasks } from "./AgentActivity";
 import "./agents.css";
 import "./shared-agents.css";
@@ -105,7 +106,7 @@ export function SharedAgentPanel({ selected }: { selected?: string }) {
     {!data && !failure && <p role="status">{t("identity.agents.loading")}</p>}
     {data && !editing && <>
       <div className="id-shared-row id-shared-tools">
-        {!!data.accounts.length && <input type="search" placeholder={t("identity.shared.filter")} aria-label={t("identity.shared.filter")}
+        {!!data.accounts.length && <TextField type="search" placeholder={t("identity.shared.filter")} aria-label={t("identity.shared.filter")}
           value={search} onChange={event => setSearch(event.target.value)}/>}
         {(data.organization || data.departments.length > 0) && <Button icon={Plus} variant="filled" disabled={busy}
           onClick={() => select("new")}>{t("identity.shared.create")}</Button>}
@@ -219,7 +220,7 @@ function Details({ account, data, unit, busy, onDirty, save }: {
         </>}
         <fieldset disabled={busy || account?.state === "disabled" && !account.canManage}>
           {account && <h3>{t("identity.shared.profile")}</h3>}
-          <label>{t("identity.sa.name")}<input maxLength={100} required value={name} onChange={event => setName(event.target.value)}/></label>
+          <TextField label={t("identity.sa.name")} maxLength={100} required value={name} onChange={event => setName(event.target.value)}/>
           <label>{t("identity.sa.purpose")}<textarea maxLength={500} rows={2} required value={purpose} onChange={event => setPurpose(event.target.value)}/></label>
           <label>{t("identity.shared.persona")}<SelectControl value={persona} onChange={event => setPersona(event.target.value as AgentPersona)}>
             {agentPersonaIds.map(id => <option key={id} value={id}>{t(`identity.shared.${id}`)}</option>)}

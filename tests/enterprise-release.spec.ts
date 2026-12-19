@@ -260,9 +260,11 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     // Hedy suspends Ada in Directory › Users, then removes her with Google's "Transfer data" step: all of hers to Grace.
     await adminPage(hedy, origin, "Directory", "Users");
     const users = hedy.getByRole("table", { name: "Users" });
-    await users.getByRole("row", { name: /Ada Lovelace/ }).getByRole("button", { name: "Suspend", exact: true }).click();
+    await users.getByRole("row", { name: /Ada Lovelace/ }).getByRole("button", { name: /More actions for/ }).click();
+    await hedy.getByRole("menuitem", { name: "Suspend", exact: true }).click();
     await expect(users.getByRole("row", { name: /Ada Lovelace/ })).toContainText("Suspended");
-    await hedy.getByRole("button", { name: "Remove Ada Lovelace from the organization", exact: true }).click();
+    await hedy.getByRole("button", { name: "More actions for Ada Lovelace" }).click();
+    await hedy.getByRole("menuitem", { name: "Remove Ada Lovelace from the organization", exact: true }).click();
     const leaving = hedy.getByRole("dialog", { name: "Remove Ada Lovelace?" });
     await expect(leaving.getByRole("checkbox", { name: /Drive and Docs/ })).toBeChecked();
     await leaving.getByLabel("Transfer to", { exact: true }).selectOption(graceId);

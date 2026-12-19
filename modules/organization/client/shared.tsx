@@ -5,6 +5,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { holdsPrivilege, isSuperAdministrator, useAdminGrants } from "@open-workspace/client-core/admin";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { Button } from "@open-workspace/client-core/ui/Button";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import type { AdminPrivilegeId } from "@open-workspace/core/admin-privileges";
 import { administers, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
@@ -140,8 +141,8 @@ export function FormDialog({ title, action, onClose, onSubmit, disabled, destruc
       {children}
       {failure && <p className="error" role="alert">{failure}</p>}
       <div className="dialog-actions">
-        <button type="button" className="text-button" disabled={busy} onClick={onClose}>{t("organization.cancel")}</button>
-        <button className={`text-button${destructive ? " destructive" : ""}`} disabled={busy || disabled}>{action}</button>
+        <Button type="button" variant="text" disabled={busy} onClick={onClose}>{t("organization.cancel")}</Button>
+        <Button type="submit" variant={destructive ? "danger" : "filled"} disabled={busy || disabled}>{action}</Button>
       </div>
     </form>
   </Modal>;

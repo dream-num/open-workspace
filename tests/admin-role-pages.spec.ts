@@ -113,7 +113,8 @@ test("a member given an admin role finds the pages the role reaches, and no othe
         await call(hedy, "admin.role.assignment.revoke", { id: other.assignment });
         await other.context.close();
         await page.reload();
-        await page.getByRole("button", { name: "Remove Holder of audit_reader from the organization" }).click();
+        await page.getByRole("button", { name: "More actions for Holder of audit_reader" }).click();
+        await page.getByRole("menuitem", { name: "Remove Holder of audit_reader from the organization" }).click();
         const removal = page.getByRole("dialog");
         await expect(removal).toContainText("Your admin role cannot hand over files.");
         await removal.getByRole("button", { name: "Remove from organization" }).click();

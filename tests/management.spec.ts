@@ -78,7 +78,9 @@ test("management links open the original app controls in the selected language",
     await open("远川科技年度续约", "h1:has-text('远川科技年度续约')", "19-projects");
     await open("授权申请", ".rq-decision", "20-requests");
     await ready();
-    await admin.getByRole("button", { name: /群组 1/ }).click();
+    const filter = admin.getByRole("combobox", { name: "按应用筛选" });
+    await expect(filter.getByRole("option", { name: "群组（1）" })).toHaveCount(1);
+    await filter.selectOption("groups");
     await expect(admin.locator(".wb-primary .wb-duty")).toHaveCount(1);
     await expect(admin.locator(".wb-primary .wb-duty")).toHaveAttribute("href", "#/groups/" + group.id + "/settings");
     await call(admin, "calendar.access.share", { calendar: calendar.id, subject: { kind: "user", id: userId }, level: "manage" });
@@ -175,7 +177,14 @@ test("a member's scoped and direct responsibilities stay independent through rev
     await expect(member.getByRole("link", { name: /Expense review/ })).toHaveCount(0);
     await call(admin, "identity.sharedagent.update", { id: agent.id, expectedVersion: 3, responsible: userId });
     await visit(admin, "#/admin/p/organization.users");
-    await row.getByRole("button", { name: "Mark as departed" }).click();
+    const actions = row.getByRole("button", { name: /More actions for/ });
+    await actions.press("Enter");
+    await expect(admin.getByRole("menuitem", { name: "Mark as departed" })).toBeVisible();
+    await admin.keyboard.press("Escape");
+    await expect(actions).toBeFocused();
+    await actions.click();
+    await capture(admin, "28-user-menu");
+    await admin.getByRole("menuitem", { name: "Mark as departed" }).click();
     const offboard = admin.getByRole("dialog");
     await expect(offboard.getByRole("link", { name: "Expense review" })).toBeVisible();
     await expect(offboard.getByRole("button", { name: "Mark as departed" })).toBeDisabled();

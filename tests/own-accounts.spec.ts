@@ -159,7 +159,8 @@ test.describe.serial("accounts of the workspace's own", () => {
   test("an administrator's recovery link signs the member in once, to choose a new password (ACT-04)", async ({ browser }) => {
     const hedy = await users(browser);
     const row = hedy.getByRole("table", { name: "Users" }).getByRole("row", { name: new RegExp(name) });
-    await row.getByRole("button", { name: "Recovery link" }).click();
+    await row.getByRole("button", { name: /More actions for/ }).click();
+    await hedy.getByRole("menuitem", { name: "Recovery link" }).click();
     const shown = hedy.getByRole("dialog", { name: `Recovery link for ${name}` });
     const link = await shown.getByLabel("Link").inputValue();
     expect(link).toMatch(new RegExp(`^${PAGE}/#/recover/[\\w-]{43}$`));

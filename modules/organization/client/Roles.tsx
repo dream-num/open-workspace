@@ -4,7 +4,9 @@ import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { Lock, Pencil, Plus, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import {
   adminPrivilegeIds,
   adminRoleCapabilities,
@@ -115,6 +117,10 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
       delegatedScopes?.some(entry => entry.privileges.some(id => id === privilege) && entry.scopes.some(covers)));
   }
   const targets = activeDepartments.filter(unit => inScope(adminPrivilegeIds.adminScopesManage, unit.id, false));
+  // A department delegation also has a role assignment. Offer its department controls only once.
+  const scopeIds = new Set(scopes.answer?.scopes.map(scope => scope.id));
+  const roleGrants = readsScopes && !scopes.answer ? undefined
+    : assignments.answer?.assignments.filter(assignment => !scopeIds.has(assignment.id));
   function canRevoke(grant: AdminScope | AdminRoleAssignment) {
     if (reader.whole) return true;
     // A visible assignment can include privileges the caller cannot delegate or withdraw.
@@ -142,14 +148,14 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
     <MemberSelector members={members.answer ?? []} selected={member}/>
     {route.startsWith("person/") ? <>
       <Failure text={members.failure || assignments.failure || scopes.failure || actionError}/>
-      {member ? <MemberGrants member={member} members={members.answer ?? []}
-        assignments={canManageAdminRoles ? assignments.answer?.assignments : []}
+      {member ? !assignments.failure && !scopes.failure && <MemberGrants member={member} members={members.answer ?? []}
+        assignments={canManageAdminRoles ? roleGrants : []}
         scopes={readsScopes ? scopes.answer?.scopes : []} revision={revision}
         departments={deptById} catalog={privilegeById}
         assignRole={canManageAdminRoles && adminRoles.answer ? () => setAssigningAdminRole(true) : undefined}
         assignScope={canManageScopes && canChoosePrivileges && targets.length && (reader.whole || member.role === "member") ? () => setAssigning(true) : undefined}
         canRevoke={canRevoke} revoke={grant => "role" in grant ? setRevoking(grant) : setRevokingAssignment(grant)}/>
-        : <p role="status">{t(members.answer ? "organization.grants.unavailable" : "organization.loading")}</p>}
+        : !members.failure && <p role="status">{t(members.answer ? "organization.grants.unavailable" : "organization.loading")}</p>}
     </> : <>
     <Heading title={t("organization.roles.title")} lead={t("organization.roles.lead")}/>
     <Failure text={members.failure}/>
@@ -242,7 +248,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
       </div>
       <Failure text={assignments.failure}/>
       {!assignments.answer && !assignments.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
-      {assignments.answer && (assignments.answer.assignments.length === 0
+      {roleGrants && (roleGrants.length === 0
         ? <p className="ad-message">{t("organization.adminroles.assignments.none")}</p>
         : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.adminroles.assignments.title")}>
             <thead><tr>
@@ -251,7 +257,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
               <th>{t("organization.adminroles.scope")}</th>
               {canManageAdminRoles && <th><span className="og-hidden">{t("organization.actions")}</span></th>}
             </tr></thead>
-            <tbody>{assignments.answer.assignments.map((entry) => <tr key={entry.id}>
+            <tbody>{roleGrants.map((entry) => <tr key={entry.id}>
               <td>
                 <strong>{entry.principalName ?? entry.principalId}</strong>
                 {entry.principalEmail && <span className="og-reading">{entry.principalEmail}</span>}
@@ -471,15 +477,15 @@ function CustomRoleDialog({ role, privileges, onClose, onSaved }: {
         }).then(onSaved)}>
     <label className="og-field">
       {t("organization.name")}
-      <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required/>
+      <TextField value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required/>
     </label>
     <label className="og-field">
       {t("organization.description")}
-      <input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={400}/>
+      <TextField value={description} onChange={(e) => setDescription(e.target.value)} maxLength={400}/>
     </label>
     <label className="og-field">
       {t("organization.adminroles.filterPrivileges")}
-      <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("organization.adminroles.filterPrivilegesPlaceholder")}/>
+      <TextField type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("organization.adminroles.filterPrivilegesPlaceholder")}/>
     </label>
     <fieldset className="og-dept-fieldset">
       <legend>{t("organization.adminroles.selectedPrivileges", { count: selected.length })}</legend>
@@ -487,7 +493,7 @@ function CustomRoleDialog({ role, privileges, onClose, onSaved }: {
         {grouped.map(([mod, list]) => <div key={mod}>
           <p className="og-hint"><strong>{mod}</strong></p>
           {list.map((priv) => <label key={priv.id} className="og-check">
-            <input type="checkbox" checked={selected.includes(priv.id)} onChange={() => toggle(priv.id)}/>
+            <Checkbox checked={selected.includes(priv.id)} onChange={() => toggle(priv.id)}/>
             <span>
               <strong>{priv.name ?? priv.id}</strong> (<code>{priv.id}</code>)
               {priv.departmentScopable && <> <span className="og-dept-badge">{t("organization.adminroles.deptScopable")}</span></>}
@@ -577,7 +583,7 @@ function AssignAdminRoleDialog({ initialMember, roles, members, groups, departme
     <GrantRecipient members={members} groups={groups} fixed={initialMember} kind={principalKind} id={principalId}
       onKind={setPrincipalKind} onId={setPrincipalId}/>
     {(chosenRole?.allPrivileges || chosenRole?.privileges.some(id => id === adminPrivilegeIds.adminRolesManage || id === adminPrivilegeIds.adminScopesManage)) &&
-      <p className="og-hint">{t("organization.grants.includesDelegation")}</p>}
+      <p className="og-hint og-grant-notice">{t("organization.grants.includesDelegation")}</p>}
     <label className="og-field">
       {t("organization.adminroles.scope")}
       <SelectControl value={effectiveScopeKind} disabled={!chosenRole?.departmentScopable} onChange={(e) => setScopeKind(e.target.value as AdminRoleScopeKind)}>
@@ -585,7 +591,7 @@ function AssignAdminRoleDialog({ initialMember, roles, members, groups, departme
         {chosenRole?.departmentScopable && <option value="department">{t("organization.adminroles.specificDepartment")}</option>}
       </SelectControl>
     </label>
-    {!chosenRole?.departmentScopable && <p className="og-hint">{t("organization.adminroles.orgOnlyHint")}</p>}
+    {chosenRole && !chosenRole.departmentScopable && <p className="og-hint">{t("organization.adminroles.orgOnlyHint")}</p>}
     {effectiveScopeKind === "department" && <>
       <label className="og-field">
         {t("organization.adminscopes.department")}
@@ -595,7 +601,7 @@ function AssignAdminRoleDialog({ initialMember, roles, members, groups, departme
         </SelectControl>
       </label>
       <label className="og-check">
-        <input type="checkbox" checked={includeDescendants} onChange={(e) => setIncludeDescendants(e.target.checked)}/>
+        <Checkbox checked={includeDescendants} onChange={(e) => setIncludeDescendants(e.target.checked)}/>
         <span>{t("organization.departments.includeDescendants")}</span>
       </label>
     </>}
@@ -654,7 +660,7 @@ function AssignScopeDialog({ initialMember, catalog, members, groups, department
       </SelectControl>
     </label>
     <label className="og-check">
-      <input type="checkbox" checked={includeDescendants} disabled={!inScope(delegate, departmentId, true)}
+      <Checkbox checked={includeDescendants} disabled={!departmentId || !inScope(delegate, departmentId, true)}
         onChange={event => {
           const next = event.target.checked;
           setIncludeDescendants(next);
@@ -662,24 +668,24 @@ function AssignScopeDialog({ initialMember, catalog, members, groups, department
         }}/>
       <span>{t("organization.departments.includeDescendants")}</span>
     </label>
-    <fieldset className="og-dept-fieldset og-grant-privileges" disabled={!departmentId}>
+    {departmentId && <fieldset className="og-dept-fieldset og-grant-privileges">
       <legend>{t("organization.adminscopes.privileges")}</legend>
       <div className="og-dept-checklist">
         {offered.filter(priv => priv !== delegate).map((priv) => <label key={priv} className="og-check">
-          <input type="checkbox" checked={privileges.includes(priv)} onChange={() => togglePrivilege(priv)}/>
+          <Checkbox checked={privileges.includes(priv)} onChange={() => togglePrivilege(priv)}/>
           <span>{t(`organization.adminscopes.priv.${priv}`)}</span>
         </label>)}
       </div>
-    </fieldset>
-    {offered.includes(delegate) && <label className="og-check og-delegation">
-      <input type="checkbox" checked={selected.includes(delegate)} onChange={() => togglePrivilege(delegate)}/>
+    </fieldset>}
+    {departmentId && offered.includes(delegate) && <label className="og-check og-delegation">
+      <Checkbox checked={selected.includes(delegate)} onChange={() => togglePrivilege(delegate)}/>
       <span>{t("organization.grants.allow")}</span>
     </label>}
     {selected.includes(delegate) && <p className="og-hint">{t("organization.grants.delegateHint")}</p>}
     <details className="og-grant-label">
       <summary>{t("organization.grants.label")}</summary>
       <label className="og-field">
-        <input aria-label={t("organization.grants.label")} value={role} placeholder={t("organization.grants.departmentAdmin")}
+        <TextField aria-label={t("organization.grants.label")} value={role} placeholder={t("organization.grants.departmentAdmin")}
           onChange={event => setRole(event.target.value)} maxLength={80}/>
       </label>
     </details>

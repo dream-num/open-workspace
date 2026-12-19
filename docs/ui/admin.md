@@ -52,6 +52,12 @@ In Chrome at 1440 × 900 with the rail open, Drive settings use 1088 px of conte
 
 At 760 px of available content width or less, `.ad-records` tables keep their column headers for assistive technology and show the fields of each record together with 16 px padding. Visible field labels use the same translations as the headers. This applies to services, audit events, storage, file access, connectors, model configuration and other lists with row actions. See `tests/admin-layout.spec.ts` for checks with an open rail, a small phone, populated connector records and keyboard editing.
 
+### Directory and member grants
+
+The Members list keeps the Google Admin directory pattern of a combined identity cell, an inline primary action and a menu for account operations. The name and email use a 12 px gap from the portrait. The 32 px overflow trigger uses an 18 px symbol. Enter opens the menu and Escape returns focus to the same member. Recovery, suspension and departure keep their own confirmation dialogs.
+
+The member page uses the same 48 px portrait, 20 px name and 16 px section headings in both packs. The profile uses 20 px vertical and 24 px horizontal padding. Below 680 px of panel width the actions occupy individual rows. A delegated grant appears once, with its scope and the source of authority. Details disclose its privileges. The directory, grants, assignment dialogs, withdrawal and transfer are covered by the [management scenarios](../../tests/management.spec.ts).
+
 ### Reviewing members and events on a phone
 
 The panel width controls the layout when the navigation rail is open. At 680 px of available space or less, the organization actions follow the introduction. At 760 px or less, users, groups, direct and expanded group members, organizations, roles, queues and audit entries use stacked records. The title block takes its content height, and user actions wrap within the record. Access review moves the run button below the filters at 760 px and stacks the filters at 600 px. At a 768 px viewport the department introduction has 416 px available, up from 28 px. Queue names go above the waiting, running and failed counts.

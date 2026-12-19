@@ -52,7 +52,7 @@ export default function Workbench({ app, files, route }: AppPageProps) {
   return <PageSurface mode="workspace" app={app} className="wb-page" chrome={{ bodyClassName: "wb-body" }}
     barSearch={<SurfaceSearchBox label={t("workbench.search")} value={query} onChange={setQuery}/>}>
     {manage && session?.principal ? <Management key={JSON.stringify([sessionScope(session), enabled.management])}
-      me={session.principal.user.id} files={files} sources={enabled.management} query={query}/> :
+      me={session.principal.user.id} files={files} sources={enabled.management} query={query} clearQuery={() => setQuery("")}/> :
       <Dashboard key={JSON.stringify([sessionScope(session), enabled.areas])} areas={enabled.areas} files={files}
         query={query} secretary={configured && !!enabled.secretary} requests={enabled.management.includes("requests")}/>}
   </PageSurface>;

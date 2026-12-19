@@ -13,7 +13,13 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
-import { KeyRound, MailPlus, PenLine, RefreshCw, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { Button } from "@open-workspace/client-core/ui/Button";
+import { Chip } from "@open-workspace/client-core/ui/Chip";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
+import { Menu, type MenuEntry } from "@open-workspace/client-core/ui/Menu";
+import { Tabs } from "@open-workspace/client-core/ui/Tabs";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
+import { CircleCheck, CirclePause, Contact, EllipsisVertical, History, KeyRound, LogOut, MailPlus, PenLine, RefreshCw, UserMinus, UserPlus } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
@@ -283,26 +289,13 @@ export default function Users() {
     </Heading>
     <Failure text={members.failure || failure}/>
     {notice && <p className="og-info-banner" role="status">{notice}</p>}
-    {reader.administers && <div className="og-tabs" role="tablist" aria-label={t("organization.users.viewTabs")}>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "active"}
-        className={`ad-button${tab === "active" ? " primary" : ""}`}
-        onClick={() => setTab("active")}>
-        {t("organization.users.tabActive", { count: members.answer?.length ?? 0 })}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "former"}
-        className={`ad-button${tab === "former" ? " primary" : ""}`}
-        onClick={() => setTab("former")}>
-        {formerCount !== undefined
-          ? t("organization.users.tabFormerCount", { count: formerCount })
-          : t("organization.former.title")}
-      </button>
-    </div>}
+    {reader.administers && <Tabs value={tab} aria-label={t("organization.users.viewTabs")}
+      onValueChange={value => setTab(value === "former" ? "former" : "active")}
+      items={[
+        { value: "active", label: t("organization.users.tabActive", { count: members.answer?.length ?? 0 }) },
+        { value: "former", label: formerCount !== undefined
+          ? t("organization.users.tabFormerCount", { count: formerCount }) : t("organization.former.title") },
+      ]}/>}
     {tab === "former" && reader.administers ? <FormerMembersPanel
       onCountChange={setFormerCount}
       onRestored={() => {
@@ -352,26 +345,20 @@ export default function Users() {
     {!members.answer && !members.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
     {members.answer && <div className="og-users-toolbar">
       <div className="og-inline" role="group" aria-label={t("organization.users.filterByManager")}>
-        <button type="button" aria-pressed={memberFilter === "all"} className={`ad-button${memberFilter === "all" ? " primary" : ""}`} onClick={() => setMemberFilter("all")}>
+        <Chip selected={memberFilter === "all"} onClick={() => setMemberFilter("all")}>
           {t("organization.users.filterAll", { count: members.answer.length })}
-        </button>
-        <button type="button" aria-pressed={memberFilter === "no_manager"} className={`ad-button${memberFilter === "no_manager" ? " primary" : ""}`} onClick={() => setMemberFilter("no_manager")}>
+        </Chip>
+        <Chip selected={memberFilter === "no_manager"} onClick={() => setMemberFilter("no_manager")}>
           {t("organization.users.filterNoManager", { count: noManagerMembers.length })}
-        </button>
-        {own && reader.administers && pendingActivationMembers.length > 0 && (
-          <button
-            type="button"
-            aria-pressed={memberFilter === "pending_activation"}
-            className={`ad-button${memberFilter === "pending_activation" ? " primary" : ""}`}
-            onClick={() => setMemberFilter("pending_activation")}
-          >
+        </Chip>
+        {own && reader.administers && pendingActivationMembers.length > 0 &&
+          <Chip selected={memberFilter === "pending_activation"} onClick={() => setMemberFilter("pending_activation")}>
             {t("organization.users.filterPendingActivation", { count: pendingActivationMembers.length })}
-          </button>
-        )}
+          </Chip>}
       </div>
-      <input
+      <TextField
         type="search"
-        className="ad-input og-users-search"
+        className="og-users-search"
         aria-label={t("organization.users.searchLabel")}
         placeholder={t("organization.users.searchPlaceholder")}
         value={search}
@@ -382,7 +369,7 @@ export default function Users() {
       ? <p className="ad-message">{t("organization.users.noneMatching")}</p>
       : <div className="og-table-wrap"><table className="ad-table ad-records og-table og-users-table" aria-label={t("organization.users.title")}>
       <thead><tr>
-        <th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.role")}</th>
+        <th>{t("organization.name")}</th><th>{t("organization.role")}</th>
         <th>{t("organization.departments.manager")}</th>
         <th>{t("organization.status")}</th><th>{t("organization.joined")}</th>{reader.administers && <th><span className="og-hidden">{t("organization.actions")}</span></th>}
       </tr></thead>
@@ -395,19 +382,31 @@ export default function Users() {
         const userActivations = activationsByUser.get(member.userId) ?? [];
         const latestPendingCode = userActivations.find((entry) => entry.status === "pending");
         const latestActivation = userActivations[0];
+        const actions: MenuEntry[] = [];
+        if (reader.administers && !locked && !self) {
+          if (own && reader.administrator && !isPendingActivation) {
+            actions.push({ id: "recovery", icon: KeyRound, label: t("organization.users.recoveryLink"), onSelect: () => recover(member) });
+          }
+          const active = member.state === "active";
+          actions.push(
+            { id: "state", icon: active ? CirclePause : CircleCheck, label: t(active ? "organization.users.suspend" : "organization.users.reactivate"),
+              onSelect: () => change(member, { state: active ? "suspended" : "active" }) },
+            { id: "offboard", icon: LogOut, label: t("organization.users.markDeparted"), onSelect: () => setOffboarding(member) },
+            { id: "divider", separator: true },
+            { id: "remove", icon: UserMinus, label: t("organization.users.removeName", { name: member.name }), danger: true, onSelect: () => setRemoving(member) },
+          );
+        }
 
         return <tr key={member.userId} className={member.state === "suspended" ? "og-suspended" : undefined}>
           <td className="ad-record-title"><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
             <span><PersonName id={member.userId} entry={member}/>{self && <em>{t("organization.you")}</em>}
               {member.hiddenFromDirectory && <span className="ad-status og-suspended">{t("organization.users.hiddenBadge")}</span>}
-              {member.reading && <small className="og-reading">{member.reading}</small>}</span>
-            {(self || reader.administrator) && member.state === "active" && <button type="button" className="ad-button og-icon" title={t("organization.users.setReading")}
-              aria-label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}><PenLine size={16}/></button>}</span></td>
-          <td data-label={t("organization.email")}>{member.email ?? "—"}
-            {reader.holds(adminPrivilegeIds.adminRolesManage, adminPrivilegeIds.adminScopesManage) && member.role !== "guest" &&
-              <div><a className="og-link" href={`#/admin/p/console.roles/person/${encodeURIComponent(member.userId)}`}>{t("organization.grants.title")}</a></div>}
-            {reader.holds(adminPrivilegeIds.authorizationReviewRead) && member.state === "active" && <div><a className="og-link" href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(member.userId)}`}>{t("organization.groups.access")}</a></div>}
-          </td>
+              {member.reading && <small className="og-reading">{member.reading}</small>}
+              {member.email && <small className="og-reading">{member.email}</small>}</span>
+            {(self || reader.administrator) && member.state === "active" &&
+              <IconButton size="sm" icon={PenLine} title={t("organization.users.setReading")}
+                label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}/>}
+          </span></td>
           <td data-label={t("organization.role")}>{reader.administers && !locked
             ? <SelectControl className="ad-input og-select" aria-label={t("organization.roleOf", { name: member.name })} value={member.role}
               onChange={(event) => change(member, { role: event.target.value as WorkspaceRole })}>
@@ -415,11 +414,12 @@ export default function Users() {
             </SelectControl>
             : roleName(member.role)}</td>
           <td data-label={t("organization.departments.manager")}>
-            {manager
-              ? <PersonName id={manager.userId} entry={{ name: manager.name }}/>
-              : member.role === "guest"
-                ? "—"
-                : <span className="og-dept-badge">{t("organization.departments.noManager")}</span>}
+            <div className="og-manager-cell">
+              {manager ? <PersonName id={manager.userId} entry={{ name: manager.name }}/>
+                : member.role === "guest" ? "—" : <span className="ad-hint">{t("organization.departments.noManager")}</span>}
+              {reader.administers && member.state === "active" && member.role !== "guest" && !locked &&
+                <IconButton size="sm" icon={manager ? PenLine : UserPlus} label={t("organization.users.assignManager")} onClick={() => setAssigningManager(member)}/>}
+            </div>
           </td>
           <td className="ad-record-status">
             {isPendingActivation ? (
@@ -444,21 +444,15 @@ export default function Users() {
                 <KeyRound size={16}/>{t("organization.users.activationCode")}
               </button>
             )}
-            {member.state === "active" && member.role !== "guest" && !locked && (
-              <button type="button" className="ad-button" onClick={() => setAssigningManager(member)}>
-                {t("organization.users.assignManager")}
-              </button>
-            )}
-            {reader.administrator && <button type="button" className="ad-button" onClick={() => setProfiling(member)}>{t("organization.users.directoryProfile")}</button>}
-            {!locked && !self && <>
-            <button type="button" className="ad-button" onClick={() => change(member, { state: member.state === "active" ? "suspended" : "active" })}>
-              {member.state === "active" ? t("organization.users.suspend") : t("organization.users.reactivate")}</button>
-            <button type="button" className="ad-button" onClick={() => setOffboarding(member)}>
-              {t("organization.users.markDeparted")}</button>
-            {own && reader.administrator && !isPendingActivation && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
-            <button type="button" className="ad-button og-icon" aria-label={t("organization.users.removeName", { name: member.name })}
-              title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={16}/></button>
-          </>}</div></td>}
+            {reader.holds(adminPrivilegeIds.adminRolesManage, adminPrivilegeIds.adminScopesManage) && member.role !== "guest" &&
+              <Button size="sm" variant="text" href={`#/admin/p/console.roles/person/${encodeURIComponent(member.userId)}`}>{t("organization.grants.title")}</Button>}
+            {reader.holds(adminPrivilegeIds.authorizationReviewRead) && member.state === "active" &&
+              <IconButton size="sm" icon={History} label={t("organization.groups.access")}
+                href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(member.userId)}`}/>}
+            {reader.administrator && <IconButton size="sm" icon={Contact} label={t("organization.users.directoryProfile")} onClick={() => setProfiling(member)}/>}
+            {actions.length > 0 && <Menu trigger={<EllipsisVertical size={18} aria-hidden/>} triggerClassName="og-member-actions"
+              triggerLabel={t("organization.users.moreActions", { name: member.name })} entries={actions}/>}
+          </div></td>}
         </tr>;
       })}</tbody>
     </table></div>)}
@@ -726,7 +720,7 @@ function Reading({ member, self, onClose, onDone }: { member: Member; self: bool
 function Remove({ mayTransfer, member, members, onClose, onDone }: { mayTransfer: boolean; member: Member; members: Member[]; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const [transfer, setTransfer] = useState(mayTransfer);
-  const handover = useHandover(member, transfer);
+  const handover = useHandover(member, { transferring: transfer });
   const [successor, setSuccessor] = useState("");
   const others = members.filter((candidate) => candidate.userId !== member.userId && candidate.state === "active" && candidate.role !== "guest");
   const [handed, setHanded] = useState<{ files: number; drives: number; kept: number; more: number }>();

@@ -1,9 +1,13 @@
 // Workbench's messages in English, their source (ICU MessageFormat).
 export default {
+  "workbench.manage.reset": "Clear filters",
+  "workbench.manage.openGroups": "Browse groups",
+  "workbench.manage.openProjects": "Browse projects",
   "workbench.manage.title": "My responsibilities",
   "workbench.manage.resources": "Resources I manage",
-  "workbench.manage.hint": "Open a resource to manage it in its app.",
-  "workbench.manage.all": "All",
+  "workbench.manage.filter": "Filter by app",
+  "workbench.manage.appCount": "{app} ({count, number})",
+  "workbench.manage.all": "All apps",
   "workbench.manage.agents": "Shared agents",
   "workbench.manage.groups": "Groups",
   "workbench.manage.chat": "Group chats",

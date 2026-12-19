@@ -1,9 +1,13 @@
 // Workbench's messages in Simplified Chinese.
 export default {
+  "workbench.manage.reset": "清除筛选",
+  "workbench.manage.openGroups": "浏览群组",
+  "workbench.manage.openProjects": "浏览项目",
   "workbench.manage.title": "管理职责",
   "workbench.manage.resources": "我管理的资源",
-  "workbench.manage.hint": "选择资源，进入对应应用管理",
-  "workbench.manage.all": "全部",
+  "workbench.manage.filter": "按应用筛选",
+  "workbench.manage.appCount": "{app}（{count, number}）",
+  "workbench.manage.all": "全部应用",
   "workbench.manage.agents": "公共智能体",
   "workbench.manage.groups": "群组",
   "workbench.manage.chat": "群聊",

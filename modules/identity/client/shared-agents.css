@@ -1,3 +1,5 @@
+/* Let the shared account page reach its two-column layout without widening personal settings. */
+.ca-page.ma-page:has(> .id-shared) { width: 100%; max-width: 72rem; padding-inline: clamp(1rem, 3vw, 2rem); }
 .id-shared {
   container: shared-agents / inline-size;
   display: grid;
@@ -71,7 +73,7 @@
 .id-shared-state { padding-top: .75rem; border-top: 1px solid var(--ow-color-outline-variant); }
 .id-shared-person { min-width: 0; }
 .id-shared-person > div { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
-.id-shared :is(label > input,textarea,input[type=search]) {
+.id-shared textarea {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -81,8 +83,8 @@
   background: var(--ow-color-surface);
   border: 1px solid var(--ow-color-outline);
   border-radius: var(--ow-radius-8);
+  resize: vertical;
 }
-.id-shared textarea { resize: vertical; }
 .id-shared-tools input { flex: 1 1 12rem; max-width: 30rem; }
 .id-shared-block fieldset > button { justify-self: start; }
 .id-shared [role=alert] { color: var(--ow-color-error); }

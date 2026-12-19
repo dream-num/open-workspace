@@ -20,7 +20,15 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-users-table td.og-row-actions { white-space: normal; }
 .og-users-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
 .og-users-table .og-users-actions .ad-button { height: var(--ow-control-height-32); padding-inline: 12px; font-size: var(--ow-font-size-13); }
-.og-users-table .og-users-actions .ad-button.og-icon { width: 32px; padding: 0; }
+.og-users-table .og-users-actions { gap: 2px; }
+.og-users-table .og-reading { margin-top: 2px; }
+.og-manager-cell { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.og-users-table .og-member-actions {
+  display: inline-grid; place-items: center; border: 0; padding: 0; cursor: pointer;
+  width: var(--ow-control-height-32); height: var(--ow-control-height-32);
+  color: var(--ow-color-on-surface-variant); border-radius: var(--ow-radius-full); background: transparent;
+}
+.og-users-table .og-member-actions:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--ow-color-surface-tonal); }
 .og-person { display: inline-flex; align-items: center; gap: 12px; white-space: nowrap; }
 .og-person em { margin-inline-start: 8px; font-style: normal; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
 .og-suspended td { color: var(--ow-color-on-surface-muted); }
@@ -84,7 +92,7 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
   .og-heading > div:first-child { flex: none; width: 100%; }
   .og-heading .ad-lead { margin: 0; }
   .og-heading-actions { max-width: 100%; }
-  .og-heading-actions .ad-button, .og-tabs .ad-button { height: var(--ow-control-height-40); }
+  .og-heading-actions .ad-button { height: var(--ow-control-height-40); }
 }
 @container admin-content (max-width: 760px) {
   .og-roles .og-role-holders { color: var(--ow-color-on-surface-variant); }
@@ -99,7 +107,7 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
   }
   .og-users-table.ad-records {
     .og-person { gap: 8px; }
-    .og-person .og-icon { flex: none; }
+    .og-member-actions { width: var(--ow-control-height-40); height: var(--ow-control-height-40); }
     .og-joined { white-space: normal; }
     .og-select { width: auto; min-width: 100px; height: var(--ow-control-height-40); }
   }
@@ -403,7 +411,6 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 }
 
 /* Directory › Users › Former members archive (OFF1). */
-.og-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ow-control-gap-inline); margin-block: 12px 16px; }
 .og-former-section { min-width: 0; }
 .og-former-policy {
   display: flex;
@@ -461,7 +468,8 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
   margin-block: 8px 4px;
 }
 .og-users-toolbar .og-inline { margin: 0; }
-.og-users-search { flex: 0 1 260px; min-width: 180px; height: var(--ow-control-height-default); }
+.og-seat-banner { margin-block-start: 16px; }
+.og-users-search { flex: 0 1 320px; min-width: min(180px, 100%); }
 .og-section-head { display: flex; align-items: center; gap: 8px; }
 .og-section-head h2 { display: inline-flex; align-items: center; gap: 8px; }
 .og-count-pill {

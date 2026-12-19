@@ -257,13 +257,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a configu
   await t.waitFor(async () => assert.ok((await search("Amberite")).some((p: { resource: { id: string } }) => p.resource.id === plain)), { timeout: 20000 });
   assert.equal(submitted, submissions + 1, "only the terminal operation is replaced");
 
+  // Changing the privacy policy reindexes every source. On embedded SQLite,
+  // continuous search requests keep the worker at its foreground limit.
+  // Leave an idle window between probes while keeping the same deadline.
+  const policyWait = { timeout: 20_000, interval: engine === "sqlite" ? 1_500 : 50 };
   const protectedCount = submitted;
   await ok("admin.setting.change", { key: "models.policy.privateData", value: ["files"], expectedVersion: 0 });
   assert.deepEqual(await ok("knowledge.ocr.test"), { state: "unavailable" });
   assert.deepEqual(await search("Amberite"), []);
   const local = await uploadPdf("Private policy scan.pdf", knowledgePdf());
-  await t.waitFor(async () => assert.ok((await search("February")).some((p: { resource: { id: string } }) => p.resource.id === local)), { timeout: 20000 });
+  await t.waitFor(async () => assert.ok((await search("February")).some((p: { resource: { id: string } }) => p.resource.id === local)), policyWait);
   assert.equal(submitted, protectedCount, "selectable PDF text stays available without sending the original");
   await ok("admin.setting.change", { key: "models.policy.privateData", value: [], expectedVersion: 1 });
-  await t.waitFor(async () => assert.ok((await search("Amberite")).some((p: { resource: { id: string } }) => p.resource.id === local)), { timeout: 20000 });
+  await t.waitFor(async () => assert.ok((await search("Amberite")).some((p: { resource: { id: string } }) => p.resource.id === local)), policyWait);
 });

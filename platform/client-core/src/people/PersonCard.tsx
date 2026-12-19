@@ -37,7 +37,8 @@ export function PersonCard({ card, onOpenPerson, limited }: { limited?: boolean;
   const t = useT();
   const locale = useLocale();
   // Use the confirmed session on first paint so an extra row cannot move a hovered name.
-  const session = useSession() ?? currentSession();
+  const active = useSession(!limited);
+  const session = limited ? undefined : active ?? currentSession();
   const servicesOff = session?.servicesOff;
   const [stack, setStack] = useState<Detail[]>([]);
   const detail = stack.at(-1);
@@ -396,7 +397,9 @@ interface PersonNameProps {
 }
 
 export function PersonName(props: PersonNameProps) {
-  const scope = sessionScope(useSession() ?? currentSession());
+  // A public booking page only publishes a host name. Never start a workspace session for it.
+  const active = useSession(Boolean(props.id));
+  const scope = props.id ? sessionScope(active ?? currentSession()) : "";
   return <PersonTrigger key={JSON.stringify([scope, props.id])} {...props}/>;
 }
 

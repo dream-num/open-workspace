@@ -80,6 +80,9 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await preview.goto(url);
     expect((await (await published).allHeaders()).cookie).toBeUndefined();
     await expect(preview.getByRole("heading", { name: "Office hours" })).toBeVisible();
+    await preview.locator(".cb-public header .pc-trigger").hover();
+    await expect(preview.locator(".pc-popup")).toBeVisible();
+    await preview.keyboard.press("Escape");
     expect(privateReads).toEqual([]);
     const session = preview.waitForRequest(request => new URL(request.url()).pathname === "/workspace-api/session");
     await preview.evaluate(() => { location.hash = "#/calendar"; });

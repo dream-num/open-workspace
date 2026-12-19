@@ -8,7 +8,7 @@ export function Avatar({ entry, size = 32 }: { entry: { id?: string; name: strin
   const departed = entry.memberState === "departed" || entry.memberState === "erased";
   const erased = entry.memberState === "erased";
   const first = [...(entry.name.trim() || "?")][0].toLocaleUpperCase();
-  if (entry.kind === "person" && !departed && (!entry.source || entry.source === "directory")) {
+  if (entry.kind === "person" && entry.id && !departed && (!entry.source || entry.source === "directory")) {
     return <PersonAvatar user={entry} size={size} className="pp-avatar person"/>;
   }
   if (!erased && entry.picture) {

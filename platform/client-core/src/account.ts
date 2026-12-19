@@ -113,16 +113,17 @@ if (typeof window !== "undefined") {
 }
 
 /** The session, kept current: `undefined` while asking, `null` without a server. */
-export function useSession() {
+export function useSession(enabled = true) {
   const [who, setWho] = useState<Session | null>();
   useEffect(() => {
+    if (!enabled) return;
     let live = true;
     const ask = () => void session().then((answer) => { if (live) setWho(answer ?? null); });
     ask();
     listeners.add(ask);
     return () => { live = false; listeners.delete(ask); };
-  }, []);
-  return who;
+  }, [enabled]);
+  return enabled ? who : undefined;
 }
 
 /** Use the confirmed policy on first paint to avoid fetching portraits in initials-only workspaces. */

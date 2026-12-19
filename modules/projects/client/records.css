@@ -11,27 +11,10 @@
   display: flex; align-items: center; gap: 12px; height: var(--ow-control-height-44);
   color: var(--ow-color-on-surface-variant); text-align: start; font-weight: var(--ow-font-weight-medium);
 }
-.dc-nav button:not(.dc-create):not(.dc-active):hover,
+.dc-nav button:not(.dc-active):hover,
 .dc-panel button:not(.dc-primary):not(.dc-danger):hover,
 .dc-modal button:not(.dc-primary):not(.dc-danger):hover {
   background: var(--ow-color-state-hover);
-}
-.dc-nav .dc-create {
-  background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container);
-  align-self: flex-start; border-radius: var(--ow-radius-16); margin: 8px 0 8px;
-  height: var(--ow-control-height-56); padding-inline: 20px; font-weight: var(--ow-font-weight-medium);
-}
-.dc-nav .dc-create:hover { background: var(--ow-color-secondary-container); box-shadow: var(--ow-elevation-control); }
-.dc-nav .dc-goal-cta {
-  align-self: flex-start; border-radius: var(--ow-radius-12); margin: 0 0 16px;
-  height: 38px; padding-inline: 16px; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium);
-  border: 1px solid var(--ow-color-outline-variant) !important;
-  background: var(--ow-color-surface) !important;
-  color: var(--ow-color-primary) !important;
-}
-.dc-nav .dc-goal-cta:hover {
-  border-color: var(--ow-color-primary) !important;
-  background: var(--ow-color-surface-tonal) !important;
 }
 .dc-nav .dc-active { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .dc-badge-count {
@@ -184,7 +167,6 @@
 .dc-modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--ow-color-outline-variant); }
 .dc-modal .dc-icon-btn { display: inline-grid; place-items: center; width: 36px; height: var(--ow-control-height-36); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
 .dc-details-summary { cursor: pointer; font-size: var(--ow-font-size-13); color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
-.dc-pinned-preview { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); font-size: var(--ow-font-size-13); }
 
 /* BP89 Evidence assertions, stances, lineage grouping, and decision anchor highlight */
 .dc-assertion-stated { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
@@ -362,7 +344,7 @@
 @media (max-width: 860px) {
   .dc-layout { grid-template-columns: minmax(0, 1fr); padding: 4px 10px 16px; }
   .dc-nav { flex-direction: row; overflow-x: auto; align-items: center; padding-block: 4px; }
-  .dc-nav button { flex: none; white-space: nowrap; }
+  .dc-nav button { flex: none; gap: 8px; padding-inline: 12px; white-space: nowrap; }
   .dc-overview { margin-block-end: 16px; }
   .dc-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .dc-metric { padding: 12px; gap: 6px; align-items: center; }
@@ -370,7 +352,6 @@
   .dc-metric > strong { font-size: var(--ow-font-size-20); }
   .dc-metric > svg { display: none; }
   .dc-detail-tabs { border-radius: var(--ow-radius-16); }
-  .dc-nav .dc-create, .dc-nav .dc-goal-cta { align-self: center; margin: 0; height: var(--ow-control-height-44); }
   .dc-detail-grid { grid-template-columns: 1fr; }
 }
 

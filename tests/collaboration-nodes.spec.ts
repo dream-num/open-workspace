@@ -2,15 +2,15 @@ import { expect, test } from "@playwright/test";
 
 /*
  * Collaboration on several machines in Admin (N4; docs/design/cluster.md, section 6). The test server runs alone with
- * the bus in memory, so Admin › Apps › Office import and export says collaboration runs on one machine and needs
+ * the bus in memory, so Admin › Apps › Univer Office settings says collaboration runs on one machine and needs
  * nothing more, with what the Univer license allows, and draws the module's own settings under it. Several machines
  * sharing sessions through the bus, refused sessions while it is down (CL-06) and a machine stopped while people edit
  * (CL-01) are apps/api/src/collaboration-nodes.test.ts's, on both databases.
  */
 
-test("Admin › Apps › Office import and export says how collaboration runs across machines, above the module's settings", async ({ page }) => {
+test("Admin › Apps › Univer Office settings says how collaboration runs across machines, above the module's settings", async ({ page }) => {
   await page.goto("/#/admin/p/exchange.settings");
-  await expect(page.getByRole("heading", { name: "Office import and export", exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Univer Office settings", exact: true, level: 1 })).toBeVisible();
   const row = page.locator(".ad-setting").filter({ has: page.getByRole("heading", { name: "Collaboration on several machines", exact: true }) });
   await expect(row).toContainText("One machine");
   await expect(row).toContainText("Collaboration runs on this machine alone, so it needs nothing more.");
@@ -33,5 +33,5 @@ test("Admin › Apps › Office import and export says how collaboration runs ac
 
   // The console lists the module once, under its page's name.
   await page.goto("/#/admin");
-  await expect(page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Office import and export", exact: true, includeHidden: true })).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Univer Office settings", exact: true, includeHidden: true })).toHaveCount(1);
 });

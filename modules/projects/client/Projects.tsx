@@ -29,7 +29,7 @@ export default function Projects(props: AppPageProps) {
   const session = useSession();
   const [, view, id] = route.split("?")[0].split("/").filter(Boolean);
   const params = new URLSearchParams(route.split("?")[1]);
-  if ((view && view !== "p") || params.has("new") || params.has("decision")) return <Records {...props}/>;
+  if ((view && view !== "p") || params.has("decision")) return <Records {...props}/>;
   const currentUserId = identity.snapshot?.userId ?? session?.principal?.user.id;
   const workspaceId = identity.snapshot?.workspaceId ?? session?.principal?.workspace?.id;
   return <PageSurface mode="workspace" app={app} className="ph prj-page" chrome={{ bodyClassName: "prj-layout" }}>

@@ -82,12 +82,12 @@ test("ADR 0122: Scoped project policy, shared Project access, advisor mismatch, 
       text: `Discussion note ${stamp}: customer asked for 15% discount on Q4 quote.`,
     });
 
-    // A scoped initiator can start from Chat before collecting for any goal.
+    // Initiation rights do not expose standalone decisions in Chat.
     await visit(ada, `#/chat/c/${room.id}`);
     const ownerMessage = ada.getByRole("log", { name: "Messages" }).locator(`[id="message-${chatMsg.id}"]`);
     await ownerMessage.locator("[data-message-content]").hover();
     await ownerMessage.getByRole("button", { name: "More options" }).click();
-    await expect(ownerMessage.getByTestId("chat-make-decision")).toBeVisible();
+    await expect(ownerMessage.getByTestId("chat-make-decision")).toHaveCount(0);
     await expect(ownerMessage.getByTestId("chat-use-as-evidence")).toHaveCount(0);
     await expect(ownerMessage.getByTestId("chat-propose-for-decision")).toHaveCount(0);
     await ada.keyboard.press("Escape");
@@ -207,7 +207,7 @@ test("ADR 0122: Scoped project policy, shared Project access, advisor mismatch, 
     await graceMsgAfter.locator("[data-message-content]").hover();
     await graceMsgAfter.getByRole("button", { name: "More options" }).click();
     await expect(graceMsgAfter.getByTestId("chat-use-as-evidence")).toContainText("Add to project");
-    await expect(graceMsgAfter.getByTestId("chat-make-decision")).toBeVisible();
+    await expect(graceMsgAfter.getByTestId("chat-make-decision")).toHaveCount(0);
     await expect(graceMsgAfter.getByTestId("chat-propose-for-decision")).toHaveCount(0);
     await test.info().attach("round2-decider", { body: await grace.screenshot({ animations: "disabled" }), contentType: "image/png" });
 

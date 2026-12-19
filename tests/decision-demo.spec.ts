@@ -7,7 +7,7 @@ import { SERVER, startEmpty } from "./support/workspace";
  * Walks the complete decision lifecycle in real Chrome against a fresh production build with zero
  * external accounts (supports both SQLite default and `WORKSPACE_TEST_DATABASE_URL` PostgreSQL):
  *   1. Notice & Prepare: Seed prior standing & one-off discount precedents; create
- *      "Customer discount — Acme Q4 renewal" in Decisions UI and add options.
+ *      an existing Acme renewal record and add options in Projects.
  *   2. Discuss & Decide: Attach evidence, set decision deadline, and record choice
  *      "85% (15% discount, annual prepay)" with explicit rationale in the UI.
  *   3. Carry Out: Record confirmed business outcome (`completed_in_business_terms`) and verify
@@ -55,17 +55,17 @@ test("BP82 RD.5: Full 6-stage decision trace demo in Chrome (precedents, evidenc
   });
 
   // -------------------------------------------------------------------------
-  // Stage 1 & 2 (Notice & Prepare): Create "Customer discount — Acme Q4 renewal" in Decisions UI
+  // Stage 1 & 2 (Notice & Prepare): Open an existing renewal from Projects
   // -------------------------------------------------------------------------
+  const renewal = await api<{ id: string }>("projects.decision.create", {
+    question: "Customer discount — Acme Q4 renewal",
+  });
   await page.goto("/#/projects");
   await page.getByRole("link", { name: "Approval and outcome records", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "All decisions" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "All records" })).toBeVisible({ timeout: 30_000 });
 
-  await page.getByTestId("decisions-new-btn").click();
-  const newDialog = page.getByTestId("decisions-new-dialog");
-  await expect(newDialog).toBeVisible();
-  await newDialog.getByTestId("decisions-new-question").fill("Customer discount — Acme Q4 renewal");
-  await newDialog.getByTestId("decisions-new-submit").click();
+  await expect(page.getByRole("button", { name: "New decision" })).toHaveCount(0);
+  await page.getByTestId(`decision-card-${renewal.id}`).getByRole("link").click();
 
   await expect(page.getByTestId("decision-detail")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "Customer discount — Acme Q4 renewal", level: 1 })).toBeVisible();

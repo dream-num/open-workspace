@@ -256,9 +256,6 @@ export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, re
   );
   const projectIdentity = useProjectIdentity({ type: ["chat", "conversation"].join("."), id });
   const projectsCoreEnabled = useFeatureSuite(FEATURE_SUITES.projectsCore) && projectIdentity.loaded && !!projectIdentity.snapshot;
-  // An open workspace policy alone does not put decision actions on every message.
-  const canMarkDecision = projectsCoreEnabled && (projectIdentity.hasActiveDeciderIdentity
-    || (projectIdentity.initiationPolicyMode === "scoped" && projectIdentity.canInitiateGoal));
   // Existing proposals are visible to authorized readers even when they collect no project materials.
   const projectsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.projectsGovernance) && projectsCoreEnabled;
   const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
@@ -1209,27 +1206,6 @@ export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, re
         showToast(t("chat.addedToTasks"));
       }, (failure) => setError(errorText(failure))),
     } : {}),
-    ...(canMarkDecision
-      ? {
-          makeDecision: (entry: ChatMessage) => {
-            const params = new URLSearchParams();
-            params.set("new", "1");
-            params.set("sourceKind", "chat_thread");
-            params.set("conversationId", id);
-            params.set("messageId", entry.id);
-            if (entry.thread) params.set("threadId", entry.thread);
-            const snippet = (entry.text ?? "").trim().replace(/\s+/g, " ");
-            params.set("title", snippet ? snippet.slice(0, 140) : name);
-            if (snippet) params.set("question", snippet.slice(0, 240));
-            const participantIds = [...new Set([
-              ...(view?.people.map((person) => person.id) ?? []),
-              ...(entry.sender.kind === "person" ? [entry.sender.id] : []),
-            ])].filter(Boolean);
-            if (participantIds.length) params.set("participants", participantIds.join(","));
-            location.hash = `#/projects?${params.toString()}`;
-          },
-        }
-      : {}),
     ...(evidencePickerReady && projectsCoreEnabled && projectIdentity.hasActiveCollectorIdentity
       ? {
           useAsEvidence: (entry: ChatMessage) => {

@@ -12,6 +12,12 @@ Use [Projects](../../modules/projects/README.md) as the sole application for org
 
 Preserve file versions when linked. Migrations 862–864 keep existing references, settings, grants and suite overrides. A previous reference without a stored copy remains a reference. Linking that same revision again with export access preserves it under its original binding ID. Both original and current source custodians and shared drives participate in retention checks. Ordinary retrieval still requires current source rights. Record event changes once through Calendar and Knowledge. Allow a report or approval time to select historical data without an additional confirmation step.
 
+## Project entry points
+
+The owner retired the standalone decision composer in Projects and Chat. This supersedes the manual composer and Chat action in DEC-BP-006 and the corresponding step in DEC-BP-AT-09a. Project participants start approvals from the project and can still link evidence from Chat. The register keeps the original sources, options, rationale and permissions of existing records. Programmatic record creation and the approval routing service remain available.
+
+Admin lists the project creation policy. Existing authorized links to decision rights and type configuration retain their suite and privilege checks. Keeping these links allows administrators to maintain policies that still apply to saved records.
+
 ## Consequences
 
 Existing workspace data and its identifiers survive. Tools use the `projects` namespace, including `projects.project.create` and `projects.material.read`. Program callers and pre-release integrations must update old capability IDs. The original authorization, retention and legal hold rules continue to govern access and deletion. A historical project offers a checklist and references. Its permissions stay with the original project.

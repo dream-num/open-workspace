@@ -15,7 +15,6 @@ import {
   type DecisionReversibility,
   type DecisionRightsSubject,
   type DecisionScope,
-  type DecisionSource,
   type DecisionSourcePath,
   type DecisionState,
   type DecisionTimeFields,
@@ -230,40 +229,6 @@ export interface ResolvedDecisionRightsView {
   explanation: string;
 }
 
-export interface CreateDecisionInput {
-  question: string;
-  typeId?: string;
-  state?: "open" | "preparing" | "ready";
-  ownerId?: string;
-  deciderIds?: string[];
-  consultedIds?: string[];
-  informedIds?: string[];
-  deadlineAt?: string;
-  scope?: DecisionScope;
-  reversibility?: DecisionReversibility;
-  departmentId?: string;
-  projectId?: string;
-  sensitivityLabelId?: string;
-  expectedOutcome?: string;
-  time?: DecisionTimeFields;
-  source?: Partial<DecisionSource>;
-  options?: DecisionProposalOption[];
-  materials?: Array<{
-    kind: DecisionMaterialKind;
-    title: string;
-    pinned?: PinnedAnchor;
-    knownAt?: string;
-    sourceResourceType?: string;
-    sourceResourceId?: string;
-    externalRecord?: ExternalRecordReference;
-    sourcePath?: DecisionSourcePath;
-    stale?: boolean;
-    driftSummary?: string;
-  }>;
-  dependsOnIds?: string[];
-  fields?: Record<string, unknown>;
-}
-
 export const recordsApi = {
   types: () => callCapability<{ types: { id: string; slug: string; name: string }[] }>(DECISION_CAPABILITIES.typeList, {}),
   overview: () => callCapability<{ projects: DecisionProjectCounts[] }>(DECISION_CAPABILITIES.decisionList, { overviewOnly: true }),
@@ -282,9 +247,6 @@ export const recordsApi = {
   } = {}) => callCapability<{ decisions: DecisionRecord[]; nextCursor?: string }>(DECISION_CAPABILITIES.decisionList, input),
 
   get: (id: string) => callCapability<DecisionRecord>(DECISION_CAPABILITIES.decisionGet, { id }),
-
-  create: (input: CreateDecisionInput) =>
-    callCapability<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, input),
 
   update: (input: {
     id: string;

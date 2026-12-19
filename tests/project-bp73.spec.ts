@@ -3,17 +3,16 @@ import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "
 
 /*
  * BP73 — The Decision Object, Its Sources & Three Accumulation Paths (Part Z.1, Z.2, Z.13, Z.14;
- * DEC-BP-AT-01, DEC-BP-AT-09, DEC-BP-AT-09a).
+ * DEC-BP-AT-01, DEC-BP-AT-09, and the record paths retained by ADR 0122).
  *
  * Exercises the Decisions UI in Chrome in model-free mode:
  * - Decisions page loads cleanly with the Z.14 no-model notice linking to AI models and MCP setup,
  *   and zero empty or disabled AI controls.
  * - Notifications inbox links to Decisions.
- * - Quick "New decision" draft requires only a question -> add option -> update option to v2
+ * - Existing record -> add option -> update option to v2
  *   (immutable version history) -> decide with rationale -> reopen (reopenCount = 1).
- * - Chat "Make this a decision" on a real message opens the quick draft with the chat thread
- *   pinned as material and thread participants populated, creating a decision with pinned material.
- * - Structured approval source registers a decision visible with the Structured source badge.
+ * - Chat messages no longer open standalone decisions.
+ * - A member starts an approval from a project and sees its pending status.
  * - Outside agent over OAuth creates a decision and AI-labelled brief/recommendation; human confirms.
  */
 
@@ -77,7 +76,7 @@ test("the decision dashboard opens a project queue with only the caller's visibl
   await expect(ada.getByTestId(`decision-card-${assigned.id}`)).toBeVisible();
   const queueUrl = ada.url();
   await ada.getByTestId(`decision-card-${assigned.id}`).getByRole("link").click();
-  await ada.getByRole("button", { name: "Back to decisions", exact: true }).click();
+  await ada.getByRole("button", { name: "Back to records", exact: true }).click();
   await expect(ada).toHaveURL(queueUrl);
   await expect(ada.getByTestId(`decision-card-${assigned.id}`)).toBeVisible();
 });
@@ -105,7 +104,7 @@ test("the decision secretary receives the open decision by reference under the r
   expect(hidden.contentRefs).toEqual([]);
 });
 
-test("BP73: Decisions inbox, no-model notice without empty AI controls, quick draft, option versions, Chat Make this a decision, structured approval, and outside-agent MCP path", async ({ browser }) => {
+test("BP73: Decisions inbox, no-model notice without empty AI controls, existing records, option versions, Chat menu, structured approval, and outside-agent MCP path", async ({ browser }) => {
   const [hedy, ada, grace] = accounts;
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
@@ -140,13 +139,24 @@ test("BP73: Decisions inbox, no-model notice without empty AI controls, quick dr
   await expect(notice.getByRole("link", { name: "Connect an agent over MCP" })).toHaveAttribute("href", "#/connect");
   await expect(ada.getByRole("button", { name: /Generate brief|Ask AI|Ask the secretary/i })).toHaveCount(0);
 
-  // 3. Quick "New decision" draft (question-only) -> add option -> update option to v2 -> decide -> reopen
+  // 3. Old creation links no longer open a draft. Existing records still have their options and history.
+  await expect(ada.getByRole("button", { name: "New decision" })).toHaveCount(0);
   const manualQuestion = `Select Q2 observability vendor ${stamp}`;
-  await ada.getByTestId("decisions-new-btn").click();
-  const dialog = ada.getByTestId("decisions-new-dialog");
-  await expect(dialog).toBeVisible();
-  await dialog.getByTestId("decisions-new-question").fill(manualQuestion);
-  await dialog.getByTestId("decisions-new-submit").click();
+  const record = await call<{ id: string }>(ada, "projects.decision.create", { question: manualQuestion });
+  await visit(ada, "#/projects/records?new=1");
+  await expect(ada.getByTestId("decision-overview")).toBeVisible();
+  await expect(ada.getByTestId("decisions-new-dialog")).toHaveCount(0);
+  await ada.setViewportSize({ width: 320, height: 844 });
+  // Chrome rounds the scroll offset to whole pixels. The label must fit completely.
+  const selected = ada.locator(".dc-nav .dc-active");
+  await expect(selected.locator("span")).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => selected.evaluate(button => {
+    const bounds = button.parentElement!.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return Math.max(bounds.left - rect.left, rect.right - bounds.right);
+  })).toBeLessThanOrEqual(1);
+  await ada.setViewportSize({ width: 1440, height: 900 });
+  await ada.getByTestId(`decision-card-${record.id}`).getByRole("link").click();
 
   await expect(ada.getByTestId("decision-detail")).toBeVisible();
   await expect(ada.getByRole("heading", { name: manualQuestion, level: 1 })).toBeVisible();
@@ -183,7 +193,7 @@ test("BP73: Decisions inbox, no-model notice without empty AI controls, quick dr
   await expect(ada.getByTestId("decision-state-badge")).toHaveText("Open");
   await expect(ada.getByTestId("decision-detail")).toContainText("Reopened 1×");
 
-  // 4. Chat "Make this a decision" pins the chat thread and populates participants
+  // 4. Check the message menu even with an active project
   const room = await call<{ id: string }>(ada, "chat.conversation.create", {
     kind: "space",
     name: `Release Council ${stamp}`,
@@ -201,21 +211,14 @@ test("BP73: Decisions inbox, no-model notice without empty AI controls, quick dr
     await expect(msgArticle).toBeVisible();
     await msgArticle.locator("[data-message-content]").hover();
     await msgArticle.getByRole("button", { name: "More options" }).click();
-    await msgArticle.getByTestId("chat-make-decision").click();
+    await expect(msgArticle.getByTestId("chat-use-as-evidence")).toBeVisible();
+    await expect(msgArticle.getByTestId("chat-make-decision")).toHaveCount(0);
+    await ada.keyboard.press("Escape");
   } finally {
     await call(ada, "projects.project.archive", { projectId: chatGoal.id, note: "Chat entry verified" });
   }
-  const chatDialog = ada.getByTestId("decisions-new-dialog");
-  await expect(chatDialog).toBeVisible();
-  await expect(chatDialog.getByTestId("decisions-chat-prefill")).toContainText("Pinned from Chat:");
-  await expect(chatDialog.getByTestId("decisions-chat-prefill")).toContainText("2 participants from thread");
-  await chatDialog.getByTestId("decisions-new-submit").click();
 
-  await expect(ada.getByTestId("decision-detail")).toBeVisible();
-  await expect(ada.getByTestId("decision-detail")).toContainText(chatMsgText);
-  await expect(ada.locator('[data-testid^="decision-material-"]').first()).toContainText("Chat message");
-
-  // 5. Structured approval registers a decision visible with Structured source badge
+  // 5. Launch a structured approval in Projects without leaving an active project on the account.
   const tmpl = await call<{ id: string }>(hedy, "approvals.template.create", {
     slug: `expense-bp73-${stamp}`,
     name: `Expense BP73 ${stamp}`,
@@ -227,11 +230,20 @@ test("BP73: Decisions inbox, no-model notice without empty AI controls, quick dr
   });
   await call(hedy, "approvals.template.publish", { id: tmpl.id });
   const approvalTitle = `Hardware exception ${stamp}`;
-  await call(grace, "approvals.request.create", {
-    templateId: tmpl.id,
-    title: approvalTitle,
-    formValues: { amount: 1500 },
+  const project = await call<{ id: string }>(grace, "projects.project.create", {
+    title: approvalTitle, createPrimaryDecision: false,
   });
+  try {
+    await visit(grace, `#/projects/p/${project.id}`);
+    await grace.getByRole("navigation", { name: approvalTitle }).getByRole("button", { name: "Approvals" }).click();
+    await grace.getByTestId("goal-start-approval-btn").click();
+    await grace.getByTestId("goal-approval-template-select").selectOption(tmpl.id);
+    await grace.getByLabel("Amount", { exact: false }).fill("1500");
+    await grace.getByTestId("goal-approval-submit-btn").click();
+    await expect(grace.locator('[data-testid^="goal-oa-approval-"]').filter({ hasText: approvalTitle })).toContainText("Pending");
+  } finally {
+    await call(grace, "projects.project.archive", { projectId: project.id, note: "Project approval verified" });
+  }
 
   // 6. Outside agent over OAuth creates a decision & AI-labelled brief; human Ada confirms it in UI
   const agentToken = await connectOutsideAgent(hedy, `DecisionHelper ${stamp}`, "default");

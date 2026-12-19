@@ -21,7 +21,7 @@ import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
-import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Headphones, Link as LinkIcon, ListChecks, MarkChatUnread, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, RefreshCw, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
+import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Headphones, Link as LinkIcon, MarkChatUnread, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, RefreshCw, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -564,7 +564,6 @@ export interface MessageActions {
   pin?(message: ChatMessage): void;
   toInbox?(message: ChatMessage): void;
   toTask?(message: ChatMessage): void;
-  makeDecision?(message: ChatMessage): void;
   useAsEvidence?(message: ChatMessage): void;
   copyLink?(message: ChatMessage): void;
 }
@@ -920,9 +919,6 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
   if (canTranslate) {
     group2.push({ key: "translate", label: t("chat.translateMessage"), icon: <Globe size={18}/>, disabled: asking === "loading", onSelect: () => void translate() });
-  }
-  if (actions.makeDecision && !message.unavailable) {
-    group2.push({ key: "makeDecision", label: t("chat.makeDecision"), icon: <ListChecks size={18}/>, testId: "chat-make-decision", onSelect: () => actions.makeDecision!(message) });
   }
   if (actions.useAsEvidence && !message.unavailable && !message.removed && !message.ephemeral && message.expiresAt === undefined && message.text.trim()) {
     group2.push({ key: "useAsEvidence", label: t("chat.useAsEvidence"), icon: <Bookmark size={18}/>, testId: "chat-use-as-evidence", onSelect: () => actions.useAsEvidence!(message) });

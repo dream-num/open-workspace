@@ -18,7 +18,7 @@ import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support
  *      - Admin nav shows `Feature suites` while hiding `Decision rights`, `Admin › Apps › Decisions`,
  *        and `Admin › Reporting › Decisions`.
  *   2. Toggles `Project governance` ON in `Admin › Account › Feature suites`:
- *      - Immediately unlocks `Decision rights`, `Admin › Apps › Decisions`, and `Admin › Reporting › Decisions` in Admin nav;
+ *      - Project reports appear while the legacy configuration stays out of the menu.
  *      - Decision detail now shows `"My inferred positions"`, `"As known at"` bitemporal time traveler,
  *        `"Explain lineage"`, and `ContextCompletenessCard`;
  *      - Governance alone does not add a proposal action to Chat.
@@ -103,12 +103,12 @@ test("BP93: Default Projects interface, Admin Feature Suites toggles, Governance
     await page.goto(`${server.origin}/#/projects`);
     await expect(page.getByRole("heading", { name: "My projects", exact: true })).toBeVisible({ timeout: 30_000 });
     await page.getByRole("link", { name: "Approval and outcome records", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "All decisions" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: "All records" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("decisions-my-inferred-tab")).toHaveCount(0);
 
     // Direct navigation to `#/projects/my-inferred` falls back cleanly while projects.governance & ai.extraction are OFF
     await page.goto(`${server.origin}/#/projects/my-inferred`);
-    await expect(page.getByRole("heading", { name: "All decisions" })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("heading", { name: "All records" })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("decisions-my-inferred-section")).toHaveCount(0);
 
     // App Launcher shows Projects while projects.core is ON
@@ -158,7 +158,7 @@ test("BP93: Default Projects interface, Admin Feature Suites toggles, Governance
     await expect(adminNav.locator('a[href="#/admin/p/projects.reporting"]')).toHaveCount(0);
 
     // Creation policy belongs to Projects even when governance is off.
-    await expandAdmin(page, "Apps", "Automation & decisions");
+    await expandAdmin(page, "Apps", "Automation & projects");
     const projectsSettings = adminNav.locator('a[href="#/admin/p/projects.settings"]');
     await expect(adminNav.locator('a[href="#/admin/projects"]')).toHaveCount(0);
     await projectsSettings.click();
@@ -179,10 +179,10 @@ test("BP93: Default Projects interface, Admin Feature Suites toggles, Governance
     await govToggle.click();
     await expect(govToggle).toBeChecked({ timeout: 15_000 });
     await expandAdmin(page, "Directory");
-    await expect(adminNav.locator('a[href="#/admin/p/authorization.decisionRights"]')).toBeVisible({ timeout: 15_000 });
-    await expandAdmin(page, "Apps", "Automation & decisions");
-    await expect(adminNav.locator('a[href="#/admin/p/projects.apps"]')).toBeVisible();
-    await expect(adminNav.locator('a[href="#/admin/p/projects.apps"]')).toHaveAccessibleName("Project governance");
+    await expect(adminNav.locator('a[href="#/admin/p/authorization.decisionRights"]')).toHaveCount(0);
+    await expandAdmin(page, "Apps", "Automation & projects");
+    await expect(projectsSettings).toBeVisible();
+    await expect(adminNav.locator('a[href="#/admin/p/projects.apps"]')).toHaveCount(0);
     await expandAdmin(page, "Reporting");
     await expect(adminNav.locator('a[href="#/admin/p/projects.reporting"]')).toBeVisible();
     await expect(adminNav.locator('a[href="#/admin/p/projects.reporting"]')).toHaveAccessibleName("Project reports");

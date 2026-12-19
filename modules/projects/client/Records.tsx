@@ -7,11 +7,9 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
-import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import {
   ArrowLeft,
   BookOpen,
@@ -45,7 +43,6 @@ import {
   DECISION_ACTION_KINDS,
   DECISION_MATERIAL_KINDS,
   DECISION_RESOURCE_TYPE,
-  DECISION_REVERSIBILITIES,
   DECISION_SCOPES,
   DECISION_SOURCE_PATHS,
   DECISION_STATES,
@@ -53,7 +50,6 @@ import {
   type DecisionMaterialKind,
   type DecisionOption,
   type DecisionRecord,
-  type DecisionReversibility,
   type DecisionScope,
   type DecisionSourcePath,
   type DecisionState,
@@ -86,65 +82,36 @@ import "./records.css";
 
 type NavSection = "all" | "list" | "carrying-out" | "waiting" | "decided" | "proposals" | "my-inferred" | "precedents" | "policies";
 
-interface ChatDraftPrefill {
-  sourceKind: string;
-  conversationId: string;
-  messageId?: string;
-  threadId?: string;
-  title: string;
-  question: string;
-  participants: string[];
-}
-
 function parseRoute(route: string): {
   decisionId?: string;
   projectId?: string;
   policyId?: string;
   anchorTarget?: DecisionAnchorTarget;
   section?: NavSection;
-  openNew: boolean;
-  prefill?: ChatDraftPrefill;
 } {
   const [rawPath, rawQuery] = route.split("?");
   const parts = rawPath.split("/").filter(Boolean);
   const params = new URLSearchParams(rawQuery ?? "");
-  const openNew = params.get("new") === "1";
-
-  let prefill: ChatDraftPrefill | undefined;
-  const sourceKind = params.get("sourceKind") ?? "";
-  const conversationId = params.get("conversationId") ?? "";
-  if (openNew && sourceKind === "chat_thread" && conversationId) {
-    prefill = {
-      sourceKind,
-      conversationId,
-      messageId: params.get("messageId") || undefined,
-      threadId: params.get("threadId") || undefined,
-      title: params.get("title") || conversationId,
-      question: params.get("question") || "",
-      participants: (params.get("participants") || "").split(",").map((s) => s.trim()).filter(Boolean),
-    };
-  }
-
   if (parts[1] === "waiting" || parts[1] === "decided" || parts[1] === "list" || parts[1] === "carrying-out") {
-    return { section: parts[1], openNew, prefill };
+    return { section: parts[1] };
   }
   if (parts[1] === "proposals") {
-    return { section: "proposals", openNew, prefill };
+    return { section: "proposals" };
   }
   if (parts[1] === "my-inferred") {
-    return { section: "my-inferred", openNew: false };
+    return { section: "my-inferred" };
   }
   if (parts[1] === "precedents") {
-    return { section: "precedents", openNew: false };
+    return { section: "precedents" };
   }
   if (parts[1] === "policies") {
-    return { section: "policies", policyId: params.get("policy") || undefined, openNew: false };
+    return { section: "policies", policyId: params.get("policy") || undefined };
   }
   const anchorTarget = parseDecisionAnchorRoute(route);
   if (anchorTarget) {
-    return { decisionId: anchorTarget.decisionId, anchorTarget, openNew: false };
+    return { decisionId: anchorTarget.decisionId, anchorTarget };
   }
-  return { openNew, prefill };
+  return {};
 }
 
 function formatIso(iso: string | undefined, locale: string): string {
@@ -161,7 +128,6 @@ export default function Records(props: AppPageProps) {
 
 function RecordsPage({ app, route }: AppPageProps) {
   const t = useT();
-  const headerAction = useSidebarHeaderAction();
   const locale = useLocale();
   const session = useSession();
   const modelsConfigured = useModelsConfigured();
@@ -220,6 +186,19 @@ function RecordsPage({ app, route }: AppPageProps) {
   const [error, setError] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
 
+  const navigation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const strip = navigation.current;
+    if (!strip) return;
+    const observer = new ResizeObserver(() => {
+      if (strip.scrollWidth > strip.clientWidth) {
+        strip.querySelector(".dc-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [route, section, locale, pendingProposalCount, myInferredCount]);
+
   // Filters
   const [stateFilter, setStateFilter] = useState<"" | DecisionState>("");
   const [sourceFilter, setSourceFilter] = useState<"" | DecisionSourcePath>("");
@@ -235,10 +214,6 @@ function RecordsPage({ app, route }: AppPageProps) {
     setSourceFilter("");
   }, [section, projectId]);
 
-  // Quick New Decision dialog
-  const [newOpen, setNewOpen] = useState(false);
-  const [draftPrefill, setDraftPrefill] = useState<ChatDraftPrefill | undefined>();
-
   useEffect(() => {
     if (parsed.decisionId || section !== "all") return;
     let current = true;
@@ -249,13 +224,6 @@ function RecordsPage({ app, route }: AppPageProps) {
     }, (failure) => { if (current) setOverviewError(errorText(failure)); });
     return () => { current = false; };
   }, [parsed.decisionId, section, workspaceId, currentUserId]);
-
-  useEffect(() => {
-    if (parsed.openNew) {
-      setDraftPrefill(parsed.prefill);
-      setNewOpen(true);
-    }
-  }, [parsed.openNew, parsed.prefill]);
 
   useEffect(() => {
     let active = true;
@@ -351,14 +319,6 @@ function RecordsPage({ app, route }: AppPageProps) {
     }
   }
 
-  function closeNewDialog() {
-    setNewOpen(false);
-    setDraftPrefill(undefined);
-    if (parsed.openNew) {
-      location.hash = sectionHref(section);
-    }
-  }
-
   const modelNotice = (
     <div className="dc-no-model-notice" role="status" data-testid="decisions-no-model-notice">
       <Info size={18} aria-hidden />
@@ -370,21 +330,14 @@ function RecordsPage({ app, route }: AppPageProps) {
     </div>
   );
 
-  const openNewDecision = () => {
-    setDraftPrefill(undefined);
-    setNewOpen(true);
-  };
   return (
     <PageSurface
       mode="workspace"
       app={app}
       className="ph dc-page"
       chrome={{ bodyClassName: "dc-layout" }}
-      sidebarAction={headerAction ? (
-        <IconButton icon={Plus} size="sm" label={t("projects.nav.new")} data-testid="decisions-new-btn" onClick={openNewDecision}/>
-      ) : undefined}
       sidebar={(
-        <nav className="dc-nav" aria-label={t("projects.nav.label")}>
+        <nav ref={navigation} className="dc-nav" aria-label={t("projects.nav.label")}>
           <button type="button" onClick={() => { location.hash = "#/projects"; }}><Target size={18} aria-hidden />{t("projects.back")}</button>
           <button
             type="button"
@@ -443,18 +396,6 @@ function RecordsPage({ app, route }: AppPageProps) {
             </button>
           )}
         </nav>
-      )}
-      overlays={newOpen && (
-        <NewDecisionDialog
-          workspaceId={workspaceId}
-          prefill={draftPrefill}
-          onClose={closeNewDialog}
-          onCreated={(created) => {
-            setNewOpen(false);
-            setDraftPrefill(undefined);
-            location.hash = `#/projects/${encodeURIComponent(created.id)}`;
-          }}
-        />
       )}
     >
         <main className="dc-panel">
@@ -688,7 +629,7 @@ function RecordsPage({ app, route }: AppPageProps) {
               {section === "all" && (
                 <section className="dc-overview" aria-labelledby="dc-overview-title" data-testid="decision-overview">
                   <div className="dc-panel-head">
-                    <h1 id="dc-overview-title">{t("projects.dashboard.title")}</h1>
+                    <h1 id="dc-overview-title">{t("projects.register")}</h1>
                     <div className="dc-row">
                       {namedProjects.length > 0 && (
                         <label className="dc-field dc-project-select">
@@ -700,18 +641,6 @@ function RecordsPage({ app, route }: AppPageProps) {
                           </SelectControl>
                         </label>
                       )}
-                      <button
-                        type="button"
-                        className="dg-btn dg-btn-ghost"
-                        data-testid="decisions-new-btn"
-                        onClick={() => {
-                          setDraftPrefill(undefined);
-                          setNewOpen(true);
-                        }}
-                      >
-                        <Plus size={16} aria-hidden />
-                        <span>{t("projects.nav.new")}</span>
-                      </button>
                     </div>
                   </div>
                   {overviewError ? <p role="alert" className="dc-error">{overviewError}</p> : !projects
@@ -776,20 +705,6 @@ function RecordsPage({ app, route }: AppPageProps) {
                     : section === "carrying-out" ? t("projects.state.carrying_out") : t("projects.heading.all")}
                   {projectId && <span className="dc-project-name">{projectId}</span>}
                 </h2>
-                {section !== "all" && section !== "waiting" && (
-                  <button
-                    type="button"
-                    className="dg-btn dg-btn-ghost"
-                    data-testid="decisions-new-btn"
-                    onClick={() => {
-                      setDraftPrefill(undefined);
-                      setNewOpen(true);
-                    }}
-                  >
-                    <Plus size={16} aria-hidden />
-                    <span>{t("projects.nav.new")}</span>
-                  </button>
-                )}
               </div>
               {statusMessage && <p className="dc-status" role="status">{statusMessage}</p>}
               {error && <p className="dc-error" role="alert">{error}</p>}
@@ -890,213 +805,6 @@ function RecordsPage({ app, route }: AppPageProps) {
           )}
         </main>
     </PageSurface>
-  );
-}
-
-function NewDecisionDialog({
-  workspaceId,
-  prefill,
-  onClose,
-  onCreated,
-}: {
-  workspaceId: string;
-  prefill?: ChatDraftPrefill;
-  onClose(): void;
-  onCreated(decision: DecisionRecord): void;
-}) {
-  const t = useT();
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const [question, setQuestion] = useState(prefill?.question ?? "");
-  const [typeId, setTypeId] = useState("");
-  const [deadline, setDeadline] = useState("");
-  const [scope, setScope] = useState<DecisionScope>("this_case_only");
-  const [reversibility, setReversibility] = useState<DecisionReversibility>("reversible");
-  const [firstOptionTitle, setFirstOptionTitle] = useState("");
-  const [firstOptionSummary, setFirstOptionSummary] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const el = dialogRef.current;
-    if (el && !el.open) el.showModal();
-  }, []);
-
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    const cleanQuestion = question.trim();
-    if (!cleanQuestion || saving) return;
-    setSaving(true);
-    setError("");
-    try {
-      const chatAnchor = prefill
-        ? {
-            resource: { workspace: workspaceId, type: "chat.conversation", id: prefill.conversationId },
-            anchor: {
-              kind: "message" as const,
-              conversation: prefill.conversationId,
-              ...(prefill.threadId ? { thread: prefill.threadId } : {}),
-              ...(prefill.title ? { quote: { exact: prefill.title.slice(0, 200) } } : {}),
-            },
-            ...(prefill.messageId ? { revision: prefill.messageId } : {}),
-          }
-        : undefined;
-
-      const created = await recordsApi.create({
-        question: cleanQuestion,
-        ...(typeId.trim() ? { typeId: typeId.trim() } : {}),
-        ...(deadline ? { deadlineAt: `${deadline}T17:00:00.000Z` } : {}),
-        scope,
-        reversibility,
-        ...(prefill?.participants.length ? { consultedIds: prefill.participants } : {}),
-        ...(firstOptionTitle.trim() && firstOptionSummary.trim()
-          ? { options: [{ title: firstOptionTitle.trim(), summary: firstOptionSummary.trim() }] }
-          : {}),
-        ...(prefill && chatAnchor
-          ? {
-              source: {
-                path: "manual",
-                module: "chat",
-                sourceRef: { workspace: workspaceId, type: "chat.conversation", id: prefill.conversationId },
-                anchor: chatAnchor,
-              },
-              materials: [
-                {
-                  kind: "message",
-                  title: prefill.title,
-                  sourceResourceType: "chat.conversation",
-                  sourceResourceId: prefill.conversationId,
-                  pinned: chatAnchor,
-                  sourcePath: "manual",
-                },
-              ],
-            }
-          : {}),
-      });
-      onCreated(created);
-    } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      className="dc-modal"
-      data-testid="decisions-new-dialog"
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-    >
-      <div className="dc-panel-head">
-        <h2>{t("projects.new.title")}</h2>
-        <button type="button" className="dc-icon-btn" aria-label={t("projects.new.close")} onClick={onClose}>
-          <X size={20} aria-hidden />
-        </button>
-      </div>
-      <p className="dc-muted">{t("projects.new.subtitle")}</p>
-      {prefill && (
-        <div className="dc-pinned-preview" data-testid="decisions-chat-prefill">
-          <LinkIcon size={16} aria-hidden />
-          <div>
-            <div>{t("projects.new.pinnedFromChat", { title: prefill.title })}</div>
-            {prefill.participants.length > 0 && (
-              <small className="dc-muted">
-                {t("projects.new.participantsCount", { count: prefill.participants.length })}
-              </small>
-            )}
-          </div>
-        </div>
-      )}
-      {error && <p className="dc-error" role="alert">{error}</p>}
-      <form className="dc-form" onSubmit={(e) => void handleSubmit(e)}>
-        <label className="dc-field">
-          {t("projects.new.question")}
-          <input
-            type="text"
-            required
-            autoFocus
-            data-testid="decisions-new-question"
-            value={question}
-            placeholder={t("projects.new.questionPlaceholder")}
-            onChange={(e) => setQuestion(e.target.value)}
-          />
-        </label>
-
-        <details>
-          <summary className="dc-details-summary">{t("projects.new.moreDetails")}</summary>
-          <div className="dc-form" style={{ marginTop: 10 }}>
-            <label className="dc-field">
-              {t("projects.new.type")}
-              <input
-                type="text"
-                value={typeId}
-                placeholder={t("projects.new.typePlaceholder")}
-                onChange={(e) => setTypeId(e.target.value)}
-              />
-            </label>
-            <div className="dc-row">
-              <label className="dc-field" style={{ flex: "1 1 160px" }}>
-                {t("projects.new.deadline")}
-                <input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
-              </label>
-              <label className="dc-field" style={{ flex: "1 1 160px" }}>
-                {t("projects.new.scope")}
-                <SelectControl value={scope} onChange={(e) => setScope(e.target.value as DecisionScope)}>
-                  {DECISION_SCOPES.map((sc) => (
-                    <option key={sc} value={sc}>{t(`projects.scope.${sc}`)}</option>
-                  ))}
-                </SelectControl>
-              </label>
-              <label className="dc-field" style={{ flex: "1 1 160px" }}>
-                {t("projects.new.reversibility")}
-                <SelectControl
-                  value={reversibility}
-                  onChange={(e) => setReversibility(e.target.value as DecisionReversibility)}
-                >
-                  {DECISION_REVERSIBILITIES.map((rv) => (
-                    <option key={rv} value={rv}>{t(`projects.reversibility.${rv}`)}</option>
-                  ))}
-                </SelectControl>
-              </label>
-            </div>
-            <label className="dc-field">
-              {t("projects.new.firstOptionTitle")}
-              <input
-                type="text"
-                value={firstOptionTitle}
-                placeholder={t("projects.new.firstOptionTitlePlaceholder")}
-                onChange={(e) => setFirstOptionTitle(e.target.value)}
-              />
-            </label>
-            <label className="dc-field">
-              {t("projects.new.firstOptionSummary")}
-              <textarea
-                value={firstOptionSummary}
-                placeholder={t("projects.new.firstOptionSummaryPlaceholder")}
-                onChange={(e) => setFirstOptionSummary(e.target.value)}
-              />
-            </label>
-          </div>
-        </details>
-
-        <div className="dc-modal-footer">
-          <button type="button" className="dc-secondary" onClick={onClose}>
-            {t("projects.new.cancel")}
-          </button>
-          <button
-            type="submit"
-            className="dc-primary"
-            data-testid="decisions-new-submit"
-            disabled={saving || !question.trim()}
-          >
-            {t("projects.new.create")}
-          </button>
-        </div>
-      </form>
-    </dialog>
   );
 }
 

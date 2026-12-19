@@ -1,13 +1,19 @@
 import { incompleteEvidence } from "./search-evidence.ts";
 
 /** An exact page lookup needs a publisher and a subject from the user, independent of the model's query. */
-export function pageIntent(prompt: string): { publisher: string; title: string; provider?: string; month?: boolean; numeric?: boolean } | undefined {
+export function pageIntent(prompt: string): { publisher: string; title: string; provider?: string; month?: boolean; numeric?: boolean; count?: { subject: string; unit: string } } | undefined {
   const fact = /^(?:search|use) ([\w-]+) for (?:the )?([\w -]{2,100}?)(?: page)? on ((?:[a-z0-9-]+\.)+[a-z]{2,})\. According to that page, [^?!\n]{1,250}\? (?:give|return) only (?:the )?(?:number|digits?)\b[^?!\n]{0,48}$/i.exec(prompt.trim());
   if (fact) {
     const [, provider, subject, publisher] = fact;
     const title = words(subject);
     if (!title) return;
-    return { publisher: publisher.toLowerCase().replace(/^www\./, ""), title, provider: provider.toLowerCase(), numeric: true };
+    // Narrow possession counts only when the question itself names the
+    // article subject. Do not infer a unit from the provider's wording.
+    const question = /, how many ([a-z]+) (?:does|do) ([a-z -]+) have\?/i.exec(prompt);
+    const owner = question && words(question[2]);
+    const count = question && owner && (title === owner || title.startsWith(owner + " "))
+      ? { subject: owner, unit: words(question[1]) } : undefined;
+    return { publisher: publisher.toLowerCase().replace(/^www\./, ""), title, provider: provider.toLowerCase(), numeric: true, ...(count && { count }) };
   }
   const dated = /^(?:search|use) ([\w-]+) for ([a-z]{2,12} \d{1,8} [^\n?!]{1,180}) on ((?:[a-z0-9-]+\.)+[a-z]{2,})\. (?:what month and year|when) was it published\? (?:return|give) only (?:the )?(?:full )?(?:english )?month and year\.?$/i.exec(prompt.trim());
   if (dated) {
@@ -25,10 +31,18 @@ export function pageIntent(prompt: string): { publisher: string; title: string; 
 
 type PageIntent = NonNullable<ReturnType<typeof pageIntent>>;
 
+export function searchMeasures() {
+  return {
+    search_page_runs_total: 0, search_evidence_hits_total: 0, search_evidence_misses_total: 0,
+    search_initial_hits_total: 0, search_refinements_total: 0, search_duplicates_blocked_total: 0,
+    search_budget_blocked_total: 0, search_terms_pruned_total: 0,
+  };
+}
+
 /** A private lookup gets one initial search and one distinct refinement.
  * Only bind fields already selected by the agent. Neither the publisher nor
  * the subject ever comes from a search result. */
-export function pageLookup(intent: PageIntent) {
+export function pageLookup(intent: PageIntent, measures = searchMeasures()) {
   const seen = new Set<string>();
   const sent = new Set<string>();
   let attempts = 0;
@@ -40,12 +54,28 @@ export function pageLookup(intent: PageIntent) {
   return {
     ...intent,
     prepare(operation: string, args: Record<string, unknown>) {
-      if (attempts) return args;
+      if (attempts) {
+        if (operation === "web_search" && Array.isArray(args.search_queries)
+          && args.search_queries.every(term => typeof term === "string" && term.trim())) {
+          const fresh = args.search_queries.filter(term => !sent.has(normal(term)));
+          if (fresh.length && fresh.length < args.search_queries.length) {
+            measures.search_terms_pruned_total += args.search_queries.length - fresh.length;
+            return { ...args, search_queries: fresh };
+          }
+        }
+        return args;
+      }
       if (intent.month && operation === "web_search_exa" && typeof args.query === "string" && args.query.trim()) {
         return { ...args, query: publication };
       }
       if (intent.numeric && operation === "web_search" && Array.isArray(args.search_queries)
         && args.search_queries.length && args.search_queries.every(value => typeof value === "string" && value.trim())) {
+        // For a count, ask for the subject and the counted noun together.
+        // Mixing generic title queries into this batch can displace the
+        // passage with the answer. The agent's objective stays unchanged.
+        if (intent.count && args.search_queries.every(term => !/\bsite:/i.test(term) || normal(term).includes(site + " "))) {
+          return { ...args, search_queries: [article + " " + intent.count.subject + " " + intent.count.unit] };
+        }
         // Keep the subject terms chosen by the agent. A path is only
         // a search operator, never a candidate for publication.
         const terms = args.search_queries.map((term: string) => {
@@ -58,16 +88,30 @@ export function pageLookup(intent: PageIntent) {
       return args;
     },
     take(name: string, input: unknown) {
-      if (attempts >= 2) return false;
+      if (attempts >= 2) {
+        measures.search_budget_blocked_total++;
+        return false;
+      }
       const args = input as Record<string, unknown> | undefined;
       const queries = Array.isArray(args?.search_queries) ? args.search_queries : [args?.query ?? args?.q ?? args?.objective];
       const terms = queries.filter((term): term is string => typeof term === "string").map(normal);
       const key = JSON.stringify([name, [...new Set(terms)].sort()]);
-      if (terms.length && seen.has(key)) return false;
+      if (terms.length && seen.has(key)) {
+        measures.search_duplicates_blocked_total++;
+        return false;
+      }
+      if (attempts) measures.search_refinements_total++;
       for (const term of terms) sent.add(term);
       seen.add(key);
       attempts++;
       return true;
+    },
+    finish(hit: boolean) {
+      measures.search_page_runs_total++;
+      if (hit) {
+        measures.search_evidence_hits_total++;
+        if (attempts === 1) measures.search_initial_hits_total++;
+      } else measures.search_evidence_misses_total++;
     },
     refine(hint?: string) {
       const alternative = site + ' "' + intent.title.slice(0, 180) + '"';
@@ -186,6 +230,28 @@ export function supportedNumber(answer: string, excerpts: readonly string[]) {
   }
 }
 
+/** Accept a direct statement about the requested subject and unit. A
+ * nearby digit, a comparison to another subject or a conflicting count
+ * cannot settle the question. Only read words from the selected record. */
+function articleCount(count: NonNullable<PageIntent["count"]>, excerpts: string[]) {
+  if (!/^[a-z ]+$/.test(count.subject) || !/^[a-z]+$/.test(count.unit)) return;
+  const digits = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+  const sentence = new RegExp("(?:^|[.!?]\\s+)" + count.subject + " (?:has|have) (\\d{1,16}|" + digits.join("|")
+    + ") (?:(?:small|large|known|main|natural) )?" + count.unit + "\\b", "gi");
+  const values = new Set<string>();
+  for (const excerpt of excerpts) {
+    for (const line of excerpt.split(/\r?\n/)) {
+      const text = line.trim().replace(/\s+/g, " ");
+      for (const match of text.matchAll(sentence)) {
+        const value = match[1].toLowerCase();
+        const index = digits.indexOf(value);
+        values.add(index < 0 ? value : String(index));
+      }
+    }
+  }
+  if (values.size === 1) return [...values][0];
+}
+
 /** Only publish evidence from a dedicated result. A search hint can never become a link. */
 export function resolvePage(intent: PageIntent, source: unknown): { answer?: string; retry?: string; article?: { title: string; url: string; excerpts: string[] } } {
   const row = source as Row;
@@ -211,7 +277,7 @@ export function resolvePage(intent: PageIntent, source: unknown): { answer?: str
       if (words(page.title.split(/ [|–-] /)[0]) !== intent.title) continue;
       const excerpts = page.excerpts.filter((text): text is string => typeof text === "string")
         .map(text => text.replace(/^(?:Title|URL|Published Date|Author):[^\n]*$/gm, "").trim()).filter(Boolean);
-      if (excerpts.length) articles.set(page.url, excerpts);
+      if (excerpts.length) articles.set(page.url, [...(articles.get(page.url) ?? []), ...excerpts]);
       continue;
     }
     const heading = words(page.title.split(" | ")[0]);
@@ -241,8 +307,11 @@ export function resolvePage(intent: PageIntent, source: unknown): { answer?: str
   if (intent.numeric) {
     if (articles.size === 1) {
       const [url, excerpts] = [...articles][0];
-      return { article: { title: intent.title, url, excerpts } };
+      if (!intent.count) return { article: { title: intent.title, url, excerpts } };
+      const answer = articleCount(intent.count, excerpts);
+      if (answer) return { answer };
     }
+    if (intent.count) return { retry: "site:" + intent.publisher + ' "' + intent.title + '" "' + intent.count.subject + ' has" ' + intent.count.unit };
     return { retry: "site:" + intent.publisher + "/" + intent.title.replaceAll(" ", "/") + " " + intent.title };
   }
   const best = specific.size ? specific : matches;

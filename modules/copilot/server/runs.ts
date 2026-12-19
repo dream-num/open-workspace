@@ -1,6 +1,6 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
 import { recapRequest, repeatedTopic } from "./recap.ts";
-import { resolvePage, pageIntent, pageLookup, supportedNumber } from "./search-pages.ts";
+import { resolvePage, pageIntent, pageLookup, searchMeasures, supportedNumber } from "./search-pages.ts";
 import { evidenceLinks, exactResult, lookupSources, requestsExactLink, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, groupMailPolicy, groupMailPreview, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
@@ -331,6 +331,7 @@ interface Live {
   mailReview?: ReturnType<typeof addressReview>;
   contextSources?: ContextSources;
   linkEvidence?: Set<string>;
+  pageAnswer?: string;
   article?: string[];
   page?: ReturnType<typeof pageLookup>;
   pageMiss?: boolean;
@@ -532,6 +533,7 @@ function forgetTaskReads(record: StoredRun) {
 }
 
 export function createRuns(options: RunsOptions): CopilotRuns & {
+  measures(): Record<string, number>;
   start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal, source?: SentRecording | MeetingTurn): Promise<RunView & { resumeAfter?: number }>;
   sessions(context: ExecutionContext, limit: number): Promise<SessionSummary[]>;
   session(id: string, context: ExecutionContext, deferSourceAnswers?: boolean): Promise<SessionView>;
@@ -558,6 +560,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 } {
   const { repository, registry, provider, contexts, profiles, events, memberships } = options;
   const now = options.now ?? Date.now;
+  const measures = searchMeasures();
   let closed = false;
   const pendingCaptures = new Set<Promise<unknown>>();
   /** An id a person or a program may start a conversation under, or name one by. */
@@ -1306,6 +1309,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (live.page) {
               const { answer, retry, article } = as && webSearch(as) ? resolvePage(live.page, material) : {};
               if (answer) {
+                live.pageAnswer = answer;
                 live.linkEvidence?.add(answer);
                 return { text: answer, isError: false, readback: answer };
               }
@@ -1967,6 +1971,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       await store.putSession({ ...session, updatedAt: record.endedAt! });
       await events?.publish(live.base, "copilot.run.ended", { run: record.id, session: record.session, state: record.state }, { subject: record.session });
     }).catch(() => save(live));
+    if (live.page && finalState !== "cancelled") {
+      const supported = live.page.numeric && !live.page.count ? supportedNumber(finalAnswer, live.article ?? [])
+        : live.pageAnswer === finalAnswer;
+      live.page.finish(finalState === "done" && !!finalAnswer && !!supported);
+    }
     live.bounded?.summary?.clear();
     live.ended = true;
     const proposal = live.record.context && "identityProposal" in live.record.context && live.record.context.identityProposal;
@@ -2094,6 +2103,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   }
 
   const runs = {
+    measures: () => ({ ...measures }),
     supports: () => provider.supports,
 
     /** What a text says of time, under the frame the caller's settings and what they name make (copilot.time.resolve). */
@@ -2352,7 +2362,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         );
         const page = searchable && live.conversation && !meeting && !live.shared && !live.background && !storedAttachments?.length ? pageIntent(prompt) : undefined;
         if (page) {
-          live.page = pageLookup(page);
+          live.page = pageLookup(page, measures);
           if (!page.month && !page.numeric) live.linkEvidence = new Set();
         }
         const tools = page ? availableTools.filter(tool => tool.searchProvider && (!page.provider || tool.searchProvider === page.provider))
@@ -2599,9 +2609,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             const operation = tools.find(tool => tool.name === name)?.searchOperation;
             return operation && live.page ? live.page.prepare(operation, args) : args;
           } }),
-          ...(page?.numeric && { verifyNumber: (answer: string) => supportedNumber(answer, live.article ?? []) }),
+          ...(page?.numeric && !page.count && { verifyNumber: (answer: string) => supportedNumber(answer, live.article ?? []) }),
           ...(sheetTarget && { selectedSheet: sheetTarget }),
-          officeFiles: live.officeFiles, initialTools: recap && pages?.history ? [] : initialTools, requireReadback: page?.month ? "publication" : !!live.lookupSheet,
+          officeFiles: live.officeFiles, initialTools: recap && pages?.history ? [] : initialTools, requireReadback: page?.month || page?.count ? "publication" : !!live.lookupSheet,
           ...(search && live.searchQuotes && {
             searchReadback: () => {
               const results = live.searchQuotes!;

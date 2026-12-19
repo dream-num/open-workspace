@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageIntent, pageLookup, resolvePage, supportedNumber } from "./search-pages.ts";
+import { pageIntent, pageLookup, resolvePage, searchMeasures, supportedNumber } from "./search-pages.ts";
 
 const matchingPage = (intent: NonNullable<ReturnType<typeof pageIntent>>, data: unknown) => resolvePage(intent, data).answer;
 
@@ -32,6 +32,45 @@ test("article batches preserve filters and identical term sets cannot spend anot
   assert.ok(lookup.take("index", batch));
   assert.ok(!lookup.take("index", { objective: "Retry", search_queries: ["site:atlas.example/transit/guide travel", "site:atlas.example/transit/guide transit stops"] }));
   assert.deepEqual(original.search_queries, ["transit stops", "travel"]);
+});
+
+test("a count binds the subject, unit and affirmative statement to one publisher page", () => {
+  const query = pageIntent("Search Index for Ferry Facts on atlas.example. According to that page, how many engines does Ferry have? Give only the number.")!;
+  const original = { objective: "Count engines", search_queries: ["Ferry facts", "engine count"], limit: 2 };
+  const lookup = pageLookup(query);
+  assert.deepEqual(lookup.prepare("web_search", original), { ...original, search_queries: ["site:atlas.example/ferry/facts ferry engines"] });
+  const doc = { url: "https://atlas.example/ferry/facts", title: "Ferry: Facts - Atlas" };
+  const find = (...excerpts: string[]) => resolvePage(query, { outsideOrg: true, data: [{ ...doc, excerpts }] });
+  assert.equal(find("Ferry has two small engines.").answer, "2");
+  assert.equal(find("In service. Ferry has 12 engines.").answer, "12");
+  for (const phrase of ["Another ferry has two engines.", "Ferry has two motors and 7 boats.", "Ferry has 2,000 engines.",
+    "Ferry has two hundred engines.", "Ferry has 2.5 engines.", "Ferry has three boats. Other has two engines."]) {
+    assert.equal(find(phrase).answer, undefined);
+    assert.ok(find(phrase).retry);
+  }
+  assert.equal(find("Ferry has two engines.", "Ferry has three engines.").answer, undefined);
+  assert.equal(resolvePage(query, { outsideOrg: true, data: [{ ...doc, url: doc.url + "?q=1", excerpts: ["Ferry has two engines."] }] }).answer, undefined);
+});
+
+test("lookup measures separate repeated queries, fresh terms, exhaustion and final verified results", () => {
+  const counts = searchMeasures();
+  const first = pageLookup(intent, counts);
+  assert.ok(first.take("search", { search_queries: ["private subject"] }));
+  assert.ok(!first.take("search", { search_queries: ["Private   SUBJECT"] }));
+  const refined = first.prepare("web_search", { search_queries: ["private subject", "fresh"] });
+  assert.deepEqual(refined, { search_queries: ["fresh"] });
+  assert.ok(first.take("search", refined));
+  assert.ok(!first.take("search", { query: "more" }));
+  first.finish(false);
+  const second = pageLookup(intent, counts);
+  assert.ok(second.take("search", { query: "private subject" }));
+  second.finish(true);
+  assert.deepEqual(counts, {
+    search_page_runs_total: 2, search_evidence_hits_total: 1, search_evidence_misses_total: 1,
+    search_initial_hits_total: 1, search_refinements_total: 1, search_duplicates_blocked_total: 1,
+    search_budget_blocked_total: 1, search_terms_pruned_total: 1,
+  });
+  assert.ok(!JSON.stringify(counts).includes("private"));
 });
 
 test("a precise request binds the publisher and subject independently of the search query", () => {

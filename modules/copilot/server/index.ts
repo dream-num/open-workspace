@@ -763,6 +763,7 @@ export const copilot: ServerModule = {
 
     return {
       capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...placeMemoryCapabilities(placeMemory), ...gems.capabilities, ...research.capabilities, ...briefings.capabilities, ...copilotImages.capabilities, ...copilotDecks, ...appsStatus, ...pendingChanges.capabilities, ...decisionRightsGuidanceCapabilities(() => services.find(DECISION_RIGHTS_PORT)), ...processContextCapabilities(() => services.find(PROCESS_CONTEXT_PORT)), ...aiFeedback.capabilities, finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...daily, ...scheduledActions, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      measures: runs.measures,
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: async () => { if (sweeping) clearInterval(sweeping); await runs.close(); },
     };

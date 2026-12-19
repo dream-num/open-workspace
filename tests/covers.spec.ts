@@ -8,33 +8,38 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR
 test("the same saved cover appears in Drive, recent files and linked project materials", async ({ page, request }) => {
   const { book } = await madeSheet(request);
   const project = await tool(request, "projects_project_create", { title: "Budget review" });
-  await tool(request, "projects_project_bind", {
-    projectId: project.id, resource: { workspace: project.workspaceId, type: "drive.file", id: book.id }, bindingRole: "supporting",
-  });
-  const updated = await request.patch("/workspace-api/files/" + book.id, { data: { openedAt: Date.now() } });
-  expect(updated.ok()).toBe(true);
-  await page.route("**/workspace-api/server", async route => {
-    const response = await route.fetch();
-    const status = await response.json();
-    status.modules.covers = { ready: true };
-    await route.fulfill({ response, json: status });
-  });
-  await page.route("**/workspace-api/files/" + book.id + "/cover", route => route.fulfill({ contentType: "image/png", body: png }));
-  await page.goto("/#/");
-  await expect(cell(page, "Budget").locator("img.file-cover")).toBeVisible();
-  await page.goto("/#/workbench");
-  const recent = page.getByRole("region", { name: "Recent files" });
-  await expect(recent.locator("img.file-cover")).toBeVisible();
-  await page.goto("/#/projects/p/" + project.id);
-  const cover = page.getByRole("listitem").filter({ hasText: "Budget" }).locator("img.file-cover");
-  await expect(cover).toBeVisible();
-  expect(await cover.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(16);
+  try {
+    await tool(request, "projects_project_bind", {
+      projectId: project.id, resource: { workspace: project.workspaceId, type: "drive.file", id: book.id }, bindingRole: "supporting",
+    });
+    const updated = await request.patch("/workspace-api/files/" + book.id, { data: { openedAt: Date.now() } });
+    expect(updated.ok()).toBe(true);
+    await page.route("**/workspace-api/server", async route => {
+      const response = await route.fetch();
+      const status = await response.json();
+      status.modules.covers = { ready: true };
+      await route.fulfill({ response, json: status });
+    });
+    await page.route("**/workspace-api/files/" + book.id + "/cover", route => route.fulfill({ contentType: "image/png", body: png }));
+    await page.goto("/#/");
+    await expect(cell(page, "Budget").locator("img.file-cover")).toBeVisible();
+    await page.goto("/#/workbench");
+    const recent = page.getByRole("region", { name: "Recent files" });
+    await expect(recent.locator("img.file-cover")).toBeVisible();
+    await page.goto("/#/projects/p/" + project.id);
+    const cover = page.getByRole("listitem").filter({ hasText: "Budget" }).locator("img.file-cover");
+    await expect(cover).toBeVisible();
+    expect(await cover.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(16);
 
-  // The current file's cached thumbnail must not stand in for the older linked version.
-  await tool(request, "office_sheet_write", { id: book.id, cell: "A1", rows: [["New item"]] });
-  await page.reload();
-  await expect(page.getByRole("link", { name: "View linked version" })).toBeVisible();
-  await expect(cover).toHaveCount(0);
+    // The current file's cached thumbnail must not stand in for the older linked version.
+    await tool(request, "office_sheet_write", { id: book.id, cell: "A1", rows: [["New item"]] });
+    await page.reload();
+    await expect(page.getByRole("link", { name: "View linked version" })).toBeVisible();
+    await expect(cover).toHaveCount(0);
+  } finally {
+    // Shared servers show an active project in the header of every subsequent app.
+    await tool(request, "projects_project_archive", { projectId: project.id });
+  }
 });
 
 test("draws a file's cover on the server once the file is left, not when it is opened", async ({ page, request }) => {

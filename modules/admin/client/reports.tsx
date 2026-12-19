@@ -1,6 +1,6 @@
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { activityCalendar, displayDate } from "@open-workspace/client-core/model";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { ChevronDown } from "@open-workspace/client-core/ui/icons";
@@ -289,6 +289,7 @@ export function Audit({ route }: { route?: string } = {}) {
   const [changeKind, setChangeKind] = useState(() => initial.get("changeKind") ?? "");
   const [exporting, setExporting] = useState(false);
   const [inspecting, setInspecting] = useState<AuditRecord>();
+  const closeDetails = useRef<HTMLButtonElement>(null);
   const [advanced, setAdvanced] = useState(false);
   const advancedCount = [outcome, search, kind, actedBy, person, file, task, operation, grant].filter((value) => value.trim()).length;
   const clearAdvanced = () => {
@@ -522,7 +523,7 @@ export function Audit({ route }: { route?: string } = {}) {
     </table></div>)}
     {more && records && <button type="button" className="ad-button ad-more" onClick={() => load(records[records.length - 1].id)}>{t("admin.more")}</button>}
     {inspecting && (
-      <Dialog title={inspecting.capability} onClose={() => setInspecting(undefined)}>
+      <Dialog title={inspecting.capability} focus={closeDetails} onClose={() => setInspecting(undefined)}>
         <dl className="ad-detail-list">
           <dt>{t("admin.audit.when")}</dt><dd>{when(inspecting.at)}</dd>
           <dt>{t("admin.audit.who")}</dt><dd>{inspecting.actor.kind === "person" ? <PersonChip id={inspecting.actor.id} name={inspecting.actor.name}/> : inspecting.actor.name} (<code className="ad-code">{inspecting.actor.id}</code> · {inspecting.actor.kind})</dd>
@@ -573,7 +574,7 @@ export function Audit({ route }: { route?: string } = {}) {
         <div className="ad-actions">
           <button type="button" className="ad-button" onClick={() => { setPerson(inspecting.actor.id); setAdvanced(true); setInspecting(undefined); }}>{t("admin.audit.filterActor")}</button>
           {inspecting.operation?.resource && <button type="button" className="ad-button" onClick={() => { setFile(inspecting.operation!.resource!.id); setAdvanced(true); setInspecting(undefined); }}>{t("admin.audit.filterResource")}</button>}
-          <button type="button" className="ad-button primary" onClick={() => setInspecting(undefined)}>{t("admin.dataExport.close")}</button>
+          <button type="button" ref={closeDetails} className="ad-button primary" onClick={() => setInspecting(undefined)}>{t("admin.dataExport.close")}</button>
         </div>
       </Dialog>
     )}

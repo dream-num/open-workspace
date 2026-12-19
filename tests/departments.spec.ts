@@ -83,7 +83,7 @@ test("DAT-04: an administrator builds a 3-level department tree, assigns heads, 
     await expect(hedy.getByRole("heading", { name: "Engineering", level: 2 })).toBeVisible();
     await hedy.getByRole("button", { name: "Manage heads" }).click();
     dialog = hedy.getByRole("dialog", { name: "Heads of Engineering" });
-    await dialog.getByLabel(/Hedy/).check();
+    await dialog.getByRole("checkbox", { name: /Hedy/ }).check();
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toBeHidden();
     await expect(hedy.locator(".og-dept-heads")).toContainText("Hedy");

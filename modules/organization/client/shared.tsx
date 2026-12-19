@@ -1,6 +1,6 @@
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayDate } from "@open-workspace/client-core/model";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { holdsPrivilege, isSuperAdministrator, useAdminGrants } from "@open-workspace/client-core/admin";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -31,6 +31,7 @@ export function HeadsDialog({ title, lead, headIds, members, onClose, save }: {
   const filter = query.trim().toLowerCase();
   const visible = eligible.filter(entry => !filter || [entry.name, entry.email].some(value => value?.toLowerCase().includes(filter)));
   const byId = new Map(eligible.map(entry => [entry.userId, entry]));
+  const field = useId();
   const changed = selected.length !== headIds.length || selected.some((id, index) => headIds[index] !== id);
   return <FormDialog title={title} action={t("organization.save")} disabled={!changed} onClose={onClose} onSubmit={() => save(selected)}>
     <p>{lead}</p>
@@ -40,16 +41,18 @@ export function HeadsDialog({ title, lead, headIds, members, onClose, save }: {
       {selected.map(id => {
         const name = byId.get(id)?.name ?? id;
         return <button type="button" className="og-dept-head-chip" key={id} onClick={() => toggle(id)}
-          aria-label={t("organization.account.removeHead", { name })}><bdi>{name}</bdi><span aria-hidden="true">×</span></button>;
+          aria-label={t("organization.account.removeHead", { name })}>
+          <PersonChip id={id} name={name} picture={byId.get(id)?.picture} size={22} embedded defer/><span aria-hidden="true">×</span>
+        </button>;
       })}
     </div>}
     <div className="og-dept-checklist og-heads-list">
       {!visible.length && <span role="status">{t("organization.groups.noMatchingMembers")}</span>}
-      {visible.map(member => <label key={member.userId} className="og-check">
-        <input type="checkbox" checked={selected.includes(member.userId)} onChange={() => toggle(member.userId)}/>
+      {visible.map(member => <div key={member.userId} className="og-check">
+        <input type="checkbox" id={field + member.userId} checked={selected.includes(member.userId)} onChange={() => toggle(member.userId)}/>
         <PersonChip id={member.userId} name={member.name} picture={member.picture} size={32} avatarOnly defer/>
-        <span><bdi>{member.name}</bdi>{member.email && <small>{member.email}</small>}</span>
-      </label>)}
+        <label htmlFor={field + member.userId}><bdi>{member.name}</bdi>{member.email && <small>{member.email}</small>}</label>
+      </div>)}
     </div>
   </FormDialog>;
 }

@@ -21,9 +21,9 @@ test("member portraits follow the directory policy and uploaded photos take prec
     await page.goto(users);
     const ada = page.getByRole("row", { name: /Ada Lovelace/ });
     const jo = page.getByRole("row", { name: /Jo Park/ });
-    await expect(jo.locator("img.avatar")).toHaveAttribute("src", /\/avatars\/(avatarly|fluent)\/\d+\.webp$/);
-    const portrait = await jo.locator("img.avatar").getAttribute("src");
-    await expect.poll(() => jo.locator("img.avatar").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await expect(jo.locator("img.pp-avatar")).toHaveAttribute("src", /\/avatars\/(avatarly|fluent)\/\d+\.webp$/);
+    const portrait = await jo.locator("img.pp-avatar").getAttribute("src");
+    await expect.poll(() => jo.locator("img.pp-avatar").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
     await page.screenshot({ path: testInfo.outputPath("directory-portraits.png") });
 
     const editProfile = async () => {
@@ -42,7 +42,7 @@ test("member portraits follow the directory policy and uploaded photos take prec
     await expect(editor.getByRole("status")).toHaveText("Profile updated");
     await editor.screenshot({ path: testInfo.outputPath("choose-portrait.png") });
     await page.reload();
-    await expect(ada.locator("img.avatar")).toHaveAttribute("src", "/avatars/avatarly/44.webp");
+    await expect(ada.locator("img.pp-avatar")).toHaveAttribute("src", "/avatars/avatarly/44.webp");
     await editProfile();
     await editor.getByRole("button", { name: "Choose a portrait" }).click();
     await editor.getByRole("button", { name: "Office workers (15)" }).click();
@@ -70,20 +70,20 @@ test("member portraits follow the directory policy and uploaded photos take prec
     await page.reload();
     await expect(initials).toBeChecked();
     await page.goto(users);
-    await expect(jo.locator("span.avatar")).toHaveText("J");
-    await expect(ada.locator("img.avatar")).toHaveAttribute("src", "/avatars/fluent/129.webp");
+    await expect(jo.locator("span.pp-avatar")).toHaveText("J");
+    await expect(ada.locator("img.pp-avatar")).toHaveAttribute("src", "/avatars/fluent/129.webp");
     await editProfile();
     await editor.getByLabel("Upload photo").setInputFiles({
       name: "profile.webp", mimeType: "image/webp", buffer: await (await page.request.get(`${server.origin}/avatars/avatarly/21.webp`)).body(),
     });
     await expect(editor.getByRole("status")).toHaveText("Profile updated");
     await page.reload();
-    await expect(ada.locator("img.avatar")).toHaveAttribute("src", /\/workspace-api\/identity\/avatar\//);
+    await expect(ada.locator("img.pp-avatar")).toHaveAttribute("src", /\/workspace-api\/identity\/avatar\//);
     await editProfile();
     await editor.getByRole("button", { name: "Use organization default" }).click();
     await expect(editor.getByRole("status")).toHaveText("Profile updated");
     await page.reload();
-    await expect(ada.locator("span.avatar")).toHaveText("A");
+    await expect(ada.locator("span.pp-avatar")).toHaveText("A");
     await page.screenshot({ path: testInfo.outputPath("directory-initials.png") });
 
     await page.goto(settings);
@@ -91,7 +91,7 @@ test("member portraits follow the directory policy and uploaded photos take prec
     await portraits.check();
     await expect(policy.getByRole("status")).toHaveText("Saved");
     await page.goto(users);
-    await expect(jo.locator("img.avatar")).toHaveAttribute("src", portrait!);
+    await expect(jo.locator("img.pp-avatar")).toHaveAttribute("src", portrait!);
 
     const preferences = await page.request.post(`${server.origin}/workspace-api/capabilities/localization.preferences.get`, { data: {} });
     const { preferences: { uiLocale } } = await preferences.json();

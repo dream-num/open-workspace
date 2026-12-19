@@ -491,7 +491,8 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-code-input { font-family: var(--ow-font-family-mono); letter-spacing: 0.08em; font-weight: var(--ow-font-weight-medium); }
 .og-check-group { margin-bottom: 16px; }
 .og-check-group .og-check { margin-bottom: 0; }
-.og-check span { display: grid; gap: 2px; min-width: 0; }
+.og-check > span:not(.pc-holder), .og-check > label { display: grid; gap: 2px; min-width: 0; }
+.og-heads-list .og-check > label { flex: 1; cursor: pointer; }
 .og-check-hint, .og-dialog p.og-check-hint { margin: 4px 0 0; padding-inline-start: 26px; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 p.og-lock-banner, p.og-info-banner { display: block; }
 .og-dialog p.og-lock-banner { color: var(--ow-color-on-warning-container); margin-block: 0 16px; }

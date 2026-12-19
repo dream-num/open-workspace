@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
+import { Avatar } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ArrowUp, Building, ChevronDown, ChevronRight, Users as UsersIcon } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -241,17 +242,19 @@ export default function OrgChart({ route }: AdminPageProps) {
 function OrgFocusCard({ person }: { person: OrgChartPerson }) {
   const t = useT();
   return <article className="og-orgchart-focus" aria-label={person.name}>
-    <div className="og-orgchart-focus-head">
-      <PersonChip id={person.userId} name={person.name} picture={person.picture} size={56} avatarOnly defer/>
-      <div className="og-orgchart-focus-info">
-        <div className="og-orgchart-focus-name">
-          <PersonName id={person.userId} entry={{ name: person.name }}/>
-          {person.isDepartmentHead && <span className="og-dept-badge primary">{t("organization.orgchart.headBadge")}</span>}
-        </div>
-        {person.title && <p className="og-orgchart-title">{person.title}</p>}
-        {person.email && <p className="og-reading">{person.email}</p>}
-      </div>
-    </div>
+    <PersonName id={person.userId} entry={person} label={person.name} defer>
+      <span className="og-orgchart-focus-head">
+        <Avatar entry={{ kind: "person", id: person.userId, name: person.name, picture: person.picture }} size={56}/>
+        <span className="og-orgchart-focus-info">
+          <span className="og-orgchart-focus-name">
+            <bdi>{person.name}</bdi>
+            {person.isDepartmentHead && <span className="og-dept-badge primary">{t("organization.orgchart.headBadge")}</span>}
+          </span>
+          {person.title && <span className="og-orgchart-title">{person.title}</span>}
+          {person.email && <span className="og-reading">{person.email}</span>}
+        </span>
+      </span>
+    </PersonName>
     <dl className="og-orgchart-meta">
       {person.primaryDepartment && <div>
         <dt>{t("organization.departments.primaryDepartment")}</dt>
@@ -280,17 +283,19 @@ function OrgFocusCard({ person }: { person: OrgChartPerson }) {
 function OrgPersonTile({ person, onFocus, compact = false }: { person: OrgChartPerson; onFocus: (userId: string) => void; compact?: boolean }) {
   const t = useT();
   return <div className={`og-orgchart-tile${compact ? " compact" : ""}`}>
-    <div className="og-orgchart-tile-head">
-      <PersonChip id={person.userId} name={person.name} picture={person.picture} size={36} avatarOnly defer/>
-      <div className="og-orgchart-tile-body">
-        <div className="og-orgchart-tile-name">
-          <PersonName id={person.userId} entry={{ name: person.name }}/>
-          {person.isDepartmentHead && <span className="og-dept-badge primary">{t("organization.orgchart.headBadge")}</span>}
-        </div>
-        {person.title && <span className="og-reading">{person.title}</span>}
-        {person.primaryDepartment?.displayPath && <span className="og-reading">{person.primaryDepartment.displayPath}</span>}
-      </div>
-    </div>
+    <PersonName id={person.userId} entry={person} label={person.name} defer>
+      <span className="og-orgchart-tile-head">
+        <Avatar entry={{ kind: "person", id: person.userId, name: person.name, picture: person.picture }} size={36}/>
+        <span className="og-orgchart-tile-body">
+          <span className="og-orgchart-tile-name">
+            <bdi>{person.name}</bdi>
+            {person.isDepartmentHead && <span className="og-dept-badge primary">{t("organization.orgchart.headBadge")}</span>}
+          </span>
+          {person.title && <span className="og-reading">{person.title}</span>}
+          {person.primaryDepartment?.displayPath && <span className="og-reading">{person.primaryDepartment.displayPath}</span>}
+        </span>
+      </span>
+    </PersonName>
     <div className="og-orgchart-tile-foot">
       <span className="og-hint">{t("organization.orgchart.reportsCount", { count: person.directReportCount })}</span>
       <button type="button" className="ad-button" onClick={() => onFocus(person.userId)}>

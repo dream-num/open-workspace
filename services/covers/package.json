@@ -10,6 +10,7 @@
   "dependencies": {
     "@napi-rs/canvas": "1.2.1",
     "@open-workspace/core": "link:../../platform/core",
+    "@open-workspace/forms-contracts": "link:../../modules/forms/contracts",
     "@open-workspace/media-contracts": "link:../../modules/media/contracts",
     "@univer-cli/unit-screenshot": "1.7.0-insiders.20261215-2bf0b01",
     "@univer-cli/univer-render-runtime": "1.7.0-insiders.20261215-2bf0b01",

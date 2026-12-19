@@ -155,9 +155,10 @@ test("captures the saved Site home and stylesheet with scripts disabled", {
 test("draws Form WebP covers without a render page or Chromium", async (context) => {
   const service = serveCovers({ pageRoot: "/nonexistent/form-cover-page" });
   context.after(() => service.close());
-  const draw = (title: string) => service.inject({ method: "POST", url: "/cover/form", payload: {
+  const draw = (title: string, header = {}) => service.inject({ method: "POST", url: "/cover/form", payload: {
     title: "Equipment request", accentColor: "#673ab7", backgroundColor: "#f0ebf8",
     questions: [{ type: "short_answer", title, required: true }],
+    ...header,
   } });
   assert.equal((await service.inject("/health/ready")).statusCode, 503);
   const first = await draw("Contact");
@@ -168,4 +169,41 @@ test("draws Form WebP covers without a render page or Chromium", async (context)
   assert.equal(updated.rawPayload.toString("ascii", 8, 12), "WEBP");
   assert.notDeepEqual(first.rawPayload, updated.rawPayload);
   assert.deepEqual(updated.rawPayload, (await draw("Department and contact")).rawPayload);
+  const registration = await draw("Contact", { headerArtwork: "event-registration" });
+  const wedding = await draw("Contact", { headerArtwork: "wedding-rsvp" });
+  assert.equal(registration.statusCode, 200);
+  assert.equal(wedding.statusCode, 200);
+  assert.notDeepEqual(registration.rawPayload, first.rawPayload);
+  assert.notDeepEqual(registration.rawPayload, wedding.rawPayload);
+  assert.deepEqual((await draw("Contact", { headerArtwork: "missing" })).rawPayload, first.rawPayload);
+  assert.equal((await draw("Contact", { headerArtwork: "../invalid" })).statusCode, 400);
+  assert.deepEqual((await draw("Contact", { headerImageUrl: "https://example.org/header" })).rawPayload, first.rawPayload);
+  const picture = createCanvas(300, 100);
+  const ctx = picture.getContext("2d");
+  ctx.fillStyle = "#ff0000";
+  ctx.fillRect(0, 0, 300, 100);
+  const custom = await draw("Contact", { headerImageData: picture.toDataURL("image/png") });
+  assert.equal(custom.statusCode, 200);
+  const image = await loadImage(custom.rawPayload);
+  assert.deepEqual([image.width, image.height], [960, 720]);
+  ctx.drawImage(image, 0, 0, 300, 100);
+  const [red, green, blue] = ctx.getImageData(150, 15, 1, 1).data;
+  assert.ok(red > 240 && green < 15 && blue < 15);
+  const portrait = createCanvas(120, 240);
+  const bands = portrait.getContext("2d");
+  bands.fillStyle = "#ff0000";
+  bands.fillRect(0, 0, 120, 120);
+  bands.fillStyle = "#0000ff";
+  bands.fillRect(0, 120, 120, 120);
+  const headerImageData = portrait.toDataURL("image/png");
+  const positioned = (y: number) => draw("Contact", { headerImageData, headerPosition: { x: 50, y } });
+  for (const y of [0, 100]) {
+    const result = await positioned(y);
+    assert.equal(result.statusCode, 200);
+    ctx.drawImage(await loadImage(result.rawPayload), 0, 0, 300, 100);
+    const [r, , b] = ctx.getImageData(150, 15, 1, 1).data;
+    assert.ok(y === 0 ? r > 240 && b < 15 : b > 240 && r < 15);
+  }
+  assert.equal((await positioned(101)).statusCode, 400);
+  assert.deepEqual((await draw("Contact", { headerImageData: "data:image/png;base64,AAAA" })).rawPayload, first.rawPayload);
 });

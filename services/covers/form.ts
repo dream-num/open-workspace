@@ -1,75 +1,66 @@
+import { readFile } from "node:fs/promises";
 import type { FormCoverContent } from "@open-workspace/core/api";
+import { coverHeight, coverWidth, headerHeight, paintCover } from "@open-workspace/forms-contracts/cover";
+import { defaultPictureLimits, drawPicture, PictureRefused, type PictureOptions } from "./pictures.ts";
+
 export const formCoverSchema = {
   type: "object", required: ["title", "accentColor", "backgroundColor", "questions"],
   properties: {
     title: { type: "string" }, accentColor: { type: "string" }, backgroundColor: { type: "string" },
+    headerArtwork: { type: "string", pattern: "^[a-z0-9-]+$", maxLength: 128 },
+    headerImageData: { type: "string", maxLength: 512 * 1024, pattern: "^data:image/(webp|png|jpeg);base64,[A-Za-z0-9+/]+=*$" },
+    headerPosition: { type: "object", required: ["x", "y"], properties: {
+      x: { type: "integer", minimum: 0, maximum: 100 }, y: { type: "integer", minimum: 0, maximum: 100 },
+    } },
     questions: { type: "array", maxItems: 2, items: {
       type: "object", required: ["title", "type", "required"],
-      properties: { title: { type: "string" }, type: { type: "string" }, required: { type: "boolean" } },
+      properties: {
+        title: { type: "string" }, type: { type: "string" }, required: { type: "boolean" },
+        options: { type: "array", maxItems: 2, items: { type: "string" } }, scale: { type: "integer" },
+      },
     } },
   },
 };
 
+async function headerBytes(form: FormCoverContent, limits: PictureOptions) {
+  if (form.headerImageData) {
+    const bytes = Buffer.from(form.headerImageData.split(",")[1], "base64");
+    if (bytes.length > limits.maxBytes) return;
+    // Isolate user content in the same bounded decoder as the image editor.
+    try {
+      const result = await drawPicture(bytes, { type: "image/png", width: 960 }, {
+        ...limits, maxSide: Math.min(limits.maxSide, 1440), maxPixels: Math.min(limits.maxPixels, 1440 * 1440),
+      });
+      return result.bytes;
+    } catch (error) {
+      if (error instanceof PictureRefused) return;
+      throw error;
+    }
+  }
+  if (form.headerArtwork && /^[a-z0-9-]+$/.test(form.headerArtwork)) {
+    const path = new URL(`../../modules/forms/client/headers/${form.headerArtwork}.webp`, import.meta.url);
+    try {
+      return await readFile(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+}
+
 /** Draw only the saved form definition. This path never initializes the browser renderer. */
-export async function drawFormCover(form: FormCoverContent) {
-  const { createCanvas } = await import("@napi-rs/canvas");
-  const canvas = createCanvas(960, 720);
+export async function drawFormCover(form: FormCoverContent, limits = defaultPictureLimits) {
+  const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+  const bytes = await headerBytes(form, limits);
+  const image = bytes && await loadImage(bytes);
+  const canvas = createCanvas(coverWidth * 3, coverHeight * 3);
   const ctx = canvas.getContext("2d");
-  ctx.scale(3, 3);
-  ctx.fillStyle = "#f0ebf8";
-  ctx.fillStyle = form.backgroundColor;
-  ctx.fillRect(0, 0, 320, 240);
-
-  function card(y: number, height: number) {
-    ctx.beginPath();
-    ctx.roundRect(18, y, 284, height, 6);
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-    ctx.strokeStyle = "#dadce0";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-
-  function label(value: string, y: number, font: string, required = false) {
-    ctx.font = font;
-    const limit = required ? 240 : 256;
-    let text = value.slice(0, 512).replace(/\s+/g, " ");
-    if (value.length > 512 || ctx.measureText(text).width > limit) {
-      const chars = Array.from(text);
-      let start = 0, end = chars.length;
-      while (start < end) {
-        const middle = Math.ceil((start + end) / 2);
-        if (ctx.measureText(chars.slice(0, middle).join("") + "…").width <= limit) start = middle;
-        else end = middle - 1;
-      }
-      text = chars.slice(0, start).join("") + "…";
-    }
-    ctx.fillStyle = "#202124";
-    ctx.fillText(text, 32, y);
-    if (required) {
-      ctx.fillStyle = "#b3261e";
-      ctx.fillText("*", 36 + ctx.measureText(text).width, y);
-    }
-  }
-
-  card(14, 48);
-  ctx.save();
-  ctx.clip();
-  ctx.fillStyle = "#673ab7";
-  ctx.fillStyle = form.accentColor;
-  ctx.fillRect(18, 14, 284, 6);
-  ctx.restore();
-  label(form.title, 47, "bold 18px sans-serif");
-  for (const [index, question] of form.questions.entries()) {
-    const y = 72 + 66 * index;
-    card(y, 56);
-    label(question.title, y + 23, "15px sans-serif", question.required);
-    ctx.strokeStyle = "#80868b";
-    ctx.beginPath();
-    if (question.type === "multiple_choice") ctx.arc(38, y + 40, 5, 0, 2 * Math.PI);
-    else if (question.type === "checkboxes") ctx.rect(33, y + 35, 10, 10);
-    else { ctx.moveTo(32, y + 42); ctx.lineTo(152, y + 42); }
-    ctx.stroke();
+  paintCover(ctx, form, canvas.width, Boolean(image));
+  if (image) {
+    const height = headerHeight * 3;
+    const scale = Math.max(canvas.width / image.width, height / image.height);
+    const w = canvas.width / scale, h = height / scale;
+    const { x, y } = form.headerPosition ?? { x: 50, y: 50 };
+    ctx.drawImage(image, (image.width - w) * x / 100, (image.height - h) * y / 100, w, h, 0, 0, canvas.width, height);
   }
   return canvas.encode("webp", 86);
 }

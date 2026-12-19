@@ -75,7 +75,8 @@ export function shouldStartCoversCompanion({ args = {}, env = {}, envFile = {}, 
 export function ensureCoversServiceInstalled(root, { quiet = false } = {}) {
   const serviceDir = join(root, "services", "covers");
   if (!existsSync(join(serviceDir, "package.json"))) return false;
-  if (existsSync(join(serviceDir, "node_modules", "@napi-rs", "canvas")) && existsSync(join(serviceDir, "node_modules", "pdfjs-dist")) && existsSync(join(serviceDir, "node_modules", "@univer-cli", "unit-screenshot"))) {
+  if (existsSync(join(serviceDir, "node_modules", "@open-workspace", "forms-contracts")) &&
+      existsSync(join(serviceDir, "node_modules", "@napi-rs", "canvas")) && existsSync(join(serviceDir, "node_modules", "pdfjs-dist")) && existsSync(join(serviceDir, "node_modules", "@univer-cli", "unit-screenshot"))) {
     return true;
   }
   if (!quiet) console.log("Installing covers service dependencies (services/covers)...");

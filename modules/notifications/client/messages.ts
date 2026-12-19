@@ -27,7 +27,6 @@ export default {
   "notifications.allApps": "All apps",
   "notifications.feedError": "Couldn’t load notifications.",
   "notifications.title": "Notifications",
-  "notifications.projectRecords": "Project records",
   "notifications.settings": "Notification settings",
   "notifications.bellUnread": "{count, plural, one {Notifications: # unread} other {Notifications: # unread}}",
   "notifications.admin.retry": "Retry",

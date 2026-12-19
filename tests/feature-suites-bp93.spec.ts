@@ -145,6 +145,7 @@ test("BP93: Default Projects interface, Admin Feature Suites toggles, Governance
     await expect(chatMsg.getByTestId("chat-use-as-evidence")).toHaveCount(0);
     await expect(chatMsg.getByTestId("chat-make-decision")).toHaveCount(0);
     await expect(chatMsg.getByTestId("chat-propose-for-decision")).toHaveCount(0);
+    await expect(chatMsg.getByTestId("decision-stance-bar")).toHaveCount(0);
     await page.keyboard.press("Escape");
 
     // Admin console hides the 3 governance pages while showing Feature suites
@@ -195,12 +196,20 @@ test("BP93: Default Projects interface, Admin Feature Suites toggles, Governance
     await expect(page.getByTestId("evidence-independent-count")).toBeVisible();
     await expect(page.getByTestId("context-completeness-card")).toBeVisible();
 
-    // Even with governance enabled, authors write options in Decisions.
+    // Even with governance enabled, opening a discussion never starts a decision or polls for stances.
+    const stanceReads: string[] = [];
+    page.on("request", request => {
+      if (/stance-proposals|projects\.stance\.list/.test(request.url())) stanceReads.push(request.url());
+    });
     await page.goto(`${server.origin}/#/chat/c/${encodeURIComponent(room.id)}`);
     await expect(chatMsg).toBeVisible({ timeout: 20_000 });
     await chatMsg.locator("[data-message-content]").hover();
     await chatMsg.getByRole("button", { name: "More options" }).click();
     await expect(chatMsg.getByTestId("chat-propose-for-decision")).toHaveCount(0);
+    await expect(chatMsg.getByTestId("chat-make-decision")).toHaveCount(0);
+    await expect(chatMsg.getByTestId("decision-stance-bar")).toHaveCount(0);
+    expect(stanceReads).toEqual([]);
+    await page.screenshot({ path: test.info().outputPath("chat-menu.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
 
     // -------------------------------------------------------------------------

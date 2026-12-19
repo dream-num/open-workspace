@@ -37,16 +37,10 @@ import { appById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translate } from "@open-workspace/client-core/i18n";
 import { recentPeople, searchPeople } from "@open-workspace/client-core/people/directory";
-import {
-  hasDecisionEvidencePicker,
-  openDecisionEvidencePicker,
-} from "@open-workspace/client-core/decision-evidence-menu";
-import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
-import { contentRevision } from "@open-workspace/core/files";
 import { ClipboardList } from "@open-workspace/client-core/ui/icons";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
-import { buildBaseRecordEvidenceTarget, formatBaseRecordSummary } from "./evidence-anchor";
+import { formatBaseRecordSummary } from "./evidence-anchor";
 import { basePeopleProvider } from "./base-people";
 import { phoneFor } from "./phone";
 import { rebindSnapshotUnitId } from "./snapshot-unit";
@@ -316,31 +310,7 @@ export function menus(session: BaseSession): MenuGroup<Context>[] {
           id: "tools.form.create", label: "Create form from table", phone: true,
           run: session.createForm,
         }] : []),
-        ...(hasDecisionEvidencePicker() ? [{
-          id: "tools.use-as-evidence.record",
-          label: "Use record as evidence…",
-          phone: true,
-          blocked: ({ session: currentSession }: Context) => currentSession.agent ? "agent" as const : false,
-          run: async ({ session: currentSession, file }: Context) => {
-            const active = currentSession.activeRecord();
-            if (!active) return false;
-            const account = await readAccountSession().catch(() => undefined);
-            const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-            return openDecisionEvidencePicker(
-              buildBaseRecordEvidenceTarget({
-                workspace,
-                fileId: file.id,
-                fileName: file.name,
-                tableId: active.tableId,
-                tableName: active.tableName,
-                recordId: active.recordId,
-                summary: active.summary,
-                revision: String(contentRevision(file)),
-              }),
-            );
-          },
-        }] : []),
-        ...((session.openForm || session.createForm || hasDecisionEvidencePicker()) ? ["separator" as const] : []),
+        ...((session.openForm || session.createForm) ? ["separator" as const] : []),
         notificationSettingsEntry<BaseSession>(),
         accessibilityEntry<BaseSession>(),
       ],

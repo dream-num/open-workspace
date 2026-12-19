@@ -1,16 +1,7 @@
 import { createElement } from "react";
-import { session as readAccountSession } from "@open-workspace/client-core/account";
-import {
-  hasDecisionEvidencePicker,
-  openDecisionEvidencePicker,
-} from "@open-workspace/client-core/decision-evidence-menu";
 import { can } from "@open-workspace/client-core/model";
 import { sharingHere } from "@open-workspace/client-core/storage";
-import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
-import { contentRevision } from "@open-workspace/core/files";
 import { translateEntry } from "./translation-entry";
-import { buildDocParagraphEvidenceTarget } from "./evidence-anchor";
-import { resolvePinnedFileRevision } from "./historical-snapshot";
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease,
   IndentIncrease, Italic, Link, List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer,
@@ -448,31 +439,6 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       translateEntry("doc", "Translate document"),
       // A paragraph is protected from its own menu, an object from its toolbar (PP1).
       command("tools.protect.doc", "Protect sections", commands.protection),
-      ...(hasDecisionEvidencePicker() ? [{
-        id: "tools.use-as-evidence.paragraph",
-        label: "Use paragraph as evidence…",
-        phone: true,
-        blocked: ({ session: currentSession }: Context) => currentSession.agent ? "agent" as const : false,
-        run: async ({ session: currentSession, file }: Context) => {
-          const active = currentSession.activeParagraph();
-          const account = await readAccountSession().catch(() => undefined);
-          const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-          const pinnedRevision = await resolvePinnedFileRevision(file.id, String(contentRevision(file)));
-          return openDecisionEvidencePicker(
-            buildDocParagraphEvidenceTarget({
-              workspace,
-              fileId: file.id,
-              fileName: file.name,
-              start: active?.start ?? 0,
-              segmentId: active?.segmentId,
-              text: active?.text,
-              prefix: active?.prefix,
-              suffix: active?.suffix,
-              revision: pinnedRevision,
-            }),
-          );
-        },
-      }] : []),
       notificationSettingsEntry<DocSession>(),
       accessibilityEntry<DocSession>(),
     ] },

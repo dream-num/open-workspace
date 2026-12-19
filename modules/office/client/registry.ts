@@ -10,7 +10,7 @@ import type { OfficeKind } from "./kinds";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import type { EditorSession, OfficeMountOptions, ProductModule } from "./session";
 import { watchPassage } from "./knowledge-navigation";
-import { watchCommentStances } from "./comment-stances";
+import { watchCommentMenus } from "./comment-menus";
 import { watchOfficeLinkTarget } from "./link-target";
 import { resolvePinnedFileRevision } from "./historical-snapshot";
 import { comparisonOf } from "./compare";
@@ -117,11 +117,10 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
           }
           const stopPassage = !file.protected && isLiveCanvas
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
-          const stopCommentStances = !file.protected && isInteractive
-            ? watchCommentStances(
+          const stopCommentMenus = !file.protected && isInteractive
+            ? watchCommentMenus(
                 session,
                 file.id,
-                Boolean(file.capabilities?.canComment || file.capabilities?.canEdit),
                 file.name,
                 () => latestPinnedRevision,
               )
@@ -134,7 +133,7 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
           } else if (!app && !presenting && session.mentionHost) {
             void import("./mention-cards").then(({ watchMentionCards }) => { if (!stopped) stopMentions = watchMentionCards(session.mentionHost!.injector, file.id); });
           }
-          return () => { stopped = true; stopMentions?.(); stopTarget?.(); stopCommentStances?.(); stopPassage?.(); stop(); };
+          return () => { stopped = true; stopMentions?.(); stopTarget?.(); stopCommentMenus?.(); stopPassage?.(); stop(); };
         },
         // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the
         // focus once, and a claim that fails against the shell's open menu is never made again: it then takes

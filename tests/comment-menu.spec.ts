@@ -2,11 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit, workIn } from "./support/accounts";
 import { menu, saved } from "./support/workspace";
 
-/*
- * What the workspace adds to a comment in the Office editors (modules/office/client/comment-stances.tsx). Comments are
- * people working together, so the card says nothing of decisions: the entries wait in its More menu, in the SDK's own
- * where it gives one and in the workspace's where it does not, and stances show once a decision follows the comment.
- */
+// Both the SDK menu and the fallback menu keep the voluntary project action only.
 
 let accounts: Page[];
 let projectId: string | undefined;
@@ -29,7 +25,7 @@ const A1 = { x: 76, y: 35 };
 const grid = (page: Page) => page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
 const evidence = (page: Page) => page.getByTestId("office-comment-use-as-evidence").filter({ visible: true });
 
-test("a comment's More menu holds what decisions need, in the panel and beside the cell, for its author and for others", async () => {
+test("comment menus on the panel and the cell offer project links without decision actions", async () => {
   test.setTimeout(180_000);
   const [hedy, ada, grace] = accounts;
   const stamp = Date.now();
@@ -96,42 +92,12 @@ test("a comment's More menu holds what decisions need, in the panel and beside t
   await expect(ada.getByRole("dialog", { name: "Add to project" }).locator("blockquote")).toContainText(other);
   await ada.getByRole("dialog", { name: "Add to project" }).getByRole("button", { name: "Close", exact: true }).click();
 
-  // Proposed there, it says so there, and reading another comment leaves its form.
-  const proposeDone = async () => {
-    await done.getByRole("button", { name: "More options" }).click();
-    await ada.getByTestId("office-comment-propose-btn").filter({ visible: true }).click();
-    const form = done.getByTestId("office-comment-propose-form");
-    await expect(form.locator("select").first()).toBeVisible();
-    return form;
-  };
-  await proposeDone();
-  await ada.locator('[id^="PANEL-"]').filter({ hasText: text }).getByText(text, { exact: true }).click();
-  await expect(ada.getByTestId("office-comment-propose-form")).toHaveCount(0);
-  const resolved = await proposeDone();
-  await resolved.locator("select").first().selectOption(decision.id);
-  await resolved.getByRole("button", { name: "Propose for decision" }).click();
-  await expect(done.getByTestId("decision-stance-bar")).toBeVisible();
-
-  // Proposing it opens the form in the card and closes the menu, for the author's and for another's alike; the long
-  // question stays inside the card.
-  const propose = async (page: Page) => {
-    const card = page.locator('[id^="PANEL-"]').filter({ hasText: text });
-    await card.getByText(text, { exact: true }).click();
-    await card.getByRole("button", { name: "More options" }).first().click();
-    await page.getByTestId("office-comment-propose-btn").filter({ visible: true }).click();
-    const form = card.getByTestId("office-comment-propose-form");
-    await expect(form.locator("select").first()).toBeVisible();
-    await expect(evidence(page)).toHaveCount(0);
-    const [inner, outer] = [await form.getByRole("button", { name: "Propose for decision" }).boundingBox(), await card.boundingBox()];
-    expect(inner!.x + inner!.width).toBeLessThanOrEqual(outer!.x + outer!.width);
-    return { card, form };
-  };
-  await (await propose(grace)).form.getByRole("button", { name: "Cancel" }).click();
-  // Only the author and the decision's owner may propose it.
-  const { card, form } = await propose(ada);
-  await form.locator("select").first().selectOption(decision.id);
-  await form.getByRole("button", { name: "Propose for decision" }).click();
-  await expect(card.getByTestId("decision-stance-bar")).toBeVisible();
+  // Even in governance mode the resolved conversation remains ordinary discussion.
+  await done.getByRole("button", { name: "More options" }).click();
+  await expect(evidence(ada)).toBeVisible();
+  await expect(ada.getByTestId("office-comment-propose-btn")).toHaveCount(0);
+  await expect(ada.getByTestId("decision-stance-bar")).toHaveCount(0);
+  await ada.keyboard.press("Escape");
 
   await remove(ada, sheet);
 });

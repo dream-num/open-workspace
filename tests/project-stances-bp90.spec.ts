@@ -7,7 +7,7 @@ import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./supp
  * Chrome E2E verification in model-free mode:
  *   1. Ordinary Chat messages NEVER show stance controls.
  *   2. An existing proposal links a Chat message to version 2 of an option.
- *   3. That linked proposal shows the 4 GM3 stance buttons (Agree, Disagree, Agree with conditions,
+ *   3. The formal record shows the 4 stance buttons (Agree, Disagree, Agree with conditions,
  *      Question) and the explicit non-voting notice: "Stances inform the decision; Ada Lovelace decides".
  *   4. Consulted Finance Lead (Grace) clicks "Agree with conditions" ("only with prepayment"), then
  *      changes to "Agree" — active stance updates while bitemporal Stance history keeps the first stance.
@@ -27,7 +27,7 @@ test.afterAll(async () => {
   await closeAccounts(accounts ?? []);
 });
 
-test("BP90: existing Chat proposal, 4 stances on proposal only, Agree with conditions -> Agree history, non-voting decider notice, emoji stays reaction", async () => {
+test("BP90: existing stances and history stay on the formal record, Chat reactions remain ordinary reactions", async () => {
   const [hedy, ada, grace] = accounts;
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
@@ -117,10 +117,11 @@ test("BP90: existing Chat proposal, 4 stances on proposal only, Agree with condi
   });
   await hedy.reload();
 
-  // Linked proposal shows the stance bar with 4 buttons & non-voting decider notice; ordinary message STILL has none!
-  const hedyStanceBar = hedyProposal.getByTestId("decision-stance-bar");
+  await expect(hedyProposal).toBeVisible();
+  await expect(hedyProposal.getByTestId("decision-stance-bar")).toHaveCount(0);
+  await visit(hedy, "#/projects/" + decision.id);
+  const hedyStanceBar = hedy.getByTestId("decision-stance-bar");
   await expect(hedyStanceBar).toBeVisible();
-  await expect(hedyOrdinary.getByTestId("decision-stance-bar")).toHaveCount(0);
   await expect(hedyStanceBar.getByTestId("stance-decider-notice")).toHaveText(
     "Stances inform the decision; Ada Lovelace decides",
   );
@@ -141,7 +142,9 @@ test("BP90: existing Chat proposal, 4 stances on proposal only, Agree with condi
   await expect(graceOrdinary).toBeVisible();
   await expect(graceOrdinary.getByTestId("decision-stance-bar")).toHaveCount(0);
 
-  const graceBar = graceProposal.getByTestId("decision-stance-bar");
+  await expect(graceProposal.getByTestId("decision-stance-bar")).toHaveCount(0);
+  await visit(grace, "#/projects/" + decision.id);
+  const graceBar = grace.getByTestId("decision-stance-bar");
   await expect(graceBar).toBeVisible();
   await expect(graceBar.getByTestId("stance-decider-notice")).toHaveText(
     "Stances inform the decision; Ada Lovelace decides",

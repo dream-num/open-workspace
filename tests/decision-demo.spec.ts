@@ -57,6 +57,7 @@ test("BP82 RD.5: Full 6-stage decision trace demo in Chrome (precedents, evidenc
   // -------------------------------------------------------------------------
   // Stage 1 & 2 (Notice & Prepare): Open an existing renewal from Projects
   // -------------------------------------------------------------------------
+  await api("admin.featureSuites.set", { suiteId: "projects.governance", enabled: true });
   const renewal = await api<{ id: string }>("projects.decision.create", {
     question: "Customer discount — Acme Q4 renewal",
   });
@@ -132,6 +133,8 @@ test("BP82 RD.5: Full 6-stage decision trace demo in Chrome (precedents, evidenc
     lessonsLearned: "renewal won — annual prepayment cleared on schedule.",
   });
 
+  // Records created under governance stay readable in the ordinary history view.
+  await api("admin.featureSuites.set", { suiteId: "projects.governance", enabled: false });
   await page.reload();
   await expect(page.getByTestId("outcome-status-compact")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("decision-review-panel")).toContainText("renewal won");
@@ -174,6 +177,7 @@ test("BP82 RD.5: Full 6-stage decision trace demo in Chrome (precedents, evidenc
     await expect(page.getByTestId(`precedent-card-${acmeId}`)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId(`precedent-card-${acmeId}`)).toContainText("Customer discount — Acme Q4 renewal");
   } finally {
+    await request.post(`${SERVER}/workspace-api/capabilities/admin.featureSuites.set`, { data: { suiteId: "projects.governance", enabled: false } }).catch(() => undefined);
     await request.post(`${SERVER}/workspace-api/capabilities/admin.featureSuites.set`, { data: { suiteId: "ai.operations", enabled: false } }).catch(() => undefined);
     await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConn.id } }).catch(() => undefined);
   }

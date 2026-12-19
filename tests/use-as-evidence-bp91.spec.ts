@@ -12,14 +12,13 @@ import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support
 import { menu, saved } from "./support/workspace";
 
 /*
- * BP91 — "Use as evidence" in Every App's Menus Without a Model (Part Z.17 E.16; DEC-BP-116, DEC-AT-109).
+ * BP91 — Project context from everyday communication (DEC-BP-116, DEC-AT-109).
  *
  * Chrome E2E verification strictly with ZERO AI models configured (`modelsConfigured === false`):
  *   1. Add one chat message, email paragraph and Office comment to a project without a formal decision.
  *   2. Verify the saved text and source location without including surrounding messages or file disclosures.
- *   3. Add Office cells, paragraphs and records to a formal decision with an explicit position on option v2.
- *   4. Meet / Minutes (Transcript segment & Minutes item) -> "Use as evidence…" -> asserts `transcriptSegment` and
- *      `minutes` PinnedAnchors & quotes with ZERO models configured and ZERO inferred items.
+ *   3. Check that Office menus, transcript segments and minutes offer no decision actions.
+ *   4. Check that the existing decision has no new evidence or inferred positions.
  */
 
 const NATIVE_MAIL_SECRET = "bp91-use-as-evidence-mail-secret";
@@ -61,7 +60,7 @@ interface EvidenceListResponse {
   summary: { total: number; statedCount: number; inferredCount: number; activeCount: number };
 }
 
-test("DEC-AT-109 (BP91): add communication to a project and cite Office evidence without a model", async ({ browser }) => {
+test("BP91: add selected communications without creating decision evidence", async ({ browser }) => {
   test.setTimeout(240_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace");
   const [hedy, ada] = accounts;
@@ -218,41 +217,13 @@ test("DEC-AT-109 (BP91): add communication to a project and cite Office evidence
     await visit(ada, `#/file/${sheet.id}`);
     await saved(ada, 60_000);
 
-    // 3a. A sheet cell can still support a stated position on an exact option version.
-    const dialog = ada.getByTestId("use-as-evidence-dialog");
-    await menu(ada, "Tools", "Use cell as evidence…");
-
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId("use-as-evidence-anchor-kind")).toHaveText("Spreadsheet cell");
-    await expect(dialog.getByTestId("use-as-evidence-quote")).toContainText(cellText);
-    // Regression (Fix #1): clicking inside the 24px white padding of `.ue-surface` must NOT close the dialog.
-    await dialog.getByTestId("use-as-evidence-surface").click({ position: { x: 8, y: 8 } });
-    await expect(dialog).toBeVisible();
-
-    // Regression (Fix #5): filtering out all matching decisions disables Submit so no hidden decision can be submitted.
-    await dialog.getByTestId("use-as-evidence-search").fill("zzz-no-matching-decision-bp91");
-    await expect(dialog.getByTestId("use-as-evidence-no-matches")).toBeVisible();
-    await expect(dialog.getByTestId("use-as-evidence-submit")).toBeDisabled();
-
-    await dialog.getByTestId("use-as-evidence-search").fill(String(stamp));
-    await dialog.getByTestId(`use-as-evidence-decision-${decision.id}`).click();
-    await dialog.getByTestId("use-as-evidence-kind").selectOption("position");
-    // Regression (Fix #6): stance is required for `position` (no blank option).
-    await expect(dialog.getByTestId("use-as-evidence-stance").locator('option[value=""]')).toHaveCount(0);
-    await dialog.getByTestId("use-as-evidence-stance").selectOption("agree_with_conditions");
-    await dialog.getByTestId("use-as-evidence-scope").selectOption("this_case_only");
-    await dialog.getByTestId("use-as-evidence-option").selectOption(`${addedOpt.option.id}::2`);
-    await dialog.getByTestId("use-as-evidence-conditions").fill("Full year paid in advance");
-    await dialog.getByTestId("use-as-evidence-summary").fill("Finance conditional approval from the margin model");
-    await dialog.getByTestId("use-as-evidence-submit").click();
-
-    await expect(dialog).toHaveCount(0);
-    const toast = ada.getByTestId("use-as-evidence-toast");
-    await expect(toast).toBeVisible();
-    await expect(toast.getByTestId("use-as-evidence-toast-link")).toHaveAttribute(
-      "href",
-      new RegExp(`^#/projects/${decision.id}\\?evidence=`),
-    );
+    const verifyTools = async () => {
+      await menu(ada, "Tools");
+      await expect(ada.getByRole("menu").filter({ visible: true }).last()).toBeVisible();
+      await expect(ada.getByRole("menuitem", { name: /as evidence/i })).toHaveCount(0);
+      await ada.keyboard.press("Escape");
+    };
+    await verifyTools();
 
     // 3b. Add a single Office comment to the project from the comment menu.
     const commentText = `CommentEvidence-${stamp}: Double-checked COGS assumption with VP Finance.`;
@@ -286,7 +257,7 @@ test("DEC-AT-109 (BP91): add communication to a project and cite Office evidence
     await expect(communication).not.toContainText(mailPara3);
     expect((await readProject()).decisionIds).toEqual([]);
 
-    // 3c. Doc paragraph -> Tools › Use paragraph as evidence…
+    // Tools in ordinary files never solicit governance evidence.
     const docParagraph = `DocEvidence-${stamp}: Multi-year enterprise discounts above 10% require CFO countersignature.`;
     const doc = await call<{ id: string }>(ada, "office.document.create", {
       kind: "doc",
@@ -297,18 +268,7 @@ test("DEC-AT-109 (BP91): add communication to a project and cite Office evidence
 
     await visit(ada, `#/file/${doc.id}`);
     await saved(ada, 60_000);
-    await menu(ada, "Tools", "Use paragraph as evidence…");
-
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId("use-as-evidence-anchor-kind")).toHaveText("Document paragraph");
-    await expect(dialog.getByTestId("use-as-evidence-quote")).toContainText(docParagraph);
-    await dialog.getByTestId("use-as-evidence-search").fill(String(stamp));
-    await dialog.getByTestId(`use-as-evidence-decision-${decision.id}`).click();
-    await dialog.getByTestId("use-as-evidence-kind").selectOption("condition");
-    await dialog.getByTestId("use-as-evidence-submit").click();
-    await expect(dialog).toHaveCount(0);
-
-    // 3d. Smart Table (Base) record -> Tools › Use record as evidence…
+    await verifyTools();
     const baseRecordText = `BaseEvidence-${stamp}: Acme Enterprise Q2 Renewal`;
     const baseFile = await call<{ id: string }>(ada, "office.document.create", {
       kind: "base",
@@ -322,50 +282,12 @@ test("DEC-AT-109 (BP91): add communication to a project and cite Office evidence
 
     await visit(ada, `#/file/${baseFile.id}`);
     await saved(ada, 60_000);
-    await menu(ada, "Tools", "Use record as evidence…");
-
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId("use-as-evidence-anchor-kind")).toHaveText("Smart-table record");
-    await expect(dialog.getByTestId("use-as-evidence-quote")).toContainText(baseRecordText);
-    await dialog.getByTestId("use-as-evidence-search").fill(String(stamp));
-    await dialog.getByTestId(`use-as-evidence-decision-${decision.id}`).click();
-    await dialog.getByTestId("use-as-evidence-kind").selectOption("fact");
-    await dialog.getByTestId("use-as-evidence-submit").click();
-    await expect(dialog).toHaveCount(0);
-
-    // Only the three explicitly recorded Office items are evidence on the formal record.
+    await verifyTools();
     const finalList = await call<EvidenceListResponse>(ada, "projects.evidence.list", {
       decisionId: decision.id,
     });
     expect(finalList.summary.inferredCount).toBe(0);
-    expect(finalList.summary.statedCount).toBe(3);
-    expect(finalList.items.every((item) => item.assertion === "stated")).toBe(true);
-
-    const cellEv = finalList.items.find((it) => it.anchor.anchor.kind === "cell");
-    expect(cellEv).toBeDefined();
-    expect(cellEv!.anchor.resource.id).toBe(sheet.id);
-    expect(cellEv!.quote?.exact).toBe(cellText);
-
-    expect(cellEv!.assertion).toBe("stated");
-    expect(cellEv!.kind).toBe("position");
-    expect(cellEv!.stance).toBe("agree_with_conditions");
-    expect(cellEv!.scope).toBe("this_case_only");
-    expect(cellEv!.optionId).toBe(addedOpt.option.id);
-    expect(cellEv!.optionVersion).toBe(2);
-    expect(cellEv!.conditions).toEqual(["Full year paid in advance"]);
-
-    const paraEv = finalList.items.find((it) => it.anchor.anchor.kind === "paragraph");
-    expect(paraEv).toBeDefined();
-    expect(paraEv!.anchor.resource.id).toBe(doc.id);
-    expect(paraEv!.quote?.exact).toBe(docParagraph);
-
-    const baseEv = finalList.items.find((it) => it.anchor.anchor.kind === "baseRecord");
-    expect(baseEv).toBeDefined();
-    expect(baseEv!.anchor.resource.id).toBe(baseFile.id);
-    if (baseEv!.anchor.anchor.kind !== "baseRecord") throw new Error("Expected baseRecord anchor");
-    expect(baseEv!.anchor.anchor.tableId.length).toBeGreaterThan(0);
-    expect(baseEv!.anchor.anchor.recordId.length).toBeGreaterThan(0);
-    expect(baseEv!.quote?.exact).toContain(baseRecordText);
+    expect(finalList.items).toEqual([]);
   } finally {
     if (projectId) await call(ada, "projects.project.archive", { projectId, note: "Communication verified" }).catch(() => undefined);
     if (createdFiles.length) await remove(ada, ...createdFiles).catch(() => undefined);
@@ -381,7 +303,7 @@ test("DEC-AT-109 (BP91): add communication to a project and cite Office evidence
   }
 });
 
-test("DEC-AT-109 (BP91): Meet transcript segment and minutes item Use as evidence menus work with zero models configured", async ({ page }) => {
+test("DEC-AT-109 (BP91): Meet transcript segments and minutes stay free of decision actions", async ({ page }) => {
   test.setTimeout(180_000);
   const server = await freshServer(
     `${CORE},files,drive,office,exchange,rtc,meet,recording,transcription,minutes,models,projects`,
@@ -519,71 +441,16 @@ test("DEC-AT-109 (BP91): Meet transcript segment and minutes item Use as evidenc
     await page.goto("about:blank");
     await page.goto(`${server.origin}/#/file/${recordingId}`);
 
-    const dialog = page.getByTestId("use-as-evidence-dialog");
-
-    // 1. Transcript segment -> "Use as evidence…" (`transcriptSegment` PinnedAnchor)
-    const segBtn = page.getByTestId("transcript-segment-use-as-evidence-mic-1:0");
-    await page.locator('[data-segment-id="mic-1:0"]').getByRole("button", { name: "More actions" }).click({ timeout: 30_000 });
-    await expect(segBtn).toBeVisible({ timeout: 30_000 });
-    await segBtn.click();
-
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId("use-as-evidence-anchor-kind")).toHaveText("Transcript segment");
-    await expect(dialog.getByTestId("use-as-evidence-quote")).toContainText(segmentQuote);
-    await dialog.getByTestId(`use-as-evidence-decision-${decision.id}`).click();
-    await dialog.getByTestId("use-as-evidence-kind").selectOption("fact");
-    await dialog.getByTestId("use-as-evidence-option").selectOption(`${option.option.id}::1`);
-    await dialog.getByTestId("use-as-evidence-submit").click();
-    await expect(dialog).toHaveCount(0);
-    await expect(page.getByTestId("use-as-evidence-toast")).toBeVisible();
-
-    // 2. Minutes item -> "Use as evidence…" (`minutes` PinnedAnchor)
-    const minBtn = page.getByTestId("minutes-item-use-as-evidence-0");
-    await page.locator(".mr-minutes-list > li").first().getByRole("button", { name: "More actions" }).click();
-    await expect(minBtn).toBeVisible({ timeout: 30_000 });
-    await minBtn.click();
-
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId("use-as-evidence-anchor-kind")).toHaveText("Meeting minutes");
-    await expect(dialog.getByTestId("use-as-evidence-quote")).toContainText(minutesQuote);
-    await dialog.getByTestId(`use-as-evidence-decision-${decision.id}`).click();
-    await dialog.getByTestId("use-as-evidence-kind").selectOption("proposal");
-    await dialog.getByTestId("use-as-evidence-option").selectOption(`${option.option.id}::1`);
-    await dialog.getByTestId("use-as-evidence-submit").click();
-    await expect(dialog).toHaveCount(0);
-
-    // Verify both items are recorded as `stated` evidence with exact anchors and ZERO inferred items.
+    await expect(page.locator('[data-segment-id="mic-1:0"]')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(".mr-minutes-list > li").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('[data-testid*="use-as-evidence"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid^="minutes-propose-item-"]')).toHaveCount(0);
+    await expect(page.getByTestId("decision-stance-bar")).toHaveCount(0);
     const evidence = await invoke<EvidenceListResponse>("projects.evidence.list", {
       decisionId: decision.id,
     });
     expect(evidence.summary.inferredCount).toBe(0);
-    expect(evidence.summary.statedCount).toBe(2);
-    expect(evidence.items.every((item) => item.assertion === "stated")).toBe(true);
-
-    const tsEv = evidence.items.find((it) => it.anchor.anchor.kind === "transcriptSegment");
-    expect(tsEv).toBeDefined();
-    expect(tsEv!.anchor.resource.type).toBe("transcription.transcript");
-    expect(tsEv!.anchor.resource.id).toBe(transcriptId);
-    if (tsEv!.anchor.anchor.kind !== "transcriptSegment") throw new Error("Expected transcriptSegment anchor");
-    expect(tsEv!.anchor.anchor.callId).toBe(callId);
-    expect(tsEv!.anchor.anchor.transcriptRevision).toBe("1");
-    expect(tsEv!.anchor.anchor.segmentId).toBe("mic-1:0");
-    expect(tsEv!.anchor.anchor.startMs).toBe(1010);
-    expect(tsEv!.anchor.anchor.endMs).toBe(1060);
-    expect(tsEv!.quote?.exact).toBe(segmentQuote);
-
-    const minEv = evidence.items.find((it) => it.anchor.anchor.kind === "minutes");
-    expect(minEv).toBeDefined();
-    expect(minEv!.anchor.resource.type).toBe("minutes.summary");
-    expect(minEv!.anchor.resource.id).toBe(summaryId);
-    if (minEv!.anchor.anchor.kind !== "minutes") throw new Error("Expected minutes anchor");
-    expect(minEv!.anchor.anchor.item).toBe(0);
-    expect(minEv!.anchor.anchor.revision).toBe(1);
-    expect(minEv!.anchor.anchor.segmentId).toBe("mic-1:0");
-    expect(minEv!.anchor.anchor.startMs).toBe(1010);
-    expect(minEv!.anchor.anchor.endMs).toBe(1060);
-    expect(minEv!.anchor.anchor.href).toMatch(/^#\/meet\/minutes\//);
-    expect(minEv!.quote?.exact).toBe(minutesQuote);
+    expect(evidence.items).toEqual([]);
   } finally {
     await db.close();
     await server.stop();

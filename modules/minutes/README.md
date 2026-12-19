@@ -1,5 +1,7 @@
 # Meeting minutes
 
+Decisions mentioned by speakers remain cited points in the minutes. Generating a summary sends no proposal or stance request. The original transcript, sharing rules, task suggestions and explicit workflows keep their own policies.
+
 Minutes of a meeting written by a model from its transcript, with evidence for every point and a person's edits kept.
 
 With Knowledge installed, employees can find cited points in minutes they may read. A decision or action returned by Knowledge opens the corresponding point with its original recording time. After an edit, a new search returns the current citation. If the organization enables colleague suggestions, a cited transcript segment can identify a speaker whom a person has confirmed. Knowledge checks the minutes, transcript and recording for each reader. The organizer's attendance report keeps its own access rules.

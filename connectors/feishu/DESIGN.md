@@ -8,7 +8,7 @@ Feishu differs from Slack in three ways, and each is an optional member of the [
 
 | Feishu | The interface |
 | --- | --- |
-| Encrypts the body of what it delivers | `open(delivery, credentials)` returns the plain delivery after `verify`. `deliveryId`, `read` and the registry's `installation` take what it returns. |
+| Encrypts the HTTPS callback body | `open(delivery, credentials)` returns the plain delivery after `verify`. `deliveryId`, `read` and the registry's `installation` take what it returns. |
 | Issues a bearer for the app's id and secret, valid for two hours | `authorize(credentials)` builds the exchange and `authorized(response)` reads it. The caller keeps the bearer until shortly before it ends. |
 | Answers an updated card without naming the message | `sent(response, request)` is also given the request, and reads the id from the address the connector built. |
 
@@ -53,7 +53,11 @@ Feishu issues four values for one app. The connector [declares](index.ts) each a
 
 `installationFrom` names `appId`: the App ID is entered once, as this credential, and it is also the installation's id, which the request address contains and every event's header names. Until it is entered the installation has no address and its configuration is written without `request_url`.
 
-## Receiving a delivery
+## Long connection
+
+The worker sends the app ID and secret to the service's `/callback/ws/endpoint` and opens its temporary WSS URL. It uses the [official protocol](https://github.com/larksuite/oapi-sdk-go/blob/v3_main/ws/client.go) with binary Protobuf frames, a heartbeat, bounded reassembly and a response carrying the original sequence and log IDs. The connection lease owns retries. Only the current worker may submit a plain event. The receiver checks installation, tenant, speaker and delivery ID before acknowledging it. HTTPS requests cannot take this path.
+
+## Receiving an HTTPS delivery
 
 **An event is signed.** `verify(delivery, credentials, now)` computes the SHA-256 of the timestamp, the nonce, the Encrypt Key and the body as it arrived, in that order, and compares it in constant time with `X-Lark-Signature`, read as hexadecimal in either case. Header names are matched without regard to case, and each must occur once. Feishu signs only where an Encrypt Key is set, so the connector requires one: an unsigned event is refused whether or not its body opens (AGP-089).
 

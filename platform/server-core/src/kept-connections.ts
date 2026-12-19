@@ -86,17 +86,18 @@ export interface KeptConnections {
 export const KEPT_CONNECTIONS = token<KeptConnections>("workspace.kept-connections", "connections the workers keep open, one holder each by a lease");
 
 /**
- * A WebSocket to an outside address, as a kept connection opens one. Text frames only: what the platforms that need a
- * kept connection speak.
+ * A WebSocket to an outside address, as a kept connection opens one. Binary protocols opt in to binary frames.
  */
 export interface OutsideSocket {
   send(text: string): void;
+  sendBinary?(data: Uint8Array): void;
   /** Closes with a code of RFC 6455 (1000, or 3000 to 4999). */
   close(code: number, reason?: string): void;
 }
 export interface OutsideSocketEvents {
   open(): void;
   message(text: string): void;
+  binary?(data: Uint8Array): void;
   /** Once, however it ended; 1006 when the connection was lost without a closing handshake. */
   close(code: number, reason: string): void;
 }
@@ -132,13 +133,18 @@ export function guardOutsideSocket(open: OpenOutsideSocket): OpenOutsideSocket {
  */
 export const openPublicSocket: OpenOutsideSocket = guardOutsideSocket((url, on) => {
   const socket = new WebSocket(url);
+  socket.binaryType = "arraybuffer";
   let closed = false;
   const end = (code: number, reason: string) => { if (!closed) { closed = true; on.close(code, reason); } };
   socket.addEventListener("open", () => on.open());
-  socket.addEventListener("message", (event) => { if (typeof event.data === "string") on.message(event.data); });
+  socket.addEventListener("message", (event) => {
+    if (typeof event.data === "string") on.message(event.data);
+    else if (event.data instanceof ArrayBuffer) on.binary?.(new Uint8Array(event.data));
+  });
   socket.addEventListener("close", (event) => end(event.code || 1006, event.reason));
   socket.addEventListener("error", () => end(1006, ""));
   return {
+    sendBinary: (data) => { if (socket.readyState === WebSocket.OPEN) socket.send(data); },
     send: (text) => { if (socket.readyState === WebSocket.OPEN) socket.send(text); },
     close: (code, reason) => { try { socket.close(code, reason); } catch { socket.close(); } },
   };

@@ -21,3 +21,15 @@ test("The identity pages' Chinese catalog has every message, with its English so
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
 });
+
+test("Linked chat accounts and both connection methods have localized platform and credential names", () => {
+  for (const catalog of [english, chinese]) {
+    for (const platform of ["slack", "feishu", "lark", "dingtalk", "discord", "teams", "googlechat", "wecom"] as const) {
+      assert.ok(catalog[`identity.platformName.${platform}`]);
+    }
+    for (const platform of ["slack", "feishu", "lark"] as const) {
+      const fields = platform === "slack" ? ["appToken", "botToken", "signingSecret"] : ["appId", "appSecret", "verificationToken", "encryptKey"];
+      for (const field of fields) assert.ok(Object.hasOwn(catalog, `identity.platformCredential.${platform}.${field}`));
+    }
+  }
+});

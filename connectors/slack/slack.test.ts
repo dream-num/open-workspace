@@ -9,7 +9,7 @@ chatPlatformContract("Slack", () => {
   const delivery = signed(body);
   const signedAt = now - 301_000;
   return {
-    connector: slackConnector(botUserId), credentials: testCredentials, now, mention: delivery,
+    connector: slackConnector(botUserId), credentials: testCredentials, now, mention: delivery, directConversation: "D01",
     retry: { ...delivery, headers: { ...delivery.headers, "X-Slack-Retry-Num": "1", "X-Slack-Retry-Reason": "http_timeout" } },
     otherMention: signed(JSON.stringify({ ...mention, event_id: "other-delivery" })),
     ignored: signed(JSON.stringify({ ...mention, event: { ...mention.event, user: botUserId } })),
@@ -31,5 +31,5 @@ test("Slack advertises the operations built for this step", () => {
   assert.deepEqual(connector.sendsWith, ["botToken"]);
   assert.equal(connector.installationFrom, undefined);
   assert.deepEqual(connector.origins, ["https://slack.com"]);
-  assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false, links: true });
+  assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true });
 });

@@ -6,6 +6,7 @@ import { translateParts, useT } from "@open-workspace/client-core/i18n";
 import { WorkspaceMark } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { platformTaskCapabilities as ops, type PlatformTaskView } from "@open-workspace/core/chat-platform-runs";
+import { platformName } from "./chat-platform-name";
 
 const faces = {
   queued: "thinking", running: "working", waiting: "waiting", retrying: "waiting", waiting_for_input: "waiting",
@@ -66,20 +67,27 @@ function Task({ id, agent }: { id?: string; agent?: AppManifest }) {
     } finally { setBusy(false); }
   }
 
+  function status(current: PlatformTaskView) {
+    if (current.answer !== undefined && current.state === "cancelled") return t("identity.platformTask.kept");
+    if (current.post && !posted) return t("identity.platformTask.review");
+    if (current.state === "waiting_for_input" && current.ask && !asking) return t("identity.platformTask.answered");
+    return t(`identity.platformTask.${current.state}`);
+  }
+
   const Identity = agent?.Identity, Mark = agent?.Mark;
   const title = t("identity.platformTask.title");
   return <main className="sign-in"><div className="sign-in-card consent consent-grants">
-    <header><WorkspaceMark size={20}/>{t("workspace.signIn")}</header>
+    <header><WorkspaceMark size={20}/>{title}</header>
     <div><h1>{task && Identity ? <Identity>{who => who ? <>
       {Mark && <span aria-hidden="true"><Mark size={36} state={faces[task.state]}/> </span>}
       {translateParts("identity.platformTask.namedTitle", { name: <UserText key="name">{who.name}</UserText> })}
     </> : title}</Identity> : title}</h1>
       {task && <><h2>{t("identity.platformTask.mention")}</h2><p><UserText>{task.mention}</UserText></p>
         <dl className="consent-organization">{(["platform", "installation", "conversation"] as const).map(key =>
-          <div key={key}><dt>{t(`identity.platformTask.${key}`)}</dt><dd><UserText>{task[key]}</UserText></dd></div>)}</dl></>}
+          <div key={key}><dt>{t(`identity.platformTask.${key}`)}</dt><dd><UserText>{key === "platform" ? platformName(t, task.platform) : task[key]}</UserText></dd></div>)}</dl></>}
     </div>
     <div className="sign-in-ways">
-      {task ? <><p role="status">{t(asking || task.state !== "waiting_for_input" || !task.ask ? `identity.platformTask.${task.state}` : "identity.platformTask.answered")}</p>
+      {task ? <><p role="status">{status(task)}</p>
         {task.state === "waiting_for_input" && task.question && <div className="consent-notice"><p><UserText>{task.question}</UserText></p>
           {task.input && <><h2>{t("identity.platformTask.input")}</h2><pre className="platform-task-input" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><UserText>{task.input}</UserText></pre></>}</div>}
         {task.answer !== undefined && <section aria-label={t("identity.platformTask.answer")}><h2>{t("identity.platformTask.answer")}</h2>
@@ -87,7 +95,7 @@ function Task({ id, agent }: { id?: string; agent?: AppManifest }) {
           {task.post && !posted && <p role="note">{t("identity.platformTask.private")}</p>}
           {posted && !ended && <p role="status">{t("identity.platformTask.posted")}</p>}</section>}
         {!ended && <div className="consent-actions">
-          <button type="button" className="secondary" disabled={busy || task.state === "cancelling"} onClick={() => void act("cancel")}>{t("identity.platformTask.cancel")}</button>
+          <button type="button" className="secondary" disabled={busy || task.state === "cancelling"} onClick={() => void act("cancel")}>{t(task.post && !posted ? "identity.platformTask.keep" : "identity.platformTask.cancel")}</button>
           {task.post && !posted && <button type="button" className="primary" disabled={busy} onClick={() => void act("post")}>{t("identity.platformTask.post")}</button>}
           {asking && <>
             <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.platformTask.decline")}</button>

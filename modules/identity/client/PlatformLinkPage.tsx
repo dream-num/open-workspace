@@ -10,6 +10,9 @@ import { WorkspaceMark } from "@open-workspace/client-core/shell";
 import { UserText, embedded } from "@open-workspace/client-core/text";
 import { Info } from "@open-workspace/client-core/ui/icons";
 import { translateParts, useT } from "@open-workspace/client-core/i18n";
+import { PlatformMark } from "./ChatPlatformMark";
+import { platformName } from "./chat-platform-name";
+import "./chat-platforms.css";
 
 interface Preview {
   app: ConsentRequestView["app"];
@@ -61,15 +64,16 @@ function Confirmation({ route }: { route: string }) {
   const ready = preview && (status === "ready" || busy);
   // The one item a link offers is to reply where the speaker mentions the bot: named so, in the shared consent rows.
   const items = preview?.items.map(item => ({ ...item, resourceName: t("identity.platformLink.replyIn", { app: preview.app.name }) }));
-  return <main className="sign-in"><div className="sign-in-card consent consent-grants">
-    <header><WorkspaceMark size={20}/>{t("workspace.signIn")}</header>
+  return <main className="sign-in"><div className="sign-in-card consent consent-grants id-platform-consent">
+    <header><WorkspaceMark size={20}/>{t("identity.platformLink.accounts")}</header>
     <div><h1>{t("identity.platformLink.title")}</h1>
       {ready && <>
         <p className="sign-in-person" aria-label={t("workspace.consentAccount", { account: preview.account.email ?? preview.account.name })}><PersonChip name={preview.account.name} email={preview.account.email} size={24}/></p>
         <p><UserText>{preview.account.email ?? preview.account.id}</UserText></p>
         <p>{t("identity.platformLink.organization", { organization: embedded(preview.organization.name) })}</p>
+        <p>{t("identity.platformLink.privacy")}</p>
         <div className="consent-organization"><strong>{t("identity.platformLink.speaker")}</strong>
-          <p>{t("identity.platformLink.platform", { platform: embedded(preview.speaker.platform) })}</p>
+          <p className="id-speaker-platform"><PlatformMark platform={preview.speaker.platform} size={20}/>{t("identity.platformLink.platform", { platform: embedded(platformName(t, preview.speaker.platform)) })}</p>
           <p>{t("identity.platformLink.team", { team: embedded(preview.speaker.workspace) })}</p>
           <p>{t("identity.platformLink.user", { user: embedded(preview.speaker.user) })}</p>
         </div>
@@ -84,7 +88,10 @@ function Confirmation({ route }: { route: string }) {
         <button type="button" className="secondary" disabled={busy} onClick={() => { sessionStorage.removeItem(route); setStatus("declined"); }}>{t("workspace.cancel")}</button>
         <ConsentPrimaryAction items={items} selected={selected} onClick={() => void confirm()} busy={busy}/>
       </div>
-    </> : <p role="status">{t(`identity.platformLink.${status}`)}</p>}</div>
+    </> : <p role="status">{t(`identity.platformLink.${status}`)}</p>}
+      {status === "done" && <><p>{t("identity.platformLink.next")}</p>
+        <a href="#/agents">{t("identity.platformLink.manage")}</a></>}
+    </div>
   </div></main>;
 }
 

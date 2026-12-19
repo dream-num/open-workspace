@@ -1,15 +1,106 @@
+/* The approval includes the bot name and grant duration. Both must fit before a member can consent. */
+.id-platform-consent .id-speaker-platform { display: flex; align-items: center; gap: 8px; }
+.id-platform-consent .consent-actions { flex-wrap: wrap; }
+.id-platform-consent .consent-actions button.primary { min-width: 0; max-width: 100%; height: auto; padding-block: 8px; white-space: normal; overflow-wrap: anywhere; }
 .id-platforms { width: 100%; overflow-wrap: anywhere; }
 .id-platforms .ad-section, .id-platform-detail .ad-card, .id-platform-detail > .id-actions { margin-top: 16px; }
 .id-platforms h3, .id-platforms dl, .id-platform-detail p:not(.ad-lead) { margin: 0; }
-.id-platform-card + .id-platform-card { margin-top: 8px; }
 .id-platform-card dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px 24px; }
 .id-platform-card dt { font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
 .id-platform-card dd { margin: 4px 0 0; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .id-platform-detail { width: 100%; }
-.id-platform-next { margin-block: 16px; padding-inline-start: 32px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-24); }
 .id-platform-back, .id-platforms .ad-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
-.id-platform-back { margin-bottom: 16px; color: var(--ow-color-primary); }
+.id-platform-back { min-height: 24px; margin-bottom: 12px; color: var(--ow-color-primary); }
 .id-platforms a.ad-button.primary { color: var(--ow-color-on-primary); text-decoration: none; }
+.id-platform-name, .id-platform-console, .id-status-line, .id-status-line > span, .id-status-title, .id-credential-name, .id-manifest-copy, .id-catalog-heading {
+  display: flex; align-items: center; gap: 12px;
+}
+td .id-platform-name { display: inline-flex; }
+.id-platforms .ad-button.id-to-credentials { display: none; }
+.id-platforms .id-app-setup { scroll-margin-top: 32px; }
+.id-bot-status small { display: block; margin-top: 8px; }
+.id-platform-mark, .id-platform-console svg, .id-config summary svg { flex: none; }
+.id-setup-steps { display: flex; padding: 0; list-style: none; margin: 20px 0 24px; }
+.id-setup-steps li { display: flex; gap: 8px; align-items: center; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.id-setup-steps li:not(:last-child) { flex: 1; }
+.id-setup-steps li:not(:last-child)::after { content: ""; flex: 1; height: 1px; margin: 0 16px 0 8px; background: var(--ow-color-outline-variant); }
+.id-setup-steps span { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-container); font-weight: var(--ow-font-weight-medium); }
+.id-setup-steps li[aria-current] { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.id-setup-steps li[aria-current] span { color: var(--ow-color-on-primary); background: var(--ow-color-primary); }
+.id-setup-steps .done span { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.id-platform-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.id-catalog-heading { flex-wrap: wrap; gap: 4px 16px; margin-bottom: 12px; }
+.id-catalog-heading h2 { margin: 0; }
+.id-platform-grid .id-platform-card { padding: 16px 20px; gap: 4px; }
+.id-platform-entry { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; }
+.id-platform-entry h3 { font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.id-platform-entry .id-note, .id-catalog-heading .id-note { color: var(--ow-color-on-surface-variant); }
+.id-platform-card .id-config summary { margin-inline-start: 48px; font-size: var(--ow-font-size-12); min-height: 24px; }
+.id-platform-card .id-config[open] summary { margin-bottom: 12px; }
+.id-platform-card .id-config h4 { margin: 16px 0 8px; }
+.id-platform-card .id-config p { margin: 0; }
+.id-platforms .id-config summary { display: flex; align-items: center; gap: 4px; width: fit-content; list-style: none; font-weight: var(--ow-font-weight-medium); cursor: pointer; color: var(--ow-color-primary); }
+.id-platforms .id-config summary::-webkit-details-marker { display: none; }
+.id-config[open] > summary svg { transform: rotate(180deg); }
+.id-platform-detail .id-platform-grid > .ad-card { margin: 0; min-width: 0; }
+.id-platform-detail .id-app-setup, .id-platform-detail .id-guide { gap: 16px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.id-platform-detail .id-app-setup { display: grid; grid-template-columns: minmax(0, 1fr); max-width: none; }
+.id-app-setup .id-credential-name, .id-app-setup fieldset > label, .id-app-setup legend { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); margin: 0; }
+.id-credential-name, .id-manifest-copy { justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.id-credential-name small { font-weight: var(--ow-font-weight-regular); }
+.id-platform-detail .id-mode { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.id-app-setup .id-mode legend { margin-bottom: 8px; }
+.id-app-setup .id-mode label { display: flex; align-items: center; gap: 8px; margin: 0; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); min-height: var(--ow-control-height-40); padding: 6px 12px; cursor: pointer; }
+.id-app-setup .id-mode label:has(:checked) { color: var(--ow-color-primary); border-color: currentColor; background: var(--ow-color-primary-hover); }
+.id-app-setup .id-mode input { margin: 0; accent-color: var(--ow-color-primary); }
+.id-mode small, .id-manifest-copy small, .id-permissions small { grid-column: 1 / -1; }
+.id-platform-detail .id-platform-next { list-style: decimal; padding-inline-start: 20px; margin: 0; }
+.id-platform-detail .id-platform-next li { display: list-item; line-height: var(--ow-font-line-20); padding-inline-start: 4px; }
+.id-platform-detail .id-platform-next li::marker { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
+.id-platform-detail .id-platform-next li + li { margin-top: 12px; }
+.id-platform-console { width: fit-content; gap: 6px; min-height: 24px; font-weight: var(--ow-font-weight-medium); }
+.id-platform-detail .id-bot-status { flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; padding-block: 16px; }
+.id-status-title, .id-status-line { flex-wrap: wrap; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface-variant); }
+.id-status-line { margin-top: 8px; gap: 8px 12px; }
+.id-status-line > span { gap: 4px; white-space: normal; }
+.id-bot-status .id-actions { align-items: center; }
+.id-bot-status .id-connection { font-size: var(--ow-font-size-14); }
+.id-guide h3 { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.id-guide .id-config { padding-top: 12px; border-top: 1px solid var(--ow-color-outline-variant); }
+.id-guide .id-config summary { justify-content: space-between; width: 100%; min-height: 24px; }
+.id-guide .id-config[open] > :not(summary) { margin-top: 12px; }
+.id-guide .id-manifest-copy, .id-guide .id-callout { padding: 12px 16px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); }
+.id-manifest-copy strong { font-weight: var(--ow-font-weight-medium); }
+.id-guide .id-permissions { gap: 0; }
+.id-guide .id-permissions li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.id-guide .id-permissions li:first-child { padding-top: 0; }
+.id-guide .id-permissions span { color: var(--ow-color-on-surface-variant); line-height: var(--ow-font-line-16); }
+.id-guide .id-app-token { display: grid; grid-template-columns: 1fr auto; align-items: center; margin-top: -8px; padding-inline-start: 12px; background: var(--ow-color-surface-tonal); border-radius: var(--ow-radius-8); }
+.id-app-token small { grid-column: 1 / -1; }
+.id-guide .id-permissions code, .id-guide .id-app-token code, .id-guide .ad-cli-block { display: block; font-family: var(--ow-font-family-mono); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-12); user-select: all; }
+.id-guide .id-permissions button, .id-guide .id-app-token button { width: var(--ow-control-height-default); padding: 0; }
+.id-platform-detail .id-config .ad-cli-block { max-height: 200px; overflow: auto; }
+.id-platform-detail .id-advanced { display: block; padding-block: 12px; }
+.id-advanced summary { min-height: 28px; }
+.id-advanced label { display: flex; align-items: start; gap: 8px; margin-top: 12px; font-size: var(--ow-font-size-14); }
+.id-platform-detail .id-transport { align-items: center; margin: 12px 0 0; }
+@container admin-content (max-width: 760px) {
+  .id-platforms .ad-button.id-to-credentials { display: inline-flex; }
+  .id-platform-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .id-setup-steps { margin: 16px -4px 20px; }
+  .id-setup-steps li { position: relative; flex: 1; min-width: 0; flex-direction: column; text-align: center; padding: 0 2px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+  .id-setup-steps li:not(:last-child)::after { position: absolute; top: 14px; width: calc(100% - 44px); margin: 0; inset-inline-start: calc(50% + 22px); }
+  .id-platform-detail .id-bot-status { padding: 16px; }
+  .id-platform-grid .id-platform-card { padding: 12px 16px; }
+  .id-platform-entry { gap: 12px; }
+  .id-platform-card .id-config summary { margin-inline-start: 44px; }
+  .id-platform-detail .id-app-setup, .id-platform-detail .id-guide { gap: 12px; }
+  .id-app-setup .id-mode label { padding: 6px 8px; }
+  .id-platforms .ad-button { white-space: normal; height: auto; min-height: var(--ow-control-height-default); }
+}
+@container admin-content (max-width: 340px) {
+  .id-platform-detail .id-mode { grid-template-columns: minmax(0, 1fr); }
+}
 .id-platform-detail .id-copy { margin: 0; }
 .id-platform-detail .id-copy code { white-space: pre-wrap; }
 .id-platform-detail .id-copy small { grid-column: 1 / -1; }

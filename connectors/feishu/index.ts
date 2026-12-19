@@ -18,14 +18,14 @@ export const feishuCredentials = [
 ] as const;
 
 /** `platform` chooses the service: `feishu` for open.feishu.cn, `lark` for open.larksuite.com. */
-export function feishuConnector(botUserId?: string, platform: FeishuPlatform = "feishu"): ChatPlatformConnector {
+export function feishuConnector(botUserId?: string, platform: FeishuPlatform = "feishu", socketMode = false): ChatPlatformConnector {
   return {
     platform,
     supports: feishuSupport,
-    credentials: feishuCredentials,
+    credentials: socketMode ? feishuCredentials.filter(({ id }) => id === "appId" || id === "appSecret") : feishuCredentials,
     // The tenant access token is issued for the app's id and secret.
     sendsWith: ["appId", "appSecret"],
-    // Feishu signs the encrypted body with the Encrypt Key, so its statement of who spoke comes with the message.
+    // Feishu authenticates the event through its encrypted callback or the app’s long connection.
     speakerSigned: true,
     // Every event names the app it was sent to, and the developer console shows the same App ID.
     installationFrom: "appId",
@@ -43,6 +43,6 @@ export function feishuConnector(botUserId?: string, platform: FeishuPlatform = "
     identified: feishuIdentified,
     authorized: feishuAuthorized,
     sent: feishuSent,
-    manifest: options => feishuManifest(platform, options),
+    manifest: options => feishuManifest(platform, options, socketMode),
   };
 }

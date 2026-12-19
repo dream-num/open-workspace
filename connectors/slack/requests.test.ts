@@ -84,8 +84,18 @@ test("Slack maps refusals to fixed reasons and keeps error text private", () => 
   assert.deepEqual(slackSent({ status: 401, body: '{"ok":false,"error":"invalid_auth"}' }), { failed: "unknown" });
 });
 
-test("a direct progress update produces only an unsupported result", () => {
-  assert.deepEqual(slackState({ ...target, directMessage: true }, { state: "done", text: "Finished" }), { kind: "unsupported", feature: "directMessages" });
+test("a channel cannot receive a direct answer or a private invitation marked as a direct message", () => {
+  const room = { conversation: "C123", directMessage: true };
+  const refused = { kind: "unsupported", feature: "directMessages" };
+  assert.deepEqual(slackPrivate(room, { platform: "slack", workspace: "T1", user: "U2" }, "link"), refused);
+  assert.deepEqual(slackAnswer({ ...room, text: answer }), refused);
+});
+
+test("direct progress stays in the bot conversation without starting a thread", () => {
+  const request = slackState({ ...target, directMessage: true, conversation: "D01" }, { state: "done", text: "Finished" });
+  assert.equal(request.kind, "request");
+  assert.equal(JSON.parse(request.body).channel, "D01");
+  assert.equal(JSON.parse(request.body).thread_ts, undefined);
 });
 
 test("identity uses the bot user id, and private replies address one speaker in the channel", () => {
@@ -96,7 +106,7 @@ test("identity uses the bot user id, and private replies address one speaker in 
   const speaker = { platform: "slack", workspace: "team", user: "recipient" };
   const request = slackPrivate(target, speaker, answer);
   assert.deepEqual(request, { kind: "request", method: "POST", url: "https://slack.com/api/chat.postEphemeral", authorization: "bearer", headers,
-    body: JSON.stringify({ ...expectedContent(answer, fallback), user: speaker.user, thread_ts: target.thread }) });
+    body: JSON.stringify({ ...expectedContent(answer, fallback), user: speaker.user }) });
   assert.deepEqual(slackSent({ status: 200, body: '{"ok":true,"message_ts":"123.4"}' }), { message: "123.4" });
 });
 

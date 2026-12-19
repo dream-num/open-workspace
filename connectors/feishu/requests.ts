@@ -27,6 +27,7 @@ function card(
   links: PlatformAnswer["links"] = [],
   agent?: PlatformReplyTarget["personalAgent"],
   aiDisclosure?: PlatformReplyTarget["aiDisclosure"],
+  actionUrl?: string,
 ): string {
   const zh = isChineseLocale(aiDisclosure?.locale);
   const badgeText = aiDisclosure ? (aiDisclosure.label?.trim() || defaultAiBadgeLabel(aiDisclosure.locale)) : undefined;
@@ -43,6 +44,7 @@ function card(
     ...(header && { header }),
     elements: [
       { tag: "div", text: { tag: "plain_text", content: text } },
+      ...(actionUrl ? [{ tag: "markdown", content: "[Open Workspace]($urlVal)", href: { urlVal: { url: actionUrl } } }] : []),
       ...links.map(link => ({ tag: "markdown", content: `[${cardLabel(link.text)}]($urlVal)`, href: { urlVal: { url: link.url } } })),
     ],
   });
@@ -74,7 +76,7 @@ export function feishuRequests(platform: FeishuPlatform) {
     /** A message of the bot's own to the speaker alone, in their conversation with the bot. */
     private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest {
       if (speaker.platform !== platform || !speaker.user.trim()) return { kind: "unsupported", feature: "privateReplies" };
-      return request("POST", `${messages}?receive_id_type=open_id`, { receive_id: speaker.user, msg_type: "interactive", content: card(text, [], target.personalAgent, target.aiDisclosure) });
+      return request("POST", `${messages}?receive_id_type=open_id`, { receive_id: speaker.user, msg_type: "interactive", content: card(text, [], target.personalAgent, target.aiDisclosure, target.actionUrl) });
     },
 
     answer(reply: PlatformAnswer, messageId?: string): PlatformRequest {
@@ -83,7 +85,7 @@ export function feishuRequests(platform: FeishuPlatform) {
       return message(reply, card(reply.text, reply.links, reply.personalAgent, reply.aiDisclosure), messageId);
     },
 
-    state: (target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest => message(target, card(shown.text, [], target.personalAgent, target.aiDisclosure), messageId),
+    state: (target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest => message(target, card(shown.text, [], target.personalAgent, target.aiDisclosure, target.actionUrl), messageId),
   };
 }
 

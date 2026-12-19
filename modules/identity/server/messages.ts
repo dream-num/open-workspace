@@ -13,7 +13,7 @@ export default {
   "identity.platformSchedule.more": "and {count} more",
   "identity.platformSchedule.stillPresent": "This report lists files still here that were added or changed during the week.",
   "identity.platformSchedule.refused": "The reporting account does not have access to the weekly report.",
-  "identity.platformLink.invitation": "Link your chat account to Open Workspace to use mentions. Open this address to review and confirm the link: {url}",
+  "identity.platformLink.invitation": "Sign in to Open Workspace, check both accounts and link your chat account. Then send your message again. {url}",
   "identity.platformLink.privateRefused": "The bot could not write to you privately to link your account. Let the bot send you private messages (on Teams, add its app for yourself), then mention it again.",
   "identity.platformLink.privateRefused.googlechat": "The app could not write to you privately to link your account. Write to the app in a direct message, then mention it again.",
   "identity.platformLink.privateRefused.dingtalk": "The robot could not write to you privately to link your account. Ask your administrator to check that the DingTalk app is available to you, then mention the robot again.",

@@ -13,7 +13,7 @@ export default {
   "identity.platformSchedule.more": "另有 {count} 个文件",
   "identity.platformSchedule.stillPresent": "本报告仅列出该周新增或修改且仍在此处的文件。",
   "identity.platformSchedule.refused": "此服务账号没有读取每周报告的权限。",
-  "identity.platformLink.invitation": "将聊天账号关联到 Open Workspace 后即可使用提及功能。请打开此链接查看并确认关联：{url}",
+  "identity.platformLink.invitation": "请登录 Open Workspace，核对聊天账号和工作区账号并确认关联，然后重新发送你的问题。{url}",
   "identity.platformLink.privateRefused": "机器人无法私下给你发送关联账号的消息。请先允许该机器人给你发私信（在 Teams 中需为自己添加它的应用），然后再次提及它。",
   "identity.platformLink.privateRefused.googlechat": "应用无法私下给你发送关联账号的消息。请在与该应用的私信中给它发消息，然后再次提及它。",
   "identity.platformLink.privateRefused.dingtalk": "机器人无法私下给你发送关联账号的消息。请联系管理员确认你在该钉钉应用的可使用范围内，然后再次 @ 机器人。",

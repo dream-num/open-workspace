@@ -30,7 +30,7 @@ export async function privateLinkRequest(store: ChatPlatformRepository, grants: 
   const language = await localization?.defaultLanguage(organization);
   const catalog = language?.value === "zh-CN" ? chinese : english;
   const text = catalog["identity.platformLink.invitation"].replace("{url}", url.href);
-  const target = { conversation: mention.conversation, thread: mention.thread };
+  const target = { conversation: mention.conversation, thread: mention.thread, directMessage: mention.directMessage, actionUrl: url.href };
   const request = connector.private(target, mention.speaker, text);
   if (request.kind === "unsupported") return;
   const minutes = await settings?.value<number>(platformLinkLifetime.key, { organization }) ?? platformLinkLifetime.default;

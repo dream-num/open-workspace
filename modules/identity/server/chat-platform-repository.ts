@@ -8,7 +8,7 @@ import { token } from "@open-workspace/server-core/module";
 /** A credential as an installation keeps it: a secret by its reference in the secret store, any other value as it is. */
 export type StoredCredential = { ref: string } | { value: string };
 
-export interface StoredInstallation extends Omit<ChatInstallation, "installation" | "credentials" | "manifest" | "requestUrl"> {
+export interface StoredInstallation extends Omit<ChatInstallation, "installation" | "credentials" | "manifest" | "requestUrl" | "socketMode"> {
   workspace: string;
   /** The platform's id of the installation, or its placeholder until that is known (`installationPlaceholder`). */
   installation: string;
@@ -19,6 +19,17 @@ export interface StoredInstallation extends Omit<ChatInstallation, "installation
   tenant?: string;
   /** Only outside posts written since the current administrator consent may enter Chat. */
   privateChannelSince?: number;
+}
+
+// A public transport setting in the existing installation settings map. Absent on legacy HTTP installations.
+// The key is reserved and is never accepted as an administrator-supplied credential.
+const socketSetting = "$socketMode";
+export function usesSocket(row: StoredInstallation) {
+  return Object.hasOwn(row.credentials, socketSetting);
+}
+export function setSocketMode(row: StoredInstallation, enabled: boolean) {
+  if (enabled) row.credentials[socketSetting] = { value: "true" };
+  else delete row.credentials[socketSetting];
 }
 
 /**
@@ -32,7 +43,7 @@ export const knownInstallation = (row: Pick<StoredInstallation, "id" | "installa
 
 /** Public connector settings passed to provider response readers. Secret values never enter a parser. */
 export function publicPlatformSettings(row: StoredInstallation) {
-  return Object.fromEntries(Object.entries(row.credentials).flatMap(([key, entry]) => "value" in entry ? [[key, entry.value]] : [])) as Record<string, string>;
+  return Object.fromEntries(Object.entries(row.credentials).flatMap(([key, entry]) => key !== socketSetting && "value" in entry ? [[key, entry.value]] : [])) as Record<string, string>;
 }
 
 /** A bot installed in multiple company servers uses its administrator's public allowlist. */

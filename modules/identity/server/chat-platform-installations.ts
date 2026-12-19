@@ -20,7 +20,7 @@ import type { AccountsRepository } from "./repository.ts";
 import type { AppsRepository } from "./apps-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 import type { KeptChat } from "./chat-platform-connections.ts";
-import { enabledState, installationPlaceholder, knownInstallation, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
+import { enabledState, installationPlaceholder, knownInstallation, setSocketMode, usesSocket, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 
 export interface ChatPlatformServices {
   repository: ChatPlatformRepository;
@@ -44,7 +44,7 @@ function checkManualId(connector: ChatPlatformConnector, botUserId?: string) {
 export function installationCapabilities(chat: ChatPlatformServices & { sender: ChatPlatformSender; kept?: KeptChat }, config: ServerContext["config"]): Capability[] {
   const { repository, platforms, secrets, events, now, sender, kept } = chat;
   function view(row: StoredInstallation): ChatInstallation {
-    const entry = platforms.get(row.platform);
+    const entry = platforms.get(row.platform, usesSocket(row));
     if (!entry) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
     const installation = knownInstallation(row);
     let requestUrl: string | undefined;
@@ -58,6 +58,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
     }
     const connector = entry.connect();
     return { id: row.id, platform: row.platform, installation, appName: row.appName,
+      ...(usesSocket(row) && { socketMode: true }),
       ...(row.privateChannelMessages && { privateChannelMessages: true }),
       manifest: connector.manifest({ privateChannelMessages: row.privateChannelMessages, appName: row.appName, installation, revision: row.updatedAt, requestUrl }), requestUrl, botUserId: row.botUserId,
       state: row.state, verifiedAt: row.verifiedAt, reason: row.reason, revokedAt: row.revokedAt,
@@ -86,8 +87,8 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
   return [
     admin(ops.platforms, () => platforms.list()),
     admin(ops.list, async (_input, as) => Promise.all((await repository.installations(as.workspace)).map(shown))),
-    admin<{ platform: string; installation?: string; botUserId?: string; appName?: string }>(ops.create, async (input, as) => {
-      const entry = platforms.get(input.platform);
+    admin<{ platform: string; socketMode?: boolean; installation?: string; botUserId?: string; appName?: string }>(ops.create, async (input, as) => {
+      const entry = platforms.get(input.platform, input.socketMode);
       if (!entry) throw new WorkspaceError("not_found", "This chat platform is not registered.");
       const connector = entry.connect();
       checkManualId(connector, input.botUserId);
@@ -101,6 +102,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
       const at = now(), local = randomUUID();
       const row: StoredInstallation = { id: local, workspace: as.workspace, platform: input.platform, installation: input.installation ?? installationPlaceholder(local),
         appName: input.appName ?? "Open Workspace", botUserId: input.botUserId, state: "pending", credentials: {}, createdAt: at, updatedAt: at, createdBy: as.actor.id };
+      if (input.socketMode) setSocketMode(row, true);
       const installation = await shown(row);
       return repository.atomically(async store => {
         if (!await store.create(row)) throw new WorkspaceError("conflict", "This platform installation is already registered.");
@@ -109,11 +111,24 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         return { installation, requestUrl: installation.requestUrl, manifest: installation.manifest };
       });
     }),
-    admin<{ id: string; state?: "on" | "off"; privateChannelMessages?: boolean; credentials?: Record<string, string>; botUserId?: string }>(ops.update, async (input, as) => {
+    admin<{ id: string; socketMode?: boolean; state?: "on" | "off"; privateChannelMessages?: boolean; credentials?: Record<string, string>; botUserId?: string }>(ops.update, async (input, as) => {
       const before = await existing(repository, as, input.id);
-      const connector = sender.connector(before);
+      const switching = input.socketMode !== undefined && input.socketMode !== usesSocket(before);
+      if (switching && !platforms.get(before.platform)?.socket) throw new WorkspaceError("unsupported", "This platform has no alternative transport.");
+      const profile = platforms.get(before.platform, input.socketMode ?? usesSocket(before));
+      if (!profile) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
+      const connector = profile.connect(before.botUserId);
       if (input.privateChannelMessages !== undefined && !connector.privateMessage && !platforms.get(before.platform)?.conversations?.privateEvents) throw new WorkspaceError("unsupported", "This installation cannot receive ordinary private-channel messages.");
       if (input.botUserId !== undefined) checkManualId(connector, input.botUserId);
+      if (switching && (input.credentials || input.botUserId || input.state)) {
+        throw new WorkspaceError("invalid_input", "Change the connection before entering credentials.");
+      }
+      if (switching) {
+        // Check that the new method is usable before removing any secret from the previous method.
+        const preview = { ...before, credentials: { ...before.credentials } };
+        setSocketMode(preview, Boolean(input.socketMode));
+        view(preview);
+      }
       const entered = input.credentials ?? {};
       const fields = new Map(connector.credentials.map(field => [field.id, field]));
       for (const id of Object.keys(entered)) {
@@ -145,6 +160,14 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
       }
       return repository.atomically(async store => {
         const row = await existing(store, as, input.id);
+        if (usesSocket(row) !== usesSocket(before)) throw new WorkspaceError("conflict", "The connection changed. Reload the installation.");
+        if (switching) {
+          for (const { id } of sender.connector(row).credentials) {
+            if (!fields.has(id)) await forgetCredential(secrets, row, id);
+          }
+          setSocketMode(row, Boolean(input.socketMode));
+          row.verifiedAt = undefined;
+        }
         if (sending && sendingMark(connector, row) !== sendingMark(connector, before)) {
           throw new WorkspaceError("conflict", "The credentials changed while the platform was identifying the bot. Try again.");
         }
@@ -185,7 +208,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         else if (input.state === "on" || row.state !== "off") row.state = enabledState(row, connector);
         row.updatedAt = Math.max(now(), row.updatedAt + 1, (row.privateChannelSince ?? 0) + 1);
         if (!row.privateChannelMessages) row.privateChannelSince = undefined;
-        else if (row.privateChannelSince === undefined || row.state !== priorState || sending) row.privateChannelSince = row.updatedAt;
+        else if (row.privateChannelSince === undefined || row.state !== priorState || switching || sending) row.privateChannelSince = row.updatedAt;
         await store.update(row);
         await changed(as, row, "updated");
         if (retry && sendable(connector, row)) await sender.retryIdentification(as, { id: row.id, sending: sendingMark(connector, row) }, retry);

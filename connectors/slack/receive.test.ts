@@ -35,6 +35,16 @@ test("a mention without the speaker's team, in a channel that is not shared, is 
   if (result.kind === "mention") assert.deepEqual(result.mention.speaker, { platform: "slack", workspace: mention.team_id, user: "test-speaker" });
 });
 
+test("only human one-to-one Slack messages in this team can receive a personal answer", () => {
+  const event = { ...mention.event, type: "message", channel_type: "im", channel: "D1", text: "hello" };
+  const read = (overrides: object) => readSlack(signed(JSON.stringify({ ...mention, event: { ...event, ...overrides } })), botUserId);
+  const accepted = read({});
+  assert.equal(accepted.kind, "mention");
+  assert.equal(accepted.mention.directMessage, true);
+  for (const invalid of [{ user: botUserId }, { team: "T2" }, { user_team: "T2" }, { bot_id: "B1" }, { channel: "C1" },
+    { channel_type: "mpim" }, { subtype: "message_changed" }]) assert.equal(read(invalid).kind, "ignored");
+});
+
 test("Slack ignores other teams and externally shared channels, including a local speaker in a shared channel", () => {
   for (const payload of [
     { ...mention, event: { ...mention.event, user_team: "other-team", team: mention.team_id } },

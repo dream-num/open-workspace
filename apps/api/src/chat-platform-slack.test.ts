@@ -134,6 +134,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Slack m
 
     const decided = await call(taskOps.answer.id, { id: task.id, ask: waiting.ask, allow });
     assert.equal(decided.id, task.id);
+    // Approving a write does not approve sharing its result with everyone in the channel.
+    const held = await until(async () => {
+      const view = await call(taskOps.get.id, { id: task.id });
+      if (view.state === "failed" || view.state === "done") assert.fail("Expected a private result, got " + view.state);
+      return view.post ? view : undefined;
+    }, "the group answer was not held for review");
+    assert.equal(held.answer, answer);
+    await until(async () => sent.slice(before).some(message => message.method === "/api/chat.postEphemeral" &&
+      message.user === "ada-speaker" && message.text.includes(answer)) || undefined, "no private preview");
+    assert.ok(!sent.slice(before).some(message => message.method !== "/api/chat.postEphemeral" && message.text.includes(answer)));
+    assert.notEqual((await ws.capability(taskOps.get.id, { id: task.id }, admin)).status, 200);
+    assert.notEqual((await ws.capability(taskOps.post.id, { id: task.id }, admin)).status, 200);
+    await call(taskOps.post.id, { id: task.id });
     const done = await until(async () => {
       const view = await call(taskOps.get.id, { id: task.id });
       return view.state === "done" || view.state === "failed" ? view : undefined;
@@ -180,7 +193,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Slack m
     // From the task page the bot's task shows the cancellation in the thread; from the task list the task ends at once.
     assert.equal(states.at(-1) === "[AI] Your Workspace Agent task was cancelled.", channel === "http", JSON.stringify(states));
   });
-  assert.doesNotMatch(JSON.stringify(sent), /Juniper|Clover|\/workspace-api\/agent-faces\//, "The shared Slack thread disclosed Ada's private agent profile.");
+  assert.doesNotMatch(JSON.stringify(sent.filter(message => message.method !== "/api/chat.postEphemeral")), /Juniper|Clover|\/workspace-api\/agent-faces\//, "The shared Slack thread disclosed Ada's private agent profile.");
   const serialized = JSON.stringify([sent, await ws.database.work.tasks.list({ workspace: "default", limit: 200 }), await ws.database.work.audit.list({ workspace: "default", limit: 200 })]);
   assert.ok(!serialized.includes(botToken) && !serialized.includes(testSecret), "a Slack credential escaped");
 });

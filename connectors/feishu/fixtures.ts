@@ -51,3 +51,5 @@ export const mention = {
 export function shownLabel(content: string): string {
   return content.replace(/^\[/, "").replace(/\]\(\$urlVal\)$/, "").replace(/&#(\d+);/g, (_entity, code: string) => String.fromCharCode(Number(code)));
 }
+
+export { decodeFrame, encodeFrame } from "./frame.ts";

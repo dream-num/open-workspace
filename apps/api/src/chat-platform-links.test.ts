@@ -90,7 +90,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(last.method, "https://slack.com/api/chat.postEphemeral");
       assert.ok(last.authenticated, "the sender uses the installation bearer token");
       assert.equal(last.channel, mention.event.channel);
-      assert.equal(last.thread_ts, mention.event.ts);
+      assert.equal(last.thread_ts, undefined);
       assert.equal(last.user, user);
       const token = last.text.match(/#\/platform-link\/([\w-]{43})$/)?.[1];
       assert.ok(token && last.text.endsWith(page + "/" + routes.platformLinkPage(token)), "the private message has a workspace link");

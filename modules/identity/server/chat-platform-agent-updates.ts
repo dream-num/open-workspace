@@ -31,8 +31,7 @@ interface Progress {
   ask?: string;
   /** What the asked call would be made with, for the person's page alone. */
   input?: unknown;
-  /** The answer kept for the person alone: the platform does not prove who spoke and the answer used their data
-   * (requirements-agent-permissions, section 11 item 28). The thread shows only that it was answered privately. */
+  /** The answer kept for the person alone when access by the whole audience is unknown. */
   kept?: string;
   /** While set, the person may still choose on the task's page to post the kept answer to the conversation. */
   posting?: true;
@@ -80,6 +79,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     const target = {
       conversation: mention.conversation,
       thread: mention.thread,
+      ...(mention.directMessage && { directMessage: true }),
       ...(name && { personalAgent: { name, ...(image && { image }) } }),
       aiDisclosure: { label: defaultAiBadgeLabel(locale), ...(name ? { agentName: name } : {}), locale },
     };
@@ -90,13 +90,14 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
       if (!workspaceUrl) throw new WorkspaceError("not_configured", "The public workspace URL is missing.");
       url = new URL(platformTaskPage(task.id), workspaceUrl).href;
     }
+    const noticeTarget = url ? { ...target, actionUrl: url } : target;
     if ("privately" in notice) {
       const text = formatMessage(locale, catalog["identity.platformAgent.privateAnswer"], { ...params, answer: notice.privately, url });
-      return connector.private(target, mention.speaker, text);
+      return connector.private(noticeTarget, mention.speaker, text);
     }
     const text = formatMessage(locale, catalog[`identity.platformAgent.${notice.state}`], { ...params, url });
-    if (notice.state === "no_model") return connector.private(target, mention.speaker, text);
-    return connector.state(target, { state: notice.state === "private" ? "done" : notice.state, text }, connector.supports.editAnswer ? progress.message : undefined);
+    if (notice.state === "no_model") return connector.private(noticeTarget, mention.speaker, text);
+    return connector.state(noticeTarget, { state: notice.state === "private" ? "done" : notice.state, text }, connector.supports.editAnswer ? progress.message : undefined);
   }
 
   async function deliver() {
@@ -185,9 +186,10 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
       case "completed": {
         // Following the run again after its answer was kept reports it again: it is kept already.
         if (progress.kept !== undefined) return;
-        // Where the platform does not prove who spoke, an answer that used the person's data, or may have, goes to them
-        // alone; only an answer from the prompt alone (an empty `read`) is posted as it is (section 11 item 28).
-        if (connector.speakerSigned !== true && updateFromAgent.read?.length !== 0) {
+        // A signed speaker proves who asked, never that everyone in the room can read the same data.
+        // Unknown provenance is private too. Only a proven one-to-one chat can skip the sharing decision.
+        const personal = connector.speakerSigned && mention.directMessage;
+        if (!personal && updateFromAgent.read?.length !== 0) {
           return update([{ state: "private" }, { privately: updateFromAgent.answer }], undefined, undefined, updateFromAgent.answer);
         }
         return update([{ state: "done" }, { answer: updateFromAgent.answer }], "completed");

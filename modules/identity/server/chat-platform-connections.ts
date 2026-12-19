@@ -1,14 +1,13 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { chatPlatformEvents, keptConnectionNotes, keptConnectionReasons, type InstallationConnection, type KeptConnectionReason } from "@open-workspace/core/chat-platform-installations";
-import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { KeptChatEnd } from "@open-workspace/server-core/chat-platforms";
 import type { KeptConnections, KeptConnectionSource, KeptConnectionStatus, OpenOutsideSocket } from "@open-workspace/server-core/kept-connections";
-import { readCredentials, sendable, sendingMark } from "./chat-platform-credentials.ts";
+import { keptKey, readCredentials, sendable } from "./chat-platform-credentials.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 import type { SendPrivate } from "./chat-platform-links.ts";
 import { sendReceiptPrivately, type chatPlatformReceiver } from "./chat-platform-receiver.ts";
-import { knownInstallation, type ChatPlatformRepository, type StoredConnection, type StoredInstallation } from "./chat-platform-repository.ts";
+import { knownInstallation, usesSocket, type ChatPlatformRepository, type StoredConnection, type StoredInstallation } from "./chat-platform-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 
 /*
@@ -23,16 +22,6 @@ import type { ChatPlatformSender } from "./chat-platform-sender.ts";
  */
 
 export const KEPT_CHAT_SOURCE = "identity.chat";
-
-/** A connection is another one when what requests are sent with, or a value that is no secret, changes: a new token
- * opens a new session, and the servers the installation answers in are read as the connection opens. */
-export function keptKey(row: StoredInstallation, connector: Pick<ChatPlatformConnector, "credentials" | "sendsWith">) {
-  const open = connector.credentials.filter(field => !field.secret).map(field => {
-    const kept = row.credentials[field.id];
-    return kept && "value" in kept ? kept.value : null;
-  });
-  return row.id + "." + createHash("sha256").update(JSON.stringify([sendingMark(connector, row), open, ...(row.privateChannelMessages ? [true] : [])])).digest("base64url").slice(0, 16);
-}
 
 /** What the connection left to resume from, kept with the key it was opened under. */
 interface Kept { key: string; resume: string }
@@ -55,7 +44,7 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
   const { keeper, sender, socket, holder, receive, sendPrivate } = options;
   // The installations the last round wanted, by their key.
   const wanted = new Map<string, { workspace: string; id: string }>();
-  const kept = () => (platforms.list().filter(entry => entry.keptConnection).map(entry => entry.platform));
+  const kept = () => (platforms.list().filter(entry => entry.keptConnection || entry.socketCredentials).map(entry => entry.platform));
   const system = (row: StoredInstallation): ExecutionContext => ({ workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() });
 
   async function announce(row: StoredInstallation, status: KeptConnectionStatus) {
@@ -87,7 +76,8 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
       // The first connection is the installation's first verified contact, as the first signed request is over HTTP.
       if (status.state === "connected") {
         const installation = await store.installation(row.workspace, row.id);
-        if (installation && installation.verifiedAt === undefined) {
+        if (installation && installation.state === "active" && installation.verifiedAt === undefined &&
+            keptKey(installation, sender.connector(installation)) === keptKey(row, sender.connector(row))) {
           installation.verifiedAt = installation.updatedAt = now();
           await store.update(installation);
           await events.publish(system(row), chatPlatformEvents.changed.type,
@@ -101,7 +91,10 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
   /** Where the connection resumes, written while this process holds it under `fence`. */
   async function remember(store: ChatPlatformRepository, row: StoredInstallation, fence: number, key: string, resume: string) {
     const current = await mine(store, row, fence);
-    if (current) await store.setConnection({ ...current, resume: JSON.stringify({ key, resume } satisfies Kept), updatedAt: now() });
+    if (!current || !await store.setConnection({ ...current, resume: JSON.stringify({ key, resume } satisfies Kept), updatedAt: now() })) {
+      // Fail the receipt transaction too. A replacement worker owns the next acknowledgement.
+      throw new Error("Chat connection ended.");
+    }
   }
 
   const source: KeptConnectionSource = {
@@ -111,7 +104,7 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
       const rows = platformIds.length ? await repository.activeOn(platformIds) : [];
       wanted.clear();
       for (const row of rows) {
-        const entry = platforms.get(row.platform);
+        const entry = platforms.get(row.platform, usesSocket(row));
         if (!entry?.keep || !row.botUserId) continue;
         const connector = entry.connect(row.botUserId);
         if (!sendable(connector, row)) continue;
@@ -122,7 +115,7 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
     async hold(key, { signal, fence, report }) {
       const named = wanted.get(key);
       const row = named && await repository.installation(named.workspace, named.id);
-      const entry = row && platforms.get(row.platform);
+      const entry = row && platforms.get(row.platform, usesSocket(row));
       const installation = row && knownInstallation(row);
       if (!row || !entry?.keep || installation === undefined || row.state !== "active") return { reason: "starting", afterMs: 60_000 };
       const connector = entry.connect(row.botUserId);
@@ -133,7 +126,8 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
       if (!stored) return { reason: "starting", stale: true };
       const credentials = await readCredentials(secrets, connector, row);
       const end: KeptChatEnd = await entry.keep.hold({
-        installation, credentials, privateChannelMessages: row.privateChannelMessages, resume: keptResume(stored, key), signal, socket, now,
+        installation, botUserId: row.botUserId, credentials, privateChannelMessages: row.privateChannelMessages, resume: keptResume(stored, key), signal, socket, now,
+        bootstrap: request => sender.bootstrap(row, request),
         send: request => sender.fetchFor(row, credentials, request),
         async connected(resume, notes) {
           await state(row, fence, { state: "connected" }, { resume, key, notes: notesOf(notes) });
@@ -142,12 +136,17 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
         async progress(resume) {
           await repository.atomically(store => remember(store, row, fence, key, resume));
         },
-        async deliver(delivery, resume) {
-          const receipt = await receive(row.platform, installation, delivery, { channel: "automation", requestId: randomUUID() },
-            store => remember(store, row, fence, key, resume));
+        async deliver(delivery, resume, acknowledge) {
+          if (signal.aborted) return;
+          const receipt = await receive(row.platform, installation, delivery, { channel: "automation", requestId: randomUUID(),
+            ...(usesSocket(row) && { socketKey: key }) }, async store => {
+            if (signal.aborted) throw new Error("Chat connection ended.");
+            await remember(store, row, fence, key, resume);
+          });
           // Not taken, for a reason other than an installation turned off meanwhile: the connection ends, and resumes
           // from the last delivery taken.
           if (receipt.status !== 200 && receipt.status !== 404) throw new Error(`The receiver answered ${receipt.status}.`);
+          acknowledge?.();
           if (receipt.privateRequest && receipt.row) {
             try { await sendReceiptPrivately(sendPrivate, receipt); }
             catch (error) {
@@ -179,7 +178,7 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
 
   /** Where an installation's connection stands, as Admin and programs read it, on whichever machine they ask. */
   async function connectionOf(row: StoredInstallation): Promise<InstallationConnection | undefined> {
-    const entry = platforms.get(row.platform);
+    const entry = platforms.get(row.platform, usesSocket(row));
     if (!entry?.keep) return undefined;
     if (row.state !== "active" || knownInstallation(row) === undefined) return { state: "off" };
     const connector = entry.connect(row.botUserId);

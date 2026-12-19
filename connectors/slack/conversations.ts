@@ -9,8 +9,8 @@ import { slackPairedPost, slackPairedRevision, responseData } from "./requests.t
  * A Slack channel as a target (BRG-002, BRG-003). Slack's "Copy link" on a channel gives
  * `https://<workspace>.slack.com/archives/<channel>`, and the browser's address `https://app.slack.com/client/<team>/<channel>`;
  * either names the channel, and the second also the team, which must be the installation's. A public channel's id
- * starts with C, a private one's with G or C; a direct message's (D) or a person's (U, W) is not a target here, since
- * the connector does not send direct messages yet.
+ * starts with C, a private one's with G or C. Direct conversations (D) are reserved for replies to the bot's
+ * own incoming messages. Neither those nor a person's id (U, W) can be added as a channel target.
  *
  * Nothing a link says is believed: the channel is always read with `conversations.info` before it becomes a target,
  * and Slack's answer says the team it belongs to (`context_team_id`), which must be the installation's, and whether it
@@ -131,7 +131,7 @@ export const slackConversations: ChatConversations = {
   },
   fits: text => slackTextLength(text) <= slackTextLimit,
   // What the connector builds and was verified against Slack's stand-in: posts, thread replies, edits and mentions.
-  can: { post: true, threadReply: slackSupport.threads, edit: slackSupport.editAnswer, mentions: true, ordinaryMessages: false, directMessages: slackSupport.directMessages, files: true },
+  can: { post: true, threadReply: slackSupport.threads, edit: slackSupport.editAnswer, mentions: true, ordinaryMessages: false, directMessages: false, files: true },
   link: slackLink,
   accepts: conversation => channel.test(conversation),
   describe: conversation => get("conversations.info", { channel: conversation }),

@@ -4,6 +4,8 @@ import { parseSlackStanceAction } from "./stances.ts";
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const id = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
+export const directChannel = (value: unknown) => typeof value === "string" && /^D[A-Z0-9]+$/.test(value);
+
 function envelope(delivery: PlatformDelivery) {
   try {
     const value: unknown = JSON.parse(delivery.rawBody);
@@ -131,7 +133,7 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
     if (!id(event.user)) return { kind: "ignored", reason: "incomplete" };
     const workspace = event.user_team === undefined ? installation : event.user_team;
     if (!id(installation) || !id(workspace)) return { kind: "ignored", reason: "incomplete" };
-    if (workspace !== installation) return { kind: "ignored", reason: "outside_installation" };
+    if (workspace !== installation || (event.team !== undefined && event.team !== installation)) return { kind: "ignored", reason: "outside_installation" };
     const item = record(event.item) ? event.item : undefined;
     if (!item || item.type !== "message" || !id(item.channel) || !id(item.ts) || !id(deliveryId)) {
       return { kind: "ignored", reason: "incomplete" };
@@ -149,7 +151,8 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
       },
     };
   }
-  if (event.type !== "app_mention") return { kind: "ignored", reason: "not_a_mention" };
+  const direct = event.type === "message" && event.channel_type === "im" && directChannel(event.channel) && event.subtype === undefined;
+  if (!direct && event.type !== "app_mention") return { kind: "ignored", reason: "not_a_mention" };
   if (!botUserId) return { kind: "ignored", reason: "incomplete" };
   if (value.is_ext_shared_channel === true) return { kind: "ignored", reason: "outside_installation" };
   if ("bot_id" in event || event.user === botUserId || event.subtype === "bot_message") {
@@ -160,7 +163,7 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
   // holds only the installing team's people, and a shared one was refused above, so absence means the installation.
   const workspace = event.user_team === undefined ? installation : event.user_team;
   if (!id(installation) || !id(workspace)) return { kind: "ignored", reason: "incomplete" };
-  if (workspace !== installation) return { kind: "ignored", reason: "outside_installation" };
+  if (workspace !== installation || (event.team !== undefined && event.team !== installation)) return { kind: "ignored", reason: "outside_installation" };
   if (value.is_ext_shared_channel !== undefined && typeof value.is_ext_shared_channel !== "boolean") {
     return { kind: "ignored", reason: "incomplete" };
   }
@@ -171,7 +174,7 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
   }
   return { kind: "mention", mention: {
     installation, speaker: { platform: "slack", workspace, user: event.user }, text: event.text,
-    conversation: event.channel, thread, deliveryId, sentAt: time,
+    conversation: event.channel, thread, deliveryId, sentAt: time, ...(direct && { directMessage: true }),
   } };
 }
 

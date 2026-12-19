@@ -9,6 +9,8 @@ export interface ChatPlatformFixture {
   credentials: PlatformCredentials;
   now: number;
   mention: PlatformDelivery;
+  /** Where a one-to-one conversation has a different address format from a room. */
+  directConversation?: string;
   retry: PlatformDelivery;
   otherMention: PlatformDelivery;
   ignored: PlatformDelivery;
@@ -43,7 +45,7 @@ export interface ChatPlatformFixture {
 /** Each connector supplies its own signed examples. The caller owns the durable claim on a delivery id (AGP-AT-09). */
 export function chatPlatformContract(name: string, make: () => ChatPlatformFixture) {
   test(`${name}: signatures, retry identity, unsupported requests and secret handling (AGP-AT-09)`, (t) => {
-    const { connector, credentials, now, mention, retry, otherMention, ignored, wrongSignature, old, respelled, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited, published, altered, membership, created } = make();
+    const { connector, credentials, now, mention, directConversation, retry, otherMention, ignored, wrongSignature, old, respelled, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited, published, altered, membership, created } = make();
     const declared = connector.credentials;
     const secrets = declared.filter(field => field.secret).map(field => credentials[field.id]);
     // A connector that encrypts is read as its caller reads it: verified, then opened with the same credentials.
@@ -92,7 +94,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         threads: connector.answer({ ...reply, thread: first.mention.thread ?? "thread" }),
         editAnswer: connector.answer(reply, success.message),
         states: connector.state(reply, shown),
-        directMessages: connector.answer({ ...reply, directMessage: true }),
+        directMessages: connector.answer({ ...reply, conversation: directConversation ?? reply.conversation, directMessage: true }),
         files: connector.answer({ ...reply, files: ["file"] }),
         links: connector.answer({ ...reply, links }),
       };

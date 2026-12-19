@@ -11,8 +11,8 @@ import type { ChatPrivateInbox } from "@open-workspace/server-core/chat-targets"
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { BoundedRateLimiter, clientIpAddress, parseTrustedProxies } from "@open-workspace/server-core/transport";
-import { readCredentials } from "./chat-platform-credentials.ts";
-import { knownInstallation, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
+import { keptKey, readCredentials } from "./chat-platform-credentials.ts";
+import { knownInstallation, usesSocket, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 import { resolvePlatformMentionLink } from "./chat-platform-grants.ts";
 import { privateLinkRequest, type PrivateRequest, type SendPrivate } from "./chat-platform-links.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
@@ -82,7 +82,7 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
     stanceDispatch?: { stance: PlatformStanceAction; account: string };
   };
 
-  const taken = (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string },
+  const taken = (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string; socketKey?: string },
     alongside: ((store: ChatPlatformRepository) => Promise<void>) | undefined, keys: string | undefined, membership?: boolean): Promise<Taken> =>
     repository.atomically<Taken>(async store => {
       const registered = platforms.get(platform);
@@ -92,15 +92,21 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       if (!row || row.state === "off" || knownInstallation(row) === undefined) return { status: 404 };
       // A replacement character introduced by decoding would change the bytes the connector verifies.
       if (!received) return { status: 401 };
-      const connector = registered.connect(row.botUserId);
+      // Only the lease holder may deliver a frame from a credential-authenticated socket. Neither the URL
+      // nor a request header can select this path. A mode change or key rotation invalidates the old session.
+      const socket = usesSocket(row);
+      if (socket !== (via.socketKey !== undefined)) return { status: 404 };
+      const connector = platforms.get(platform, socket)?.connect(row.botUserId);
+      if (!connector) return { status: 404 };
+      if (socket && (via.channel !== "automation" || !alongside || row.state !== "active" || keptKey(row, connector) !== via.socketKey)) return { status: 404 };
       if (received.method === "GET" && connector.challengeMethod !== "GET") return { status: 405 };
-      const credentials = await readCredentials(secrets, connector, row);
+      const credentials = socket ? {} : await readCredentials(secrets, connector, row);
       const at = now();
       // Without the platform's keys nothing can be told apart. Answering 503 lets the platform send it again.
       if (connector.signingKeys && keys === undefined) return { status: 503 };
       // An installation whose credentials were not entered yet verifies nothing. A key that does not endorse the
       // delivery's channel is a refusal of its own (Bot Framework: 403).
-      const verified = connector.verify(received, credentials, at, keys);
+      const verified = socket || connector.verify(received, credentials, at, keys);
       if (verified === "forbidden") return { status: 403 };
       if (!verified) return { status: 401, refused: true };
       // Where the signature covers its time and not the body (DingTalk), it is taken with the first delivery that
@@ -111,7 +117,7 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
         if (!await store.takeSignature(row.id, createHash("sha256").update(signature, "utf8").digest("hex"), at)) return { status: 200 };
       }
       // A platform that encrypts its deliveries is read from the plain body the same credentials open.
-      const delivery = connector.open ? connector.open(received, credentials) : received;
+      const delivery = !socket && connector.open ? connector.open(received, credentials) : received;
       if (!delivery) return { status: 401 };
       const event = connector.read(delivery);
       // A GET callback may only answer a verification challenge and must never mutate installation state.
@@ -261,7 +267,7 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       return { status: 200 };
     });
 
-  return async (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string },
+  return async (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string; socketKey?: string },
     alongside?: (store: ChatPlatformRepository) => Promise<void>): Promise<Receipt> => {
     const take = (...args: Parameters<typeof taken>): Promise<Taken> => taken(...args).catch((error: unknown) => {
       if (error instanceof MembershipFirst) return error.taken;

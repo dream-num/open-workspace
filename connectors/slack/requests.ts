@@ -1,6 +1,7 @@
 import { defaultAiBadgeLabel } from "@open-workspace/core/ai-disclosure";
 import { slackText } from "@open-workspace/core/chat-platform-targets";
 import type { PlatformAnswer, PlatformIdentified, PlatformFailure, PlatformSpeaker, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformState } from "@open-workspace/core/chat-platform";
+import { directChannel } from "./receive.ts";
 
 /** Every Web API method is under this origin, and nothing else is sent to. */
 export const slackOrigin = "https://slack.com";
@@ -14,6 +15,10 @@ export const slackIdentify = () => post("auth.test", {});
 
 function content(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"] = [], marker?: string, includeFeedbackActions = false) {
   const elements: { type: string; text: string; url?: string }[] = [{ type: "text", text }];
+  if (target.actionUrl && text.endsWith(target.actionUrl)) {
+    elements[0].text = text.slice(0, -target.actionUrl.length);
+    elements.push({ type: "link", url: target.actionUrl, text: "Open Workspace" });
+  }
   const aiBadge = target.aiDisclosure ? (target.aiDisclosure.label?.trim() || defaultAiBadgeLabel(target.aiDisclosure.locale)) : undefined;
   const fallback = [aiBadge ? `[${aiBadge}] ${text}` : text];
   for (const link of links) {
@@ -49,16 +54,18 @@ function content(target: PlatformReplyTarget, text: string, links: PlatformAnswe
 }
 
 export function slackPrivate(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest {
-  if (target.directMessage) return { kind: "unsupported", feature: "directMessages" };
   if (speaker.platform !== "slack" || !speaker.user.trim()) return { kind: "unsupported", feature: "privateReplies" };
-  return post("chat.postEphemeral", { ...content(target, text), user: speaker.user, thread_ts: target.thread });
+  if (target.directMessage) return message(target, text);
+  // Slack hides ephemeral replies if the parent has no thread yet. Address the speaker in the channel.
+  return post("chat.postEphemeral", { ...content(target, text), user: speaker.user });
 }
 
 function message(target: PlatformReplyTarget, text: string, messageId?: string, links?: PlatformAnswer["links"], includeFeedbackActions = false): PlatformRequest {
-  if (target.directMessage) return { kind: "unsupported", feature: "directMessages" };
+  // Even an incorrectly flagged target must never turn a direct answer into a channel post.
+  if (target.directMessage && !directChannel(target.conversation)) return { kind: "unsupported", feature: "directMessages" };
   const body = content(target, text, links, undefined, includeFeedbackActions);
   return messageId === undefined
-    ? post("chat.postMessage", { ...body, thread_ts: target.thread, unfurl_links: false, unfurl_media: false })
+    ? post("chat.postMessage", { ...body, ...(!target.directMessage && { thread_ts: target.thread }), unfurl_links: false, unfurl_media: false })
     : post("chat.update", { ...body, ts: messageId });
 }
 
@@ -112,8 +119,9 @@ export function responseData({ status, body }: PlatformResponse): { data: Record
 export function slackIdentified(response: PlatformResponse): PlatformIdentified {
   const result = responseData(response);
   if ("failed" in result) return result;
-  const { user_id, bot_id } = result.data;
-  return typeof bot_id === "string" && bot_id.trim() && typeof user_id === "string" && user_id.trim() ? { botUserId: user_id } : { failed: "unknown" };
+  const { user_id, bot_id, team_id } = result.data;
+  if (typeof bot_id !== "string" || !bot_id.trim() || typeof user_id !== "string" || !user_id.trim()) return { failed: "unknown" };
+  return { botUserId: user_id, ...(typeof team_id === "string" && { installation: team_id }) };
 }
 
 export function slackSent(response: PlatformResponse): PlatformSent {

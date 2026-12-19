@@ -20,6 +20,7 @@ import { embedded, UserText } from "@open-workspace/client-core/text";
 import { Check, CirclePause, ExternalLink, History, KeyRound, Lock, Play, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ActivityList, type ReadTasks } from "./AgentActivity";
+import { LinkedChatAccounts } from "./LinkedChatAccounts";
 import { Appointments } from "./Appointments";
 import "./connect.css";
 import { SharedAgentPanel } from "./SharedAgents";
@@ -479,6 +480,7 @@ export default function AgentsPage({ app, route }: AppPageProps) {
           {!list && !failure && <p className="ca-row" role="status">{t("identity.agents.loading")}</p>}
           {list && !agents.length && <p className="ca-row">{t("identity.agents.none")} {withAccounts && <a className="ma-link" href="#/connect">{t("identity.agents.connectOne")}</a>}</p>}
           {agents.map((entry) => <AgentCard key={`${entry.kind}:${entry.grant ?? entry.id}:${entry.workspace}`} agent={entry} detail={entry.grant ? appDetails?.get(entry.grant) : undefined} here={entry.workspace === current?.id} onChange={load} attempt={attempt}/>)}
+          {list && current && <LinkedChatAccounts key={scope} revision={revision} onChange={load}/>}
           {list && <Appointments revision={revision} attempt={attempt}/>}
           {list && <Rules rules={list.rules} organization={current?.name ?? ""}/>}
         </>}

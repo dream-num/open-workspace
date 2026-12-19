@@ -1,6 +1,6 @@
 ---
 name: admin-slack
-description: Setting up Slack for an organization - the Slack app from the workspace's manifest, its signing secret and bot token, the first verified request, people linking their Slack account, and turning it off or removing it. For an administrator's agent; read it before touching a chat platform installation.
+description: Setting up Slack for an organization - the Slack app from the workspace's manifest, Socket Mode or signed HTTPS, verification, people linking their Slack account, and turning it off or removing it. For an administrator's agent; read it before touching a chat platform installation.
 metadata:
   version: "{{version}}"
   audience: administrators
@@ -8,7 +8,7 @@ metadata:
 
 # Slack for an organization
 
-Open Workspace {{version}}. Use this when an administrator wants people to mention the workspace's bot in Slack and be answered in the thread, as their own Workspace Agent working with their own access. One Slack workspace (a team) is one installation of one organization. Slack sends signed mentions to an address of the workspace; the workspace answers with the installation's bot token. Nothing in Slack grants access here: a Slack account counts only once its person linked it to their workspace account.
+Open Workspace {{version}}. Use this when an administrator wants people to mention the workspace's bot in Slack and be answered in the thread, as their own Workspace Agent working with their own access. One Slack workspace (a team) is one installation of one organization. Slack delivers mentions and direct messages over Socket Mode or signed HTTPS. The workspace replies with the installation’s bot token. Nothing in Slack grants access here: a Slack account counts only once its person linked it to their workspace account.
 
 ## Rules
 
@@ -21,10 +21,22 @@ Open Workspace {{version}}. Use this when an administrator wants people to menti
 ## Check first
 
 - `capability:identity.platform.list` lists the chat platforms this server has. Without `slack` in it the Slack connector is not installed: stop, and tell the administrator that the deployment's features decide that.
-- `capability:identity.platform.installation.list` lists the organization's installations: for each its `state` (`pending`, `active`, `off`), its `credentials` (`signingSecret` and `botToken`, each with whether it is `set`, never its value), `botUserId`, `verifiedAt` (the first request Slack signed correctly), `reason` and `revokedAt`, its `requestUrl` and its `manifest`. An installation for the same Slack team is continued, never made twice.
-- A refusal `not_configured` that names `WORKSPACE_URL` means the workspace has no public HTTPS address: Slack cannot reach it. That is the deployment's variable `WORKSPACE_URL`; the administrator of the server sets it and restarts.
+- `capability:identity.platform.installation.list` lists the organization's installations: for each its `state` (`pending`, `active`, `off`), its `credentials` (`appToken` or `signingSecret` and `botToken`, each with whether it is `set`, never its value), `botUserId`, `verifiedAt` (the first verified request or connection), `reason` and `revokedAt`, its optional `requestUrl` and its `manifest`. An installation for the same Slack team is continued, never made twice.
+- For HTTP callbacks, a refusal `not_configured` that names `WORKSPACE_URL` means the workspace has no public HTTPS address: Slack cannot reach it. That is the deployment's variable `WORKSPACE_URL`; the administrator of the server sets it and restarts.
 
 ## Steps
+
+### Long connection
+
+New installations in Admin → Connections → Chat platforms default to a long connection. Choose it for internal deployments. A worker needs outbound HTTPS and WSS, and members need access to the configured workspace URL. Keep an existing installation's connection method unless the administrator asks to switch it. Switching drops the old method's exclusive credentials and requires changing the provider settings too.
+
+1. Read the workspace's team ID from `app.slack.com/client/T…`. Use `capability:identity.platform.installation.create` with `platform` set to `slack`, `installation` set to the team ID and `socketMode` set to true.
+2. Ask the administrator to create or update the Slack app with the generated manifest and enable Socket Mode. Keep the Messages tab enabled and reinstall the app for the new `im:history` scope.
+3. In Basic Information create an app-level token with `connections:write`. The administrator enters that token (`xapp-`) and the Bot User OAuth Token (`xoxb-`) only in Admin. No signing secret or callback is required.
+
+Check `capability:identity.platform.installation.list` for an active installation with `connection.state` equal to `connected`. A connected socket alone does not prove that event subscriptions or replies work. Ask members to send a direct message or mention the bot in a test group, sign in through the private one-time link, select a reply duration and ask again. They can unlink in My agents. A group answer that used workspace data or whose sources are unknown goes to the speaker privately. Only the speaker may choose to publish it from the task page. Approving a write does not publish the answer.
+
+### HTTPS callback
 
 1. Ask for the Slack workspace's team ID (it starts with `T`; it is not a secret) and, if they want one, the app's name. Slack shows the ID in the address of the workspace opened in a browser, `app.slack.com/client/T…`.
 2. Create the installation: `capability:identity.platform.installation.create` with `platform` `slack`, `installation` the team ID and `appName`. Give no `botUserId`: Slack names the bot from its token, and a manual one is refused. The answer holds the `manifest` and the `requestUrl`; the installation is `pending`.
@@ -39,9 +51,11 @@ Never call `capability:identity.platform.installation.update` with `credentials`
 
 ## Outside the workspace
 
+The following applies to HTTPS callbacks.
+
 In Slack, at `https://api.slack.com/apps`, signed in as someone who may add apps to the Slack workspace:
 
-1. **Create New App › From a manifest**, choose the Slack workspace, and paste the manifest. Copy it from Admin › Connections › Chat platforms › the installation › **App manifest** (Copy). It asks for the bot scopes `app_mentions:read` and `chat:write`, and `channels:read` and `groups:read` so that an administrator can add a channel as a target by its link or name, and `files:write` for sending a permitted Drive file copy to a target. It subscribes to `app_mention` at the request address. Slack may warn that the address is not verified yet: that is expected until step 4.
+1. **Create New App › From a manifest**, choose the Slack workspace, and paste the manifest. Copy it from Admin › Connections › Chat platforms › the installation › **App manifest** (Copy). It asks for the bot scopes `app_mentions:read` and `chat:write`, and `channels:read` and `groups:read` so that an administrator can add a channel as a target by its link or name, and `files:write` for sending a permitted Drive file copy to a target. It also asks for `im:history` and `reactions:read` and subscribes to `app_mention`, `message.im` and `reaction_added` at the request address. Slack may warn that the address is not verified yet: that is expected until step 4.
 2. In the Slack app, **Basic Information › App Credentials › Signing Secret**: Show, copy.
 3. In the workspace, Admin › Connections › Chat platforms › the installation › Credentials: paste it into **Signing secret**, then **Save credentials**.
 4. Back in the Slack app, **Event Subscriptions**: the Request URL must be the installation's **Request address**; choose **Retry** until Slack shows it verified.
@@ -49,6 +63,8 @@ In Slack, at `https://api.slack.com/apps`, signed in as someone who may add apps
 6. **OAuth & Permissions › Bot User OAuth Token** (it starts with `xoxb-`): copy, paste into **Bot token** in the same Admin section, **Save credentials**. The page then shows the bot user ID Slack answered.
 
 ## Verify
+
+For a long connection use the connected state and member test above. For HTTPS check the following.
 
 - `capability:identity.platform.installation.list`: `state` `active`, both secrets set, a `botUserId`, and after the first signed request a `verifiedAt`. Admin shows the same as **Receiving**; **Waiting for the platform's first request** means Slack has not sent a correctly signed request yet.
 - A real mention is the only full test: ask the administrator to invite the app to a channel, mention it and link their account. `capability:identity.platform.link.admin.list` then lists their Slack user among the linked speakers, with when the link was last used.

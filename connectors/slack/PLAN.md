@@ -13,6 +13,7 @@ The [work package](https://github.com/dream-num/open-workspace/issues/455) cover
 - [x] Run the speaker's own agent with the real Copilot from a signed Slack mention, decide its approval on the private task page through AP6's answer operation, and post the answer in the thread ([end-to-end test](../../apps/api/src/chat-platform-slack.test.ts), both databases).
 - [x] Identify the bot from its token and manage the organization's installations in Admin.
 - [x] Verify the setup screens in Chrome at both sizes (on the owner's Mac runner (Chrome, production build, SQLite), 2026-11-27).
+- [x] Slack Socket Mode and direct messages with the existing worker and [local SQLite and PostgreSQL tests](../../apps/api/src/chat-platform-sockets.test.ts).
 - [ ] Verify the generated manifest against a live Slack installation (the owner's).
 - [x] Run scheduled team work as the organization's service account (AGP-061), posted through Slack with each file as a labeled link ([schedule scenarios](../../apps/api/src/chat-platform-schedules.test.ts)).
 

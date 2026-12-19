@@ -88,7 +88,7 @@ for (const engine of engines) {
     const platforms = await call(ops.platforms.id, {});
     assert.equal(platforms.status, 200);
     assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").supports,
-      { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false, links: true });
+      { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true });
     assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").credentials,
       [{ id: "signingSecret", secret: true }, { id: "botToken", secret: true }]);
     const input = { platform: "slack", installation: "test-team", appName: "Named app" };
@@ -122,7 +122,7 @@ for (const engine of engines) {
     assert.equal(installation.privateChannelMessages, undefined);
     const enabled = await call(ops.update.id, { id, privateChannelMessages: true });
     assert.equal(enabled.status, 200);
-    assert.deepEqual(enabled.body.manifest.settings.event_subscriptions.bot_events, ["app_mention", "reaction_added", "message.groups"]);
+    assert.deepEqual(enabled.body.manifest.settings.event_subscriptions.bot_events, ["app_mention", "reaction_added", "message.im", "message.groups"]);
     assert.equal((await call(ops.update.id, { id, privateChannelMessages: false })).body.privateChannelMessages, undefined);
     const configured = await call(ops.update.id, { id, credentials: { botToken: fakeToken } });
     assert.equal(configured.body.botUserId, botUserId);

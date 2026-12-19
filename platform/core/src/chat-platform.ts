@@ -364,6 +364,8 @@ export interface PlatformSupport {
 
 export interface PlatformReplyTarget {
   conversation: string;
+  /** The workspace-generated account or task link included in the literal notice, never a URL from agent output. */
+  actionUrl?: string;
   thread?: string;
   directMessage?: boolean;
   /** In a recipient-only message, this identifies the person's agent within the installing app's message. */
@@ -403,7 +405,7 @@ export interface PlatformResponse {
 export const platformSendFailures = ["rate_limited", "not_in_conversation", "revoked", "missing_permission", "unknown", "unavailable"] as const;
 export type PlatformFailure = { failed: (typeof platformSendFailures)[number] };
 export type PlatformSent = { message: string } | PlatformFailure;
-export type PlatformIdentified = { botUserId: string } | PlatformFailure;
+export type PlatformIdentified = { botUserId: string; installation?: string } | PlatformFailure;
 
 /** The one request that carries the installation's stored credentials themselves, where a platform issues its
  * bearer in exchange for them. The caller sends it at once and never queues, stores or logs it. */

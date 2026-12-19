@@ -181,11 +181,11 @@ function followingRuns(question: string, answer: string) {
       return report({ state: "waiting_for_input", question, ask: run.ask });
     }
     if (run.ended === "cancelled") return report({ state: "cancelled" });
-    if (run.ended === "completed") return report({ state: "completed", answer });
+    if (run.ended === "completed") return report({ state: "completed", read: [], answer });
     if (run.allowed === undefined) return report({ state: "waiting_for_input", question, ask: run.ask });
     run.ended = "completed";
     await report({ state: "running" });
-    return report({ state: "completed", answer });
+    return report({ state: "completed", read: [], answer });
   };
   const settle: NonNullable<AgentRuns["answer"]> = async ({ task, ask, allow }) => {
     const run = runs.get(task);
@@ -200,7 +200,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     let fileUrl: string;
     const ws = await fixture(t, engine, async (request, as, report) => {
       await Promise.all([report({ state: "queued" }), report({ state: "running" })]);
-      await report({ state: "completed", answer: as.actor.id + " answered " + request.prompt + " " + fileUrl });
+      await report({ state: "completed", read: [], answer: as.actor.id + " answered " + request.prompt + " " + fileUrl });
     }, true);
     const ada = await ws.member("ada"), grace = await ws.member("grace");
     const personal = await ws.capability("copilot.agent.get", {}, ada);
@@ -272,7 +272,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const [task] = await ws.done(1);
     assert.equal(task.error?.code, "not_configured");
     assert.deepEqual(ws.messages.map(({ method, channel, thread_ts, user, text }) => ({ method, channel, thread_ts, user, text })), [{
-      method: "/api/chat.postEphemeral", channel: mention.event.channel, thread_ts: thread, user: "ada-speaker", text: "[AI 助手] 你的工作区智能助理暂时不可用。",
+      method: "/api/chat.postEphemeral", channel: mention.event.channel, thread_ts: undefined, user: "ada-speaker", text: "[AI 助手] 你的工作区智能助理暂时不可用。",
     }]);
   });
 
@@ -330,7 +330,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const ws = await fixture(t, engine, async (_request, _as, report) => {
       await report({ state: "running" });
       await resumeRun;
-      await report({ state: "completed", answer: "Closed answer" });
+      await report({ state: "completed", read: [], answer: "Closed answer" });
     });
     const who = await ws.member("ada");
     const [item] = (await ws.capability("identity.app.grant.list", { app: ws.client }, who)).body;
@@ -357,7 +357,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: one use of reply covers the states and answer of its admitted delivery`, async t => {
     const ws = await fixture(t, engine, async (_request, _as, report) => {
       await report({ state: "running" });
-      await report({ state: "completed", answer: "One reply" });
+      await report({ state: "completed", read: [], answer: "One reply" });
     });
     await ws.member("ada", true);
     await ws.handOver("ada", "once");
@@ -370,7 +370,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`${engine}: AGP-AT-03 revoking one speaker's reply leaves the other speaker's run and reply available`, async t => {
-    const ws = await fixture(t, engine, async (_request, _as, report) => report({ state: "completed", answer: "Finished." }));
+    const ws = await fixture(t, engine, async (_request, _as, report) => report({ state: "completed", read: [], answer: "Finished." }));
     const ada = await ws.member("ada");
     await ws.member("grace");
     const items = await ws.capability("identity.app.grant.list", { app: ws.client }, ada);
@@ -416,7 +416,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await report({ state: "running" });
       await report({ state: "waiting_for_input", question: privateQuestion });
       await ws.post("ada", "thread-reply", "message");
-      await report({ state: "completed", answer: "Finished." });
+      await report({ state: "completed", read: [], answer: "Finished." });
     });
     await ws.member("ada");
     await ws.handOver("ada", "waiting");
@@ -438,7 +438,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const ws = await fixture(t, engine, async (_request, _as, report) => {
       await report({ state: "waiting_for_input", question: privateQuestion, ask: "fixture-ask" });
       await release;
-      await report({ state: "completed", answer: "Finished." });
+      await report({ state: "completed", read: [], answer: "Finished." });
     });
     const ada = await ws.member("ada");
     await ws.handOver("ada", "no-answer-service");
@@ -605,7 +605,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         });
         if (signal?.aborted) return;
         continued = value;
-        await report({ state: "completed", answer: "The summary is ready." });
+        await report({ state: "completed", read: [], answer: "The summary is ready." });
       }, false, async (task, decision, owner) => {
         assert.equal(owner.actor.id, "ada");
         assert.equal(owner.delegation, undefined);

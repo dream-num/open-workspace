@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import type { ChatPlatformConnector, PlatformCredentials } from "@open-workspace/core/chat-platform";
 import type { InstallationCredential } from "@open-workspace/core/chat-platform-installations";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
-import type { StoredInstallation } from "./chat-platform-repository.ts";
+import { usesSocket, type StoredInstallation } from "./chat-platform-repository.ts";
 
 type Declared = Pick<ChatPlatformConnector, "credentials" | "sendsWith">;
 
@@ -46,4 +47,15 @@ export async function forgetCredential(secrets: SecretStore, row: StoredInstalla
   const kept = row.credentials[id];
   if (kept && "ref" in kept) await secrets.write("", kept.ref);
   delete row.credentials[id];
+}
+
+/** A connection is another one when what requests are sent with, or a value that is no secret, changes: a new token
+ * opens a new session, and the servers the installation answers in are read as the connection opens. */
+export function keptKey(row: StoredInstallation, connector: Pick<ChatPlatformConnector, "credentials" | "sendsWith">) {
+  const connected = usesSocket(row) ? { credentials: connector.credentials, sendsWith: connector.credentials.map(field => field.id) } : connector;
+  const open = connector.credentials.filter(field => !field.secret).map(field => {
+    const kept = row.credentials[field.id];
+    return kept && "value" in kept ? kept.value : null;
+  });
+  return row.id + "." + createHash("sha256").update(JSON.stringify([sendingMark(connected, row), open, ...(row.privateChannelMessages ? [true] : [])])).digest("base64url").slice(0, 16);
 }

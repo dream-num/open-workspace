@@ -1,6 +1,6 @@
 # Feishu and Lark
 
-Feishu delivers a signed and encrypted message event. The message it names is where a reply belongs. Lark is the same product run as a second service, and an installation chooses one of the two.
+Feishu delivers message events over an authenticated long connection or a signed, encrypted HTTPS callback. The message it names is where a reply belongs. Lark is the same product run as a second service, and an installation chooses one of the two.
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
@@ -17,7 +17,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - Feishu's signature on an event, the check of the request address, and the decryption of both
 - Reading `im.message.receive_v1`: the app as the installation, the speaker's own tenant and `open_id`, a mention of the bot in a group, a message written to the bot directly, and the id a message is taken once by
 - The requests for the bearer, the bot's identity, a private message, an answer, a state and their updates, and the reading of Feishu's answers
-- The four credentials an installation keeps, and what an administrator enters in Feishu's developer console
+- The credentials for each connection method, and what an administrator enters in Feishu's developer console
 
 ## Offers to others
 
@@ -32,9 +32,15 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Links in an answer | `links` is true. Each HTTPS link is an element of its own after the text, with a label that is shown as written. |
 | Files | Feishu sends files. The connector does not build them yet, so `files` is false. |
 
-## Setting it up
+## Long connection
 
-An administrator creates the installation with an app name alone. The workspace answers with the [configuration](manifest.ts) to enter in the developer console, without the request address yet: a custom app with the bot capability, the request address under Events and callbacks, an Encrypt Key (required), the event `im.message.receive_v1` subscribed as the app, three scopes, and a released version. Feishu issues four values, and the installation keeps each under its own id:
+In Admin → Connections → Chat platforms select Feishu or Lark and generate the configuration. Create an enterprise custom app in the matching developer console and enable its bot. Enter the App ID and App Secret in Admin. Once the worker connects over outbound HTTPS and WSS, select long connection in Events and Callbacks. Subscribe to `im.message.receive_v1`, apply the generated permissions, release the version and include the test members in its availability range. No callback, Verification Token or Encrypt Key is needed in this mode.
+
+Send a direct message or add the bot to a group and mention it. Use its private link to sign in and allow replies, then ask again. An answer that uses workspace data or has unknown sources stays private until the asker chooses to share it. Unlink in **My agents**.
+
+## HTTPS callback
+
+An administrator creates the installation with an app name alone. The workspace answers with the [configuration](manifest.ts) to enter in the developer console, without the request address yet: a custom app with the bot capability, the request address under Events and callbacks, an Encrypt Key (required), the event `im.message.receive_v1` subscribed as the app, the listed scopes, and a released version. Feishu issues four values, and the installation keeps each under its own id:
 
 | Credential | In the console | Secret | Used for |
 | --- | --- | --- | --- |
@@ -59,16 +65,16 @@ An administrator's agent sets it up by the runbook [`admin-feishu-lark`](skills/
 
 ## Rules here
 
-- Verify the exact incoming body, then open it, then read it. Nothing reads an encrypted body.
-- A delivery that is not signed is refused, so an app without an Encrypt Key cannot be served. Only the check of the address is taken unsigned, and only when the Encrypt Key opens it and it carries the Verification Token.
+- For HTTPS, verify the exact incoming body, then open it, then read it. Nothing reads an encrypted body.
+- An HTTP event must be signed. The socket path accepts events only from the active installation’s authenticated worker. Only the check of the address is taken unsigned, and only when the Encrypt Key opens it and it carries the Verification Token.
 - A tenant key and an `open_id` select a link made at workspace sign-in. Nothing else Feishu says about a person is read. A speaker of another tenant than the one the app runs in is outside the installation.
-- The app secret appears in one request, the exchange for a bearer, and no request is built with the bearer. Verifying and opening read the two keys and nothing else of what they are handed.
+- The app secret is used only to obtain a bearer or open a long connection. Verifying and opening read the two keys and nothing else of what they are handed.
 - Feishu's API is written from its published pages, each named in the design. What a page does not say is under Open, not guessed in the code.
 
 **Forwarding-rule members (BR7).** An authorized source member can inspect an internal Feishu or Lark group's human members through the installed app's existing `im:chat:readonly` permission. Names appear alongside the app-specific open ID when the provider supplies them. Missing or external group visibility suppresses the roster. [Feishu Get group members](https://open.feishu.cn/document/server-docs/group/chat-member/get.md) · [Lark Get group members](https://open.larksuite.com/document/server-docs/group/chat-member/get.md)
 ## Private group pairing in Feishu and Lark
 
-In Admin → Connections → Chat platforms, select the Feishu or Lark bot, enter its credentials and enable private group messages. Use the event address and scope list generated for that installation in its developer console. Verify the callback there and deliver an event from the company's tenant before pairing a group. The connection status and last verification are visible to the administrator. Authorizing ordinary group messages can require the provider's approval.
+In Admin → Connections → Chat platforms, select the Feishu or Lark bot, enter its credentials and enable private group messages. Apply the generated permissions and select the matching connection method in its developer console. Verify any HTTPS callback and deliver an event from the company's tenant before pairing a group. The connection status and last verification are visible to the administrator. Authorizing ordinary group messages can require the provider's approval.
 
 Add the installed app's group under Chat targets. A manager of an unencrypted OWS space can pair it in Forwarding settings. Only a private, internal group in the verified tenant qualifies. The current group roster supplies speaker names. A Flow author chooses that specific pair in the message starter. Messages and mapped replies appear once, as the outside person's name and platform. The paired app sends literal text with a stable UUID on bounded retries. OWS edits and removals target the accepted outside message. Signed group recalls remove its original copy in OWS. Provider delivery and approval in a real tenant are verified by the installation owner.
 

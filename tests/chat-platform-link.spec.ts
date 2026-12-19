@@ -31,6 +31,7 @@ for (const viewport of chatViewports) {
       await page.getByRole("link", { name: "Hedy Lamarr", exact: true }).click();
       const card = page.getByRole("main");
       await expect(card.getByRole("heading", { name: "Link your chat account" })).toBeVisible();
+      await expect(card.locator(".id-speaker-platform .id-platform-mark")).toBeVisible();
       for (const text of [speaker.platform, speaker.workspace, speaker.user, session.principal.user.name, session.principal.workspace.name]) {
         await expect(card).toContainText(text);
       }
@@ -43,6 +44,7 @@ for (const viewport of chatViewports) {
       await card.getByRole("combobox", { name: "Duration" }).selectOption("P7D");
       const approve = card.getByRole("button", { name: "Allow replying in conversations where you mention Example bot for 7 days", exact: true });
       await expect(approve).toBeEnabled();
+      expect(await approve.evaluate(button => button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight)).toBe(true);
       await attachChatScreen(page, info, "Review accounts and selected access");
       await approve.click();
       await expect(card.getByRole("status")).toContainText("Your chat account is linked");
@@ -53,7 +55,16 @@ for (const viewport of chatViewports) {
       await expect(page.getByRole("main").getByRole("status")).toContainText("This link has been used, has expired");
       await expect(page.getByRole("main").getByRole("button", { name: /^Allow/ })).toHaveCount(0);
       await attachChatScreen(page, info, "Used link");
-      await call(page, "identity.platform.link.remove", { speaker });
+      await visit(page, "#/agents");
+      const accounts = page.locator("section[aria-labelledby=ma-chats]");
+      const linked = accounts.locator(".ca-row").filter({ hasText: speaker.user });
+      await expect(linked).toContainText(speaker.workspace);
+      await expect(linked.locator(".id-platform-mark")).toBeVisible();
+      await linked.getByRole("button", { name: "Unlink", exact: true }).click();
+      await linked.getByRole("button", { name: "Confirm unlink", exact: true }).click();
+      await expect(linked).toHaveCount(0);
+      const remaining = await call<{ speaker: typeof speaker; revokedAt?: number }[]>(page, "identity.platform.link.list");
+      expect(remaining.some(row => row.speaker.user === speaker.user && !row.revokedAt)).toBe(false);
     } finally {
       try { if (installation) await call(page, "identity.platform.installation.remove", { id: installation }); }
       finally { await closeAccounts(pages); }

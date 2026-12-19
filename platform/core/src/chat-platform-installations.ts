@@ -50,6 +50,8 @@ export interface ChatInstallation {
   state: InstallationState;
   appName: string;
   privateChannelMessages?: boolean;
+  /** Opt-in worker connection on a platform that also accepts HTTP callbacks. */
+  socketMode?: boolean;
   manifest: Record<string, unknown>;
   /** The address the platform delivers to. Absent while the installation id is not known. */
   requestUrl?: string;
@@ -78,7 +80,7 @@ const object = (properties: Record<string, JsonSchema>, required = Object.keys(p
 export const installationConnectionSchema = object({ state: { enum: keptConnectionStates }, reason: { enum: keptConnectionReasons }, since: time,
   notes: { type: "array", items: { enum: keptConnectionNotes } } }, ["state"]);
 export const chatInstallationSchema = object({
-  id, platform: id, installation: id, botUserId: id, state, appName: id, privateChannelMessages: flag, manifest: platformManifestSchema, requestUrl: id,
+  id, platform: id, installation: id, botUserId: id, state, appName: id, socketMode: flag, privateChannelMessages: flag, manifest: platformManifestSchema, requestUrl: id,
   verifiedAt: time, reason: { enum: ["revoked"] }, revokedAt: time,
   credentials: { type: "array", items: object({ id, secret: flag, set: flag, value: id }, ["id", "secret", "set"]) },
   connection: installationConnectionSchema, createdAt: time, updatedAt: time, createdBy: id,
@@ -97,21 +99,21 @@ export const chatPlatformCapabilities = {
     ...query, id: `${prefix}.list`,
     acts: [{ act: "read", resource: "workspace.catalog" }],
     description: "Lists the chat platforms registered on this server, the operations each supports and the credentials an installation of each needs, by id and whether it is a secret. keptConnection is true for a platform that delivers over a connection the workspace's workers keep open, which needs no public address.",
-    output: { type: "array", items: object({ platform: id, supports: platformSupportSchema, credentials: { type: "array", items: platformCredentialFieldSchema }, installationFrom: id, keptConnection: flag, privatePairing: flag },
+    output: { type: "array", items: object({ platform: id, supports: platformSupportSchema, credentials: { type: "array", items: platformCredentialFieldSchema }, installationFrom: id, keptConnection: flag, socketCredentials: { type: "array", items: platformCredentialFieldSchema }, privatePairing: flag },
       ["platform", "supports", "credentials"]) },
   },
   create: {
     ...command, id: `${prefix}.installation.create`,
     acts: [{ act: "create", resource: "identity.app", undo: "identity.platform.installation.remove" }],
-    description: "Creates a pending installation and returns the manifest and, once the installation id is known, the public events URL, which a platform with a kept connection has none of. The installation id is given here, except on a platform whose list entry names installationFrom: there it is the value of that credential, entered with update, and is refused here. A manual bot user id is accepted only on platforms without token-based identification.",
-    input: object({ platform: id, installation: installationId, botUserId: id, appName: id }, ["platform"]),
+    description: "Creates a pending installation and returns the manifest and, once the installation id is known, the public events URL, which a platform with a kept connection has none of. The installation id is given here, except on a platform whose list entry names installationFrom: there it is the value of that credential, entered with update, and is refused here. Set socketMode only for a platform offering socketCredentials to connect from a worker without a public callback. A manual bot user id is accepted only on platforms without token-based identification.",
+    input: object({ platform: id, installation: installationId, socketMode: flag, botUserId: id, appName: id }, ["platform"]),
     output: object({ installation: chatInstallationSchema, manifest: platformManifestSchema, requestUrl: id }, ["installation", "manifest"]),
   },
   update: {
     ...command, id: `${prefix}.installation.update`,
     acts: [{ act: "edit", resource: "identity.app" }, { act: "rotate", resource: "identity.app", when: "credentials" }],
-    description: "Sets or rotates credentials, given as a map from the ids the platform declares to their values, and turns the installation off or on. When on, it activates automatically once every declared credential and the bot user id are present. Entering the credential the platform's installationFrom names sets the installation id, which another installation may not already have.",
-    input: object({ id, privateChannelMessages: flag, state: { enum: ["off", "on"] }, credentials: { type: "object", additionalProperties: id, minProperties: 1 }, botUserId: id }, ["id"]), output: chatInstallationSchema,
+    description: "Sets or rotates credentials, given as a map from the ids the platform declares to their values, and turns the installation off or on. Changing socketMode retains shared credentials and removes those for the previous transport. When on, it activates automatically once every declared credential and the bot user id are present. Entering the credential the platform's installationFrom names sets the installation id, which another installation may not already have.",
+    input: object({ id, socketMode: flag, privateChannelMessages: flag, state: { enum: ["off", "on"] }, credentials: { type: "object", additionalProperties: id, minProperties: 1 }, botUserId: id }, ["id"]), output: chatInstallationSchema,
   },
   list: {
     ...query, id: `${prefix}.installation.list`,

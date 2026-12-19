@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { ChatPlatformConnector, PlatformAnswer, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
+import type { ChatPlatformConnector, PlatformAnswer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
 import type { PlatformConversations } from "@open-workspace/core/chat-platform-targets";
 import { platformSendTask } from "@open-workspace/core/chat-platform-runs";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
@@ -12,7 +12,7 @@ import { backoff, RetryLater, type Tasks } from "@open-workspace/server-core/tas
 import { forgetCredential, readCredentials, sendable, sendingMark } from "./chat-platform-credentials.ts";
 import { requireLiveReply } from "./chat-platform-deliveries.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
-import { enabledState, knownInstallation, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
+import { enabledState, knownInstallation, usesSocket, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 
 const identifyTask = "identity.platform.identify";
 export const revokedNotice = "identity.platform.revoked";
@@ -175,8 +175,19 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     }
   }
 
+  async function bootstrap(row: StoredInstallation, request: PlatformCredentialRequest): Promise<PlatformResponse> {
+    const origin = URL.parse(request.url)?.origin;
+    if (!origin || !connector(row).origins?.includes(origin)) throw new WorkspaceError("invalid_input", "Unknown socket service.");
+    try {
+      const { status, body } = await transport({ ...request, timeoutMs: ATTEMPT_TIMEOUT });
+      return { status, body };
+    } catch {
+      throw new WorkspaceError("unavailable", "The chat platform could not open a connection.");
+    }
+  }
+
   function connector(row: StoredInstallation) {
-    const entry = platforms.get(row.platform);
+    const entry = platforms.get(row.platform, usesSocket(row));
     if (!entry) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
     return entry.connect(row.botUserId);
   }
@@ -257,7 +268,9 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
       .map(field => [field.id, credentials[field.id]]));
     const request = platform.identify(named);
     if (request.kind === "unsupported") return request;
-    return transmit(platform, request, credentials, response => platform.identified(response, request));
+    const result = await transmit(platform, request, credentials, response => platform.identified(response, request));
+    if ("botUserId" in result && result.installation !== undefined && result.installation !== row.installation) return { failed: "unknown" };
+    return result;
   }
 
   function stillIdentifying(row: StoredInstallation | undefined, input: QueuedIdentification): row is StoredInstallation {
@@ -318,7 +331,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     return transmit(platform, request, credentials, interpret, authorize, profile);
   }
 
-  return { identify, revoke, connector, sendNow, member, fetchFor, ask,
+  return { identify, revoke, connector, sendNow, member, fetchFor, bootstrap, ask,
     retryIdentification(as: ExecutionContext, input: QueuedIdentification, error: RetryLater | WorkspaceError) {
       return tasks.enqueue(identifyTask, input, system(as), { runAfter: now() + (error instanceof RetryLater ? error.afterMs : backoff(1)) });
     },

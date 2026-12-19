@@ -111,6 +111,16 @@ function JsonFields({ schema, path }: { schema: Schema; path: string }) {
   </details>;
 }
 
+function fieldChoices(capability: string | undefined, key: string, schema: Schema, value: unknown) {
+  const choices = inputChoices(schema);
+  if (capability === "sites.project.create" && key === "template" && choices) {
+    // Offer the gallery entries, but preserve the current value of a saved flow using a retired ID.
+    const starters = kindById("site")?.templates;
+    return choices.filter(id => id === "blank" || id === value || starters?.some(entry => entry.id === id));
+  }
+  return choices;
+}
+
 /** One input of a step, by its schema. */
 function Field({ name: key, parent, schema, value, onChange, variables, required, problem }: {
   name: string; parent?: string; schema: Schema; value: unknown; onChange(value: unknown): void; variables: Variable[]; required?: boolean; problem?: FlowFinding;
@@ -120,12 +130,7 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
   const path = parent && `${parent}.${key}`;
   const name = parent === officeJobCapabilities.result.id && key === "id" ? t("flows.drive.task") : inputLabel(path, key);
   const types = typesOf(schema);
-  let choices = inputChoices(schema);
-  if (path === "sites.project.create.template" && choices) {
-    // Offer the gallery entries, but preserve the current value of a saved flow using a retired ID.
-    const starters = kindById("site")?.templates;
-    choices = choices.filter(id => id === "blank" || id === value || starters?.some(entry => entry.id === id));
-  }
+  const choices = fieldChoices(parent, key, schema, value);
   const item = schema.items as Schema | undefined;
   const itemChoices = path ? inputChoices(item) : undefined;
   const cell = item?.items as Schema | undefined;

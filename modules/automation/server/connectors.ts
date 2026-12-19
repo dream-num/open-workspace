@@ -1344,14 +1344,18 @@ export function startConnectors(options: ConnectorsOptions) {
     return { kind: "none" };
   }
   /** Reads the tools of a server being added, as nobody, or with the key a person adding their own server gives. */
-  async function firstTools(address: string, signIn: SignInInput, key?: string): Promise<ListedTool[] | undefined> {
+  async function firstTools(address: string, signIn: SignInInput, key?: string, catalogGrant?: string): Promise<ListedTool[] | undefined> {
     const shown: Presented = key ? { header: signIn.kind === "key" && signIn.header ? signIn.header : "authorization", value: signIn.kind === "key" && signIn.header ? key : `Bearer ${key}` } : undefined;
     try {
-      return await mcp.tools(address, shown);
+      return await mcp.tools(address, shown, { catalogGrant });
     } catch (error) {
       // A server that asks everyone to sign in shows its tools to a signed-in connection: they are read at the first one.
       if (error instanceof SignInNeeded && !key) return undefined;
       if (error instanceof SignInNeeded) throw new WorkspaceError("not_configured", "The service did not accept this key.");
+      if (catalogGrant && error instanceof RetryLater) {
+        if (!error.unavailable) throw new WorkspaceError("rate_limited", "The outside service rate limited this request.");
+        throw new WorkspaceError("unavailable", "The outside service did not return a tool catalog.");
+      }
       throw error;
     }
   }
@@ -1478,26 +1482,14 @@ export function startConnectors(options: ConnectorsOptions) {
       }
     } else {
       const providedKey = own ? (input.key ?? input.apiKey) : input.apiKey;
-      listed = await firstTools(address, configured ?? requested, providedKey).catch((error) => {
-        if (preset) return undefined;
-        throw error;
-      });
-      if (listed?.length) {
-        initialOps = merged([], listed, true, []).operations;
-      } else if (preset) {
-        initialOps = preset.operations.map((op) => ({
-          name: op.name,
-          title: op.name,
-          description: op.description,
-          input: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" } } },
-          reads: op.reads,
-          state: "allowed" as const,
-          approvedAt: at,
-          seenAt: at,
-        }));
-      } else {
-        initialOps = [];
+      // Preset descriptions are not the remote catalog. Do not pre-approve
+      // guessed names or schemas after a failed handshake.
+      const grant = preset ? sha256(JSON.stringify(["catalog", context.workspace, preset.id, address, context.actor.id, providedKey ?? ""])) : undefined;
+      listed = await firstTools(address, configured ?? requested, providedKey, grant);
+      if (preset && !listed?.length && (listed || requested.kind === "none")) {
+        throw new WorkspaceError("unavailable", "The outside service did not return a tool catalog.");
       }
+      initialOps = listed?.length ? merged([], listed, true, []).operations : [];
     }
     const requestedAllow = kind === "mcp"
       ? (input.allow ?? (own

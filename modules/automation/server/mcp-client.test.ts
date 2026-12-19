@@ -164,6 +164,27 @@ test("a second search client blocks the same grant across workers until the data
   assert.equal(sent, 3);
 });
 
+test("catalog discovery respects provider cooldowns and timeouts without a second attempt", async () => {
+  const searchGuard = createSearchGuard(() => 0);
+  let status = 429;
+  const client = createMcpClient({
+    searchGuard,
+    rules: async () => ({ privateNetworks: false, loopback: false }),
+    transport: async () => ({ status, headers: { "retry-after": "60" }, text: "", truncated: false }),
+  });
+  const discover = (catalogGrant: string) => client.tools("https://search.example/mcp", undefined, { catalogGrant });
+  await assert.rejects(discover("one"), RetryLater);
+  await assert.rejects(discover("one"), RetryLater);
+  status = 504;
+  await assert.rejects(discover("two"));
+  const counters = searchGuard.measures();
+  assert.equal(counters.search_catalog_retries_total, 0);
+  assert.equal(counters.search_catalog_failures_total, 3);
+  assert.equal(counters.search_requests_total, 2);
+  assert.equal(counters.search_timeouts_total, 1);
+  assert.equal(counters.search_cooldown_blocked_total, 1);
+});
+
 test("search cooldown is per grant and stops requests before another handshake", async () => {
   let now = 0;
   let status = 429;

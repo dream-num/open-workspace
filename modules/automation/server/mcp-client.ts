@@ -121,11 +121,11 @@ export function createMcpClient(options: McpClientOptions) {
   const guard = options.searchGuard ?? createSearchGuard(now);
 
   /** Scoped to one connector operation. Never share a transport or its credentials across runs. */
-  async function open(address: string, presented: Presented, extraHeaders?: Record<string, string>, searchGrant?: string) {
+  async function open(address: string, presented: Presented, extraHeaders?: Record<string, string>, searchGrant?: string | ReturnType<SearchGuard["operation"]>) {
     const [{ Client }, { StreamableHTTPClientTransport }] = await sdk();
     // A search gets one network budget across initialization, discovery
     // and invocation. Do not replay a POST on an ambiguous transport error.
-    const operation = searchGrant ? guard.operation(searchGrant, timeoutMs) : undefined;
+    const operation = typeof searchGrant === "string" ? guard.operation(searchGrant, timeoutMs) : searchGrant;
     const budget = () => operation ? { timeout: operation.remaining() } : undefined;
     let refused = 0;
     const network: Parameters<typeof guardedFetch>[0] = { rules: options.rules, transport: sendRequest, search: operation, timeoutMs, seen: (status) => { if (status === 401 || status === 403) refused = status; } };
@@ -243,9 +243,18 @@ export function createMcpClient(options: McpClientOptions) {
       throw new WorkspaceError("not_configured", "Automatic registration failed. Check the provider's app policy or enter your own OAuth client ID.");
     },
     /** The server's tools, every page of them, at most a thousand. */
-    async tools(address: string, presented: Presented, callOptions?: { headers?: Record<string, string> }) {
-      const session = await open(address, presented, callOptions?.headers);
-      try { return await session.tools(); } finally { await session.close(); }
+    async tools(address: string, presented: Presented, callOptions?: { headers?: Record<string, string>; catalogGrant?: string }) {
+      const catalog = callOptions?.catalogGrant ? guard.operation(callOptions.catalogGrant, timeoutMs) : undefined;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const session = await open(address, presented, callOptions?.headers, catalog);
+          try { return await session.tools(); } finally { await session.close(); }
+        } catch (error) {
+          if (!attempt && catalog?.retryCatalog()) continue;
+          catalog?.catalogFailed();
+          throw error;
+        }
+      }
     },
 
     async call(address: string, presented: Presented, name: string, args: Record<string, unknown>, authorize?: () => Promise<void>,

@@ -20,6 +20,7 @@ export function createSearchGuard(now: () => number, shared?: SharedCooldowns) {
   const counts = {
     search_operations_total: 0, search_requests_total: 0, search_rate_limited_total: 0,
     search_cooldown_blocked_total: 0, search_cooldown_errors_total: 0, search_timeouts_total: 0,
+    search_catalog_retries_total: 0, search_catalog_failures_total: 0,
     search_http_retries_total: 0, search_incomplete_total: 0,
   };
 
@@ -37,6 +38,7 @@ export function createSearchGuard(now: () => number, shared?: SharedCooldowns) {
     counts.search_operations_total++;
     const deadline = now() + timeoutMs;
     let expired = false;
+    let transient = false;
     let incomplete = false;
     let blocked: RetryLater | undefined;
 
@@ -119,10 +121,13 @@ export function createSearchGuard(now: () => number, shared?: SharedCooldowns) {
         if (authorize) await authorize();
         const budget = remaining();
         counts.search_requests_total++;
+        transient = false;
         const answer = await send({ ...request, timeoutMs: budget }).catch(error => {
           if (error instanceof OutsideTimeout || request.signal?.aborted || now() >= deadline) throw timeout();
+          transient = error instanceof Unreachable;
           throw error;
         });
+        transient = answer.status === 502 || answer.status === 503;
         const header = answer.headers["retry-after"];
         if (answer.status === 429 || (answer.status === 503 && header !== undefined)) return defer(header);
         if (answer.status === 408 || answer.status === 504) throw timeout();
@@ -138,6 +143,14 @@ export function createSearchGuard(now: () => number, shared?: SharedCooldowns) {
 
     return {
       remaining, wrap, defer, recordLimit,
+      catalogFailed() { counts.search_catalog_failures_total++; },
+      retryCatalog() {
+        // Only discovery may reopen a session after a transient failure.
+        if (!transient || expired || blocked || incomplete || deadline <= now()) return false;
+        counts.search_catalog_retries_total++;
+        transient = false;
+        return true;
+      },
       canRetry: () => !incomplete && !expired && !blocked,
       retry() { counts.search_http_retries_total++; },
       failed(error: unknown) {

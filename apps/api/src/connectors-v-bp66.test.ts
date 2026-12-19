@@ -96,6 +96,11 @@ async function startFakeSearch() {
         if (!body.method) { res.writeHead(405).end(); return; }
         if (body.id === undefined) { res.writeHead(202).end(); return; }
         const parallel = req.url.endsWith("parallel");
+        if (body.method === "initialize" && (req.url === "/mcp/down" ||
+          (parallel && state.requests.filter(entry => entry.path === req.url && entry.body.method === "initialize").length === 1))) {
+          res.writeHead(502).end();
+          return;
+        }
         const name = parallel ? "web_search" : "web_search_exa";
         const params = body.params as { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> };
         const args = params?.arguments;
@@ -283,11 +288,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(metrics, /workspace_module_measure\{module="copilot",measure="search_evidence_hits_total"\} 0\b/);
     assert.ok(!metrics.includes(SEARCH_API_KEY));
     assert.ok(outsidePort);
+    const down = await server.capability("automation.admin.connector.create", {
+      presetId: "parallel", name: "Unavailable catalog", address: fakeSearch.url + "/mcp/down",
+      audience: { everyone: true }, apiKey: SEARCH_API_KEY,
+    }, ada);
+    assert.equal(down.status, 503);
+    assert.deepEqual(fakeSearch.requests.filter(entry => entry.path === "/mcp/down").map(entry => entry.body.method), ["initialize", "initialize"]);
     for (const presetId of ["parallel", "exa"]) {
       const provider = await ok<{ id: string }>("automation.admin.connector.create", {
         presetId, name: presetId, address: fakeSearch.url + "/mcp/" + presetId,
         audience: { everyone: true }, apiKey: SEARCH_API_KEY,
       });
+      const starts = fakeSearch.requests.filter(entry => entry.path === "/mcp/" + presetId && entry.body.method === "initialize");
+      assert.equal(starts.length, presetId === "parallel" ? 2 : 1);
       const search = (query: string) => outsidePort!.search({
         workspace: "default", actor: { kind: "person", id: "ada", name: "Ada" }, scopes: ["read"], channel: "http", requestId: presetId,
       }, { connectionId: provider.id, query, userPrompt: query, limit: 2 });

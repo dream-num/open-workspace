@@ -1,0 +1,7 @@
+.ow-restricted-file-cover {
+  display: grid;
+  place-items: center;
+  height: 120px;
+  background: var(--ow-color-page);
+  color: var(--ow-color-on-surface-muted);
+}

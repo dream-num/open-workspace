@@ -4,7 +4,7 @@ import type { ResolvedCard, ResolvedCardOk } from "@open-workspace/core/resource
 import { useEffect, useMemo, useRef, useState } from "react";
 import { appById } from "./apps";
 import { callCapability } from "./capabilities";
-import { useCover } from "./covers";
+import { RestrictedFileCover, useCover } from "./covers";
 import { useT } from "./i18n";
 import { Miniature } from "./Miniature";
 import type { Kind, WorkspaceFile } from "./model";
@@ -173,19 +173,22 @@ export function ResourceCard({
       }
     };
     return (
-      <div className="ow-rc ow-rc-state ow-rc-restricted" role="group" aria-label={t("workspace.resourceCard.restricted")} data-testid="resource-card" data-state="restricted">
-        <Lock size={20} aria-hidden="true"/>
-        <span className="ow-rc-state-text">{t("workspace.resourceCard.restricted")}</span>
-        {card.canRequestAccess && (
-          <button
-            type="button"
-            className="ow-rc-state-action"
-            disabled={requestState === "busy" || requestState === "sent"}
-            onClick={(event) => { event.stopPropagation(); void handleRequest(); }}
-          >
-            {requestState === "sent" ? t("workspace.resourceCard.accessRequested") : t("workspace.resourceCard.requestAccess")}
-          </button>
-        )}
+      <div className="ow-rc ow-rc-restricted" role="group" aria-label={t("workspace.resourceCard.restricted")} data-testid="resource-card" data-state="restricted">
+        {isDriveFileCardType(card.ref.type) && <RestrictedFileCover/>}
+        <div className="ow-rc-state">
+          <Lock size={20} aria-hidden="true"/>
+          <span className="ow-rc-state-text">{t("workspace.resourceCard.restricted")}</span>
+          {card.canRequestAccess && (
+            <button
+              type="button"
+              className="ow-rc-state-action"
+              disabled={requestState === "busy" || requestState === "sent"}
+              onClick={(event) => { event.stopPropagation(); void handleRequest(); }}
+            >
+              {requestState === "sent" ? t("workspace.resourceCard.accessRequested") : t("workspace.resourceCard.requestAccess")}
+            </button>
+          )}
+        </div>
       </div>
     );
   }

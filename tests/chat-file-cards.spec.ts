@@ -8,7 +8,7 @@ import { api, call, closeAccounts, prepareAccounts, visit } from "./support/acco
  *  - Sent message keeps the pasted link text inside the bubble with the ResourceCard hanging underneath
  *  - Owner sees header (title + Copy link -> "Link copied"), cover well, "You are the owner", activity row,
  *    and inline manager access chip ("1 member can't open" -> grant "Can comment" -> "Group members can comment" -> remove)
- *  - Unauthorized member sees strictly "You don't have access" with zero title/cover/rows leaked, and "shared a file"
+ *  - Unauthorized member sees a lock and "You don't have access" without any file details, and "shared a file"
  *    in the conversation list preview (while the owner sees "[Docs] <title>")
  *  - Granting access from the access chip menu upgrades the other member's card to "You can comment" and updates
  *    their conversation list preview to "[Docs] <title>"; removing access reverts them to restricted
@@ -101,7 +101,10 @@ test.describe("Chat file cards and link previews (LK3; CHAT-130, CHAT-134 to CHA
     const graceRestricted = grace.getByTestId("resource-card").first();
     await expect(graceRestricted).toBeVisible();
     await expect(graceRestricted).toHaveAttribute("data-state", "restricted");
+    await expect(graceRestricted.locator(".ow-restricted-file-cover svg")).toBeVisible();
+    await expect(graceRestricted.locator("img, .ow-rc-well")).toHaveCount(0);
     await expect(graceRestricted).toContainText("You don't have access");
+    await expect(graceRestricted.getByRole("button", { name: "Request access" })).toBeVisible();
     await expect(graceRestricted).not.toContainText(docName);
     await expect(graceRestricted).not.toContainText("Ada Lovelace");
 
@@ -133,6 +136,8 @@ test.describe("Chat file cards and link previews (LK3; CHAT-130, CHAT-134 to CHA
     const graceCard = grace.getByTestId("resource-card").filter({ hasText: docName }).first();
     await expect(graceCard).toBeVisible();
     await expect(graceCard).toHaveAttribute("data-state", "ok");
+    await expect(graceCard.locator(".ow-restricted-file-cover")).toHaveCount(0);
+    await expect(graceCard.locator(".ow-rc-well")).toBeVisible();
     await expect(graceCard).toContainText("Ada Lovelace is the owner");
     await expect(graceCard).toContainText("You can comment");
 
@@ -145,6 +150,9 @@ test.describe("Chat file cards and link previews (LK3; CHAT-130, CHAT-134 to CHA
     await openConversation(grace, group.id);
     const graceRevoked = grace.getByTestId("resource-card").first();
     await expect(graceRevoked).toHaveAttribute("data-state", "restricted");
+    await expect(graceRevoked.locator(".ow-restricted-file-cover svg")).toBeVisible();
+    await expect(graceRevoked.locator("img, .ow-rc-well")).toHaveCount(0);
+    await expect(graceRevoked).not.toContainText(docName);
     await expect(graceRevoked).toContainText("You don't have access");
     } finally {
       if (groupId) {

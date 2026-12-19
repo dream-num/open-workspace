@@ -220,7 +220,16 @@
   outline-offset: 2px;
 }
 
+.ow-rc-restricted {
+  overflow: hidden;
+}
+
+.ow-rc-restricted .ow-restricted-file-cover {
+  border-bottom: 1px solid var(--ow-color-divider-soft);
+}
+
 .ow-rc-state {
+  display: flex;
   flex-direction: row;
   align-items: center;
   gap: 10px;

@@ -7,6 +7,8 @@ import { uploadTone } from "./uploads";
 import { contentRevision, isDocument, type Kind, type WorkspaceFile } from "./model";
 import { COVER_CROP, coverTargetFor, routes, serverStatus } from "./server";
 import { readContent, readCover, readFile, saveCover } from "./storage";
+import { Lock } from "./ui/icons";
+import "./covers.css";
 
 /*
  * File covers (T5, DS2). A cover is a picture of a file's first page, rendered and persisted on the workspace
@@ -250,6 +252,11 @@ export function useCover(file: WorkspaceFile) {
 /** The same inset for native sheets and their uploaded counterparts on every file card. */
 export function coverMargins(file: WorkspaceFile) {
   return kindById(file.kind)?.margins || (file.kind === "upload" && uploadTone(file) === "sheet");
+}
+
+/** Restricted cards show the same lock without looking up the file or its cached cover. */
+export function RestrictedFileCover() {
+  return <span className="ow-restricted-file-cover" aria-hidden="true"><Lock size={48}/></span>;
 }
 
 /** Drive's catalog preview. Keep protected content out of both the renderer and the inline image path. */

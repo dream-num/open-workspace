@@ -168,7 +168,7 @@ export function modelMessages(transcript: PiMessage[], linkedFlow?: AgentTask["l
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources" | "searchReadback" | "linkedFlow" | "selectedSheet" | "initialRead" | "answerReview">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource" | "officeFiles" | "contextSources" | "searchReadback" | "linkedFlow" | "prepareSearch" | "selectedSheet" | "initialRead" | "answerReview">, visible?: ReadonlySet<string>, pending?: ReadonlyMap<string, number>, required?: ReadonlySet<string>): StreamFn {
   let refresh = task.initialRead;
   let requestedSource = false;
   let requestedAttachments = false;
@@ -496,6 +496,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         if (written) stream.push({ type: "text_end", contentIndex: partial.content.indexOf(written), content: written.text, partial });
         for (const call of calls) {
           let args = toolArguments(call.name, call.input);
+          if (task.prepareSearch) args = task.prepareSearch(call.name, args) as JsonObject;
           const selected = task.selectedSheet;
           if (selected && (call.name === "office_sheet_read" || call.name === "office_sheet_cell_get")) {
             const { id, sheet, sheetId } = selected;

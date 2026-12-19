@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageIntent, resolvePage, supportedNumber } from "./search-pages.ts";
+import { pageIntent, pageLookup, resolvePage, supportedNumber } from "./search-pages.ts";
 
 const matchingPage = (intent: NonNullable<ReturnType<typeof pageIntent>>, data: unknown) => resolvePage(intent, data).answer;
 
@@ -8,6 +8,31 @@ const intent = pageIntent("Find the official Atlas page about transit maps in Ex
 const page = { title: "Transit maps", url: "https://www.atlas.example/help/transit-maps" };
 const index = { title: "Atlas resources", url: "https://atlas.example/", excerpts: [page.url] };
 const read = (data: unknown) => matchingPage(intent, { data, outsideOrg: true });
+
+test("a publication lookup scopes the selected operation and permits one distinct refinement", () => {
+  const lookup = pageLookup(pageIntent("Search Index for RFC 1234 Air Travel on docs.example. When was it published? Give only the month and year.")!);
+  const original = { query: "Air Travel", numResults: 2 };
+  const first = lookup.prepare("web_search_exa", original);
+  assert.deepEqual(first, { query: "site:docs.example rfc1234 publication date", numResults: 2 });
+  assert.equal(lookup.prepare("other", original), original);
+  assert.ok(lookup.take("index", first));
+  assert.equal(lookup.refine(String(first.query)), 'site:docs.example "rfc 1234 air travel"');
+  assert.equal(lookup.prepare("web_search_exa", original), original);
+  assert.ok(!lookup.take("index", { query: " SITE:docs.example  rfc1234 publication date " }));
+  assert.ok(lookup.take("index", original));
+  assert.ok(!lookup.take("index", { query: "third" }));
+  assert.ok(pageLookup(lookup).take("index", first));
+});
+
+test("article batches preserve filters and identical term sets cannot spend another lookup", () => {
+  const lookup = pageLookup(pageIntent("Search Index for Transit Guide on atlas.example. According to that page, how many stops are there? Give only the number.")!);
+  const original = { objective: "Count stops", search_queries: ["transit stops", "travel"], limit: 2 };
+  const batch = lookup.prepare("web_search", original);
+  assert.deepEqual(batch, { ...original, search_queries: ["site:atlas.example/transit/guide transit stops", "site:atlas.example/transit/guide travel"] });
+  assert.ok(lookup.take("index", batch));
+  assert.ok(!lookup.take("index", { objective: "Retry", search_queries: ["site:atlas.example/transit/guide travel", "site:atlas.example/transit/guide transit stops"] }));
+  assert.deepEqual(original.search_queries, ["transit stops", "travel"]);
+});
 
 test("a precise request binds the publisher and subject independently of the search query", () => {
   assert.deepEqual(intent, { publisher: "atlas", title: "transit maps", provider: "exa" });

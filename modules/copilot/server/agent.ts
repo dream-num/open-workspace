@@ -31,6 +31,7 @@ export interface AgentTool {
   title?: string;
   /** An approved outside search operation, distinct from fetch and extraction. */
   searchProvider?: string;
+  searchOperation?: string;
   /** Runs the capability as the run's person; the text is what the model reads of the answer. */
   execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; readback?: string; pending?: { source: string; offset: number }; incompleteSource?: true }>;
 }
@@ -85,6 +86,8 @@ export interface AgentTask {
   selectedSheet?: { id: string; sheet: string; sheetId?: string };
   /** Available only after an outside read for a single verbatim link. */
   linkEvidence?: ReadonlySet<string>;
+  /** Bind public terms before schema validation, authorization and approval. */
+  prepareSearch?(name: string, args: Record<string, unknown>): Record<string, unknown>;
   /** For a numeric answer from a specific page, verify the model's chosen literal before publishing. */
   verifyNumber?(answer: string): string | undefined;
   /** A plain multi-source lookup can publish quotes once every requested search succeeded. */

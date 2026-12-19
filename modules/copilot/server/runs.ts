@@ -1,6 +1,6 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
 import { recapRequest, repeatedTopic } from "./recap.ts";
-import { resolvePage, pageIntent, supportedNumber } from "./search-pages.ts";
+import { resolvePage, pageIntent, pageLookup, supportedNumber } from "./search-pages.ts";
 import { evidenceLinks, exactResult, lookupSources, requestsExactLink, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, groupMailPolicy, groupMailPreview, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
@@ -318,7 +318,7 @@ interface Live {
   contextSources?: ContextSources;
   linkEvidence?: Set<string>;
   article?: string[];
-  page?: ReturnType<typeof pageIntent>;
+  page?: ReturnType<typeof pageLookup>;
   pageMiss?: boolean;
   incompleteRead?: boolean;
   searchQuotes?: Map<string, string | undefined>;
@@ -1089,12 +1089,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         field: { type: "string", enum: passageFields, description: "Use formula for spreadsheet expressions. By default searches values and other visible text." },
         query: { type: "string", minLength: 1, maxLength: 2000 }, type: { enum: types }, cursor: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 10 },
       }, required: types.length === 1 ? ["query"] : ["query", "type"], additionalProperties: false } }),
-      ...(as ? { request: as.request, title: as.title, searchProvider: webSearch(as) ? as.connectorName?.trim().toLowerCase() : undefined } : {}),
+      ...(as ? { request: as.request, title: as.title, ...(webSearch(as) && { searchProvider: as.connectorName?.trim().toLowerCase(), searchOperation: as.operation }) } : {}),
       ...(live.flowProposal && entry.id === live.flowProposal.save ? live.flowProposal.saveTool : {}),
       async execute(call, given, signal) {
         // A failed retry must not satisfy the lookup with an earlier result.
         if (live.searchQuotes?.has(entry.id)) live.searchQuotes.set(entry.id, undefined);
         if (live.page?.numeric && entry.id === "automation.connection.read") live.article = undefined;
+        if (live.page && as && webSearch(as) && !live.page.take(as.name, given)) {
+          live.incompleteRead = true;
+          return { text: (await copilotMessages(live.base))("copilot.lookup.sources"), isError: true, incompleteSource: true };
+        }
         const supplied = as ? as.request(given) : given;
         // The audit's record of the call carries this request id: the note of it names the same, for My agents.
         let request: string | undefined;
@@ -1325,7 +1329,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
                 const text = (await copilotMessages(live.base))("copilot.lookup.sources");
                 if (live.pageMiss) return { text, isError: true, incompleteSource: true };
                 live.pageMiss = true;
-                return { text: retry ? JSON.stringify({ error: text, suggestedSearch: retry }) : text, isError: true };
+                const hint = live.page.refine(retry);
+                return { text: hint ? JSON.stringify({ error: text, suggestedSearch: hint }) : text, isError: true };
               }
             } else {
               live.linkEvidence ??= new Set();
@@ -2377,7 +2382,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         );
         const page = searchable && live.conversation && !meeting && !live.shared && !live.background && !storedAttachments?.length ? pageIntent(prompt) : undefined;
         if (page) {
-          live.page = page;
+          live.page = pageLookup(page);
           if (!page.month && !page.numeric) live.linkEvidence = new Set();
         }
         const tools = page ? availableTools.filter(tool => tool.searchProvider && (!page.provider || tool.searchProvider === page.provider))
@@ -2619,6 +2624,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           // A normal conversation acquires evidence only after the first successful search.
           get authorizeSources() { return answerSources(record) ? authorize : undefined; },
           get linkEvidence() { return live.linkEvidence; },
+          ...(live.page && { prepareSearch: (name: string, args: Record<string, unknown>) => {
+            const operation = tools.find(tool => tool.name === name)?.searchOperation;
+            return operation && live.page ? live.page.prepare(operation, args) : args;
+          } }),
           ...(page?.numeric && { verifyNumber: (answer: string) => supportedNumber(answer, live.article ?? []) }),
           ...(sheetTarget && { selectedSheet: sheetTarget }),
           officeFiles: live.officeFiles, initialTools: recap && pages?.history ? [] : initialTools, requireReadback: page?.month ? "publication" : !!live.lookupSheet,

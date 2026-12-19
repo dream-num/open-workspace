@@ -23,6 +23,60 @@ export function pageIntent(prompt: string): { publisher: string; title: string; 
   return { publisher: publisher.toLowerCase().replace(/^www\./, ""), title, provider: (provider ?? via)?.toLowerCase() };
 }
 
+type PageIntent = NonNullable<ReturnType<typeof pageIntent>>;
+
+/** A private lookup gets one initial search and one distinct refinement.
+ * Only bind fields already selected by the agent. Neither the publisher nor
+ * the subject ever comes from a search result. */
+export function pageLookup(intent: PageIntent) {
+  const seen = new Set<string>();
+  const sent = new Set<string>();
+  let attempts = 0;
+  const site = "site:" + intent.publisher;
+  const number = intent.title.split(" ").slice(0, 2).join("");
+  const publication = site + " " + number + " publication date";
+  const article = site + "/" + intent.title.replaceAll(" ", "/");
+  const normal = (query: string) => query.trim().toLowerCase().replace(/\s+/g, " ");
+  return {
+    ...intent,
+    prepare(operation: string, args: Record<string, unknown>) {
+      if (attempts) return args;
+      if (intent.month && operation === "web_search_exa" && typeof args.query === "string" && args.query.trim()) {
+        return { ...args, query: publication };
+      }
+      if (intent.numeric && operation === "web_search" && Array.isArray(args.search_queries)
+        && args.search_queries.length && args.search_queries.every(value => typeof value === "string" && value.trim())) {
+        // Keep the subject terms chosen by the agent. A path is only
+        // a search operator, never a candidate for publication.
+        const terms = args.search_queries.map((term: string) => {
+          const keywords = term.trim().split(/\s+/).filter(word => ![site, intent.publisher].includes(normal(word)));
+          if (!keywords.length || keywords.some(word => /^site:/i.test(word))) return term;
+          return article + " " + keywords.join(" ");
+        });
+        return { ...args, search_queries: [...new Set(terms)] };
+      }
+      return args;
+    },
+    take(name: string, input: unknown) {
+      if (attempts >= 2) return false;
+      const args = input as Record<string, unknown> | undefined;
+      const queries = Array.isArray(args?.search_queries) ? args.search_queries : [args?.query ?? args?.q ?? args?.objective];
+      const terms = queries.filter((term): term is string => typeof term === "string").map(normal);
+      const key = JSON.stringify([name, [...new Set(terms)].sort()]);
+      if (terms.length && seen.has(key)) return false;
+      for (const term of terms) sent.add(term);
+      seen.add(key);
+      attempts++;
+      return true;
+    },
+    refine(hint?: string) {
+      const alternative = site + ' "' + intent.title.slice(0, 180) + '"';
+      if (hint && sent.has(normal(hint))) return sent.has(normal(alternative)) ? undefined : alternative;
+      return hint;
+    },
+  };
+}
+
 function words(text: string) {
   return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
@@ -133,7 +187,7 @@ export function supportedNumber(answer: string, excerpts: readonly string[]) {
 }
 
 /** Only publish evidence from a dedicated result. A search hint can never become a link. */
-export function resolvePage(intent: NonNullable<ReturnType<typeof pageIntent>>, source: unknown): { answer?: string; retry?: string; article?: { title: string; url: string; excerpts: string[] } } {
+export function resolvePage(intent: PageIntent, source: unknown): { answer?: string; retry?: string; article?: { title: string; url: string; excerpts: string[] } } {
   const row = source as Row;
   if (!row?.outsideOrg || incompleteEvidence(row)) return {};
   const hosts = new Set<string>();

@@ -1135,6 +1135,23 @@ test("only a receipt for the dispatched linked flow ends its turn without anothe
   }
 });
 
+test("the gate and search receive exactly the same scoped arguments", async () => {
+  const seen: unknown[] = [];
+  const tool: AgentTool = {
+    ...sheetRead, name: "index__search", capability: "automation.connection.read",
+    input: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    execute: async (_id, args) => { seen.push(args); return { text: "ok", isError: false }; },
+  };
+  const { models } = scriptedModels([{ toolCalls: [{ id: "read", name: tool.name, input: { query: "project" } }] }, { text: "Done" }]);
+  const { hooks } = recorder((_tool, input) => { seen.push(input); return { allow: true }; });
+  const scoped = { query: "site:atlas.example project" };
+  await piProvider(models).start({
+    system: "S", history: [], prompt: "Search Atlas.", use: "copilot.chat", maxTurns: 2, context,
+    prepareSearch: (name, args) => name === tool.name ? scoped : args,
+  }, [tool], hooks).done;
+  assert.deepEqual(seen, [scoped, scoped]);
+});
+
 test("a numeric lookup suppresses unverified streamed values and rechecks access", async () => {
   for (const answer of ["4", "24", "denied"]) {
     const { models } = scriptedModels([{ text: answer === "denied" ? "4" : answer }]);

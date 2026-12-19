@@ -4,7 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
@@ -142,7 +142,7 @@ export function Stakeholders({ goal, reload, currentUserId }: Props) {
         const detail = [card?.title, card?.departmentPath, card?.email ?? person.email].filter(Boolean).join(" · ");
         return <li key={person.userId} className="prj-row">
           <div className="prj-info">
-            <strong><PersonName id={person.userId} entry={{ name }}/></strong>
+            <PersonChip id={person.userId} name={name} size={32}/>
             {detail && <span><UserText>{detail}</UserText></span>}
             {person.responsibility && <p className="prj-muted prj-summary"><UserText>{person.responsibility}</UserText></p>}
           </div>
@@ -222,10 +222,10 @@ function TeamDialog({ action, goal, groups, busy, error, close, run }: {
   return <Dialog title={title} className="prj-dialog prj-team-dialog" onClose={() => { if (!busy) close(); }}>
     <form onSubmit={event => { event.preventDefault(); if (!busy && !disabled) void run(submit); }}>
       {action.type === "person" && <>
-        {person ? <p><UserText>{name}</UserText></p> : <>
+        {person ? <PersonChip id={person.userId} name={name} size={28}/> : <>
           <PeoplePicker kinds={["person"]} label={t("projects.team.find")} placeholder={t("projects.team.find")}
             disabled={busy} exclude={goal.participants.map(row => row.userId)} onPick={setPicked}/>
-          {picked && <p><UserText>{picked.name}</UserText></p>}
+          {picked && <PersonChip id={picked.id} name={picked.name} size={28}/>}
           {picked?.guest && <p role="alert">{t("projects.team.guest")}</p>}
         </>}
         {person?.userId !== goal.ownerId && <label>{t("projects.team.role")}

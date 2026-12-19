@@ -17,19 +17,19 @@
 .psect-header { margin-block-end: 14px; }
 .psect-tools { justify-content: flex-start; gap: 6px; }
 .psect-tools > span { font-size: 13px; }
-.psect button, .psect-dialog button, .psect-plan button {
+.psect button:not(:where(.pt-native *, .pc-popup *)), .psect-dialog button:not(:where(.pc-popup *)), .psect-plan button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; padding: 8px 12px;
   font: inherit; font-weight: var(--ow-font-weight-medium); border: none; border-radius: var(--ow-radius-pill);
   color: var(--ow-color-primary); background: transparent;
 }
-.psect button:hover, .psect-dialog button:hover, .psect-plan button:hover, .psect-bar:hover { background: var(--ow-color-state-hover); }
-.psect button:disabled, .psect-dialog button:disabled { cursor: default; opacity: .55; }
+.psect button:not(:where(.pt-native *, .pc-popup *)):hover, .psect-dialog button:not(:where(.pc-popup *)):hover, .psect-plan button:hover { background: var(--ow-color-state-hover); }
+.psect button:not(:where(.pt-native *, .pc-popup *)):disabled, .psect-dialog button:not(:where(.pc-popup *)):disabled { cursor: default; opacity: .55; }
 .psect button.psect-primary, .psect-dialog button.psect-primary,
 .psect button.psect-primary:hover, .psect-dialog button.psect-primary:hover {
   color: var(--ow-color-on-primary); background: var(--ow-color-primary); padding-inline: 16px; justify-self: start;
 }
-.psect a { color: var(--ow-color-primary); text-decoration: none; }
-.psect a:hover { text-decoration: underline; }
+.psect a:not(:where(.pt-native *)) { color: var(--ow-color-primary); text-decoration: none; }
+.psect a:not(:where(.pt-native *)):hover { text-decoration: underline; }
 .psect-tools a { padding: 8px; }
 .psect-list, .psect-plan ul { list-style: none; padding: 0; margin: 0; }
 .psect-row, .psect-plan li { padding-block: 10px; border-block-end: 1px solid var(--ow-color-outline-variant); }
@@ -39,30 +39,19 @@
 .psect-stack, .psect-stack label { display: grid; gap: 12px; }
 .psect-stack label { gap: 6px; }
 .psect-stack p { margin: 0; }
-.psect-stack textarea, .psect-dialog input {
+.psect-stack textarea, .psect-dialog input:not(:where([type="checkbox"], [type="radio"])) {
   display: block; box-sizing: border-box; width: 100%; padding: 10px 12px; border-radius: 8px; font: inherit;
   border: 1px solid var(--ow-color-outline-variant); color: inherit; background: var(--ow-color-surface); resize: vertical;
 }
+.psect-stack textarea:focus, .psect-dialog input:not(:where([type="checkbox"], [type="radio"])):focus { border-color: var(--ow-color-focus-ring); }
+.psect-draft-link { display: block; margin-block: 18px 12px; color: var(--ow-color-primary); overflow-wrap: anywhere; font-weight: 500; }
+.psect-dialog:has(.psect-draft-link) .psect-tools { margin-block-start: 22px; justify-content: flex-end; }
 .psect-picker { margin-block-start: 12px; max-height: 42dvh; overflow-y: auto; }
 .psect-picker button { display: block; width: 100%; text-align: start; color: inherit; border-radius: 8px; }
 .psect-plan { margin-block-start: 16px; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; }
-.psect-plan h3, .psect-timeline h3 { margin: 0; }
+.psect-plan h3 { margin: 0; }
 .psect-plan p:last-child { margin-block-end: 0; }
-.psect-timeline { margin-block-start: 24px; }
-.psect-axis { display: flex; justify-content: space-between; margin-inline-start: 40%; color: var(--ow-color-on-surface-variant); font-size: 12px; }
-.psect-bar { display: grid; grid-template-columns: 40% minmax(0, 1fr); align-items: center; padding-block: 10px; }
-.psect-bar > span:first-child { padding-inline-end: 16px; }
-.psect-track {
-  position: relative; min-height: 30px;
-  background: repeating-linear-gradient(to right, var(--ow-color-outline-variant) 0 1px, transparent 1px 25%);
-}
-.psect-track > span, .psect-track i { display: block; position: absolute; background: var(--ow-color-primary); }
-.psect-track > span { height: 10px; top: 10px; border-radius: 10px; min-width: 6px; }
-.psect-track > span.is-done { background: var(--ow-color-on-surface-variant); }
-.psect-track i { height: 100%; width: 2px; background: var(--ow-color-error); }
 @media (max-width: 660px) {
   .psect-header { align-items: flex-start; }
   .psect-dialog { padding: 16px; }
-  .psect-axis { margin-inline-start: 0; }
-  .psect-bar { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }

@@ -1,10 +1,10 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
-import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowUp, ChevronRight, MessagesSquare } from "@open-workspace/client-core/ui/icons";
 import { conversationRoute } from "@open-workspace/core/navigation";
@@ -79,18 +79,17 @@ export function ProjectChat({ room, workspace, active, restricted, manage }: {
     <div className="po-heading">
       <h2><a href={room.href}><bdi>{room.title}</bdi><ChevronRight size={16}/></a></h2>
       <span className="po-chat-people">{room.space.people.slice(0, 4).map(person =>
-        <Avatar key={person.id} user={person} size={26}/>)}</span>
+        <PersonChip key={person.id} id={person.id} name={person.name} picture={person.picture} size={26} avatarOnly defer/>)}</span>
     </div>
     {!messages ? <p role="status">{t(messages === null ? "projects.panel.unavailable" : "projects.loading")}</p>
       : !messages.length ? <p>{t("projects.summary.noMessages")}</p>
       : messages.map(message => {
         const mine = message.sender.id === me && message.sender.kind === "person";
-        return <a key={message.id} className={"po-message" + (mine ? " po-mine" : "")}
-          href={"#" + conversationRoute(room.id, undefined, message.id)}>
-          {!mine && <Avatar user={message.sender} size={28}/>}
-          <div><small>{message.sender.name} · {formatWhen(message.sentAt, locale)}</small>
-            <span dir="auto">{message.text || t("projects.summary.inChat")}</span></div>
-        </a>;
+        return <div key={message.id} className={"po-message" + (mine ? " po-mine" : "")}>
+          <div><small><PersonChip id={message.sender.kind === "person" ? message.sender.id : undefined}
+            name={message.sender.name} picture={message.sender.picture} size={24} defer/> · {formatWhen(message.sentAt, locale)}</small>
+            <a dir="auto" href={"#" + conversationRoute(room.id, undefined, message.id)}>{message.text || t("projects.summary.inChat")}</a></div>
+        </div>;
       })}
     {active && me && room.space.mayPost && messages && <form onSubmit={event => { event.preventDefault(); void send(); }}>
       <input aria-label={label} placeholder={label} value={draft} maxLength={4096} disabled={sending} onChange={event => setDraft(event.target.value)}/>

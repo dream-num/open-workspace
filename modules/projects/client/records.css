@@ -646,47 +646,41 @@
   gap: 8px 10px;
 }
 .dg-share-pill {
-  display: inline-flex !important;
-  align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 14px 0 8px !important;
-  border-radius: var(--ow-radius-pill) !important;
-  border: 1px solid var(--ow-color-outline-variant) !important;
-  background: var(--ow-color-surface) !important;
-  color: var(--ow-color-on-surface) !important;
-  font-size: var(--ow-font-size-13);
-  font-weight: var(--ow-font-weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.dg-share-pill:hover {
-  border-color: var(--ow-color-outline) !important;
-  background: var(--ow-color-surface-tonal) !important;
-}
-.dg-avatar-stack {
   display: inline-flex;
   align-items: center;
+  height: 38px;
+  padding-inline-start: 8px;
+  border-radius: var(--ow-radius-pill);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
 }
-.dg-avatar-dot {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--ow-color-primary-container);
-  color: var(--ow-color-on-primary-container);
-  border: 2px solid var(--ow-color-surface);
-  font-size: 11px;
+.dg-share-pill > button {
+  display: inline-flex;
+  padding: 0 14px 0 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  font-family: inherit;
   font-weight: var(--ow-font-weight-medium);
-  margin-inline-start: -6px;
+  cursor: pointer;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  color: var(--ow-color-on-surface);
+  font-size: var(--ow-font-size-13);
+  white-space: nowrap;
 }
-.dg-avatar-dot:first-child {
-  margin-inline-start: 0;
-}
+.dg-avatar-stack { display: inline-flex; align-items: center; }
+.dg-avatar-stack > * + * { margin-inline-start: -6px; }
+.dg-avatar-stack .prj-avatar { border: 2px solid var(--ow-color-surface); border-radius: 50%; }
+.dg-avatar-stack .prj-avatar:is(:hover, :focus-within) { z-index: 1; }
 .dg-avatar-more {
+  margin-inline-start: -12px;
+  padding: 4px 5px;
+  border-radius: 14px;
   background: var(--ow-color-surface-tonal);
   color: var(--ow-color-on-surface-variant);
+  font-size: 11px;
 }
 
 /* Sidebar Library Divider & Inbox Tabs */

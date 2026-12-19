@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { Suspense, useEffect, useId, useState } from "react";
 import { appById, type ApprovalFormProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -305,10 +306,12 @@ function ApprovalList({ goal, canEdit, reload }: Props) {
         const active = request?.steps.find((step) => step.status === "active");
         return <li key={binding.id} className="psect-row" data-testid={request && "goal-oa-approval-" + request.id}>
           {request ? <>
-            <a href={requestLink(request.id)}>{request.title}
-              <small>{[request.templateName, request.requesterName, displayDateTime(request.updatedAt, locale)].filter(Boolean).join(" · ")}</small>
-              {active && <small>{[active.label, ...active.assignedUsers.map((user) => user.name)].join(" · ")}</small>}
-            </a>
+            <div><a href={requestLink(request.id)}>{request.title}</a>
+              <small>{request.templateName && <>{request.templateName} · </>}
+                <PersonChip id={request.requesterId} name={request.requesterName} size={20}/> · {displayDateTime(request.updatedAt, locale)}</small>
+              {active && <small>{active.label}{active.assignedUsers.map(user =>
+                <PersonChip key={user.userId} id={user.userId} name={user.name} size={20}/>)}</small>}
+            </div>
             <strong>{t(`projects.approval.state.${request.status}`)}</strong>
           </> : <span>{t("projects.panel.unavailable")}</span>}
           {editable && <button type="button" disabled={busy} onClick={() => void unlink(binding)}

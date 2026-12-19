@@ -45,9 +45,7 @@ import { finishedRecording } from "./transcription.testing.ts";
  *     model-free paths (structured approval, manual HTTP/MCP, outside_agent via OAuth MCP token with AI-labelled
  *     brief & proposed rationale where outside_agent is REFUSED on projects.decide until human confirmation).
  *   - Z.2 Pending Changes (`accept_agent_change` with N.6 decision labels) & Flow decision step (`flow_step`).
- *   - AC 9b (DEC-BP-AT-09b): With a model configured (`model-stub.mjs`), Copilot run answering a decision
- *     question ("supplier A or supplier B for the Q1 order?") produces a `source.path: "model"` proposal with
- *     both options; declining leaves zero decisions recorded; confirming opens a `model`-sourced decision!
+ *   - AC 9b: Discussing options never proposes a decision. Explicitly requested drafts remain confirmable.
  */
 
 const STUB_KEY = "stub-key-for-tests";
@@ -89,7 +87,6 @@ after(() => {
 
 async function setupServer(context: TestContext, engine: "sqlite" | "postgres") {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (pg) context.after(() => pg.stop());
 
   let decisionSources: DecisionSourcePort | undefined;
   let projectRecordsPort: ProjectRecordsPort | undefined;
@@ -118,16 +115,22 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
     },
   };
 
-  const harness = await accountsServer(
-    context,
-    {
-      WORKSPACE_TESTING: "1",
-      WORKSPACE_WORKER: "embedded",
-      WORKSPACE_WORKER_INTERVAL: "50",
-      ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-    },
-    [...installed, probe],
-  );
+  let harness: Awaited<ReturnType<typeof accountsServer>>;
+  try {
+    harness = await accountsServer(
+      context,
+      {
+        WORKSPACE_TESTING: "1",
+        WORKSPACE_WORKER: "embedded",
+        WORKSPACE_WORKER_INTERVAL: "50",
+        ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+      },
+      [...installed, probe],
+    );
+  } finally {
+    // As in accountsServerOn, release the worker's leases before stopping its database.
+    if (pg) context.after(() => pg.stop());
+  }
 
   const callHttp = (id: string, input: object = {}, headers: Headers = {}) => harness.capability(id, input, headers);
   const okHttp = async <T,>(id: string, input: object = {}, headers: Headers = {}): Promise<T> => {
@@ -222,6 +225,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const ada = await person("ada", "owner", "default");
     await database.accounts.addAdministrator("ada@example.com", Date.now());
     await database.accounts.claimAdministrator("ada@example.com", "ada");
+    await okHttp("admin.featureSuites.set", { suiteId: "projects.governance", enabled: true }, ada);
     const bob = await person("bob", "member", "default");
     const cara = await person("cara", "owner", "org-b");
 
@@ -843,9 +847,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(usageNoModel.length, 0, "Zero model calls must occur while no model is configured");
 
     // -------------------------------------------------------------------------
-    // AC 9b (DEC-BP-AT-09b): With a model configured -> Copilot offers `model`
-    // decision proposal for "supplier A or supplier B for the Q1 order?"
-    // Declining leaves nothing recorded; confirming opens a `model` decision!
+    // A normal conversation about alternatives stays private.
     // -------------------------------------------------------------------------
     await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
     const conn = await okHttp<{ id: string }>("models.connection.create", {
@@ -900,18 +902,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const modelProps1 = await okHttp<{
       proposals: Array<{ id: string; sourcePath: string; question: string; options: Array<{ title: string }> }>;
     }>("projects.proposal.list", { status: "pending" }, ada);
-    const q1Prop1 = modelProps1.proposals.find((p) => p.sourcePath === "model" && /supplier A or supplier B/i.test(p.question));
-    assert.ok(q1Prop1, `Copilot run must offer a model decision proposal: ${JSON.stringify(modelProps1.proposals)}`);
-    assert.equal(q1Prop1.options.length, 2, "Model proposal must extract both Supplier A and Supplier B options");
+    assert.ok(!modelProps1.proposals.some(p => /supplier A or supplier B/i.test(p.question)),
+      "Discussing alternatives does not open a proposal");
+    const beforeExplicit = await okHttp<{ decisions: DecisionRecord[] }>("projects.decision.list", { sourcePath: "model" }, ada);
+    assert.equal(beforeExplicit.decisions.length, 0);
 
-    // Decline Run 1's proposal -> zero decisions recorded!
-    await okHttp("projects.proposal.decline", { id: q1Prop1.id }, ada);
-    const afterModelDecline = await okHttp<{ decisions: DecisionRecord[] }>("projects.decision.list", {
-      sourcePath: "model",
-    }, ada);
-    assert.equal(afterModelDecline.decisions.length, 0, "Declining model decision proposal must leave zero model decisions recorded");
-
-    // Run 2: Ask again -> CONFIRM opens a draft decision with source.path === "model" and both options!
     await fetch(`http://127.0.0.1:${stub.port}/stub/script`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -930,12 +925,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const modelProps2 = await okHttp<{
       proposals: Array<{ id: string; sourcePath: string; question: string; options: Array<{ title: string }> }>;
     }>("projects.proposal.list", { status: "pending" }, ada);
-    const q1Prop2 = modelProps2.proposals.find((p) => p.sourcePath === "model" && /Q1 order/i.test(p.question));
-    assert.ok(q1Prop2, "Second Copilot run must create a fresh pending model proposal");
+    assert.ok(!modelProps2.proposals.some(p => /Q1 order/i.test(p.question)),
+      "A repeated question still does not start a workflow");
 
+    // An explicit integration can still submit and confirm a model-authored draft.
+    const requested = await sourcesPort.propose(makeCtx("default", adaId, "Ada"), {
+      sourceKind: "chat_thread", sourceModule: "copilot", sourcePath: "model",
+      sourceRef: { workspace: "default", type: "copilot.run", id: run2Start.id },
+      question: "Supplier A or supplier B for the Q1 order?", ownerId: adaId, deciderIds: [adaId],
+      requiresConfirmation: true, externalSourceKey: "explicit:" + run2Start.id,
+      options: [{ title: "Supplier A", summary: "Faster lead time" }, { title: "Supplier B", summary: "Lower price" }],
+    });
     const confirmedModel = await okHttp<{ proposal: { status: string }; decision: DecisionRecord }>(
       "projects.proposal.confirm",
-      { id: q1Prop2.id },
+      { id: requested.fields?.proposalId },
       ada,
     );
     assert.equal(confirmedModel.proposal.status, "confirmed");

@@ -61,6 +61,7 @@ import {
   type RecommendationLabelView,
 } from "./api";
 import { DecisionBriefPanel } from "./DecisionBriefPanel";
+import { RecordStances } from "./DecisionStanceBar";
 import { DecisionEvidencePanel } from "./DecisionEvidencePanel";
 import { ExtractionProposalsBanner } from "./ExtractionProposalsBanner";
 import { OutcomeLadderPanel } from "./OutcomeLadderPanel";
@@ -1623,6 +1624,7 @@ function DecisionDetailView({
             onEvidenceChanged={() => setEvidenceRefreshKey((k) => k + 1)}
           />
 
+          {governanceEnabled && <RecordStances key={decision.id} decisionId={decision.id}/>}
           {/* Decision Evidence & Provenance (BP89) */}
           <DecisionEvidencePanel
             decision={decision}

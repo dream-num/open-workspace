@@ -20,38 +20,51 @@
 .prj-actions a { padding: 8px; }
 .prj-actions a:hover, .prj-back:hover { text-decoration: underline; }
 .prj-back { width: fit-content; margin-block-end: 24px; gap: 6px; }
-.prj-main button {
+.prj-main button:not(:where(.pt-native *, .pc-popup *, .dg-share-pill > button)) {
   border: 0; border-radius: var(--ow-radius-pill); color: var(--ow-color-primary); background: transparent;
   padding: 10px 14px; cursor: pointer; font: inherit; font-weight: var(--ow-font-weight-medium);
 }
-.prj-main button:hover, .prj-actions button[aria-pressed="true"], a.prj-row:hover { background: var(--ow-color-surface-tonal); }
+.prj-main button:not(:where(.pt-native *, .pc-popup *)):hover, .prj-actions button[aria-pressed="true"], a.prj-row:hover { background: var(--ow-color-surface-tonal); }
 .prj-main .primary { color: var(--ow-color-on-primary); background: var(--ow-color-primary); padding-inline: 18px; gap: 6px; }
 .prj-main .primary:hover { box-shadow: var(--ow-shadow-1); }
-.prj-main button:disabled { opacity: .55; cursor: default; }
-.prj-search {
-  padding: 8px 14px; gap: 8px; max-width: 100%; border-radius: var(--ow-radius-pill);
+.prj-main button:not(:where(.pt-native *)):disabled { opacity: .55; cursor: default; }
+.prj-search, .pg-search {
+  height: var(--ow-control-height-40); box-sizing: border-box; padding: 0 12px; gap: 8px; max-width: 100%; border-radius: var(--ow-radius-pill);
   border: 1px solid var(--ow-color-outline-variant); color: var(--ow-color-on-surface-variant);
 }
-.prj-search input { min-width: 0; font: inherit; background: transparent; color: inherit; border: 0; outline: none; }
-.prj-search:focus-within { outline: 2px solid var(--ow-color-primary); }
+/* The wrapper owns the focus ring, including the icon and the native clear button. */
+:is(.prj-search, .pg-search, .pt-search) > input, .po-chat form > input {
+  min-width: 0; height: 100%; padding: 0; border: 0; outline: none; box-shadow: none; background: transparent; color: inherit; font: inherit;
+}
+:is(.prj-search, .pg-search, .pt-search):focus-within, .po-chat form:has(> input:focus) {
+  outline: 2px solid var(--ow-color-focus-ring); outline-offset: -1px;
+}
 .prj-list { list-style: none; padding: 0; margin: 0; }
 .prj-list > li { border-block-start: 1px solid var(--ow-color-outline-variant); }
 .prj-row { color: inherit; text-decoration: none; padding: 18px 10px; gap: 16px; }
 .prj-row > svg, .prj-empty > svg { color: var(--ow-color-primary); flex-shrink: 0; }
-.prj-info { flex: 1; min-width: 0; display: grid; gap: 5px; }
-.prj-info strong, .prj-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prj-avatar.pc-chip { flex: none; }
+.prj-avatar.pc-chip > .pc-trigger { padding: 0; border-radius: 50%; }
+.prj-avatar > .pc-trigger > .pc-chip-name { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+/* A translated dialog would clip the fixed person card to the dialog bounds. */
+.app-dialog:is(.prj-team-dialog, .dg-dialog, .pt-composer) { inset: 0; margin: auto; translate: none; height: fit-content; }
+.prj-info { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.prj-info > .pc-chip { justify-self: start; }
+.prj-info strong, .prj-info span:not(:where(.pc-holder, .pc-holder *)) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prj-info strong { font-size: 16px; font-weight: var(--ow-font-weight-medium); }
-.prj-info span, .prj-muted { font-size: 13px; color: var(--ow-color-on-surface-variant); }
+.prj-info span:not(:where(.pc-holder, .pc-holder *)), .prj-muted { font-size: 13px; color: var(--ow-color-on-surface-variant); }
 .prj-muted { margin: 0; line-height: 1.6; }
 .prj-summary { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .prj-materials .prj-bar { margin-block-start: 4px; }
 .prj-empty { text-align: center; padding: 64px 16px; color: var(--ow-color-on-surface-variant); background: var(--ow-color-page); border-radius: 12px; }
 .prj-dialog { width: min(520px, 92vw); overflow-wrap: anywhere; max-height: 88dvh; overflow: auto; }
 .prj-dialog label { display: grid; gap: 8px; margin-block: 16px; }
-.prj-dialog input, .prj-dialog textarea, .prj-dialog select {
+.prj-dialog input:where(:not([type=checkbox])), .prj-dialog textarea, .prj-dialog select {
   width: 100%; background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit;
   border: 1px solid var(--ow-color-outline); padding: 10px 12px; border-radius: 8px; resize: vertical;
 }
+.prj-dialog label > input:not([type=checkbox]) { height: var(--ow-control-height-40); }
+.prj-dialog :is(input:not([type=checkbox]), textarea, select):focus { border-color: var(--ow-color-focus-ring); }
 @media (max-width: 720px) {
   .prj-layout { padding: 4px; }
   .prj-main { padding: 20px 14px; }
@@ -132,6 +145,8 @@
 .po-summary :is(bdi, small) { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .po-summary small { color: var(--po-muted); font-size: 12px; font-weight: 400; }
 .po-line > small { max-width: 47%; }
+.po-line > .pc-chip { min-width: 0; }
+.po-line > .pc-chip + small { margin-inline-start: auto; }
 .po-line .po-icon { width: 30px; height: 30px; }
 .po-line:nth-child(even) .po-icon { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
 .po-summary .po-urgent { color: var(--ow-color-error); }
@@ -215,17 +230,16 @@
 .po-message { display: flex; gap: 8px; align-items: start; margin-block: 16px; }
 .po-message > div:last-child { max-width: 84%; min-width: 0; }
 .po-message small { margin: 0 0 6px; font-size: 11px; }
-.po-message > div:last-child > span {
+.po-message > div:last-child > a {
   background: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: 13px; line-height: 1.6;
   border-radius: 4px 14px 14px; padding: 10px 12px; box-shadow: 0 1px 4px color-mix(in srgb, var(--ow-color-on-surface) 5%, transparent);
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .po-mine { justify-content: end; }
 .po-mine small { text-align: end; }
-.po-mine > div:last-child > span { background: var(--ow-color-primary); color: var(--ow-color-on-primary); border-radius: 14px 4px 14px 14px; }
+.po-mine > div:last-child > a { background: var(--ow-color-primary); color: var(--ow-color-on-primary); border-radius: 14px 4px 14px 14px; }
 .po-chat form { border: 1px solid var(--po-line); background: var(--ow-color-surface); border-radius: 11px; padding: 6px; gap: 6px; margin-top: 18px; }
-.po-chat form:focus-within { outline: 2px solid var(--ow-color-primary); }
-.po-chat input { background: transparent; color: inherit; border: 0; outline: none; flex: 1; min-width: 0; font: inherit; font-size: 13px; }
+.po-chat form > input { flex: 1; height: var(--ow-control-height-32); padding-inline: 6px; font-size: 13px; }
 .po-chat form button { background: var(--ow-color-primary); color: var(--ow-color-on-primary); padding: 7px; display: flex; border-radius: 8px; }
 .po-chat form button:hover { background: var(--ow-color-primary); }
 .po-chat p[role=alert] { color: var(--ow-color-error); }
@@ -236,7 +250,7 @@
   .prj-main .prj-tabs button { padding-inline: 7px; }
 }
 @media (max-width: 560px) {
-  .prj-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .prj-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .prj-main .prj-tabs button { padding-inline: 2px; white-space: normal; overflow-wrap: anywhere; }
   .po-layout :is(.po-card, .dg-card, .prj-materials) { padding: 14px; }
   .po-main .po-files { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }

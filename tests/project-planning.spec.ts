@@ -1,0 +1,406 @@
+import { expect, test } from "@playwright/test";
+import { addDays, calendarDays } from "../platform/intl/src/time";
+import { SERVER, startEmpty } from "./support/workspace";
+
+test.beforeEach(startEmpty);
+
+test("plan a release, move and resize real tasks and inspect authorized connections", async ({ page, request }, info) => {
+  test.setTimeout(150_000);
+  const call = async (id: string, data: object) => {
+    const response = await request.post(SERVER + "/workspace-api/capabilities/" + id, { data });
+    expect(response.ok(), id + " " + (response.ok() ? "" : await response.text())).toBe(true);
+    return response.json();
+  };
+  const shot = async (name: string) => {
+    await page.mouse.move(2, 2);
+    await page.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
+  };
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const today = calendarDays("UTC").today;
+  const first = today.slice(0, 8) + "01";
+  const date = (day: number) => addDays(first, day - 1);
+  const bindings = [];
+  const ids: string[] = [];
+  const bind = (type: string, id: string, bindingRole = "supporting") => ({ resource: { type, id, workspace: "default" }, bindingRole });
+  const titles = ["Release scope", "Access review", "Migration guide", "Pilot testing", "Security review",
+    "Rollback rehearsal", "Production deployment", "Customer acceptance", "Data verification", "Release announcement"];
+  for (const [i, title] of titles.entries()) {
+    const day = 4 + 2 * i;
+    const task = await call("todos.item.create", { title, ...(i === 9 ? { due: date(26) } : {
+      planned: { start: date(day) + "T09:00", end: date(day + 2) + "T16:00", timeZone: "Asia/Shanghai" },
+    }) });
+    if (i < 4) await call("todos.item.complete", { item: task.id });
+    ids.push(task.id);
+    bindings.push(bind("todos.item", task.id));
+  }
+  const sheet = await call("office.document.create", { kind: "sheet", name: "Migration checklist", rows: [["Phase", "Owner"]] });
+  bindings.push(bind("drive.file", sheet.id, "primary_artifact"));
+  const room = await call("calendar.resource.create", { kind: "room", name: "Summit room", capacity: 12 });
+  const event = await call("calendar.event.create", { title: "Launch review",
+    time: { kind: "instant", start: date(21) + "T04:00:00.000Z", end: date(21) + "T05:00:00.000Z" },
+    resources: [room.id], attachments: [{ type: "drive.file", id: sheet.id }] });
+  expect(event.resources[0].status).toBe("accepted");
+  bindings.push(bind("calendar.event", event.id));
+  const space = await call("chat.conversation.create", { kind: "space", name: "Launch team", people: [] });
+  bindings.push(bind("chat.conversation", space.id, "chat_space"));
+  const project = await call("projects.project.create", {
+    title: "Enterprise rollout", deadlineAt: date(27) + "T10:00:00Z", bindings,
+    plan: { objective: "Launch the enterprise edition", criteria: "All pilot accounts migrated and the rollback drill passed",
+      milestones: [
+        { id: "freeze", title: "Feature freeze", date: date(11), done: true, taskIds: ids.slice(0, 3) },
+        { id: "review", title: "Release review", date: date(21), done: false, taskIds: ids.slice(3, 7) },
+      ], dependencies: [{ before: ids[0], after: ids[2] }, { before: ids[2], after: ids[4] }, { before: ids[5], after: ids[7] }] },
+  });
+  const text = "Migration checklist is ready for review";
+  const message = await call("chat.message.send", { conversation: space.id, text });
+  await call("projects.project.bind", { ...bind("chat.message", message.id), projectId: project.id,
+    pinnedRevision: String(message.edited ?? message.sentAt), communication: { kind: "message", conversation: space.id, quote: { exact: text } } });
+  const read = () => call("projects.project.get", { projectId: project.id });
+  const dialog = page.locator(".prj-dialog");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const sourceRequests: string[] = [];
+  const scopes: unknown[] = [];
+  page.on("request", request => {
+    if (request.url().endsWith("/projects.identity.me")) scopes.push(request.postDataJSON().bindingTargets);
+    if (/\/(calendar\.event|chat\.conversation|todos\.item)\.get$/.test(request.url())) sourceRequests.push(request.url());
+  });
+  await page.goto("/#/projects/p/" + project.id + "?section=progress");
+  await expect(page.locator(".pt-entry").first()).toBeVisible();
+  await expect(page.locator(".pp-next")).toHaveCount(0);
+  await page.locator(".pp-overview summary").click();
+  await expect(page.locator(".pp-next")).toContainText("Release review");
+  await page.locator(".pp-copy button").click();
+  await dialog.getByLabel("Project objective").fill("Release the enterprise edition to all pilot customers");
+  await shot("01-objective");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator(".pp-copy")).toContainText("Release the enterprise edition to all pilot customers");
+  await button("Add milestone").click();
+  await dialog.getByLabel("Milestone name").fill("General availability");
+  await dialog.getByLabel("Target date").fill(date(27));
+  await dialog.getByText("Customer acceptance", { exact: true }).click();
+  await shot("02-milestone");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator(".pp-track")).toContainText("General availability");
+  await page.locator(".pp-track button").last().click();
+  await dialog.locator("select").first().selectOption(ids[7]);
+  await dialog.locator("select").last().selectOption(ids[9]);
+  await shot("03-dependencies");
+  await button("Add dependency").click();
+  await expect(page.locator(".pp-track button").last()).toContainText("4");
+  expect((await read()).plan.dependencies).toHaveLength(4);
+  await page.locator(".pp-overview summary").click();
+  await button("Gantt").click();
+  const table = page.locator(".pt-table");
+  await expect(table.locator(".pt-links path")).toHaveCount(4);
+  await expect(table.locator(".pt-marker")).toHaveCount(3);
+  await page.locator(".pt-schedule").evaluate(el => { el.scrollIntoView({ block: "start" }); el.closest(".psect")?.scrollIntoView({ block: "start" }); });
+  await shot("04-gantt");
+  const bar = table.locator(".pt-row").filter({ has: page.locator("bdi").filter({ hasText: "Rollback rehearsal" }) }).locator(".pt-bar");
+  const dayWidth = await table.locator(".pt-header .pt-track > div").first().evaluate(el => el.getBoundingClientRect().width);
+  const drag = async (resize: boolean, delta: number) => {
+    await expect(bar).toHaveAttribute("data-edit", "true");
+    await bar.scrollIntoViewIfNeeded();
+    const box = (await bar.boundingBox())!;
+    const x = box.x + (resize ? box.width - 3 : box.width / 2), y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dayWidth * delta, y, { steps: 8 });
+    await expect(page.locator(".pt-bubble")).toBeVisible();
+    if (!resize) await page.screenshot({ path: info.outputPath("05-drag.png") });
+    const result = page.waitForResponse(r => r.url().endsWith("/todos.item.schedule"));
+    await page.mouse.up();
+    expect((await result).ok()).toBe(true);
+    await expect(page.locator(".pt-saved")).toContainText("Schedule updated");
+    await expect(bar).toBeVisible();
+  };
+  await drag(false, 1);
+  const task = () => call("todos.item.get", { item: ids[5] });
+  expect((await task()).planned.start.slice(0, 10)).toBe(date(15));
+  await drag(true, 2);
+  expect((await task()).planned.end.slice(0, 10)).toBe(date(19));
+  await expect(table.locator("[data-conflict=true]")).toHaveCount(1);
+  await expect(table.locator(".pt-row")).toHaveCount(10);
+  await expect(table.locator(".pt-agenda button")).toHaveAccessibleName("Launch review");
+  await shot("06-conflict");
+  const due = table.locator(".pt-point");
+  await due.scrollIntoViewIfNeeded();
+  const point = (await due.boundingBox())!;
+  const changeDue = page.waitForResponse(r => r.url().endsWith("/todos.item.update"));
+  await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(point.x + point.width / 2 - dayWidth, point.y + point.height / 2, { steps: 6 });
+  await page.mouse.up();
+  expect((await changeDue).ok()).toBe(true);
+  const dated = await call("todos.item.get", { item: ids[9] });
+  expect(dated.due.date).toBe(date(25));
+  expect(dated.planned).toBeUndefined();
+  await page.reload();
+  await button("Gantt").click();
+  await expect(table.locator("[data-conflict=true]")).toHaveCount(1);
+  await button("Relationship graph").click();
+  const graph = page.locator(".pg");
+  await expect(graph.locator(".pg-camera")).toBeVisible({ timeout: 20000 });
+  await button("All connections").click();
+  await graph.locator(".pg-layout").evaluate(el => el.scrollIntoView({ block: "center" }));
+  await shot("07-connections");
+  await graph.locator(".pg-toggle button").filter({ hasText: /^List$/ }).click();
+  await graph.locator(".pg-node").filter({ hasText: "Launch review" }).click();
+  await expect(graph.locator(".pg-connections")).toContainText("Summit room");
+  await expect(graph.locator(".pg-connections")).toContainText("Migration checklist");
+  await graph.locator(".pg-toggle button").filter({ hasText: /^Graph$/ }).click();
+  await expect(graph.locator(".pg-camera")).toBeVisible();
+  await graph.locator(".pg-layout").evaluate(el => el.scrollIntoView({ block: "center" }));
+  await shot("08-focus");
+  await graph.locator(".pg-connections button").filter({ hasText: "Summit room" }).click();
+  await expect(graph.locator(".pg-evidence h3")).toHaveText("Summit room");
+  await expect(graph.locator(".pg-connections")).toContainText("Launch review");
+  await graph.locator(".pg-toggle button").filter({ hasText: /^List$/ }).click();
+  await graph.locator(".pg-node").filter({ hasText: "Migration checklist is ready for review" }).click();
+  await expect(graph.locator(".pg-connections [data-kind=mentions] q")).toHaveText(text);
+  await graph.locator(".pg-toggle button").filter({ hasText: /^Graph$/ }).click();
+  await expect(graph.locator(".pg-camera")).toBeVisible();
+  await shot("10-quote");
+  expect(scopes).toContainEqual([]);
+  expect(sourceRequests).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("Progress").click();
+  await button("Gantt").click();
+  await expect(table.locator(".pt-marker")).toHaveCount(3);
+  await page.locator(".pt-schedule").evaluate(el => el.scrollIntoView({ block: "start" }));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await shot("09-mobile");
+  expect(errors).toEqual([]);
+});
+
+test("select dates on the timeline, create a planned task and schedule one Calendar meeting", async ({ page, request }, info) => {
+  const call = async (id: string, data: object) => {
+    const response = await request.post(SERVER + "/workspace-api/capabilities/" + id, { data });
+    expect(response.ok(), id + " " + (response.ok() ? "" : await response.text())).toBe(true);
+    return response.json();
+  };
+  const first = calendarDays("UTC").today.slice(0, 8) + "01";
+  const from = addDays(first, 21), to = addDays(first, 23);
+  const project = await call("projects.project.create", { title: "Launch readiness" });
+  const read = () => call("projects.project.get", { projectId: project.id, scheduleZone: "UTC" });
+  const dialog = page.locator(".pt-composer");
+  const table = page.locator(".pt-table");
+  await page.goto("/#/projects/p/" + project.id + "?section=progress");
+  await page.getByRole("button", { name: "Gantt", exact: true }).click();
+  const date = (value: string) => table.locator('[data-date="' + value + '"]');
+  await date(from).scrollIntoViewIfNeeded();
+  await date(to).scrollIntoViewIfNeeded();
+  const a = (await date(from).boundingBox())!, b = (await date(to).boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + 14, { steps: 6 });
+  await expect(table.locator("[data-selected=true]")).toHaveCount(3);
+  await page.mouse.up();
+  await dialog.getByLabel("Task name").fill("Prepare launch materials");
+  await dialog.locator(".pt-owner > div > button").click();
+  const owners = dialog.locator(".pt-owner-list");
+  await expect(owners.locator(".pc-popup")).toHaveCount(0);
+  await owners.locator(".pc-trigger").first().hover();
+  await expect(owners.locator(".pc-popup")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await owners.locator("div > button[aria-pressed]").first().click();
+  await expect(owners).toBeHidden();
+  await expect(dialog.getByLabel("Task name")).toHaveValue("Prepare launch materials");
+  await expect(dialog.getByLabel("Start time")).toHaveValue(from + "T09:00");
+  await expect(dialog.getByLabel("End time")).toHaveValue(to + "T18:00");
+  await dialog.getByRole("button", { name: "Plan", exact: true }).click();
+  await dialog.getByRole("button", { name: "Use schedule dates" }).click();
+  await expect(dialog.getByLabel("Planned start")).toHaveValue(from);
+  await page.screenshot({ path: info.outputPath("range.png") });
+  await dialog.getByRole("button", { name: "Create task", exact: true }).click();
+  const bar = table.locator(".pt-bar");
+  await expect(bar).toBeVisible();
+  const record = (await read()).bindings[0];
+  expect(record.taskSchedule.planned.startAt).toBeTruthy();
+  expect(record.taskSchedule.projectList).toBe(project.scheduleId);
+  const baseline = table.locator(".pt-baseline");
+  await expect(baseline).toBeVisible();
+  const rect = (await baseline.boundingBox())!;
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width / 2 - a.width, rect.y + rect.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await read()).plan.baselines[0].start).toBe(addDays(from, -1));
+  expect((await read()).bindings[0].taskSchedule.planned).toEqual(record.taskSchedule.planned);
+  const compare = page.getByRole("button", { name: "Compare plan" });
+  await compare.click();
+  await expect(baseline).toHaveCount(0);
+  await compare.click();
+  await expect(baseline).toBeVisible();
+  await bar.click();
+  await expect(page.locator(".pt-composer form > strong")).toHaveText("Prepare launch materials");
+  await dialog.getByRole("button", { name: "Schedule meeting", exact: true }).click();
+  const editor = page.locator(".cal-event-dialog");
+  await expect(editor.getByLabel("Add title")).toHaveValue("Prepare launch materials");
+  await editor.getByLabel("Add title").fill("Go-live review");
+  await editor.getByLabel("Start date").fill(from);
+  await editor.getByLabel("End date").fill(from);
+  await editor.getByLabel("Start time").fill("14:00");
+  await editor.getByLabel("End time").fill("14:30");
+  await expect(editor.locator(".cal-meet-attached")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("meeting.png") });
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(table.locator(".pt-meeting-pin")).toBeVisible();
+  await expect(table.locator('.pt-row[data-state=event]')).toHaveCount(0);
+  const event = (await read()).bindings.find((b: { resource: { type: string } }) => b.resource.type === "calendar.event").resource.id;
+  const saved = await call("calendar.event.get", { event });
+  expect(saved.title).toBe("Go-live review");
+  expect(saved.calendar).toBe(project.scheduleId);
+  const meeting = saved.attachments.find((row: { type: string }) => row.type === "meet.meeting");
+  const { meeting: room } = await call("meet.meeting.get", { meeting: meeting.id });
+  expect(room.end - room.start).toBe(30 * 60_000);
+  expect((await read()).plan.discussions).toEqual([{ taskId: record.resource.id, type: "calendar.event", id: event }]);
+  await table.locator(".pt-agenda button").click();
+  await page.getByRole("button", { name: "Show on its own Gantt row" }).click();
+  await expect(table.locator('.pt-row[data-state=event]')).toHaveCount(1);
+  await call("calendar.event.update", { event, expectedVersion: saved.version, title: "Updated release review",
+    time: { kind: "instant", start: to + "T01:00:00.000Z", end: to + "T02:00:00.000Z" } });
+  await page.locator(".psect").getByRole("button", { name: "Refresh", exact: true }).first().click();
+  const row = table.locator('.pt-row[data-state=event]');
+  await expect(row).toContainText("Updated release review");
+  await expect(table.locator(".pt-meeting-pin")).toHaveAccessibleName("Updated release review");
+  await page.screenshot({ path: info.outputPath("calendar-sync.png") });
+  await page.locator(".pt-switch button").last().click();
+  await expect(page.locator(".cal-embedded .cal-time")).toBeVisible();
+  await page.locator(".cal-embedded .cal-nav a").click();
+  await expect(page.locator(".cal-project-filter")).toContainText(project.title);
+  await page.goto("/#/calendar/week/" + from + "?projectCalendar=" + encodeURIComponent(project.scheduleId));
+  const span = page.locator(".cal-task-span", { hasText: "Prepare launch materials" });
+  await expect(span).toBeVisible();
+  await span.locator(".cal-task-open").click();
+  const panel = page.locator("form[data-task-id]");
+  await expect(panel.getByLabel("Start date of task")).toHaveValue(from);
+  await expect(panel.getByLabel("End date of task")).toHaveValue(to);
+  await expect(panel.locator(".cal-project-history")).toContainText("Created by");
+  await page.keyboard.press("Escape");
+  const box = (await span.boundingBox())!;
+  const width = (await page.locator(".cal-columns").boundingBox())!.width / 7;
+  await page.mouse.move(box.x + box.width / 2, box.y + 11);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + width, box.y + 11, { steps: 10 });
+  await page.mouse.up();
+  const task = () => call("todos.item.get", { item: record.resource.id });
+  await expect.poll(async () => (await task()).planned.start.slice(0, 10)).toBe(addDays(from, 1));
+  expect((await read()).plan.baselines[0].start).toBe(addDays(from, -1));
+});
+
+test("a task previews one occurrence and expands the others without resetting a draft", async ({ page, request }) => {
+  const call = async (id: string, data: object) => {
+    const response = await request.post(SERVER + "/workspace-api/capabilities/" + id, { data });
+    expect(response.ok(), id + " " + (response.ok() ? "" : await response.text())).toBe(true);
+    return response.json();
+  };
+  const project = await call("projects.project.create", { title: "Launch readiness" });
+  const task = await call("todos.item.create", { list: project.scheduleId, title: "Collect feedback" });
+  const first = addDays(calendarDays("UTC").today, -10);
+  const event = await call("calendar.event.create", {
+    title: "Daily review", calendar: project.scheduleId, recurrence: "FREQ=DAILY;COUNT=21",
+    time: { kind: "zoned", start: first + "T10:00", end: first + "T10:30", timeZone: "UTC" },
+  });
+  await call("projects.project.update", { projectId: project.id,
+    plan: { milestones: [], dependencies: [], discussions: [{ type: "calendar.event", id: event.id, taskId: task.id }] } });
+  await page.goto("/#/projects/p/" + project.id + "?section=progress");
+  await page.locator(".pt-entry a").filter({ hasText: task.title }).click();
+  const dialog = page.locator(".pt-composer");
+  const meetings = dialog.locator(".pt-related button");
+  await expect(meetings).toHaveCount(1);
+  const toggle = dialog.locator(".pt-more-meetings");
+  const extra = Number((await toggle.innerText()).match(/\d+/)?.[0]);
+  expect(extra).toBeGreaterThan(5);
+  const start = dialog.locator('input[type="datetime-local"]').first();
+  await start.fill(first + "T09:30");
+  await toggle.click();
+  await expect(meetings).toHaveCount(extra + 1);
+  const remaining = dialog.locator(".pt-other-meetings");
+  expect(await remaining.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await meetings.last().scrollIntoViewIfNeeded();
+  await toggle.click();
+  await expect(meetings).toHaveCount(1);
+  await expect(start).toHaveValue(first + "T09:30");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await toggle.click();
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeInViewport();
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test("a task schedules a recurring discussion and opens a separate instant room without copying personal events", async ({ page, request }) => {
+  const call = async (id: string, data: object) => {
+    const response = await request.post(SERVER + "/workspace-api/capabilities/" + id, { data });
+    expect(response.ok(), id + " " + (response.ok() ? "" : await response.text())).toBe(true);
+    return response.json();
+  };
+  const today = calendarDays("UTC").today;
+  const project = await call("projects.project.create", { title: "Customer rollout" });
+  const task = await call("todos.item.create", { list: project.scheduleId, title: "Confirm release" });
+  const read = () => call("projects.project.get", { projectId: project.id });
+  const personal = await call("calendar.event.create", {
+    title: "Personal time", time: { kind: "allDay", start: today, end: addDays(today, 1) },
+  });
+  await page.goto("/#/projects/p/" + project.id + "?section=progress");
+  const entry = page.locator(".pt-entry a").filter({ hasText: task.title });
+  await entry.click();
+  await page.getByRole("button", { name: "Schedule meeting", exact: true }).click();
+  const form = page.locator(".cal-event-dialog");
+  await expect(form.locator(".cal-title-field")).toHaveValue(task.title);
+  await form.getByLabel("Repeat", { exact: true }).selectOption("weekly");
+  await expect(form.locator(".cal-meet-attached")).toBeVisible();
+  const guest = form.getByLabel("Add guests", { exact: true });
+  await guest.fill("Local user");
+  const candidate = form.locator(".pp-option").first();
+  await candidate.locator(".pp-avatar").click();
+  await expect(candidate.locator(".pc-popup")).toBeInViewport();
+  await expect(form.getByRole("list", { name: "Guests" })).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(candidate).toBeVisible();
+  await expect(guest).toHaveValue("Local user");
+  await guest.press("Enter");
+  const guests = form.getByRole("list", { name: "Guests" });
+  await expect(guests.locator(".pc-trigger .pp-avatar")).toBeVisible();
+  await guests.locator(".pc-trigger").hover();
+  const card = guests.locator(".pc-popup");
+  await expect(card).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => card.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.right - 24, box.bottom - 24));
+  })).toBe(true);
+  await page.mouse.move(1, 1);
+  await expect(card).toBeHidden();
+  await guests.locator(".pc-trigger").focus();
+  await expect(card).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(card).toBeHidden();
+  await guests.locator("button.cal-round").click();
+  await expect(guests).toBeHidden();
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(async () => (await read()).plan?.discussions?.length).toBe(1);
+  const [discussion] = (await read()).plan.discussions;
+  const event = await call("calendar.event.get", { event: discussion.id });
+  expect(event.calendar).toBe(project.scheduleId);
+  expect(event.recurrence).toContain("FREQ=WEEKLY");
+  expect(event.attachments).toHaveLength(1);
+  const { meeting } = await call("meet.meeting.get", { meeting: event.attachments[0].id });
+  expect(meeting.recurrence).toBe(event.recurrence);
+  await page.locator(".pt-switch button").last().click();
+  const calendar = page.locator(".cal-embedded");
+  const overlay = calendar.locator('[data-event-id="' + personal.id + '"]');
+  await expect(calendar.locator(".cal-time")).toBeVisible();
+  await expect(overlay).toHaveCount(0);
+  await calendar.getByText("Show my calendar").click();
+  await expect(overlay).toBeVisible();
+  await calendar.getByText("Show my calendar").click();
+  await expect(overlay).toHaveCount(0);
+  await page.locator(".pt-switch button").first().click();
+  await entry.first().click();
+  await page.getByRole("button", { name: "Meet now", exact: true }).click();
+  await page.getByRole("button", { name: "Start meeting", exact: true }).click();
+  await expect(page).toHaveURL(/#\/meet\//);
+  const result = await read();
+  expect(result.plan.discussions).toHaveLength(2);
+  expect(result.plan.discussions[1]).toMatchObject({ taskId: task.id, type: "meet.meeting" });
+  expect(result.bindings.filter((row: { resource: { type: string } }) => row.resource.type === "calendar.event")).toHaveLength(1);
+});

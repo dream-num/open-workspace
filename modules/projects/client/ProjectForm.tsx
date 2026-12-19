@@ -1,7 +1,10 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useState, type FormEvent } from "react";
+import { displayTimeZone } from "@open-workspace/client-core/localization";
+import { createTimeService } from "@open-workspace/intl/time";
+import { reminderInstant } from "./project-sources";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { useSession } from "@open-workspace/client-core/account";
-import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
@@ -11,7 +14,7 @@ import { limitedInput, UserText } from "@open-workspace/client-core/text";
 import type { ProjectRecord } from "@open-workspace/core/projects";
 import { projectApi } from "./project-api";
 import { available, createProjectGroup, groupDefaults } from "./project-groups";
-import { projectBindings, sourceBinding } from "./project-sources";
+import { projectBindings } from "./project-sources";
 import { ProjectReferencePlan } from "./ProjectSections";
 
 interface Props {
@@ -29,6 +32,10 @@ export function ProjectForm({ workspaceId, currentUserId, project, close, saved 
   const calendar = appById("calendar");
   const [title, setTitle] = useState(project?.title ?? "");
   const [summary, setSummary] = useState(project?.summary ?? "");
+  const [objective, setObjective] = useState(project?.plan?.objective ?? "");
+  const [criteria, setCriteria] = useState(project?.plan?.criteria ?? "");
+  const original = project?.deadlineAt ? createTimeService().toLocal(project.deadlineAt, displayTimeZone()).slice(0, 16) : "";
+  const [deadline, setDeadline] = useState(original);
   const [people, setPeople] = useState<PickerEntry[]>([]);
   const [history, setHistory] = useState<ProjectRecord[]>([]);
   const [query, setQuery] = useState("");
@@ -37,7 +44,6 @@ export function ProjectForm({ workspaceId, currentUserId, project, close, saved 
   const [chat, setChat] = useState(available("chat"));
   const [mail, setMail] = useState(true);
   const [notify, setNotify] = useState(false);
-  const [schedule, setSchedule] = useState(false);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<ProjectRecord>();
   const [error, setError] = useState("");
@@ -55,10 +61,14 @@ export function ProjectForm({ workspaceId, currentUserId, project, close, saved 
     if (busy || !title.trim() || created) return;
     setBusy(true);
     setError("");
-    const details = { title: title.trim(), summary: summary.trim() };
     try {
+      const details = {
+        title: title.trim(), summary: summary.trim(),
+        ...((objective || criteria || project?.plan) && { plan: { milestones: [], dependencies: [], ...project?.plan, objective, criteria } }),
+        ...(deadline && deadline !== original && { deadlineAt: reminderInstant(deadline) }),
+      };
       if (project) {
-        const result = await projectApi.updateGoal({ ...details, projectId: project.id, expectedVersion: project.version });
+        const result = await projectApi.updateGoal({ ...details, ...(original && !deadline && { deadlineAt: null }), projectId: project.id, expectedVersion: project.version });
         await identity.refresh();
         saved(result);
         return;
@@ -69,15 +79,6 @@ export function ProjectForm({ workspaceId, currentUserId, project, close, saved 
       });
       // Each optional app owns its side effects. Never retry creation when only setup failed.
       const failures: string[] = [];
-      if (schedule) {
-        try {
-          const members = participants.map(({ userId }) => ({ subject: { kind: "user", id: userId }, level: "write" }));
-          const item = await callCapability<{ id: string }>("calendar.calendar.create", {
-            name: details.title.slice(0, 100), kind: "team", members,
-          });
-          await projectApi.bindResource({ projectId: result.id, ...sourceBinding(workspaceId, "calendar", item.id) });
-        } catch (reason) { failures.push(errorText(reason)); }
-      }
       if (group) {
         try { await createProjectGroup(result, { ...groupDefaults(result), mail, chat, notify }); }
         catch (reason) { failures.push(errorText(reason)); }
@@ -106,6 +107,15 @@ export function ProjectForm({ workspaceId, currentUserId, project, close, saved 
       <label>{t("projects.summary")}
         <textarea rows={3} dir="auto" value={summary} onChange={event => setSummary(limitedInput(event, 4000))}/>
       </label>
+      <label>{t("projects.plan.objective")}
+        <input dir="auto" maxLength={1000} value={objective} onChange={event => setObjective(event.target.value)}/>
+      </label>
+      <label>{t("projects.plan.criteria")}
+        <textarea dir="auto" rows={2} maxLength={4000} value={criteria} onChange={event => setCriteria(event.target.value)}/>
+      </label>
+      <label>{t("projects.plan.deadline")}
+        <input type="datetime-local" value={deadline} onChange={event => setDeadline(event.target.value)}/>
+      </label>
       {!project && <>
         {history.length > 0 && <details>
           <summary>{t("projects.form.reference")}</summary>
@@ -126,11 +136,11 @@ export function ProjectForm({ workspaceId, currentUserId, project, close, saved 
             setError("");
           }}/>
         {people.length > 0 && <div className="prj-actions">{people.map(person =>
-          <button key={person.id} type="button" className="text-button" aria-label={t("projects.form.remove", { name: person.name })}
-            onClick={() => setPeople(items => items.filter(item => item.id !== person.id))}><UserText>{person.name}</UserText> ×</button>)}</div>}
-        {calendar && session && !turnedOff(calendar, session.servicesOff) && <label className="prj-check">
-          <input type="checkbox" checked={schedule} onChange={event => setSchedule(event.target.checked)}/>{t("projects.form.calendar")}
-        </label>}
+          <span key={person.id} className="prj-actions">
+            <PersonChip id={person.id} name={person.name} picture={person.picture}/>
+            <button type="button" className="text-button" aria-label={t("projects.form.remove", { name: person.name })}
+              onClick={() => setPeople(items => items.filter(item => item.id !== person.id))}>×</button></span>)}</div>}
+        {calendar && session && !turnedOff(calendar, session.servicesOff) && <p className="prj-muted">{t("projects.form.calendar")}</p>}
         {available("groups") && <label className="prj-check">
           <input type="checkbox" checked={group} onChange={event => setGroup(event.target.checked)}/>{t("projects.form.group")}
         </label>}

@@ -1,8 +1,47 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { instant } from "../platform/intl/src/time";
 import { madeSheet, openProduct, SERVER, startEmpty, tool } from "./support/workspace";
 
 test.beforeEach(startEmpty);
+
+async function expectSingleFocusRing(field: Locator) {
+  await field.focus();
+  await expect(field).toBeFocused();
+  const wrapper = field.locator("..");
+  await expect(wrapper).toHaveCSS("outline-style", "solid");
+  await expect(wrapper).toHaveCSS("outline-width", "2px");
+  await expect(field).toHaveCSS("border-top-width", "0px");
+  await expect(field).toHaveCSS("outline-style", "none");
+  await expect(field).toHaveCSS("box-shadow", "none");
+  await field.press("Tab");
+  await expect(wrapper).toHaveCSS("outline-style", "none");
+}
+
+test("project search fields show a single focus ring and standalone fields keep their border", async ({ page, request }) => {
+  const project = await tool(request, "projects_project_create", { title: "Launch preparation" });
+  // The graph only offers search once it has more than six objects.
+  for (let i = 0; i < 7; i++) {
+    const task = await tool(request, "todos_item_create", { title: "Review " + i });
+    await tool(request, "projects_project_bind", {
+      projectId: project.id, resource: { workspace: project.workspaceId, type: "todos.item", id: task.id }, bindingRole: "supporting",
+    });
+  }
+  await page.goto("/#/projects");
+  await expectSingleFocusRing(page.locator(".prj-search input"));
+  await page.getByRole("button", { name: "New project", exact: true }).click();
+  const name = page.getByLabel("Project name", { exact: true });
+  await name.fill("Another launch");
+  await expect(name).toHaveCSS("border-top-width", "1px");
+  await expect(name).not.toHaveCSS("box-shadow", "none");
+  await page.keyboard.press("Escape");
+  await page.goto("/#/projects/p/" + project.id + "?section=progress");
+  await expectSingleFocusRing(page.locator(".pt-search input"));
+  await page.goto("/#/projects/p/" + project.id + "?section=graph");
+  const search = page.locator(".pg-search input");
+  await search.fill("Review 4");
+  await expectSingleFocusRing(search);
+  await expect(search).toHaveValue("Review 4");
+});
 
 test("the project counts all readable linked tasks and keeps restricted tasks out of drilldowns", async ({ page, request }) => {
   const project = await tool(request, "projects_project_create", { title: "Milestone review" });
@@ -18,6 +57,14 @@ test("the project counts all readable linked tasks and keeps restricted tasks ou
   await task("Undated follow-up");
   await task("Old deadline", "2001-01-01");
   const hidden = await task("Restricted notes");
+  // Simulate loss of the task after the initial project read. The project may no
+  // longer include a schedule, and an individual retry is denied as well.
+  await page.route("**/capabilities/projects.project.get", async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    for (const binding of payload.bindings) if (binding.resource.id === hidden) delete binding.taskSchedule;
+    await route.fulfill({ response, json: payload });
+  });
   await page.route("**/capabilities/todos.item.get", route => route.request().postDataJSON().item === hidden
     ? route.fulfill({ status: 403, json: {} }) : route.continue());
   await page.goto("/#/projects/p/" + project.id);
@@ -51,13 +98,23 @@ test("the overview reads and posts in a linked space, respects removal and never
   await page.goto("/#/projects/p/" + project.id);
   const chat = page.getByRole("region", { name: "Project chat" });
   await expect(chat.getByText("Please check the agenda")).toBeVisible();
-  await chat.getByRole("textbox", { name: "Message Team updates" }).fill("Agenda checked");
+  const reply = chat.getByRole("textbox", { name: "Message Team updates" });
+  await reply.fill("Agenda checked");
+  await expectSingleFocusRing(reply);
   await chat.getByRole("button", { name: "Send message" }).click();
   await expect(chat.getByText("Agenda checked")).toBeVisible();
   await call("chat.message.remove", { conversation: room.id, message: message.id });
   await page.reload();
   await expect(chat.getByText("Agenda checked")).toBeVisible();
   await expect(chat.getByText("Please check the agenda")).toHaveCount(0);
+  // Only spaces and groups carry a room projection. A direct conversation
+  // must also remain private when a legacy source needs an individual read.
+  await page.route("**/capabilities/projects.project.get", async route => {
+    const response = await route.fetch();
+    const project = await response.json();
+    for (const binding of project.bindings) delete binding.space;
+    await route.fulfill({ response, json: project });
+  });
   await page.route("**/capabilities/chat.conversation.get", async route => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), kind: "direct" } });
@@ -89,6 +146,8 @@ test("the overview counts a calendar event only once and keeps project actions i
   await expect(page.getByTestId("goal-archive-btn")).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("button", { name: "More", exact: true })).toBeInViewport();
   await page.getByRole("button", { name: "Progress", exact: true }).click();
+  await expect(page.locator(".pt-entry").filter({ hasText: title })).toHaveCount(1);
+  await page.locator(".pt-sources button").first().click();
   await expect(page.getByRole("button", { name: /Unlink/ })).toHaveCount(2);
 });
 
@@ -228,19 +287,23 @@ test("a project can reuse a previous checklist and follow tasks without mandator
   await button("Stakeholders").click();
   await expect(page.getByTestId("goal-dashboard-title")).toHaveText("Renewal this year");
   await button("Progress").click();
-  await expect(button("Calendar")).toHaveAttribute("aria-pressed", "true");
+  await expect(button("List")).toHaveAttribute("aria-pressed", "true");
+  await button("Calendar").click();
+  await page.locator(".pt-add button").click();
   await button("Link schedule").click();
   await expect(button("Select events")).toHaveAttribute("aria-pressed", "true");
   await button("Entire calendar").click();
   await expect(page.getByText(/current and future events/)).toBeVisible();
   await page.keyboard.press("Escape");
-  await button("Next month").click();
+  await button("Next week").click();
   await button("Today").click();
   await button("Gantt").click();
   await expect(button("Gantt")).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".pt-add button").click();
   await button("Create task").click();
   await page.getByLabel("Task name").fill("Confirm budget");
   await page.getByRole("dialog").getByRole("button", { name: "Create task" }).click();
+  await button("List").click();
   await expect(page.getByRole("link", { name: /Confirm budget/ }).first()).toBeVisible();
   await page.reload();
   await expect(page.getByRole("link", { name: /Confirm budget/ }).first()).toBeVisible();
@@ -273,17 +336,38 @@ test("shared drives stay separate and a project can create a team calendar, grou
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("New project").click();
   await page.getByLabel("Project name", { exact: true }).fill(title);
-  await page.getByRole("checkbox", { name: /Create a team calendar/ }).check();
+  await expect(page.getByText(/A project calendar is included/)).toBeVisible();
   await page.getByRole("checkbox", { name: /Create a group with/ }).check();
   await expect(page.getByRole("checkbox", { name: /Create a Chat space/ })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /Enable group email/ })).toBeChecked();
   await button("Create").click();
   await expect(page.getByTestId("goal-dashboard-title")).toHaveText(title, { timeout: 20000 });
   await button("Stakeholders").click();
+  const stakeholder = page.locator(".prj-team .pc-chip").first();
+  await expect(stakeholder.locator(".pp-avatar").first()).toBeVisible();
+  await stakeholder.locator(".pc-trigger").hover();
+  await expect(stakeholder.locator(".pc-popup")).toBeInViewport();
+  await page.mouse.move(2, 2);
+  await expect(stakeholder.locator(".pc-popup")).toBeHidden();
   await expect(page.locator('main a[href^="#/groups/"]').filter({ hasText: title })).toHaveCount(1);
   await expect(page.locator('main a[href^="#/chat/"]').filter({ hasText: title })).toHaveCount(1);
   await button("Progress").click();
-  await expect(page.locator('main a[href^="#/calendar"]').filter({ hasText: title })).toHaveCount(1);
+  await page.locator(".pt-switch button").last().click();
+  const projectCalendar = page.locator(".cal-embedded .cal-nav a");
+  await expect(projectCalendar).toHaveAttribute("href", /projectCalendar=project%3A/);
+  const offset = await projectCalendar.evaluate(link => {
+    const text = document.createRange();
+    text.selectNodeContents(link);
+    const label = text.getBoundingClientRect();
+    const control = link.getBoundingClientRect();
+    return Math.abs(label.y + label.height / 2 - control.y - control.height / 2);
+  });
+  expect(offset).toBeLessThanOrEqual(1);
+  const projectRoute = page.url();
+  await projectCalendar.click();
+  await expect(page.locator(".cal-project-filter")).toContainText(title);
+  await page.goto(projectRoute);
+  await expect(page.getByTestId("goal-dashboard-title")).toHaveText(title);
   await button("Archive").click();
   await expect(button("Reopen")).toBeVisible();
   await page.getByTestId("goal-share-btn").click();

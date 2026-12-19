@@ -33,6 +33,11 @@ export const projectApi = {
     return callCapability<ProjectIdentitySnapshot>(PROJECT_CAPABILITIES.identityMe, {});
   },
 
+  listCards(filter: { state: ProjectState; scope: ProjectListScope; limit: number }) {
+    type Card = Pick<ProjectRecord, "id" | "title" | "summary" | "updatedAt">;
+    return callCapability<{ cards: Card[] }>(PROJECT_CAPABILITIES.goalList, { ...filter, cards: true });
+  },
+
   listGoals(filter?: {
     state?: ProjectState;
     role?: ProjectRole;
@@ -46,13 +51,14 @@ export const projectApi = {
     );
   },
 
-  getGoal(projectId: string): Promise<ProjectRecord> {
-    return callCapability<ProjectRecord>(PROJECT_CAPABILITIES.goalGet, { projectId });
+  getGoal(projectId: string, scheduleZone?: string): Promise<ProjectRecord> {
+    return callCapability<ProjectRecord>(PROJECT_CAPABILITIES.goalGet, { projectId, scheduleZone });
   },
 
   createGoal(input: {
     title: string;
     summary?: string;
+    plan?: ProjectRecord["plan"];
     deadlineAt?: string;
     participants?: Array<{ userId: string; role: ProjectRole; responsibility?: string }>;
     bindings?: Array<{ resource: ResourceRef; bindingRole: GoalBindingRole; title?: string; pinnedRevision?: string; pinnedNativeRevision?: number }>;
@@ -66,6 +72,7 @@ export const projectApi = {
     projectId: string;
     title?: string;
     summary?: string | null;
+    plan?: ProjectRecord["plan"];
     deadlineAt?: string | null;
     state?: "active" | "cancelled";
     expectedVersion?: number;

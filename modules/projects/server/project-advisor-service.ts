@@ -15,6 +15,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
+import { createDiscussionDigest } from "./project-digest.ts";
 import { PROJECT_BRIEF_USE } from "./brief-service.ts";
 import {
   materializeGoalFinding,
@@ -350,14 +351,14 @@ export function createGoalAdvisorService(options: GoalAdvisorServiceOptions) {
       const stanceList = await stanceService.listStances(context, { decisionId: dId }).catch(() => undefined);
       if (stanceList && stanceList.proposals.length > 0) {
         const respondedUsers = new Set(stanceList.stances.map((s) => s.userId));
-        const contributors = participants.filter((p) => p.role === "contributor").map((p) => p.userId);
+        const contributors = decision.consultedIds;
         const missingContributors = contributors.filter((uid) => !respondedUsers.has(uid));
         if (missingContributors.length > 0 && decision.state !== "decided") {
           await emit({
             kind: "missing_input",
             severity: "info",
-            title: `${missingContributors.length} contributor(s) have not recorded a stance yet`,
-            summary: "Stance proposals are open on this project, and some contributors have not yet stated their position or conditions.",
+            title: `${missingContributors.length} invited participant(s) have not recorded a stance yet`,
+            summary: "Stance proposals are open on this project, and some invited participants have not yet stated their position or conditions.",
             sourcePath: "rule",
           });
         }
@@ -571,6 +572,7 @@ export function createGoalAdvisorService(options: GoalAdvisorServiceOptions) {
   }
 
   return {
+    digest: createDiscussionDigest(options),
     recordAdvisorFinding,
     listFindings,
     updateFindingStatus,

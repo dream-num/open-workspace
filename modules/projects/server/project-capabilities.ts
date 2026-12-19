@@ -19,6 +19,7 @@ import {
   GOAL_WATCH_KINDS,
   GOAL_WATCH_STATUSES,
   projectRecordSchema,
+  projectPlanSchema,
   projectIdentitySnapshotSchema,
   goalAdvisorFindingSchema,
   goalBindingSchema,
@@ -122,10 +123,20 @@ export const projectEvents: EventDefinition[] = [
     }, ["id", "reopenedBy"]),
   },
   {
+    type: PROJECT_EVENTS.taskDiscussed,
+    version: 1,
+    resource: PROJECT_RESOURCE_TYPE,
+    description: "A project task was linked to a scheduled discussion or a live room.",
+    data: eventObj({
+      projectId: { type: "string" }, taskId: { type: "string" },
+      resourceType: { type: "string", enum: ["calendar.event", "meet.meeting"] }, resourceId: { type: "string" },
+    }, ["projectId", "taskId", "resourceType", "resourceId"]),
+  },
+  {
     type: PROJECT_EVENTS.resourceBound,
     version: 1,
     resource: PROJECT_RESOURCE_TYPE,
-    description: "A workspace resource (Drive file, meeting, chat conversation, or OA approval request) was bound to a Project, projecting an ontology edge.",
+    description: "A workspace resource (task, event, Drive file, meeting, chat conversation or OA approval request) was bound to a Project, projecting an ontology edge.",
     data: eventObj({
       projectId: { type: "string" },
       resourceType: { type: "string" },
@@ -270,7 +281,7 @@ export function createProjectCapabilities(options: {
   });
 
   return [
-    define<Record<string, never>>({
+    define<{ bindingTargets?: { type: string; id: string }[] }>({
       ...base,
       id: PROJECT_CAPABILITIES.identityMe,
       kind: "query",
@@ -280,9 +291,12 @@ export function createProjectCapabilities(options: {
       requires: { scopes: ["read"] },
       acts: [{ act: "read", resource: PROJECT_RESOURCE_TYPE }],
       description: "Returns the caller's live Project access snapshot: whether they may initiate Projects under the admin policy, their active projects and roles, and whether decision-collection controls should appear across workspace apps (ADR 0122).",
-      input: { type: "object", additionalProperties: false, properties: {} },
+      input: { type: "object", additionalProperties: false, properties: {
+        bindingTargets: { type: "array", maxItems: 100, items: eventObj({ type: idProp, id: idProp }, ["type", "id"]),
+          description: "Limit boundResources to these readable references. An empty array asks for roles alone. Omit for all readable references." },
+      } },
       output: projectIdentitySnapshotSchema,
-    }, (_input, context) => goalsService.identityFor(context), () => ({ state: "ready" })),
+    }, (input, context) => goalsService.identityFor(context, input.bindingTargets), () => ({ state: "ready" })),
 
     define<{ projectId: string; bindingId: string }>({
       ...base, id: PROJECT_CAPABILITIES.materialRead,
@@ -340,6 +354,7 @@ export function createProjectCapabilities(options: {
         properties: {
           title: { type: "string", minLength: 1, maxLength: 240 },
           summary: { type: "string", maxLength: 4000 },
+          plan: projectPlanSchema,
           deadlineAt: isoProp,
           participants: { type: "array", items: participantInputSchema },
           bindings: { type: "array", items: bindingInputSchema },
@@ -351,7 +366,7 @@ export function createProjectCapabilities(options: {
       output: projectRecordSchema,
     }, (input, context) => goalsService.createGoal(context, input)),
 
-    define<{ projectId: string }>({
+    define<{ projectId: string; scheduleZone?: string }>({
       ...base,
       id: PROJECT_CAPABILITIES.goalGet,
       kind: "query",
@@ -365,10 +380,27 @@ export function createProjectCapabilities(options: {
         type: "object",
         additionalProperties: false,
         required: ["projectId"],
-        properties: { projectId: idProp },
+        properties: { projectId: idProp, scheduleZone: { type: "string", minLength: 1, maxLength: 128,
+          description: "Include readable task and event schedules in this IANA time zone, and group conversation participants without message previews." } },
       },
       output: projectRecordSchema,
-    }, ({ projectId }, context) => goalsService.getGoal(context, projectId)),
+    }, ({ projectId, scheduleZone }, context) => goalsService.getGoal(context, projectId, scheduleZone)),
+
+    define<{ projectId: string; summarize?: boolean }>({
+      ...base, id: PROJECT_CAPABILITIES.digest, kind: "query", effect: "none", idempotent: true,
+      channels: [...allChannels], requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: PROJECT_RESOURCE_TYPE, target: "projectId" }],
+      description: "Return recent readable discussion excerpts grouped by progress, open questions and risks. Optional summaries follow the reader's project model policy. No project record or notification is created.",
+      input: eventObj({ projectId: idProp, summarize: { type: "boolean" } }, ["projectId"]),
+      output: eventObj({
+        partial: { type: "boolean" },
+        signals: { type: "array", items: eventObj({
+          kind: { type: "string", enum: ["progress", "difference", "risk"] },
+          text: { type: "string" }, href: { type: "string" }, at: { type: "number" },
+          author: { type: "string" }, authorId: { type: "string" }, authorPicture: { type: "string" }, summary: { type: "string" },
+        }, ["kind", "text", "href", "at"]) },
+      }, ["partial", "signals"]),
+    }, ({ projectId, summarize }, context) => advisorService.digest(context, projectId, summarize)),
 
     define<ListProjectsInput>({
       ...base,
@@ -386,6 +418,15 @@ export function createProjectCapabilities(options: {
         properties: {
           state: { type: "string", enum: [...PROJECT_STATES] },
           role: { type: "string", enum: [...PROJECT_ROLES] },
+          cards: { type: "boolean", description: "Return list cards with title, summary and date, without opening linked sources. Suggestions take precedence." },
+          suggest: { type: "boolean", description: "Return lightweight suggestions instead of records." },
+          suggestionCursor: { type: "object", additionalProperties: false, required: ["updatedAt", "id"],
+            properties: { updatedAt: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }, id: idProp },
+            description: "Continue ordinary suggestions using the last page's nextCursor and the same filters." },
+          recentIds: { type: "array", items: idProp, maxItems: 6, description: "Prefer these recent projects in order, subject to the same access checks." },
+          suggestionOffset: { type: "integer", minimum: 0, description: "Skip this many authorized matching suggestions." },
+          relatedTo: { ...idProp, description: "Only suggest projects with a visible direct link, common resource or another participant in common." },
+          query: { type: "string", maxLength: 240, description: "Match a project title or, for ordinary suggestions, the owner's display name." },
           scope: { type: "string", enum: ["all", "mine", "shared", "team"] },
           memberId: idProp,
           limit: { type: "integer", minimum: 1, maximum: 200 },
@@ -397,6 +438,20 @@ export function createProjectCapabilities(options: {
         required: ["goals"],
         properties: {
           goals: { type: "array", items: projectRecordSchema },
+          cards: { type: "array", items: {
+            type: "object", additionalProperties: false, required: ["id", "title", "updatedAt"],
+            properties: { id: idProp, title: { type: "string" }, summary: { type: "string" }, updatedAt: { type: "string" } },
+          } },
+          nextCursor: { type: "object", additionalProperties: false, required: ["updatedAt", "id"],
+            properties: { updatedAt: { type: "integer" }, id: idProp } },
+          suggestions: { type: "array", items: {
+            type: "object", additionalProperties: false, required: ["id", "title", "state", "scope"],
+            properties: {
+              id: idProp, title: { type: "string" }, state: { type: "string", enum: [...PROJECT_STATES] },
+              owner: { type: "string" }, scope: { type: "string", enum: ["mine", "shared", "team"] },
+              reasons: { type: "array", items: { type: "string", enum: ["member", "resource", "linked"] } },
+            },
+          } },
           teamMembers: {
             type: "array",
             items: {
@@ -425,7 +480,7 @@ export function createProjectCapabilities(options: {
       channels: [...allChannels],
       requires: { scopes: ["write"] },
       acts: [{ act: "edit", resource: PROJECT_RESOURCE_TYPE, target: "projectId" }],
-      description: "Updates a Project's title, summary, or deadline, or cancels the project, enforcing optimistic version locking and returning the updated Project record (owner only).",
+      description: "Project editors can update schedules, milestones and dependencies. Only managers change project details, objectives or state. Supply expectedVersion to detect concurrent edits.",
       input: {
         type: "object",
         additionalProperties: false,
@@ -434,6 +489,7 @@ export function createProjectCapabilities(options: {
           projectId: idProp,
           title: { type: "string", minLength: 1, maxLength: 240 },
           summary: { type: ["string", "null"], maxLength: 4000 },
+          plan: projectPlanSchema,
           deadlineAt: { type: ["string", "null"], maxLength: 64 },
           state: { type: "string", enum: ["active", "cancelled"] },
           expectedVersion: { type: "integer", minimum: 1 },

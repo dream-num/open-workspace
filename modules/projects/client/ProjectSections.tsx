@@ -4,20 +4,24 @@ import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
-import { displayDate } from "@open-workspace/client-core/model";
-import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { Link as LinkIcon, Plus, RefreshCw, X } from "@open-workspace/client-core/ui/icons";
+import { can, displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { fileAsNow } from "@open-workspace/client-core/storage";
+import { errorText, Modal, ShareDialog } from "@open-workspace/client-core/shell";
+import { Popover } from "@open-workspace/client-core/ui/Popover";
+import { CalendarDays, ChevronDown, Link as LinkIcon, ListChecks, Plus, RefreshCw, Video, X } from "@open-workspace/client-core/ui/icons";
 import { APPROVAL_REQUEST_RESOURCE } from "@open-workspace/core/approvals";
 import type { ProjectRecord, GoalBinding, GoalReportArtifact } from "@open-workspace/core/projects";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { anchorQuoteOf, passageAnchorHref } from "@open-workspace/core/anchors";
 import { projectApi } from "./project-api";
 import { ScheduleHistory } from "./ScheduleHistory";
-import { ProjectMonth } from "./ProjectMonth";
+import { ProjectBrief } from "./ProjectBrief";
+import { ProjectComposer, type Draft } from "./ProjectComposer";
+import { ProjectSchedule } from "./ProjectSchedule";
 import { projectMonth } from "./project-month";
 import {
-  copyProjectFlow, createProjectTask, projectRows, projectWindow, sourceBinding, sourceKind, sourceOptions,
-  scheduledItems, type ProjectItem, type ProjectRow, type Source,
+  copyProjectFlow, projectionRows, projectRows, projectWindow, sourceBinding, sourceKind, sourceOptions,
+  type ProjectItem, type ProjectRow, type Source,
 } from "./project-sources";
 import "./project-sections.css";
 
@@ -31,13 +35,14 @@ const choices = {
 } as const satisfies Record<string, readonly Source[]>;
 
 type Props = {
+  editProject?(): void;
   section: keyof typeof choices;
   goal: ProjectRecord;
   canEdit: boolean;
   reload(): void;
   referenceId?: string;
 };
-type Picker = Source | "createTask";
+type Picker = Source;
 type Translate = ReturnType<typeof useT>;
 type Action = (task: () => Promise<void>) => void;
 
@@ -103,57 +108,26 @@ function PickSource({ goal, kind, busy, select, offset: initial }: {
   </>;
 }
 
-function NewTask({ initial, busy, create }: { initial: string; busy: boolean; create(title: string, due: string): void }) {
+function ScheduleSources({ rows, unlink, busy }: { rows: ProjectRow[]; unlink?: (binding: GoalBinding) => void; busy: boolean }) {
   const t = useT();
-  const [title, setTitle] = useState(initial);
-  const [due, setDue] = useState("");
-  return <form className="psect-stack" onSubmit={(event) => { event.preventDefault(); if (title.trim()) create(title.trim(), due); }}>
-    <label>{t("projects.panel.taskTitle")}<input required maxLength={1024} value={title} onChange={(event) => setTitle(event.target.value)}/></label>
-    <label>{t("projects.panel.taskDue")}<input type="date" value={due} onChange={(event) => setDue(event.target.value)}/></label>
-    <p>{t("projects.panel.personal")}</p>
-    <button className="psect-primary" disabled={busy || !title.trim()}>{t("projects.panel.createTask")}</button>
-  </form>;
-}
-
-function Schedule({ rows, goal, offset, change, month, switchView }: {
-  rows: ProjectRow[]; goal: ProjectRecord; offset: number; change(value: number): void;
-  month?: ReturnType<typeof projectMonth>; switchView(calendar: boolean): void;
-}) {
-  const t = useT();
-  const locale = useLocale();
-  const pages = rows.some(row => row.kind === "calendar" || row.item?.status === "series");
-  const scheduled = scheduledItems(rows);
-  const deadline = goal.deadlineAt ? Date.parse(goal.deadlineAt) : undefined;
-  const bounds = scheduled.flatMap((item) => [item.start!, item.end ?? item.start!]);
-  if (deadline && Number.isFinite(deadline)) bounds.push(deadline);
-  const min = Math.min(...bounds);
-  const max = Math.max(...bounds);
-  const position = (date: number) => Math.max(0, Math.min(100, (date - min) * 100 / Math.max(1, max - min)));
-  return <section className="psect-timeline">
+  const [page, setPage] = useState(0);
+  const [show, setShow] = useState(false);
+  const content = show ? rows : [];
+  const size = 25;
+  const current = Math.min(page, Math.max(0, Math.ceil(content.length / size) - 1));
+  if (!rows.length) return null;
+  return <div className="pt-sources">
     <div className="psect-header">
-      <div className="psect-tools">
-        <button type="button" aria-pressed={!!month} className={month ? "psect-primary" : undefined} onClick={() => switchView(true)}>
-          {t("projects.panel.kind.calendar")}
-        </button>
-        <button type="button" aria-pressed={!month} className={!month ? "psect-primary" : undefined} onClick={() => switchView(false)}>
-          {t("projects.panel.gantt")}
-        </button>
-      </div>
-      {!month && pages && <Range offset={offset} change={change}/>}
+      <button type="button" aria-expanded={show} onClick={() => { setPage(0); setShow(!show); }}>
+        {t("projects.plan.sourceCount", { count: rows.length })}</button>
     </div>
-    {month ? <ProjectMonth month={month} items={scheduled} deadline={deadline} offset={offset} change={change}/> : scheduled.length ? <>
-      <div className="psect-axis"><span>{day(min, locale)}</span><span>{day(max, locale)}</span></div>
-      {scheduled.map((item) => <a key={[item.kind, item.id, item.start].join("/")} href={item.href} className="psect-bar">
-        <span>{item.title || t(`projects.panel.kind.${item.kind}`)}<small>{details(item, t, locale)}</small></span>
-        <span className="psect-track" aria-hidden="true">
-          <span className={item.status === "done" ? "is-done" : ""}
-            style={{ insetInlineStart: position(item.start!) + "%", inlineSize: (position(item.end ?? item.start!) - position(item.start!)) + "%" }}/>
-          {!!deadline && <i style={{ insetInlineStart: position(deadline) + "%" }}/>}
-        </span>
-      </a>)}
-      {!!deadline && <p>{t("projects.panel.deadline", { date: when(deadline, locale) })}</p>}
-    </> : <p>{t("projects.panel.noSchedule")}</p>}
-  </section>;
+    {!!content.length && <SourceList rows={content.slice(current * size, (current + 1) * size)} busy={busy} unlink={unlink}/>}
+    {content.length > size && <div className="psect-tools">
+      <button type="button" disabled={!current} onClick={() => setPage(current - 1)}>{t("projects.panel.previous")}</button>
+      <span>{current + 1} / {Math.ceil(content.length / size)}</span>
+      <button type="button" disabled={(current + 1) * size >= content.length} onClick={() => setPage(current + 1)}>{t("projects.panel.next")}</button>
+    </div>}
+  </div>;
 }
 
 function checklist(previous: ProjectRecord) {
@@ -216,6 +190,58 @@ export function ProjectReferencePlan({ referenceId, prepare, clone, busy }: {
   </div>;
 }
 
+// A retrospective is an independent Drive document. Only the document's ACL
+// changes here. Never grant access to the project or its source materials.
+function ShareReview({ report }: { report: GoalReportArtifact }) {
+  const t = useT();
+  const heading = useId();
+  const [reviewing, setReviewing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [file, setFile] = useState<WorkspaceFile>();
+  const [error, setError] = useState("");
+  async function chooseAudience() {
+    setBusy(true);
+    setError("");
+    try {
+      const current = await fileAsNow(encodeURIComponent(report.resource.id));
+      if (!current || current.id !== report.resource.id || current.trashedAt || current.source || !can(current, "canShare")) {
+        setError(t("projects.review.cannotShare"));
+        return;
+      }
+      setFile(current);
+      setReviewing(false);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function close() {
+    if (!busy) {
+      setReviewing(false);
+      setError("");
+    }
+  }
+  return <>
+    <button type="button" onClick={() => setReviewing(true)}>{t("projects.review.share")}</button>
+    {reviewing && <Modal className="psect-dialog" labelledBy={heading} onClose={close}>
+      <div className="psect-header">
+        <h2 id={heading}>{t("projects.review.shareTitle")}</h2>
+        <button type="button" disabled={busy} onClick={close} aria-label={t("projects.panel.close")}><X size={18} aria-hidden/></button>
+      </div>
+      <a className="psect-draft-link" href={report.href} target="_blank" rel="noopener noreferrer">{report.title}</a>
+      <p>{t("projects.review.check")}</p>
+      <p>{t("projects.review.access")}</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="psect-tools">
+        <button type="button" disabled={busy} onClick={close}>{t("projects.panel.close")}</button>
+        <button type="button" className="psect-primary" disabled={busy} onClick={chooseAudience}>{t("projects.review.audience")}</button>
+      </div>
+    </Modal>}
+    {file && <ShareDialog file={file} files={[file]} initialRole="viewer" onClose={() => setFile(undefined)}/>}
+  </>;
+}
+
 function Review({ goal, canEdit, busy, perform, reload }: Props & { busy: boolean; perform: Action }) {
   const t = useT();
   const locale = useLocale();
@@ -265,6 +291,7 @@ function Review({ goal, canEdit, busy, perform, reload }: Props & { busy: boolea
       : !reports.length ? <p>{t("projects.panel.noReports")}</p>
       : reports.map((report) => <div key={report.id} className="psect-row">
         <a href={report.href}>{report.title}<small>{when(report.createdAt, locale)}</small></a>
+        {canEdit && report.resource.type === FILE_RESOURCE && report.format === "doc" && <ShareReview report={report}/>}
       </div>)}
   </>;
 }
@@ -297,34 +324,35 @@ function Section(props: Props) {
   const communications = section === "communication" ? goal.bindings.filter(binding => binding.communication) : [];
   const t = useT();
   const heading = useId();
+  const [more, setMore] = useState(false);
   const [picker, setPicker] = useState<Picker>();
-  const [taskTitle, setTaskTitle] = useState("");
-  const [offset, setOffset] = useState(0);
+  const [draft, setDraft] = useState<Draft>();
+  const offset = 0;
   const [monthOffset, setMonthOffset] = useState(0);
-  const [calendar, setCalendar] = useState(true);
   const zone = displayTimeZone();
   const firstDay = useLocalizationPreferences()?.context.firstDayOfWeek ?? 7;
-  const month = useMemo(() => section === "progress" && calendar ? projectMonth(zone, firstDay, monthOffset) : undefined,
-    [section, calendar, zone, firstDay, monthOffset]);
+  const month = useMemo(() => section === "progress" ? projectMonth(zone, firstDay, monthOffset) : undefined,
+    [section, zone, firstDay, monthOffset]);
   const [attempt, setAttempt] = useState(0);
   const [rows, setRows] = useState<ProjectRow[]>();
   const [failure, setFailure] = useState("");
   const [orphan, setOrphan] = useState<ProjectItem>();
   const [busy, setBusy] = useState(false);
   const kinds = choices[section];
+  const pendingSchedule = useMemo(() => section === "progress" ? projectionRows(goal, ["task"]) : [], [goal, section]);
   const schedulePicker = picker === "calendar" || picker === "event";
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    setRows(undefined);
+    if (section !== "progress") setRows(undefined);
     void projectRows(goal, kinds, offset, signal, month?.range).then((result) => {
       if (!signal.aborted) setRows(result);
     }).catch((error) => { if (!signal.aborted) setFailure(errorText(error)); });
     return () => controller.abort();
   }, [goal, kinds, offset, month, attempt]);
 
-  function open(value?: Picker, initial = "") {
-    setTaskTitle(initial);
+  function open(value?: Picker) {
+    setDraft(undefined);
     setFailure("");
     setPicker(value);
   }
@@ -352,7 +380,24 @@ function Section(props: Props) {
       reload();
     });
   }
-  function prepare(title: string) { open("createTask", title); }
+  function prepare(title: string, first?: string, last?: string) {
+    open();
+    setDraft({ title, first, last });
+  }
+  const composer = draft && canEdit && <ProjectComposer draft={draft} goal={goal} busy={busy} problem={failure}
+    close={() => open()} create={work => perform(async () => {
+      const item = await work();
+      if (!goal.scheduleId) return linkCreated(item);
+      open();
+      reload();
+    })}/>;
+  function saved(item: ProjectItem) {
+    // Render the acknowledged task immediately. Live refresh still verifies the
+    // project and access changes, without holding the pointer for a full reload.
+    setRows(current => (current ?? pendingSchedule).map(row =>
+      row.kind === "task" && row.item?.id === item.id && (row.item.version ?? 0) <= (item.version ?? 0)
+        ? { ...row, item } : row));
+  }
   function clone(item: ProjectItem) {
     perform(async () => {
       const name = t("projects.panel.flowName", { project: goal.title, flow: item.title });
@@ -363,7 +408,7 @@ function Section(props: Props) {
   const references = new Set(rows?.flatMap((row) => row.item?.kind === "reference" ? [row.item.id] : []));
   if (referenceId && referenceId !== goal.id) references.add(referenceId);
   return <section className="psect" aria-busy={busy}>
-    <div className="psect-header">
+    {section !== "progress" && <div className="psect-header">
       <h2>{t(`projects.panel.title.${section}`)}</h2>
       <div className="psect-tools">
         {section === "communication" && <a href={"#/mail//search/" + encodeURIComponent(goal.title)}>{t("projects.panel.mail")}</a>}
@@ -372,24 +417,20 @@ function Section(props: Props) {
           <AgentEntryMark size={16}/>{t("projects.secretary.workflow")}
         </button>}
         {section === "automation" && <a href="#/flows/mine">{t("projects.panel.studio")}</a>}
-        {section === "progress" && canEdit && <button type="button" className="psect-primary" disabled={busy} onClick={() => prepare("")}>
-          <Plus size={16} aria-hidden/>{t("projects.panel.createTask")}
-        </button>}
-        {canEdit && section === "progress" && <button type="button" disabled={busy} onClick={() => open("event")}>
-          <LinkIcon size={16} aria-hidden/>{t("projects.panel.addSchedule")}
-        </button>}
         {canEdit && kinds.filter(kind => kind !== "event" && kind !== "calendar").map((kind) => <button type="button" key={kind} disabled={busy} onClick={() => open(kind)}>
           <LinkIcon size={16} aria-hidden/>{t(`projects.panel.add.${kind}`)}
         </button>)}
         {section !== "review" && <button type="button" disabled={busy} aria-label={t("projects.panel.refresh")}
           onClick={() => { setFailure(""); setAttempt((value) => value + 1); }}><RefreshCw size={16} aria-hidden/>{t("projects.panel.refresh")}</button>}
       </div>
-    </div>
-    {!picker && problem}
+    </div>}
+    {!picker && !draft && problem}
+    {section !== "progress" && composer}
     {!busy && orphan && <div role="status" className="psect-tools">
       {t("projects.panel.createdOnly")}<a href={orphan.href}>{orphan.title}</a>
       {canEdit && <button type="button" onClick={() => perform(() => link(orphan))}>{t("projects.panel.retry")}</button>}
     </div>}
+    {section === "communication" && <ProjectBrief goal={goal}/>}
     {communications.length > 0 && <ul className="psect-list">
       {communications.map(binding => {
         const { resource, anchor } = binding.communication!;
@@ -408,18 +449,50 @@ function Section(props: Props) {
       })}
     </ul>}
     {section === "review" ? <Review {...props} busy={busy} perform={perform}/> : <>
-      {!rows ? <p role="status">{t("projects.panel.loading")}</p>
-        : !rows.length ? !communications.length && <p>{t(`projects.panel.empty.${section}`)}</p>
-        : <SourceList rows={rows} unlink={canEdit ? unlink : undefined} busy={busy}/>}
-      {section === "progress" && rows && <Schedule rows={rows} goal={goal} month={month} switchView={setCalendar}
-        offset={month ? monthOffset : offset} change={month ? setMonthOffset : setOffset}/>}
+      {!rows && <p role="status">{t("projects.panel.loading")}</p>}
+      {section === "progress" && month ? <>
+        <ProjectSchedule goal={goal} reload={reload} saved={saved} composer={composer}
+          editGoal={goal.canManage && goal.state === "active" ? props.editProject : undefined}
+          actions={({ newEvent, instant, milestone }) => <>
+            <button type="button" disabled={busy} title={t("projects.panel.refresh")} aria-label={t("projects.panel.refresh")}
+              onClick={() => { setFailure(""); reload(); }}><RefreshCw size={16} aria-hidden/></button>
+            {canEdit && <div className="pt-add">
+              <Popover open={more} onOpenChange={setMore} triggerClassName="psect-primary" triggerLabel={t("projects.plan.create")}
+                trigger={<><Plus size={16}/>{t("projects.plan.create")}<ChevronDown size={16}/></>}>
+                <div className="prj-menu pt-create-menu">
+                  <button type="button" disabled={busy} onClick={() => { setMore(false); prepare(""); }}>
+                    {t("projects.panel.createTask")}<ListChecks size={16}/>
+                  </button>
+                  {newEvent && <button type="button" disabled={busy} onClick={() => { setMore(false); newEvent(); }}>
+                    {t("projects.plan.createEvent")}<CalendarDays size={16}/>
+                  </button>}
+                  <button type="button" disabled={busy} onClick={() => { setMore(false); milestone(); }}>
+                    {t("projects.plan.createMark")}<Plus size={16}/>
+                  </button>
+                  {instant && <button type="button" disabled={busy} onClick={() => { setMore(false); instant(); }}>
+                    {t("projects.plan.instant")}<Video size={16}/>
+                  </button>}
+                  <hr/>
+                  {(["task", "event"] as const).map(kind => <button key={kind} type="button" disabled={busy}
+                    onClick={() => { setMore(false); open(kind); }}>
+                    {t(kind === "task" ? "projects.panel.add.task" : "projects.panel.addSchedule")}<LinkIcon size={16} aria-hidden/>
+                  </button>)}
+                </div>
+              </Popover>
+            </div>}
+          </>}
+          create={canEdit && !busy ? (first, last) => prepare("", first, last) : undefined} rows={rows ?? pendingSchedule} month={month} offset={monthOffset} change={setMonthOffset}
+          deadline={goal.deadlineAt ? Date.parse(goal.deadlineAt) : undefined}/>
+        {rows && <ScheduleSources rows={rows} unlink={canEdit ? unlink : undefined} busy={busy}/>}
+      </> : rows && (!rows.length ? !communications.length && <p>{t(`projects.panel.empty.${section}`)}</p>
+        : <SourceList rows={rows} unlink={canEdit ? unlink : undefined} busy={busy}/>)}
       {section === "progress" && rows && <ScheduleHistory key={goal.id} goal={goal} rows={rows}/>}
       {section === "reference" && Array.from(references, (id) =>
         <ProjectReferencePlan key={id} referenceId={id} busy={busy} prepare={canEdit ? prepare : undefined} clone={canEdit ? clone : undefined}/>)}
     </>}
     {picker && canEdit && <Modal className="psect-dialog" labelledBy={heading} onClose={() => { if (!busy) open(); }}>
       <div className="psect-header">
-        <h2 id={heading}>{schedulePicker ? t("projects.panel.addSchedule") : picker === "createTask" ? t("projects.panel.createTask") : t(`projects.panel.add.${picker}`)}</h2>
+        <h2 id={heading}>{schedulePicker ? t("projects.panel.addSchedule") : t(`projects.panel.add.${picker}`)}</h2>
         <button type="button" disabled={busy} aria-label={t("projects.panel.close")} onClick={() => open()}><X size={18} aria-hidden/></button>
       </div>
       {problem}
@@ -431,9 +504,7 @@ function Section(props: Props) {
         </div>
         <p>{t(picker === "event" ? "projects.scope.eventHelp" : "projects.scope.calendarHelp")}</p>
       </>}
-      {picker === "createTask"
-        ? <NewTask initial={taskTitle} busy={busy} create={(title, due) => perform(async () => linkCreated(await createProjectTask(title, due)))}/>
-        : <PickSource key={picker} kind={picker} goal={goal} busy={busy} offset={offset} select={(item) => perform(() => link(item))}/>}
+      <PickSource key={picker} kind={picker} goal={goal} busy={busy} offset={offset} select={(item) => perform(() => link(item))}/>
     </Modal>}
   </section>;
 }

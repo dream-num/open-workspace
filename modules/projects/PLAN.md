@@ -2,6 +2,13 @@
 
 | Area | Acceptance evidence |
 | --- | --- |
+| Private automatic progress, differences, risks and permission changes | [Reader scenario](../../tests/project-context.spec.ts), [discussion extracts](server/project-digest.test.ts) and [HTTP and MCP](../../apps/api/src/projects.test.ts) |
+| Goals, shared calendar access, baseline comparison, milestone membership, dependencies, drag and resize, cross-type evidence | [Browser workflow](../../tests/project-planning.spec.ts), [civil time tests](client/task-schedule.test.ts), [both engines](../../apps/api/src/projects.test.ts) |
+| Busy Calendar and Gantt views, mobile layouts, month boundaries and overflow | [Browser schedule](../../tests/project-schedule.spec.ts) and [day spans](client/project-month.test.ts) |
+| Balanced branches by type | [Layout](client/radial-layout.test.ts) and [six-type browser fixture](../../tests/project-graph-load.spec.ts) |
+| Large graphs, bounded lists, worker failure, authorized task titles and browser timing | [Graph load tests](../../tests/project-graph-load.spec.ts) |
+| Quiet discussion, optional project capture and formal stance history | [Chat and comments](../../tests/project-context.spec.ts), [formal request](../../tests/project-stances-bp90.spec.ts) |
+| Inline projects, filtered suggestions, scope, comparisons, versions and access loss | [Browser scenario](../../tests/project-context.spec.ts), [reference edits](../copilot/client/project-references.test.ts) and [booking overlap](client/booking-overlap.test.ts) |
 | Current project material thumbnails match the same version in Drive and Workbench | [File covers](../../tests/covers.spec.ts) |
 | Linked space messages, posting, removal and keeping personal conversations out of previews | [Project chat](../../tests/projects.spec.ts) |
 | Task state counts, overflow navigation, schedule scope selection and task follow-up | [Dashboard scenarios](../../tests/projects.spec.ts) |

@@ -288,6 +288,56 @@ function buildHarness(
 }
 
 describe("ProjectsService + Advisor + Post-Decision Watch (ADR 0122)", () => {
+  it("continues tied project suggestions without rereading earlier pages or trusting recent ids", async () => {
+    const h = buildHarness(new Set(["ada", "bob"]));
+    const actor = ctx("ada");
+    const ids: string[] = [];
+    for (let i = 0; i < 43; i++) ids.push((await h.goalsService.createGoal(actor, { title: "Launch " + i })).id);
+    const hidden = await h.goalsService.createGoal(ctx("bob"), { title: "Private launch" });
+    const recentIds = [hidden.id, ids[9], ids[3]];
+    const read = h.goalsRepository.suggestionPage.bind(h.goalsRepository);
+    const batches: number[] = [];
+    h.goalsRepository.suggestionPage = async (workspace, options) => {
+      assert.equal(options.limit, 21);
+      const rows = await read(workspace, options);
+      batches.push(rows.length);
+      return rows;
+    };
+    const page = (suggestionCursor?: { id: string; updatedAt: number }) =>
+      h.goalsService.listGoalsWithMeta(actor, { suggest: true, recentIds, suggestionCursor, limit: 20 });
+    const first = await page();
+    assert.deepEqual(batches, [21]);
+    assert.deepEqual(first.suggestions!.slice(0, 2).map(row => row.id), [ids[9], ids[3]]);
+    const second = await page(first.nextCursor);
+    const last = await page(second.nextCursor);
+    assert.deepEqual(batches, [21, 21, 3]);
+    assert.equal(last.nextCursor, undefined);
+    assert.deepEqual([first, second, last].flatMap(p => p.suggestions!.map(row => row.id)).sort(), ids.sort());
+  });
+
+  it("discovers common authorized links without disclosing a candidate record or enrolling contributors", async () => {
+    const h = buildHarness(new Set(["ada"]));
+    const actor = ctx("ada");
+    const resource = { workspace: actor.workspace, type: "drive.file", id: "terms" };
+    const one = await h.goalsService.createGoal(actor, { title: "Release", createPrimaryDecision: true,
+      bindings: [{ resource, bindingRole: "supporting" }] });
+    const two = await h.goalsService.createGoal(actor, { title: "Partner", summary: "Private details",
+      bindings: [{ resource, bindingRole: "supporting" }] });
+    await h.goalsService.setParticipants(actor, one.id, [{ userId: "bob", role: "contributor" }]);
+    const decision = await h.decisionsService.getDecision(actor, one.primaryDecisionId!);
+    assert.deepEqual(decision.consultedIds, []);
+    const found = await h.goalsService.listGoalsWithMeta(actor, { relatedTo: one.id, query: "PART" });
+    assert.deepEqual(found.goals, []);
+    assert.deepEqual(found.suggestions?.map(row => [row.id, row.reasons]), [[two.id, ["resource"]]]);
+    assert.ok(!JSON.stringify(found).includes("Private details"));
+    const page = (suggestionOffset: number) => h.goalsService.listGoalsWithMeta(actor, { suggest: true, suggestionOffset, limit: 1 });
+    const first = await page(0);
+    const second = await page(1);
+    assert.deepEqual([first, second].flatMap(p => p.suggestions!.map(s => s.id)).sort(), [one.id, two.id].sort());
+    assert.deepEqual((await page(2)).suggestions, []);
+    await assert.rejects(h.goalsService.listGoalsWithMeta(ctx("eve"), { relatedTo: one.id }));
+  });
+
   it("keeps approval findings private and stops advisor writes after archiving", async () => {
     const h = buildHarness(new Set(["ada"]));
     const ada = ctx("ada");

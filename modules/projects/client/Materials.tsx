@@ -121,6 +121,14 @@ function Material({ item, source, busy, remove }: {
   const t = useT();
   const locale = useLocale();
   const [preview, setPreview] = useState<{ compare: boolean; source?: MaterialSource }>();
+  const target = new URLSearchParams(location.hash.split("?")[1]).get("material");
+  useEffect(() => {
+    if (target !== item.id || !source) return;
+    const current = document.getElementById("project-material-" + item.id);
+    current?.scrollIntoView({ block: "center" });
+    current?.focus({ preventScroll: true });
+    if (item.retained && source.file.capabilities?.canExport) setPreview({ compare: false, source });
+  }, [target, item.id, Boolean(source)]);
   const revision = nativePin(item);
   const file = source?.file;
   const pinned = Boolean(item.pinnedRevision || revision);
@@ -138,7 +146,7 @@ function Material({ item, source, busy, remove }: {
   const glyph = <span className="file-cover-icon">
     {Upload ? <Upload size={40} aria-hidden/> : <ProductIcon kind={file?.kind ?? "upload"} size={40}/>}
   </span>;
-  return <li className="prj-row">
+  return <li className="prj-row" id={"project-material-" + item.id} tabIndex={-1}>
     <div className="po-file-title">
       {Upload ? <Upload size={18} aria-hidden/> : <ProductIcon kind={file?.kind ?? "upload"} size={18}/>}
       <strong title={file?.name}><UserText>{file?.name ?? t("projects.file")}</UserText></strong>

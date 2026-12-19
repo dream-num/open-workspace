@@ -583,8 +583,14 @@ export const projects: ServerModule = {
       ],
       relations: [
         {
+          id: "projects.discussedIn",
+          description: "A task was explicitly associated with a Calendar event or an immediate meeting.",
+          from: ["Todo"],
+          to: ["Event", "Meeting"],
+        },
+        {
           id: "projects.governs",
-          description: "A Project governs a decision, bound document, meeting, conversation, or approval.",
+          description: "A Project governs a linked task, event, decision, document, meeting, conversation or approval.",
           from: ["projects.Project"],
         },
         {
@@ -623,6 +629,22 @@ export const projects: ServerModule = {
           ],
         },
         {
+          event: PROJECT_EVENTS.taskDiscussed,
+          source: { resource: PROJECT_RESOURCE_TYPE, id: "projectId" },
+          when: { field: "resourceType", in: ["calendar.event"] },
+          relations: [
+            { type: "projects.discussedIn", from: { type: "Todo", resource: "todos.item", id: "taskId" }, to: { type: "Event", resource: "calendar.event", id: "resourceId" } },
+          ],
+        },
+        {
+          event: PROJECT_EVENTS.taskDiscussed,
+          source: { resource: PROJECT_RESOURCE_TYPE, id: "projectId" },
+          when: { field: "resourceType", in: ["meet.meeting"] },
+          relations: [
+            { type: "projects.discussedIn", from: { type: "Todo", resource: "todos.item", id: "taskId" }, to: { type: "Meeting", resource: "meet.meeting", id: "resourceId" } },
+          ],
+        },
+        {
           event: PROJECT_EVENTS.resourceBound,
           source: { resource: PROJECT_RESOURCE_TYPE, id: "projectId" },
           when: { field: "resourceType", in: ["drive.file"] },
@@ -644,6 +666,22 @@ export const projects: ServerModule = {
           when: { field: "resourceType", in: ["chat.conversation"] },
           relations: [
             { type: "projects.governs", from: { type: "projects.Project", resource: PROJECT_RESOURCE_TYPE, id: "projectId" }, to: { type: "Conversation", resource: "chat.conversation", id: "resourceId" } },
+          ],
+        },
+        {
+          event: PROJECT_EVENTS.resourceBound,
+          source: { resource: PROJECT_RESOURCE_TYPE, id: "projectId" },
+          when: { field: "resourceType", in: ["todos.item"] },
+          relations: [
+            { type: "projects.governs", from: { type: "projects.Project", resource: PROJECT_RESOURCE_TYPE, id: "projectId" }, to: { type: "Todo", resource: "todos.item", id: "resourceId" } },
+          ],
+        },
+        {
+          event: PROJECT_EVENTS.resourceBound,
+          source: { resource: PROJECT_RESOURCE_TYPE, id: "projectId" },
+          when: { field: "resourceType", in: ["calendar.event"] },
+          relations: [
+            { type: "projects.governs", from: { type: "projects.Project", resource: PROJECT_RESOURCE_TYPE, id: "projectId" }, to: { type: "Event", resource: "calendar.event", id: "resourceId" } },
           ],
         },
         {

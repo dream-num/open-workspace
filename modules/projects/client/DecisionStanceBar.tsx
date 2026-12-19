@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -54,6 +55,40 @@ interface StanceListResponse {
 
 const STANCE_EVENT_PREFIX = ["projects", "stance", ""].join(".");
 const STANCE_LIVE_EVENTS = ["proposed", "set", "withdrawn"].map((name) => STANCE_EVENT_PREFIX + name);
+
+/** Existing requests live on their record, even if their source was a chat, comment or meeting. */
+export function RecordStances({ decisionId }: { decisionId: string }) {
+  const [targets, setTargets] = useState<DecisionStanceProposalTarget[]>([]);
+  const [version, setVersion] = useState(0);
+  const refresh = useCallback(() => setVersion(value => value + 1), []);
+  useLiveEvents([STANCE_LIVE_EVENTS[0], "authorization.access.changed"], refresh, refresh);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setTargets([]);
+    type Proposal = Pick<DecisionStanceProposalTarget, "decisionId" | "anchor" | "optionId" | "optionVersion"> & {
+      id: string; sourceKind: string;
+    };
+    void callCapability<{ proposals: Proposal[] }>("projects.stance.list", { decisionId }, { signal }).then(({ proposals }) => {
+      if (signal.aborted) return;
+      const seen = new Set<string>();
+      const visible: DecisionStanceProposalTarget[] = [];
+      for (const proposal of proposals) {
+        const key = JSON.stringify([proposal.optionId, proposal.optionVersion]);
+        if (proposal.decisionId !== decisionId || seen.has(key) || !proposal.anchor) continue;
+        seen.add(key);
+        visible.push({
+          decisionId, anchor: proposal.anchor, proposalEvidenceId: proposal.id,
+          optionId: proposal.optionId, optionVersion: proposal.optionVersion,
+          sourceKind: proposal.sourceKind === "office_comment" ? "comment" : proposal.sourceKind === "minutes_item" ? "minutes" : "chat",
+        });
+      }
+      setTargets(visible);
+    }).catch(() => { if (!signal.aborted) setTargets([]); });
+    return () => controller.abort();
+  }, [decisionId, version]);
+  return <>{targets.map(target => <DecisionStanceBar key={target.proposalEvidenceId} target={target}/>)}</>;
+}
 
 export default function DecisionStanceBar({ target }: { target: DecisionStanceProposalTarget }) {
   const t = useT();
@@ -296,7 +331,7 @@ export default function DecisionStanceBar({ target }: { target: DecisionStancePr
         <ul className="ds-list" data-testid="stance-list">
           {data.stances.map((item) => (
             <li key={item.id} className="ds-row" data-testid={`stance-row-${item.userId}`}>
-              <span className="ds-person">{item.userName || item.userId}</span>
+              <span className="ds-person"><PersonChip id={item.userId} name={item.userName} size={22}/></span>
               <span className={`ds-pill ${item.stance}`}>{t(`projects.stance.kind.${item.stance}`)}</span>
               {item.conditionText && <span className="ds-detail">“{item.conditionText}”</span>}
               {item.questionText && <span className="ds-detail">“{item.questionText}”</span>}
@@ -329,7 +364,7 @@ export default function DecisionStanceBar({ target }: { target: DecisionStancePr
           ) : (
             priorHistory.map((row) => (
               <li key={row.id} data-testid={`stance-history-row-${row.id}`}>
-                {row.userName || row.userId} · {t(`projects.stance.kind.${row.stance}`)}
+                <PersonChip id={row.userId} name={row.userName} size={22}/> · {t(`projects.stance.kind.${row.stance}`)}
                 {row.conditionText ? ` — “${row.conditionText}”` : ""}
                 {row.questionText ? ` — “${row.questionText}”` : ""} ({t("projects.stance.superseded")})
               </li>

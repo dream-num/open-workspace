@@ -4,10 +4,6 @@ import type { AppManifest } from "@open-workspace/client-core/apps";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { registerDecisionEvidencePicker } from "@open-workspace/client-core/decision-evidence-menu";
 import { registerEditorGoalSlot, type EditorGoalSlotProps } from "@open-workspace/client-core/project-identity";
-import {
-  registerDecisionStanceRenderer,
-  type DecisionStanceProposalTarget,
-} from "@open-workspace/client-core/decision-stance-slot";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
 import sprite from "./product-mark.svg?no-inline";
@@ -17,7 +13,6 @@ registerMessages("projects", {
   "zh-CN": () => import("./messages.zh-CN"),
 });
 
-const LazyDecisionStanceBar = lazy(() => import("./DecisionStanceBar"));
 const LazyEditorGoalBar = lazy(() => import("./EditorGoalBar"));
 
 function LazyEditorGoalSlotRenderer(props: EditorGoalSlotProps) {
@@ -31,18 +26,6 @@ function LazyEditorGoalSlotRenderer(props: EditorGoalSlotProps) {
 }
 
 registerEditorGoalSlot(LazyEditorGoalSlotRenderer);
-
-function LazyDecisionStanceSlotRenderer({ target }: { target: DecisionStanceProposalTarget }) {
-  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.projectsGovernance);
-  if (!governanceEnabled) return null;
-  return (
-    <Suspense fallback={null}>
-      <LazyDecisionStanceBar target={target} />
-    </Suspense>
-  );
-}
-
-registerDecisionStanceRenderer(LazyDecisionStanceSlotRenderer);
 
 // Lazy-load the GM3 "Use as evidence" picker only when invoked so the entry script stays well under budget (BP91).
 registerDecisionEvidencePicker(async (target) => {

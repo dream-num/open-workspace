@@ -53,7 +53,7 @@ function ProjectList({ workspaceId, currentUserId, create }: { workspaceId?: str
     window.history.replaceState(null, "", home);
   }, [create, workspaceId, identity.canInitiateGoal]);
   const [state, setState] = useState<"active" | "archived">("active");
-  const [data, setData] = useState<ProjectRecord[]>();
+  const [data, setData] = useState<Pick<ProjectRecord, "id" | "title" | "summary" | "updatedAt">[]>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [scope, setScope] = useState<ProjectListScope>("all");
@@ -62,8 +62,8 @@ function ProjectList({ workspaceId, currentUserId, create }: { workspaceId?: str
     let active = true;
     setData(undefined);
     setError("");
-    void projectApi.listGoals({ state, scope, limit: 200 }).then(result => {
-      if (active) setData(result.goals);
+    void projectApi.listCards({ state, scope, limit: 200 }).then(result => {
+      if (active) setData(result.cards);
     }).catch(reason => { if (active) setError(errorText(reason)); });
     return () => { active = false; };
   }, [state, scope, attempt, workspaceId, currentUserId]);

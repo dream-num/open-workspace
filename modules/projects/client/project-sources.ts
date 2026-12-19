@@ -1,6 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { displayTimeZone } from "@open-workspace/client-core/localization";
-import { PROJECT_RESOURCE_TYPE, type ProjectRecord, type GoalBinding, type GoalBindingRole } from "@open-workspace/core/projects";
+import { PROJECT_RESOURCE_TYPE, scheduleProjectId, type ProjectRecord, type GoalBinding, type GoalBindingRole } from "@open-workspace/core/projects";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { TaskState } from "@open-workspace/core/task";
@@ -21,7 +21,24 @@ export const sources = {
 
 export type Source = keyof typeof sources;
 type Binding = { resource: ResourceRef; bindingRole: GoalBindingRole };
-export type ProjectItem = {
+interface EventLinks {
+  attendees?: { id: string }[];
+  attachments?: { type: string; id: string }[];
+}
+interface Booking { id: string; name: string; status: "accepted" | "declined" }
+export type ProjectItem = EventLinks & {
+  editable?: boolean;
+  version?: number;
+  projectList?: string;
+  occurrence?: string;
+  meeting?: boolean;
+  assignee?: string;
+  assigneeId?: string;
+  dueDate?: string;
+  dueAt?: string;
+  timeZone?: string;
+  resources?: Booking[];
+  updatedAt?: string;
   kind: Source;
   id: string;
   title: string;
@@ -58,11 +75,14 @@ export function sourceKind(binding: Binding): Source | undefined {
 
 // Store only a reference. Every viewer resolves it through the original app, including after an access change.
 interface Calendar { id: string; name: string; access: string }
-interface Occurrence { event: string; calendar: string; recurrenceId: string; title: string; start: string; end: string; time: EventTime; hidden?: boolean }
-interface Task {
+interface Occurrence extends EventLinks { meeting?: boolean; resources?: Booking[]; event: string; calendar: string; recurrenceId: string; title: string; start: string; end: string; time: EventTime; hidden?: boolean }
+export interface Task {
+  projectList?: string; list?: string;
+  access?: string; owner?: { id?: string; name?: string }; assignedTo?: { id?: string; name?: string };
+  editable?: boolean; version?: number; assignee?: { id?: string; name?: string };
   id: string; title: string; state: "pending" | "open" | "done" | "dismissed";
-  overdue: boolean; notes?: string;
-  due?: { date: string; at?: string }; planned?: { startAt: string; endAt: string };
+  overdue: boolean; notes?: string; updatedAt?: string;
+  due?: { date: string; at?: string; timeZone?: string }; planned?: { startAt: string; endAt: string; timeZone?: string };
 }
 interface Flow { id: string; name: string; enabled: boolean; lastRun?: ProjectItem["lastRun"] }
 interface Meeting { id: string; title?: string; code: string; start?: number; end?: number }
@@ -70,7 +90,7 @@ interface Conversation {
   id: string; kind: string; name: string; may: { post: { allowed: boolean } };
   people: Array<{ id: string; name: string; picture?: string; state?: string }>;
 }
-interface EventRecord { id: string; calendar: string; title: string; time: EventTime; hidden?: boolean; recurrence?: string; rdates?: string[] }
+interface EventRecord extends EventLinks { updatedAt?: string; resources?: Booking[]; id: string; calendar: string; title: string; time: EventTime; hidden?: boolean; recurrence?: string; rdates?: string[] }
 
 const time = createTimeService();
 const encode = encodeURIComponent;
@@ -102,11 +122,16 @@ const flow = (row: Flow): ProjectItem => ({
 const project = (kind: "dependency" | "reference", row: ProjectRecord): ProjectItem => ({
   kind, id: row.id, title: row.title, href: "#/projects/p/" + encode(row.id), status: row.state,
 });
-const task = (row: Task): ProjectItem => {
+export const task = (row: Task): ProjectItem => {
   const due = row.due?.at ?? (row.due && time.dayBounds(row.due.date, displayTimeZone()).start);
   const start = row.planned?.startAt ?? due;
+  const assignee = row.assignee ?? row.assignedTo ?? row.owner;
   return {
-    kind: "task", id: row.id, title: row.title, status: row.state, notes: row.notes, overdue: row.overdue, href: "#/tasks/item/" + encode(row.id),
+    timeZone: row.planned?.timeZone ?? row.due?.timeZone,
+    editable: row.editable ?? (row.access === "manage" || row.access === "edit"),
+    projectList: row.projectList ?? (row.list && scheduleProjectId(row.list) ? row.list : undefined),
+    version: row.version, assignee: assignee?.name, assigneeId: assignee?.id, dueDate: row.due?.date, dueAt: row.due?.at,
+    kind: "task", id: row.id, title: row.title, updatedAt: row.updatedAt, status: row.state, notes: row.notes, overdue: row.overdue, href: "#/tasks/item/" + encode(row.id),
     due: row.due ? (row.due.at ? epochMilliseconds(row.due.at) : epochMilliseconds(time.dayBounds(addDays(row.due.date, 1), displayTimeZone()).start) - 1) : undefined,
     allDay: !row.planned && !row.due?.at,
     start: start ? epochMilliseconds(start) : undefined, end: row.planned && epochMilliseconds(row.planned.endAt),
@@ -123,7 +148,7 @@ async function events(range: ReturnType<typeof projectWindow>, calendar?: string
   const input = { ...range, ...(calendar ? { calendars: [calendar] } : {}) };
   const { occurrences } = await callCapability<{ occurrences: Occurrence[] }>("calendar.event.list", input, { signal });
   return occurrences.filter((row) => !row.hidden && row.event).map((row) => ({
-    kind: "event", id: row.event, title: row.title, href: eventHref(row.calendar, row.event, row.recurrenceId),
+    kind: "event", id: row.event, meeting: row.meeting, occurrence: row.recurrenceId, title: row.title, resources: row.resources, attendees: row.attendees, attachments: row.attachments, href: eventHref(row.calendar, row.event, row.recurrenceId),
     start: epochMilliseconds(row.start), end: epochMilliseconds(row.end), allDay: row.time.kind === "allDay",
   }));
 }
@@ -186,7 +211,7 @@ export function scheduledItems(rows: ProjectRow[]) {
   return [...visible.values()].sort((a, b) => a.start! - b.start!);
 }
 
-async function readSource(kind: Source, id: string): Promise<ProjectItem | undefined> {
+export async function readSource(kind: Source, id: string): Promise<ProjectItem | undefined> {
   switch (kind) {
     case "meeting": return meeting((await callCapability<{ meeting: Meeting }>("meet.meeting.get", { meeting: id })).meeting);
     case "conversation": return conversation(await callCapability<Conversation>("chat.conversation.get", { conversation: id }));
@@ -200,7 +225,7 @@ async function readSource(kind: Source, id: string): Promise<ProjectItem | undef
       const row = await callCapability<EventRecord>("calendar.event.get", { event: id });
       if (row.hidden) return;
       return {
-        kind, id, title: row.title, href: eventHref(row.calendar, id),
+        kind, id, title: row.title, updatedAt: row.updatedAt, resources: row.resources, attendees: row.attendees, attachments: row.attachments, href: eventHref(row.calendar, id),
         status: row.recurrence || row.rdates?.length ? "series" : undefined, allDay: row.time.kind === "allDay",
         start: eventDate(row.time, "start"), end: eventDate(row.time, "end"),
       };
@@ -210,16 +235,33 @@ async function readSource(kind: Source, id: string): Promise<ProjectItem | undef
   }
 }
 
-export async function projectRows(goal: ProjectRecord, kinds: readonly Source[], offset: number, signal: AbortSignal, range = projectWindow(offset)): Promise<ProjectRow[]> {
+// A projection reload can take longer for calendars than for Tasks. Keep the
+// current authorized task rows in place while resolving those external sources.
+export function projectionRows(goal: ProjectRecord, kinds: readonly Source[]) {
   const rows: ProjectRow[] = [];
-  let series: Promise<ProjectItem[]> | undefined;
   for (const binding of goal.bindings) {
     const kind = sourceKind(binding);
-    if (kind && kinds.includes(kind)) rows.push({ kind, binding });
+    if (!kind || !kinds.includes(kind)) continue;
+    const { title, taskSchedule, eventSchedule, space, resource: { id } } = binding;
+    let item: ProjectItem | undefined;
+    if (kind === "task" && title && taskSchedule) item = task({ id, title, ...taskSchedule });
+    if (kind === "conversation" && space) item = { id, kind, title: space.name, space, href: "#" + conversationRoute(id) };
+    if (kind === "event" && eventSchedule) {
+      const { calendar, startAt, endAt, ...details } = eventSchedule;
+      item = { id, kind, ...details, href: eventHref(calendar, id), start: epochMilliseconds(startAt), end: epochMilliseconds(endAt) };
+    }
+    rows.push({ kind, binding, item });
   }
+  return rows;
+}
+
+export async function projectRows(goal: ProjectRecord, kinds: readonly Source[], offset: number, signal: AbortSignal, range = projectWindow(offset)): Promise<ProjectRow[]> {
+  const rows = projectionRows(goal, kinds);
+  const unresolved = rows.filter(row => !row.item);
+  let series: Promise<ProjectItem[]> | undefined;
   // Bound the number of simultaneous reads even for long-running projects.
-  for (let index = 0; index < rows.length && !signal.aborted; index += 4) {
-    await Promise.all(rows.slice(index, index + 4).map(async (row) => {
+  for (let index = 0; index < unresolved.length && !signal.aborted; index += 4) {
+    await Promise.all(unresolved.slice(index, index + 4).map(async (row) => {
       const id = row.binding.resource.id;
       try {
         row.item = await readSource(row.kind, id);
@@ -239,8 +281,15 @@ export async function projectRows(goal: ProjectRecord, kinds: readonly Source[],
   return rows;
 }
 
-export async function createProjectTask(title: string, due?: string): Promise<ProjectItem> {
-  return task(await callCapability<Task>("todos.item.create", { title, ...(due && { due }) }));
+export async function openProjectRoom(title: string, invitees: string[]) {
+  const { meeting: room } = await callCapability<{ meeting: Meeting }>("meet.meeting.create", {
+    title, invitees, calendarEvent: false,
+  });
+  return meeting(room);
+}
+
+export async function createProjectTask(title: string, list: string | undefined, projectAssignee: string, busy: boolean, due?: string, planned?: { start: string; end: string; timeZone: string }): Promise<ProjectItem> {
+  return task(await callCapability<Task>("todos.item.create", { title, list, projectAssignee: projectAssignee || undefined, busy, planned, ...(due && { due }) }));
 }
 
 // Use Studio's own copy operation. New flows are disabled until a person reviews and enables them in Studio.

@@ -81,6 +81,10 @@ export function createGoalPassageSource(options: {
       const lines: string[] = [
         `Project: ${goal.title} (${goal.state})`,
         ...(goal.summary ? [goal.summary] : []),
+        ...(goal.plan?.objective ? ["Objective: " + goal.plan.objective] : []),
+        ...(goal.plan?.criteria ? ["Acceptance: " + goal.plan.criteria] : []),
+        // Task-level facts require their own access check on each read.
+        ...(goal.plan?.milestones.map(mark => [mark.done ? "Completed" : "Milestone", mark.date, mark.title].join(" · ")) ?? []),
         ...(linkedIds.length ? [`Linked decisions: ${linkedIds.length}`] : []),
         ...(reports.length ? [`Generated reports: ${reports.length}`] : []),
       ];

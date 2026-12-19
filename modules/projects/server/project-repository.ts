@@ -1,6 +1,7 @@
 import { PROJECT_RESOURCE_TYPE } from "@open-workspace/core/projects";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import type {
+  ProjectPlan,
   ProjectRole,
   ProjectState,
   GoalAdvisorFinding,
@@ -34,6 +35,7 @@ export interface StoredProject {
   state: ProjectState;
   ownerId: string;
   deadlineAt: number | null;
+  plan?: ProjectPlan;
   primaryDecisionId: string | null;
   archiveSnapshotJson: string | null;
   archivedBy: string | null;
@@ -120,6 +122,20 @@ export interface StoredGoalReport {
   createdAt: number;
 }
 
+export type SuggestionCursor = Pick<StoredProject, "updatedAt" | "id">;
+export type SuggestionCandidate = Pick<StoredProject, "id" | "title" | "state" | "ownerId" | "updatedAt"> & { role?: ProjectRole };
+export interface SuggestionPage {
+  userId?: string;
+  sharedIds: string[];
+  teamIds: string[];
+  recentIds: string[];
+  state?: ProjectState;
+  memberId?: string;
+  query?: string;
+  after?: SuggestionCursor;
+  limit: number;
+}
+
 export interface ProjectsRepository {
   atomically<T>(work: (repo: ProjectsRepository) => Promise<T>): Promise<T>;
   insertGoal(goal: StoredProject, participants: StoredGoalParticipant[], bindings?: StoredGoalBinding[]): Promise<void>;
@@ -127,6 +143,7 @@ export interface ProjectsRepository {
   updateGoal(goal: StoredProject, expectedVersion?: number): Promise<StoredProject>;
   deleteArchivedGoal(workspaceId: string, projectId: string, ownerId: string, expectedVersion: number): Promise<boolean>;
   listGoals(workspaceId: string, filter?: { state?: ProjectState; userId?: string; limit?: number }): Promise<StoredProject[]>;
+  suggestionPage(workspaceId: string, page: SuggestionPage): Promise<SuggestionCandidate[]>;
 
   listParticipants(workspaceId: string, projectId: string): Promise<StoredGoalParticipant[]>;
   listParticipantsByUser(workspaceId: string, userId: string): Promise<StoredGoalParticipant[]>;
@@ -312,6 +329,27 @@ export function memoryProjectsRepository(): ProjectsRepository {
       participants.delete(key);
       bindings.delete(key);
       return goals.delete(key);
+    },
+    async suggestionPage(ws, page) {
+      const rank = (id: string) => {
+        const index = page.recentIds.indexOf(id);
+        return index < 0 ? page.recentIds.length : index;
+      };
+      const compare = (a: SuggestionCursor, b: SuggestionCursor) =>
+        rank(a.id) - rank(b.id) || b.updatedAt - a.updatedAt || (a.id === b.id ? 0 : a.id < b.id ? 1 : -1);
+      const rows: SuggestionCandidate[] = [];
+      for (const goal of goals.values()) {
+        if (goal.workspaceId !== ws || (page.state && goal.state !== page.state)) continue;
+        if (page.after && compare(goal, page.after) <= 0) continue;
+        const { id, title, ownerId, state, updatedAt } = goal;
+        const roster = participants.get(gk(ws, id)) ?? [];
+        const role = roster.find(p => p.userId === page.userId)?.role;
+        if (page.userId && !role && page.userId !== ownerId && !page.sharedIds.includes(id) && !page.teamIds.includes(ownerId)) continue;
+        if (page.memberId && page.memberId !== ownerId && !roster.some(p => p.userId === page.memberId)) continue;
+        // The service matches names after the directory lookup in this adapter.
+        rows.push({ id, title, ownerId, state, updatedAt, role });
+      }
+      return rows.sort(compare).slice(0, page.limit);
     },
     async listGoals(ws, filter) {
       const allowedProjectIds = filter?.userId

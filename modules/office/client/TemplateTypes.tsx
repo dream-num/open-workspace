@@ -7,6 +7,15 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
+export function useDestinations(library: LibraryManagement) {
+  const t = useT();
+  return [
+    ...(library.organization ? [{ id: "organization", name: t("office.admin.library.organization") }] : []),
+    ...(library.deployment ? [{ id: "deployment", name: t("office.admin.library.deployment") }] : []),
+    ...library.departments.map(department => ({ id: `department/${department.id}`, name: department.name })),
+  ];
+}
+
 export function TemplateTypes({ library, refresh }: { library: LibraryManagement; refresh: (created?: LibraryType) => Promise<void> }) {
   const t = useT();
   const locale = useLocale();
@@ -18,11 +27,7 @@ export function TemplateTypes({ library, refresh }: { library: LibraryManagement
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const destinations = [
-    ...(library.organization ? [{ id: "organization", name: t("office.admin.library.organization") }] : []),
-    ...(library.deployment ? [{ id: "deployment", name: t("office.admin.library.deployment") }] : []),
-    ...library.departments.map(department => ({ id: `department/${department.id}`, name: department.name })),
-  ];
+  const destinations = useDestinations(library);
   const selected = target || destinations[0]?.id;
   function choose(type?: LibraryType) {
     setEditing(type);
@@ -59,8 +64,8 @@ export function TemplateTypes({ library, refresh }: { library: LibraryManagement
     }
   }
 
-  return <details className="odm-types" open={!library.organization && !library.types.length || undefined}>
-    <summary>{t("office.admin.library.manage")} ({library.types.length})</summary>
+  return <section className="odm-section odm-types">
+    <h2>{t("office.admin.library.manage")}</h2>
     <p className="odm-muted">{t("office.admin.library.help")}</p>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {notice && <p className="ad-message" role="status">{notice}</p>}
@@ -107,5 +112,5 @@ export function TemplateTypes({ library, refresh }: { library: LibraryManagement
         </button>
       </div>
     </div>)}
-  </details>;
+  </section>;
 }

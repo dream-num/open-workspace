@@ -467,6 +467,7 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
   gap: 8px 12px;
   margin-block: 8px 4px;
 }
+.og-directory-tabs .ow-ui-tabs-list { gap: 8px; }
 .og-users-toolbar .og-inline { margin: 0; }
 .og-seat-banner { margin-block-start: 16px; }
 .og-users-search { flex: 0 1 320px; min-width: min(180px, 100%); }

@@ -289,7 +289,7 @@ export default function Users() {
     </Heading>
     <Failure text={members.failure || failure}/>
     {notice && <p className="og-info-banner" role="status">{notice}</p>}
-    {reader.administers && <Tabs value={tab} aria-label={t("organization.users.viewTabs")}
+    {reader.administers && <Tabs className="og-directory-tabs" value={tab} aria-label={t("organization.users.viewTabs")}
       onValueChange={value => setTab(value === "former" ? "former" : "active")}
       items={[
         { value: "active", label: t("organization.users.tabActive", { count: members.answer?.length ?? 0 }) },

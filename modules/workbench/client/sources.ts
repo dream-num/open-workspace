@@ -9,6 +9,7 @@ import { conversationRoute } from "@open-workspace/core/navigation";
 import type { ProjectRecord } from "@open-workspace/core/projects";
 import { epochMilliseconds, instant } from "@open-workspace/intl/time";
 import { myTasks, type Task, type TaskState } from "./activity";
+import { pendingAccess } from "./responsibilities";
 import type { Activity, DayTotal, Fact, Recorded, WorkWindow } from "./activity";
 
 interface Guest { id: string; name?: string; picture?: string }
@@ -30,6 +31,7 @@ export interface Project extends Row {
 }
 export interface Batch {
   rows: Row[];
+  pendingReview?: boolean;
   distribution?: Record<TaskState, Row[]>;
   history?: Activity[];
   daily?: DayTotal[];
@@ -268,7 +270,12 @@ export function readers(window: WorkWindow, me: string | undefined, locale: stri
     },
     async groups(): Promise<Batch> {
       const groups = await capability<GroupDetail[]>("organization.group.browse", { filter: "my_groups" });
-      return { rows: groups.map(group => ({ title: group.name, href: "#/groups/" + encode(group.id), count: group.memberCount })) };
+      return { rows: groups.map(group => ({ title: group.name, href: "#/groups/" + encode(group.id), count: group.memberCount })),
+        pendingReview: groups.some(group => (group.myRole === "manager" || group.myRole === "owner")
+          && Boolean(group.pendingJoinRequestsCount || group.pendingModerationCount)) };
+    },
+    async requests(): Promise<Batch> {
+      return { rows: [], pendingReview: (await pendingAccess(signal)).pending.length > 0 };
     },
     async chat(): Promise<Batch> {
       const rooms = await capability<Room[]>("chat.conversation.list");

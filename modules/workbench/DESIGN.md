@@ -6,6 +6,10 @@ The server manifest makes the module known to the platform and the start page re
 
 ## Reads
 
+Management responsibilities serves **notice**, **carry out** and **review**. It reads installed apps on demand with the current session and up to three concurrent reads. A failed read names the affected app. Navigation, focus, relevant live events and manual refresh re-evaluate the list. The overview reads pending access requests for its indicator without loading the management view. Both reads use the existing request decision check.
+
+Groups and rooms require a management role. Calendars require management access to a non-primary shared calendar. Shared drives require access management at the drive root. Approval templates and flows use the server's per-item edit flag. Active projects use management access. Shared agents distinguish the responsible member and named maintainers from a broader administrative scope. The project and request lists link to their apps when a response reaches its limit. This view stores no grants or business settings. Each app checks its own target and all writes still use the original capabilities.
+
 The inspector takes a selection from the dashboard's loaded records. It applies its own period, category and secondary filter. Opening or closing it does not change the main feed or require another event store.
 
 The shell supplies the file catalog. The client runs at most three source readers concurrently. The time window starts at local midnight using the viewer’s time zone and week preference. It ends at the next midnight after the last selected date or the current instant, inclusive, for today. Each range uses a half-open interval in epoch milliseconds. The upcoming agenda covers today and six more local dates. The page refreshes on a date change and on return after two minutes. Changing ranges cancels obsolete requests.

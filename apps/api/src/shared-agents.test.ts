@@ -38,6 +38,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
       principalKind: "user", principalId: "dana", role: "local_agents", privileges: ["identity.sharedagents.manage"],
       scopes: [{ departmentId: finance.id, includeDescendants: true }],
     });
+    const previewFor = async (userId: string) => {
+      const [person] = await ok<{ responsibilities: { adminAssignments?: string[] } }[]>(
+        "organization.member.list", { responsibilitiesFor: userId });
+      return person.responsibilities.adminAssignments ?? [];
+    };
+    assert.deepEqual(await previewFor("dana"), [assignment.id]);
+    assert.equal((await capability("organization.member.list", { responsibilitiesFor: "ian" }, delegated)).status, 403);
+    assert.equal((await capability("organization.adminscope.assign", {
+      principalKind: "user", principalId: "ian", role: "local_agents", privileges: ["identity.sharedagents.manage"],
+      scopes: [{ departmentId: payroll.id, includeDescendants: false }],
+    }, delegated)).status, 403);
     const scoped = await list(delegated);
     assert.equal(scoped.organization, false);
     assert.deepEqual(scoped.departments.map(unit => unit.id).sort(), [finance.id, payroll.id].sort());
@@ -63,6 +74,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await change(root.id, 2, { addMaintainer: "pat" });
     const mine = await tool<SharedAgents>("identity.sharedagent.list", {}, it);
     assert.equal(mine.accounts.length, 2);
+    assert.ok(mine.accounts.every(entry => entry.isMaintainer));
+    assert.ok((await list()).accounts.every(entry => !entry.isMaintainer));
     assert.ok(mine.accounts.every(entry => !entry.canManage && !entry.maintainers && !("credentials" in entry) && !("scopes" in entry)));
     assert.equal((await list(lead)).accounts.find(account => account.id === id)?.maintainers?.length, 2);
     assert.equal((await capability("identity.serviceaccount.list", {}, it)).status, 403);
@@ -83,6 +96,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("identity.sharedagent.update", { id, expectedVersion: 5, name: "Revoked" }, it)).status, 404);
     assert.deepEqual((await list(it)).accounts.map(account => account.id), [root.id]);
     await ok("organization.adminscope.revoke", { id: assignment.id });
+    assert.deepEqual(await previewFor("dana"), []);
     assert.equal((await list(delegated)).accounts.length, 0);
     assert.equal((await capability("identity.sharedagent.update", { id, expectedVersion: 5, name: "Lost scope" }, delegated)).status, 404);
     await ok("organization.member.update", { userId: "pat", state: "suspended" });

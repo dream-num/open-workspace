@@ -82,8 +82,10 @@ export function sharedAgents(repository: AppsRepository, members: Memberships, p
         assigned.set(id, subjects.flatMap(subject => subject.kind === "user" && subject.id !== responsible ? [subject.id] : []));
       }
       const role = active?.get(responsible);
+      const isMaintainer = canManage ? assigned.get(id)?.includes(context.actor.id) : reach.get(id)?.role === "editor";
       accounts.push({
         id, name, purpose, state, version, canManage, canDisable,
+        ...(isMaintainer && { isMaintainer: true as const }),
         responsible: { id: responsible, name: responsibleName, active: Boolean(role && role !== "guest") },
         ...(departmentId && { departmentId, departmentName: byId.get(departmentId)?.displayPath }),
         ...(agentProfile && { agentProfile }), ...(usedAt !== undefined && { usedAt }),

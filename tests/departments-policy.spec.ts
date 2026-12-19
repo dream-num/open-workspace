@@ -109,6 +109,8 @@ test("DAT-05, DAT-06, DAT-07: department policy inheritance/lock, IT group excep
     await budgetRow.getByRole("button", { name: "Change" }).click();
     await budgetRow.getByRole("combobox", { name: "Department directory visibility" }).selectOption("selected_departments");
     await budgetRow.getByRole("button", { name: "Save" }).click();
+    // The server's new setting version replaces the row, including its priority editor.
+    await expect(budgetRow.getByRole("button", { name: "Use the inherited value" })).toBeVisible();
 
     // Open Exception priority editor and save [VIP, Pilot]
     await budgetRow.getByRole("button", { name: "Exception priority" }).click();

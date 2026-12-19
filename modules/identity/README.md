@@ -20,6 +20,8 @@ Members can also select one of 54 built-in office portraits. The organization se
 
 ## Shared agents
 
+The shared-agent list marks the caller's explicit maintenance grant with `isMaintainer`, including when the caller also manages the agent's department. Workbench uses this distinction to list individual responsibilities. Removing one grant leaves other valid sources of access intact.
+
 Admin → Apps → Shared agents and My agents → Shared agents use the same profile and actions. A department administrator needs the explicit `identity.sharedagents.manage` privilege on the owning unit. An internal member with a direct maintenance grant uses My agents without admin access. The shared-agent page never requests the service's credentials. The separate security page can issue credentials to an external application.
 
 - `identity.sharedagent.list` lists visible profiles and creation scopes. Only managers receive the maintainer roster. `identity.sharedagent.create` provisions the service internally. `identity.sharedagent.update` uses the observed version for a profile edit, single assignment, transfer or enablement change. `identity.sharedagent.activity.list` shows audit activity without personal work notes.

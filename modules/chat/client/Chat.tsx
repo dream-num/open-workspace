@@ -682,6 +682,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const renderConversation = (id: string, floating: boolean) => {
     const target = !floating && place.view === "conversation" ? place : undefined;
     return <Conversation onDirectAction={directAction} calls={calls} narrow={narrow} key={JSON.stringify([storage.scope, id, membershipVersion])} storage={storage} id={id} thread={target?.thread} message={target?.message} ask={target?.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+      manageMembers={new URLSearchParams(route.split("?")[1]).get("manage") === "members" && current === id}
           requestedTool={target && !inHome && !target.thread && pendingTool?.scope === storage.scope && pendingTool.id === id ? pendingTool.tool : undefined}
           onExpandTool={tool => {
             setPendingTool({ id, scope: storage.scope, tool });

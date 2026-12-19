@@ -32,17 +32,19 @@ interface OrgSettingEntry {
   own?: { version: number };
 }
 
-export function useHandover(member: Member, transferring = false) {
+export function useHandover(member: Member, transferring = false, revision = 0, reviewing = false) {
   const t = useT();
   const { whole } = useReader();
-  const { answer, failure } = useAnswer<Member[]>(whole ? "organization.member.list" : undefined, { responsibilitiesFor: member.userId });
+  const { answer, failure } = useAnswer<Member[]>(whole ? "organization.member.list" : undefined, { responsibilitiesFor: member.userId }, revision);
   const responsibilities = answer?.find(person => person.userId === member.userId)?.responsibilities;
   if (!whole || !responsibilities) return { blocked: whole, summary: <Failure text={failure}/> };
-  const { organizationHead, departments, groups, assets = [] } = responsibilities;
+  const { organizationHead, departments, groups, assets = [], adminAssignments = [] } = responsibilities;
+  const showGrants = !reviewing && adminAssignments.length > 0;
   const needsTransfer = !transferring && assets.some(asset => asset.role === "responsible");
   const blocked = groups.some(group => group.lastOwner);
-  const summary = organizationHead || departments.length || groups.length || assets.length ? <fieldset className="og-transfer">
-    <legend>{t("organization.users.handover")}</legend>
+  const summary = organizationHead || departments.length || groups.length || assets.length || showGrants ? <fieldset className="og-transfer">
+    <legend>{t(reviewing ? "organization.grants.business" : "organization.users.handover")}</legend>
+    {showGrants && <p><a href={`#/admin/p/console.roles/person/${encodeURIComponent(member.userId)}`}>{t("organization.grants.review", { count: adminAssignments.length })}</a></p>}
     {organizationHead && <a href="#/admin/p/organization.account">{t("organization.account.heads")}</a>}
     {departments.map(department => <p key={department.id}>
       <a href={`#/admin/p/organization.units/${encodeURIComponent(department.id)}`}>{department.name}</a> · {t("organization.departments.heads")}
@@ -52,12 +54,12 @@ export function useHandover(member: Member, transferring = false) {
       {group.lastOwner && <strong> · {t("organization.users.lastOwner")}</strong>}
     </p>)}
     {assets.map(asset => <p key={asset.id}>
-      <a href={`#/agents/shared/${encodeURIComponent(asset.id)}`}>{asset.name}</a> · {t(asset.role === "responsible" ? "organization.users.serviceOwner" : "organization.users.serviceMaintainer")}
+      <a href={`#/agents/shared/${encodeURIComponent(asset.id)}`}>{asset.name}</a> · {t(asset.role === "responsible" ? "organization.users.serviceOwner" : reviewing ? "organization.grants.maintainer" : "organization.users.serviceMaintainer")}
     </p>)}
-    {needsTransfer && <p role="alert">{t("organization.users.serviceTransfer")}</p>}
-    {blocked && <p role="alert">{t("organization.users.handoverRequired")}</p>}
+    {!reviewing && needsTransfer && <p role="alert">{t("organization.users.serviceTransfer")}</p>}
+    {!reviewing && blocked && <p role="alert">{t("organization.users.handoverRequired")}</p>}
   </fieldset> : null;
-  return { blocked: blocked || needsTransfer, summary };
+  return { blocked: blocked || needsTransfer, summary, responsibilities };
 }
 
 export function OffboardDialog({ member, onClose, onDone }: {

@@ -2,6 +2,8 @@
 
 [Design](DESIGN.md) · [Acceptance](PLAN.md) · [Start page](../../docs/roadmap.md)
 
+**Management responsibilities** opens `#/workbench?view=management`. Filter the resources you manage and follow a link to the original app. The side panel shows requests awaiting your response, group moderation and shared agents whose responsible member is inactive. Only callers with administrative access get a link to Admin.
+
 Workbench is an optional start page at `#/workbench`. An administrator can select it in Account → Start page for the organization or a group. Members can choose it in Settings when personal selection is allowed. Installing the module leaves current defaults and saved links intact.
 
 The page opens on this week. Switch to today, this month, the previous week or month, a rolling period or a custom range. Admin → Server → Work activity retention sets the available history for each organization. The default is 90 days. The other choices are 30, 180 and 365 days. Only periods that fit appear as options. Select a month on a longer chart to inspect individual dates. The six personal metrics cover completed tasks, scheduled starts, file activity, incoming and outgoing mail, conversations posted in and approval actions. Choose a category, a date or a linked project to inspect the records behind the numbers. Incomplete sources show a lower bound or an unavailable value.

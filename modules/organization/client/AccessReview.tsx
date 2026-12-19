@@ -347,6 +347,7 @@ function Review({ group, person }: { group: string; person: string }) {
                 {personRole && <span className="og-dept-badge">{roleName(personRole)}</span>}
               </div>
               <span className="ad-hint">{[personResult.person.email, personResult.person.primaryDepartmentPath].filter(Boolean).join(" · ")}</span>
+              {unrestricted && personRole !== "guest" && <a className="og-link" href={`#/admin/p/console.roles/person/${encodeURIComponent(personResult.person.userId)}`}>{t("organization.grants.title")}</a>}
             </div>
           </div>
           <div className="og-review-totals">

@@ -36,6 +36,7 @@ interface TemplateDesignerProps {
   starters: ApprovalStarterTemplate[];
   canManage: boolean;
   initialStarterSlug?: string;
+  initialEditId?: string;
   onRefresh: () => void;
   onStartRequest: (templateId: string) => void;
 }
@@ -83,7 +84,7 @@ function createEmptyDraft(t: ReturnType<typeof useT>) {
 
 const categories = ["general", "finance", "hr", "travel", "procurement", "legal"];
 
-export function TemplateDesigner({ templates, starters: originals, canManage, initialStarterSlug, onRefresh, onStartRequest }: TemplateDesignerProps) {
+export function TemplateDesigner({ templates, starters: originals, canManage, initialStarterSlug, initialEditId, onRefresh, onStartRequest }: TemplateDesignerProps) {
   const t = useT();
   const locale = useLocale();
   const starters = useMemo(() => originals.map((item) => localizeStarter(item, locale)), [originals, locale]);
@@ -131,6 +132,14 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
     setVersions([]);
     setEditing(true);
   }, [initialStarterSlug, canManage, starters, openedStarter]);
+
+  useEffect(() => {
+    if (!initialEditId || initialStarterSlug || !templates.length) return;
+    const target = templates.find(template => template.id === initialEditId && template.canEdit);
+    if (target) void openEdit(target);
+    window.history.replaceState(null, "", "#/approvals/templates");
+    window.dispatchEvent(new Event("hashchange"));
+  }, [initialEditId, templates, initialStarterSlug]);
 
   async function openEdit(template: ApprovalTemplateView) {
     setError("");
@@ -1292,7 +1301,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                             {t("approvals.action.startRequest")}
                           </button>
                         )}
-                        {canManage && (
+                        {tpl.canEdit && (
                           <>
                             <button type="button" className="ap-secondary" disabled={busy} onClick={() => openEdit(tpl)}>
                               {t("approvals.action.edit")}

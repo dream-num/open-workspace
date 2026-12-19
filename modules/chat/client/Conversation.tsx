@@ -216,7 +216,8 @@ interface RecalledDraft extends RecalledText {
 
 export type ComposerTool = "tasks" | "poll" | "survey";
 
-export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, requestedTool, onExpandTool, storage, initialView, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
+export function Conversation({ manageMembers, onDirectAction, calls, narrow, popup, onPopup, requestedTool, onExpandTool, storage, initialView, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, onQuickReactionUnavailable, hasMailbox, hasTasks, onLeft, onChanged, onBrowseThreads }: {
+  manageMembers?: boolean;
   calls: ReturnType<typeof useChatCalls>;
   popup?: { minimize(): void; close(): void }; onPopup?(): void;
   requestedTool?: ComposerTool; onExpandTool(tool: ComposerTool): void;
@@ -318,6 +319,12 @@ export function Conversation({ onDirectAction, calls, narrow, popup, onPopup, re
   const taskMention = useRef<((person: ChatPerson, title: string) => void) | null>(null);
   const [addingTask, setAddingTask] = useState(false);
   const [dialog, setDialog] = useState<"apps" | "members" | "add" | "settings" | "cover" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "privacy" | "ephemeralTimers" | "endEphemeral">();
+  useEffect(() => {
+    if (!manageMembers || !view || view.id !== id) return;
+    if (view.role === "manager") setDialog("members");
+    window.history.replaceState(null, "", window.location.hash.split("?")[0]);
+    window.dispatchEvent(new Event("hashchange"));
+  }, [manageMembers, view, id]);
   type Panel = ComposerTool | "threads" | "files" | "pins" | "members";
   const [panel, setPanel] = useState<Panel>();
   const [wide, setWide] = useState(false);

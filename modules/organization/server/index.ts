@@ -116,6 +116,10 @@ const memberSchema: JsonSchema = {
       type: "object", required: ["organizationHead", "departments", "groups"],
       properties: {
         organizationHead: { type: "boolean" },
+        adminAssignments: { type: "array", items: { type: "string" } },
+        assets: { type: "array", items: { type: "object", required: ["type", "id", "name", "role"], properties: {
+          type: { type: "string" }, id: { type: "string" }, name: { type: "string" }, role: { enum: ["responsible", "maintainer"] },
+        } } },
         departments: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } } },
         groups: { type: "array", items: { type: "object", required: ["id", "name", "role", "lastOwner"], properties: {
           id: { type: "string" }, name: { type: "string" }, role: { enum: ["owner", "manager"] }, lastOwner: { type: "boolean" },
@@ -754,6 +758,8 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         const member = await repository.member(context.workspace, responsibilitiesFor);
         if (!member || member.state === "departed") throw new WorkspaceError("not_found", "This member is no longer in the directory.");
         const responsibilities = await responsibilitiesOf(repository, context.workspace, responsibilitiesFor);
+        const grants = await options.adminPrivileges?.assignmentsForUser(context.workspace, member.userId, { includeInactive: true });
+        if (grants?.length) responsibilities.adminAssignments = grants.map(grant => grant.id);
         const assets = (await Promise.all((options.duties ?? []).map(provider => provider.preview(context.workspace, responsibilitiesFor)))).flat();
         if (assets.length) responsibilities.assets = assets;
         return [{ ...member, responsibilities }];

@@ -336,13 +336,23 @@ function CalendarGrid({ app, route }: AppPageProps) {
   useEffect(() => {
     const [path, search] = route.split("?");
     const params = new URLSearchParams(search);
+    const manage = params.get("manage");
+    if (calendarsReady && manage) {
+      const calendar = calendars.find(entry => entry.id === manage && entry.access === "manage");
+      if (calendar) setDialog({ kind: "sharing", calendar });
+      else setSnack(t("calendar.anchor.unavailable"));
+      params.delete("manage");
+      window.history.replaceState(null, "", "#" + path + (params.size ? "?" + params : ""));
+      window.dispatchEvent(new Event("hashchange"));
+      return;
+    }
     const create = params.get("create");
     if (!calendarsReady || (create !== "meeting" && create !== "event")) return;
     setDialog({ kind: "new", draft: { date: placeDateRef.current, addMeeting: create === "meeting" } });
     params.delete("create");
     window.history.replaceState(null, "", "#" + path + (params.size ? "?" + params : ""));
     window.dispatchEvent(new Event("hashchange"));
-  }, [route, calendarsReady]);
+  }, [route, calendarsReady, calendars, t]);
 
   useEffect(() => {
     const [path, search] = route.split("?");
@@ -748,6 +758,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
         <CalendarList heading={t("calendar.myCalendars")} open={myCalsOpen} onToggleOpen={() => setMyCalsOpen(!myCalsOpen)} calendars={mine} unchecked={unchecked} onToggle={toggle}
           onSettings={(calendar) => setDialog({ kind: "sharing", calendar })}/>
         <CalendarList heading={t("calendar.otherCalendars")} open={otherCalsOpen} onToggleOpen={() => setOtherCalsOpen(!otherCalsOpen)} calendars={theirs} unchecked={unchecked} onToggle={toggle}
+          onSettings={calendar => setDialog({ kind: "sharing", calendar })}
           action={<span className="cal-list-actions">
             <button type="button" className="cal-round tiny" aria-label={t("calendar.team.browseTitle")} title={t("calendar.team.browseTitle")} onClick={() => setDialog({ kind: "discover" })}><Compass size={16}/></button>
             <button type="button" className="cal-round tiny" aria-label={t("calendar.createCalendar")} title={t("calendar.createCalendar")} onClick={() => setDialog({ kind: "newCalendar" })}><Plus size={16}/></button>

@@ -358,9 +358,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
   async function canManageAnyTemplate(context: ExecutionContext): Promise<boolean> {
     if (context.role === "guest" || context.actor.kind === "service") return false;
-    if (await resolveTemplateManageScope(context)) return true;
-    const all = await repository.listTemplates(context.workspace);
-    return all.some((t) => t.templateAdminIds.includes(context.actor.id));
+    return Boolean(await resolveTemplateManageScope(context));
   }
 
   async function assertCanManageTemplate(context: ExecutionContext, scopeDepartmentId: string | null): Promise<void> {
@@ -986,16 +984,11 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     });
     const out: ApprovalTemplateView[] = [];
     for (const tmpl of all) {
-      const canManage =
-        context.actor.kind === "system" ||
-        isUnrestrictedOrgAdmin(context) ||
-        tmpl.templateAdminIds.includes(context.actor.id) ||
-        Boolean(manageScope && (await scopeCoversDepartment(context.workspace, manageScope, tmpl.scopeDepartmentId)));
-      if (canManage) {
-        if (filter.status || filter.includeAll !== false) {
-          out.push(templateViewOf(tmpl));
-        } else if (tmpl.status === "published") {
-          out.push(templateViewOf(tmpl));
+      // Record visibility (including a named template administrator) does not authorize publishing.
+      const canEdit = manageScope && await scopeCoversDepartment(context.workspace, manageScope, tmpl.scopeDepartmentId);
+      if (canEdit || tmpl.templateAdminIds.includes(context.actor.id)) {
+        if (filter.status || filter.includeAll !== false || tmpl.status === "published") {
+          out.push({ ...templateViewOf(tmpl), ...(canEdit && { canEdit: true as const }) });
         }
         continue;
       }

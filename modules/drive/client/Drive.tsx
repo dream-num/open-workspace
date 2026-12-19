@@ -247,7 +247,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   const [advanced, setAdvanced] = useState<FileQuery>();
   const [customRange, setCustomRange] = useState<FileQuery>();
   const [details, setDetails] = useState<WorkspaceFile>();
-  const [managedDrive, setManagedDrive] = useState<WorkspaceFile>();
+  const [selectedDrive, setManagedDrive] = useState<WorkspaceFile>();
   const [dialog, setDialog] = useState<"settings" | "help">();
   const [notice, setNotice] = useState<{ text: string; undo?: () => Promise<unknown>; actions?: { label: string; testId?: string; run: () => void }[] }>();
   const [copyTarget, setCopyTarget] = useState<{ file: WorkspaceFile; kind: Kind; name: string } | null>(null);
@@ -286,6 +286,9 @@ export function Drive({ app, route, files }: AppPageProps) {
   const home = page === "" && !searching;
   const driveList = page === "shared-drives" && !searching;
   const driveRoot = here?.kind === "project" && !searching ? here : undefined;
+  const linkedDrive = driveRoot && mayManageDrive(driveRoot) && new URLSearchParams(route.split("?")[1]).get("manage") === "members"
+    ? driveRoot : undefined;
+  const managedDrive = linkedDrive ?? selectedDrive;
   const scope = session?.principal?.workspace && JSON.stringify([session.principal.workspace.id, session.principal.user.id]);
   const sources = useSearchSources(scope);
   const showCounts = Boolean(scope && (driveRoot || driveList) && projects.length);
@@ -1520,7 +1523,10 @@ export function Drive({ app, route, files }: AppPageProps) {
     </Dialog>}
     {sharing && files.some((file) => file.id === sharing) && <ShareDialog file={files.find((file) => file.id === sharing)!} files={files} onClose={() => setSharing(undefined)}/>}
     {managedDrive && files.some((file) => file.id === managedDrive.id && (mayManageDrive(file) || memberLabel(file) !== undefined)) && <Suspense fallback={null}>
-      <TeamDriveDialog key={managedDrive.id} id={managedDrive.id} name={managedDrive.name} onClose={() => setManagedDrive(undefined)}/>
+      <TeamDriveDialog key={managedDrive.id} id={managedDrive.id} name={managedDrive.name} onClose={() => {
+        if (linkedDrive) window.location.replace(filePath(linkedDrive));
+        else setManagedDrive(undefined);
+      }}/>
     </Suspense>}
     {dialog === "settings" && <SettingsDialog onClose={() => setDialog(undefined)}/>}
     {dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)}/>}

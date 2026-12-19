@@ -1323,6 +1323,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       eve.headers,
     );
     assert.equal(eveList.canManageTemplates, true, "delegated dept admin MUST receive canManageTemplates: true");
+    assert.equal(eveList.templates.find(tpl => tpl.id === engDraft.id)?.canEdit, true);
+    assert.ok(eveList.templates.filter(tpl => !tpl.scopeDepartmentId).every(tpl => !tpl.canEdit));
+    const submitter = await ok<{ templates: ApprovalTemplateView[] }>("approvals.template.list", { includeAll: true }, frank.headers);
+    assert.ok(submitter.templates.every(tpl => !tpl.canEdit), "reading a template cannot authorize changes");
     assert.ok(eveList.templates.some((tpl) => tpl.id === engDraft.id), "dept admin MUST see own department draft");
     assert.ok(!eveList.templates.some((tpl) => tpl.id === finDraft.id), "dept admin MUST NOT see other department draft");
     assert.ok(!eveList.templates.some((tpl) => tpl.id === orgDraft.id), "dept admin MUST NOT see org-wide draft");

@@ -346,7 +346,8 @@ function SettingsList({ settings, policy, panel, panelOf, picker, provider, ...r
     </div>}
     <div className="ad-setting-rows" hidden={!matching.size}>
       {settings.map(setting => <Activity key={setting.key} mode={matching.has(setting) ? "visible" : "hidden"}>
-        <SettingRow key={`${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`} setting={setting} {...row}/>
+        {/* Saving group priority changes provenance without replacing the group's own setting. */}
+        <SettingRow key={`${setting.own?.version ?? 0}:${row.groupId ?? JSON.stringify(setting.effective)}`} setting={setting} {...row}/>
       </Activity>)}
     </div>
   </div>;

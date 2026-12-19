@@ -404,6 +404,8 @@ export default function Users() {
             {(self || reader.administrator) && member.state === "active" && <button type="button" className="ad-button og-icon" title={t("organization.users.setReading")}
               aria-label={t("organization.users.readingOf", { name: member.name })} onClick={() => setReading(member)}><PenLine size={16}/></button>}</span></td>
           <td data-label={t("organization.email")}>{member.email ?? "—"}
+            {reader.holds(adminPrivilegeIds.adminRolesManage, adminPrivilegeIds.adminScopesManage) && member.role !== "guest" &&
+              <div><a className="og-link" href={`#/admin/p/console.roles/person/${encodeURIComponent(member.userId)}`}>{t("organization.grants.title")}</a></div>}
             {reader.holds(adminPrivilegeIds.authorizationReviewRead) && member.state === "active" && <div><a className="og-link" href={`#/admin/p/organization.accessReview/person/${encodeURIComponent(member.userId)}`}>{t("organization.groups.access")}</a></div>}
           </td>
           <td data-label={t("organization.role")}>{reader.administers && !locked

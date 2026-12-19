@@ -310,6 +310,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
               templates={templates}
               starters={starters}
               canManage={canManage}
+              initialEditId={new URLSearchParams(queryPart).get("edit") ?? undefined}
               initialStarterSlug={initialStarterSlug}
               onRefresh={refreshAll}
               onStartRequest={(tplId) => setNewModalTemplateId(tplId)}

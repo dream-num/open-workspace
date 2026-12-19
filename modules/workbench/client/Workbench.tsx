@@ -20,6 +20,8 @@ import { ActivityFeed, Communications, Metrics, ProjectWork, TimeSummary, useOve
 import { PeriodControl } from "./Periods";
 import { ContactMenu, NewEvent, NewFile, NewGroup, NewLink, NewProject, NewTask, Reports } from "./Actions";
 import { readers, fileActivity, recordedActivity, type Row, type Source, type Results } from "./sources";
+import { Management } from "./Management";
+import { managementSources } from "./responsibilities";
 import { Distribution, CreatedFiles, ApprovedRequests } from "./Highlights";
 import type { TaskState } from "./activity";
 import "./workbench.css";
@@ -30,7 +32,7 @@ const links = {
 };
 type Area = keyof typeof links;
 
-export default function Workbench({ app, files }: AppPageProps) {
+export default function Workbench({ app, files, route }: AppPageProps) {
   const t = useT();
   const session = useSession();
   const [query, setQuery] = useState("");
@@ -41,16 +43,22 @@ export default function Workbench({ app, files }: AppPageProps) {
       return entry && entry.state !== "planned" && !turnedOff(entry, session?.servicesOff)
         && (!entry.requiresSuite || isSuiteEnabled(session, entry.requiresSuite));
     }
-    return { areas: (Object.keys(links) as Area[]).filter(available), secretary: available("copilot") };
+    const management = managementSources.filter(id => available(id) && (id !== "agents" && id !== "groups" ||
+      session?.principal?.workspace?.role !== "guest" && session?.principal?.kind === "person" && !session.principal.via));
+    return { areas: (Object.keys(links) as Area[]).filter(available), secretary: available("copilot"), management };
   }, [session]);
+  const manage = new URLSearchParams(route.split("?")[1]).get("view") === "management";
+  useEffect(() => setQuery(""), [manage]);
   return <PageSurface mode="workspace" app={app} className="wb-page" chrome={{ bodyClassName: "wb-body" }}
     barSearch={<SurfaceSearchBox label={t("workbench.search")} value={query} onChange={setQuery}/>}>
-    <Dashboard key={JSON.stringify([sessionScope(session), enabled.areas])} areas={enabled.areas} files={files}
-      query={query} secretary={configured && !!enabled.secretary}/>
+    {manage && session?.principal ? <Management key={JSON.stringify([sessionScope(session), enabled.management])}
+      me={session.principal.user.id} files={files} sources={enabled.management} query={query}/> :
+      <Dashboard key={JSON.stringify([sessionScope(session), enabled.areas])} areas={enabled.areas} files={files}
+        query={query} secretary={configured && !!enabled.secretary} requests={enabled.management.includes("requests")}/>}
   </PageSurface>;
 }
 
-function useWork(areas: Area[], period: Period, select: (value: Period) => void) {
+function useWork(areas: Area[], period: Period, select: (value: Period) => void, requests: boolean) {
   const t = useT();
   const locale = useLocale();
   const zone = displayTimeZone();
@@ -87,6 +95,7 @@ function useWork(areas: Area[], period: Period, select: (value: Period) => void)
     if (areas.includes("approvals")) queue.push("sent", "approved");
     if (areas.includes("calendar")) queue.push("agenda", "insights");
     if (areas.includes("mail")) queue.push("outbox");
+    if (requests) queue.push("requests");
     setData(current => ({ ...current, tasks: undefined, evidence: undefined, approved: undefined, calendar: undefined, insights: undefined, mail: undefined, outbox: undefined }));
     setRefreshing(true);
     // Keep a slow service from blocking the rest of the overview.
@@ -110,7 +119,7 @@ function useWork(areas: Area[], period: Period, select: (value: Period) => void)
       if (!controller.signal.aborted) setRefreshing(false);
     });
     return () => controller.abort();
-  }, [range, areas, me, locale, t, select]);
+  }, [range, areas, me, locale, t, select, requests]);
   return { data, range, retention, refreshing, refresh: () => setNow(Date.now()) };
 }
 
@@ -137,13 +146,13 @@ function Explore({ href, title, hint, icon }: { href: string; title: string; hin
   </a>;
 }
 
-interface Props { areas: Area[]; files: WorkspaceFile[]; query: string; secretary: boolean }
+interface Props { areas: Area[]; files: WorkspaceFile[]; query: string; secretary: boolean; requests: boolean }
 
-function Dashboard({ areas, files, query, secretary }: Props) {
+function Dashboard({ areas, files, query, secretary, requests }: Props) {
   const t = useT();
   const locale = useLocale();
   const [period, setPeriod] = useState<Period>("week");
-  const { data, range, retention, refreshing, refresh } = useWork(areas, period, setPeriod);
+  const { data, range, retention, refreshing, refresh } = useWork(areas, period, setPeriod, requests);
   const [adding, setAdding] = useState<"plain" | "dated">();
   const [state, setState] = useState<TaskState>();
   const [filter, setFilter] = useState("all");
@@ -211,6 +220,11 @@ function Dashboard({ areas, files, query, secretary }: Props) {
     <header className="wb-heading">
       <h1>{t("workbench.overview")}</h1>
       <time>{displayDate(range.now, locale, { month: "long", day: "numeric", weekday: "long" })}</time>
+      <a className="wb-management-link" href="#/workbench?view=management">
+        <Users size={16} aria-hidden/>{t("workbench.manage.title")}
+        {(data.requests?.pendingReview || data.groups?.pendingReview) &&
+          <span className="wb-duty-indicator" role="img" aria-label={t("workbench.manage.pending")}/>}
+      </a>
       <PeriodControl days={retention} value={period} range={range} select={changePeriod}/>
       <button type="button" className="wb-refresh" disabled={refreshing} onClick={refresh}>
         <RefreshCw size={16} aria-hidden/>{t("workbench.refresh")}

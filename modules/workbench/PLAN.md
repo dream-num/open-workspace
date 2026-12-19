@@ -19,3 +19,4 @@
 | Workbench leads the Slack rail when installed and is omitted from More. | [Rail tests](../../interfaces/slack/arrange/navigation.test.ts) |
 | The Google launcher ends with Workbench beside Admin or a full-width Workbench link for members. | [Launcher](../../tests/home.spec.ts) and [member access](../../tests/start-page.spec.ts) |
 | Keep both language catalogs in sync. | [Messages](client/messages.test.ts) |
+| Open management destinations in both packs, handle an empty list, and remove duties when a grant is revoked. | [Responsibilities](../../tests/management.spec.ts) |

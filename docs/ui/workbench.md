@@ -6,6 +6,8 @@ Both packs use the interface language for labels and plural forms and the format
 
 ## Workbench
 
+The management link sits beside the overview controls, with a 7 px indicator for an actionable access request. Management reuses the shell, search, heading, side panel and surface colors. The primary list uses 18 px symbols and rows at least 64 px high. At a container width of 720 px or less the side panel stacks above the list. Filters wrap and roles stay visible. The two packs use their own navigation and semantic color tokens. [Management browser scenarios](../../tests/management.spec.ts) exercise 1440 × 900 and 390 × 844 layouts, including the Admin member view and app destinations.
+
 Select Workbench under Admin → Account → Start page. In the Slack pack the optional Workbench entry precedes Chat in the rail. Installing the entry leaves the configured landing route intact. The Google pack places the search box next to the app title. Slack hosts it in the top bar.
 
 The Workbench icon is the Material Symbols dashboard. The supplied launcher reference shows a 356 px popover and a final row with a 28 px icon. Google places Workbench and Admin in two separate 56 px high pills. Each is 163 px wide with an 8 px gap showing the menu background. A single offered shortcut fills the 334 px row. Each pill centers its icon and label together with an 8 px gap and no chevron. The footer follows organization links and quick tools. Slack keeps pinned entries out of More.

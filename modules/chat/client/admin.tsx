@@ -12,5 +12,17 @@ registerMessages("chat", { "en-US": () => import("./messages"), "zh-CN": () => i
  * ChatPolicyPanel and ForwardPolicy already edit the policy and forwarding keys directly.
  */
 export const chatPages: AdminPage[] = [
-  { id: "chat.settings", section: "apps", name: "Chat", messages: "chat", order: 40, managedSettings: chatAdminManagedSettings, privileges: { organization: [ids.chatPolicyManage] }, Page: lazy(() => import("./AdminChat")) },
+  { id: "chat.settings", section: "apps", name: "Chat", messages: "chat", order: 40,
+    panels: {
+      title: "chat.adminTitle",
+      items: [
+        { id: "policy", label: "chat.admin.tabs.policy", help: "chat.admin.tabs.policyHelp" },
+        { id: "spaces", label: "chat.admin.tabs.spaces", help: "chat.admin.tabs.spacesHelp" },
+        { id: "connections", label: "chat.admin.tabs.connections", help: "chat.admin.tabs.connectionsHelp" },
+        { id: "emoji", label: "chat.admin.tabs.emoji", help: "chat.admin.tabs.emojiHelp" },
+        { id: "service", label: "chat.admin.tabs.service", help: "chat.admin.tabs.serviceHelp" },
+      ],
+      setting: key => /^chat\.(agents|thirdPartyApps|guests)\./.test(key) ? "connections" : "service",
+    },
+    managedSettings: chatAdminManagedSettings, privileges: { organization: [ids.chatPolicyManage] }, Page: lazy(() => import("./AdminChat")) },
 ];

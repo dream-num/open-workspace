@@ -1421,17 +1421,24 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     administrative({
       id: "chat.admin.conversation.list", kind: "query", effect: "none", idempotent: true, audited: true,
       acts: [{ act: "read", resource: "chat.conversation" }],
-      description: "For the organization's administrators: the conversations of the organization with their kind, name and members with roles, never their messages; `after` pages on from an id.",
-      input: object({ after: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 200 } }),
-      output: { type: "array", items: { type: "object", required: ["id", "kind", "name", "members"], properties: { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, department: { type: "string" }, allowsGuests: { type: "boolean" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" }, members: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, role: { type: "string" }, external: { type: "boolean" } } } } } } },
+      description: "For the organization's administrators: the conversations of the organization with their kind, name and members with roles, never their messages; `after` pages on from an id. Use summary to omit member details, or conversation and memberOffset with memberLimit to read one roster.",
+      input: object({ summary: { type: "boolean" }, conversation: { type: "string", minLength: 1 }, memberOffset: { type: "integer", minimum: 0 }, memberLimit: { type: "integer", minimum: 1, maximum: 200 }, after: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 200 } }),
+      output: { type: "array", items: { type: "object", required: ["id", "kind", "name", "members"], properties: { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, department: { type: "string" }, allowsGuests: { type: "boolean" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" }, moreMembers: { type: "boolean" }, members: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, role: { type: "string" }, external: { type: "boolean" } } } } } } },
     }, async (input, context) => {
-      const found = await deps.repository.allConversations(context.workspace, Number(input.limit ?? 100), input.after as string | undefined);
+      const target = input.conversation as string | undefined;
+      const room = target ? await deps.repository.conversation(context.workspace, target) : undefined;
+      if (target && !room) return [];
+      const found = room ? [room] : await deps.repository.allConversations(context.workspace, Number(input.limit ?? 100), input.after as string | undefined);
       return Promise.all(found.map(async (entry) => {
-        const members = (await deps.repository.members(context.workspace, entry.id)).filter((member) => member.state === "active");
+        const fields = { id: entry.id, kind: entry.kind, name: entry.name, ...(entry.department && { department: entry.department }), allowsGuests: entry.allowsGuests, createdAt: entry.createdAt, lastActivityAt: entry.lastActivityAt };
+        if (input.summary) return { ...fields, members: [] };
+        const active = (await deps.repository.members(context.workspace, entry.id)).filter((member) => member.state === "active");
+        const offset = Number(input.memberOffset ?? 0);
+        const members = active.slice(offset, offset + Number(input.memberLimit ?? active.length));
         const people = await chat.people(context.workspace, members.map((member) => member.user));
         const roles = await chat.rolesOf(context.workspace, members.map((member) => member.user));
         return {
-          id: entry.id, kind: entry.kind, name: entry.name, ...(entry.department && { department: entry.department }), allowsGuests: entry.allowsGuests, createdAt: entry.createdAt, lastActivityAt: entry.lastActivityAt,
+          ...fields, ...(input.memberLimit !== undefined && { moreMembers: offset + members.length < active.length }),
           members: members.filter((member) => roles.has(member.user)).map((member) => ({ id: member.user, name: people.get(member.user)?.name ?? member.user, role: member.role, external: roles.get(member.user) === "guest" })),
         };
       }));

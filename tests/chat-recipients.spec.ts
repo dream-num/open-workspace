@@ -310,7 +310,7 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
 test("BRG-035: an administrator saves forward size and target policy independently on a phone", async ({}, info) => {
   const [hedy] = accounts;
   await hedy.setViewportSize({ width: 390, height: 844 });
-  await visit(hedy, "#/admin/p/chat.overview");
+  await visit(hedy, "#/admin/p/chat.settings/connections");
   const policy = hedy.getByRole("region", { name: "Forwarding file copies" });
   const all = policy.getByRole("checkbox", { name: "All targets that accept file copies" });
   const limit = policy.getByRole("spinbutton", { name: "Maximum bytes per file (0 for links only)" });
@@ -329,7 +329,7 @@ test("BRG-035: an administrator saves forward size and target policy independent
     await clickSave("Save file size limit");
     await expect(all).toBeChecked({ checked: !originalAll });
     await clickSave("Save allowed targets");
-    await visit(hedy, "#/admin/p/chat.overview");
+    await visit(hedy, "#/admin/p/chat.settings/connections");
     await expect(limit).toHaveValue("65536");
     await expect(all).toBeChecked({ checked: !originalAll });
     const bounds = await policy.boundingBox();
@@ -383,7 +383,7 @@ test("BAT-05: space managers set a standing destination, members see it and an a
   await box.fill(text); await box.press("Enter");
   await expect.poll(async () => (await call<{ messages: Message[] }>(member, "chat.message.list", { conversation: destination.id })).messages.filter(post => post.text === text).length).toBe(1);
   const department = await call<{ id: string }>(admin, "organization.group.save", { name: name + " department" });
-  await visit(admin, "#/admin/p/chat.overview");
+  await visit(admin, "#/admin/p/chat.settings/connections");
   const binding = admin.getByRole("group", { name: "Conversation department", exact: true });
   const sourcePicker = binding.getByRole("combobox", { name: "Group conversation or space" });
   const departmentPicker = binding.getByRole("combobox", { name: "Department", exact: true });

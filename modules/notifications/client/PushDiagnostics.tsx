@@ -5,12 +5,13 @@ import { pushServices, type PushService, type PushTestDelivery } from "@open-wor
 import { sendTest } from "./data";
 
 interface Status { push: boolean; services: Record<PushService, boolean>; manufacturerCalls?: { enabled: boolean; configured: boolean }; test?: PushTestDelivery[] }
-const names: Record<PushService, string> = { apns: "APNs", fcm: "FCM", huawei: "Huawei", honor: "Honor", xiaomi: "Xiaomi", oppo: "OPPO", vivo: "vivo" };
+const names: Record<PushService, string> = { apns: "Apple (APNs)", fcm: "FCM", huawei: "Huawei", honor: "Honor", xiaomi: "Xiaomi", oppo: "OPPO", vivo: "vivo" };
 const readStatus = (test?: string) => callCapability<Status>("notifications.status.get", test ? { test } : {});
 
 export default function PushDiagnostics() {
   const t = useT();
   const [status, setStatus] = useState<Status>();
+  const [showAll, setShowAll] = useState(false);
   const [test, setTest] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
@@ -50,7 +51,7 @@ export default function PushDiagnostics() {
     <h1>{t("notifications.push.title")}</h1>
     <p className="ad-lead">{t("notifications.push.statusNote")}</p>
     <div className="ad-actions">
-      <a className="ad-button" href="#/admin/p/notifications.settings">{t("notifications.push.configure")}</a>
+      <a className="ad-button" href="#/admin/p/notifications.settings/push">{t("notifications.push.configure")}</a>
     </div>
     <section className="ad-section" aria-labelledby="nt-push-credentials">
       <h2 id="nt-push-credentials">{t("notifications.push.credentials")}</h2>
@@ -58,9 +59,11 @@ export default function PushDiagnostics() {
         <p className="ad-message">{t(status.push ? "notifications.push.enabled" : "notifications.push.disabled")}</p>
         <div className="ad-scroll"><table className="ad-table" aria-label={t("notifications.push.credentials")}><thead><tr>
           <th>{t("notifications.push.provider")}</th><th>{t("notifications.push.credentials")}</th>
-        </tr></thead><tbody>{pushServices.map(provider => <tr key={provider}><td>{names[provider]}</td>
+        </tr></thead><tbody>{pushServices.filter(provider => showAll || provider === "apns" || provider === "fcm" || status.services[provider]).map(provider => <tr key={provider}><td>{names[provider]}</td>
           <td><span className={`ad-status${status.services[provider] ? "" : " not_loaded"}`}>{t(status.services[provider] ? "notifications.push.configured" : "notifications.push.missing")}</span></td>
         </tr>)}</tbody></table></div>
+        {pushServices.some(provider => provider !== "apns" && provider !== "fcm" && !status.services[provider]) &&
+          <button className="ad-link" type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{t(showAll ? "notifications.push.less" : "notifications.push.more")}</button>}
         <p className="ad-message">{t(status.manufacturerCalls?.enabled ? status.manufacturerCalls.configured ? "notifications.push.gatewayOn" : "notifications.push.gatewayMissing" : "notifications.push.gatewayOff")}</p>
         <div className="ad-actions">
           <button type="button" className="ad-button" disabled={gateway === "checking"} onClick={() => void checkGateway()}>{t("notifications.push.gatewayCheck")}</button>
@@ -71,8 +74,9 @@ export default function PushDiagnostics() {
     <section className="ad-section" aria-labelledby="nt-push-test">
       <h2 id="nt-push-test">{t("notifications.push.testHeading")}</h2>
       <p className="ad-message">{t("notifications.push.testNote")}</p>
+      {status && !Object.values(status.services).some(Boolean) && <p className="ad-hint">{t("notifications.push.noService")}</p>}
       <div className="ad-actions">
-        <button type="button" className="ad-button primary" disabled={sending || !status?.push} onClick={() => void send()}>{t("notifications.test.send")}</button>
+        <button type="button" className="ad-button primary" disabled={sending || !status?.push || !Object.values(status.services).some(Boolean)} onClick={() => void send()}>{t("notifications.test.send")}</button>
         {test && <button type="button" className="ad-button" onClick={() => setReload(value => value + 1)}>{t("notifications.push.refresh")}</button>}
       </div>
       {error && <p className="ad-error" role="alert">{error}</p>}

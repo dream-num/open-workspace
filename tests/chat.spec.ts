@@ -2111,7 +2111,9 @@ test("CAT-42: Admin shows the message server and the conversations with their me
   await call(ada, "chat.message.send", { conversation: room.id, text: secret });
   await visit(hedy, "#/admin/p/chat.overview");
   await expect(hedy.getByRole("heading", { name: "Chat", exact: true })).toBeVisible();
+  await hedy.getByRole("tab", { name: "Chat service" }).click();
   await expect(hedy.getByText("Running")).toBeVisible();
+  await hedy.getByRole("tab", { name: "Conversations" }).click();
   await expect(hedy.getByRole("table", { name: "Conversations" }).getByRole("row", { name: new RegExp(room.name) })).toBeVisible();
   await expect(hedy.getByText(secret)).toHaveCount(0);
 });

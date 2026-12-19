@@ -1,3 +1,4 @@
+import { useMayOpenOrganizationPage } from "@open-workspace/client-core/admin";
 import { displayDate } from "@open-workspace/client-core/model";
 import { attentionKindName } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useState } from "react";
@@ -44,7 +45,8 @@ function formatDuration(ms: number | null): string {
   return `${(min / 60).toFixed(1)}h`;
 }
 
-export default function AdminNotifications() {
+export default function AdminNotifications({ panel }: { panel?: string }) {
+  const canViewDiagnostics = useMayOpenOrganizationPage("notifications.push");
   const t = useT();
   const locale = useLocale();
   const [settings, setSettings] = useState<Map<string, SettingEntry>>();
@@ -66,17 +68,9 @@ export default function AdminNotifications() {
   const load = useCallback(async () => {
     setError("");
     try {
-      const [settingList, kindRes, alertRes, metricRes] = await Promise.all([
-        callCapability<SettingEntry[]>("admin.setting.list", { scope: "organization" }),
-        listAttentionKinds(),
-        listP0CapAlerts({ limit: 50 }),
-        getAttentionMetrics({}),
-      ]);
+      const settingList = await callCapability<SettingEntry[]>("admin.setting.list", { scope: "organization" });
       const byKey = new Map(settingList.map((s) => [s.key, s]));
       setSettings(byKey);
-      setKinds(kindRes.kinds);
-      setAlerts(alertRes);
-      setMetrics(metricRes);
 
       const capVal = Number(byKey.get(P0_DAILY_CAP_SETTING)?.effective.value ?? DEFAULT_P0_DAILY_CAP);
       const escVal = Number(byKey.get(P0_ESCALATION_MINUTES_SETTING)?.effective.value ?? DEFAULT_P0_ESCALATION_MINUTES);
@@ -104,6 +98,18 @@ export default function AdminNotifications() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  const [revision, setRevision] = useState(0);
+  const [filter, setFilter] = useState("");
+  useEffect(() => {
+    let current = true;
+    function failed(cause: unknown) {
+      if (current) setError(cause instanceof Error ? cause.message : String(cause));
+    }
+    if (panel === "attention") void listAttentionKinds().then(result => { if (current) setKinds(result.kinds); }, failed);
+    if (panel === "alerts") void listP0CapAlerts({ limit: 50 }).then(result => { if (current) setAlerts(result); }, failed);
+    if (panel === "metrics") void getAttentionMetrics({}).then(result => { if (current) setMetrics(result); }, failed);
+    return () => { current = false; };
+  }, [panel, revision]);
 
   async function saveNumberSetting(key: string, raw: string, min: number, max: number) {
     const val = Number(raw);
@@ -177,7 +183,7 @@ export default function AdminNotifications() {
     try {
       await ackP0CapAlert(id);
       setStatus(t("notifications.admin.alertAcked"));
-      await load();
+      setRevision(value => value + 1);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -197,7 +203,7 @@ export default function AdminNotifications() {
         woken: res.wokenFromSnooze,
         expired: res.expired,
       }));
-      await load();
+      setRevision(value => value + 1);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -208,7 +214,6 @@ export default function AdminNotifications() {
   const formatTime = (at: number) => displayDate(at, locale, { dateStyle: "medium", timeStyle: "short" });
 
   if (!settings) return <div className="ad-stack" data-testid="admin-notifications-page">
-    <h1>{t("notifications.admin.title")}</h1>
     {error ? <>
       <p className="ad-error" role="alert">{error}</p>
       <button type="button" className="ad-button" onClick={() => void load()}>{t("notifications.admin.retry")}</button>
@@ -216,13 +221,12 @@ export default function AdminNotifications() {
   </div>;
 
   return <div className="ad-stack" data-testid="admin-notifications-page">
-    <h1>{t("notifications.admin.title")}</h1>
-    <p className="ad-lead">{t("notifications.admin.lead")}</p>
+    {panel === "push" && canViewDiagnostics && <p className="ad-actions"><a className="ad-button" href="#/admin/p/notifications.push">{t("notifications.admin.diagnostics")}</a></p>}
     {error && <p className="ad-error" role="alert">{error}</p>}
     {status && <p className="ad-message" role="status">{status}</p>}
 
     {/* Mentions told after a delay, and whether anything shows as a card (MN1, decision 0094). */}
-    <section className="ad-section" aria-labelledby="nt-admin-mentions">
+    {panel === "general" && <section className="ad-section" aria-labelledby="nt-admin-mentions">
       <h2 id="nt-admin-mentions">{t("notifications.admin.mentionsHeading")}</h2>
       <p className="ad-note">{t("notifications.admin.mentionsLead")}</p>
       <div className="nt-admin-policy-grid">
@@ -244,10 +248,10 @@ export default function AdminNotifications() {
           <small className="ad-note">{t("notifications.admin.cardsNote")}</small>
         </label>
       </div>
-    </section>
+    </section>}
 
     {/* 1. Attention Policy */}
-    <section className="ad-section" aria-labelledby="nt-admin-policy">
+    {panel === "attention" && <section className="ad-section" aria-labelledby="nt-admin-policy">
       <h2 id="nt-admin-policy">{t("notifications.admin.policyHeading")}</h2>
       <p className="ad-note">{t("notifications.admin.policyLead")}</p>
       <div className="nt-admin-policy-grid">
@@ -282,6 +286,7 @@ export default function AdminNotifications() {
 
       <h3 className="nt-admin-subhead">{t("notifications.admin.kindOverridesHeading")}</h3>
       <p className="ad-note">{t("notifications.admin.kindOverridesLead")}</p>
+      <input className="ad-input" type="search" aria-label={t("notifications.admin.findKind")} placeholder={t("notifications.admin.findKind")} value={filter} onChange={event => setFilter(event.target.value)}/>
       <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("notifications.admin.kindOverridesHeading")}>
         <thead>
           <tr>
@@ -293,7 +298,7 @@ export default function AdminNotifications() {
           </tr>
         </thead>
         <tbody>
-          {kinds.map((kind) => {
+          {kinds.filter(kind => attentionKindName(t, kind.id, kind.description).toLocaleLowerCase(locale).includes(filter.trim().toLocaleLowerCase(locale))).map((kind) => {
             const draft = overrides[kind.id] ?? { level: "", escalationMinutes: "" };
             const name = attentionKindName(t, kind.id, kind.description);
             return <tr key={kind.id}>
@@ -332,10 +337,10 @@ export default function AdminNotifications() {
           {t("notifications.admin.saveOverrides")}
         </button>
       </div>
-    </section>
+    </section>}
 
     {/* 2. P0 Cap Breach Alerts */}
-    <section className="ad-section" aria-labelledby="nt-admin-capalerts" data-testid="admin-attention-capalerts">
+    {panel === "alerts" && <section className="ad-section" aria-labelledby="nt-admin-capalerts" data-testid="admin-attention-capalerts">
       <div className="ad-actions">
         <h2 id="nt-admin-capalerts">{t("notifications.admin.capAlertsHeading")}</h2>
         <button type="button" className="ad-button" disabled={busy !== ""} onClick={() => void onSweep()}>
@@ -369,10 +374,10 @@ export default function AdminNotifications() {
           </tbody>
         </table></div>
       )}
-    </section>
+    </section>}
 
     {/* 3. K.9 Aggregate Attention Metrics (S.1 minimum group size strictly enforced; never exposes exact headcount on suppressed rows) */}
-    <section className="ad-section" aria-labelledby="nt-admin-metrics" data-testid="admin-attention-metrics">
+    {panel === "metrics" && <section className="ad-section" aria-labelledby="nt-admin-metrics" data-testid="admin-attention-metrics">
       <h2 id="nt-admin-metrics">{t("notifications.admin.metricsHeading")}</h2>
       <p className="ad-note">{t("notifications.admin.metricsLead", { min: metrics?.minimumGroupSize ?? 10 })}</p>
       {!metrics || metrics.groups.length === 0 ? <p className="ad-note">{t("notifications.admin.metricsEmpty")}</p> : (
@@ -407,6 +412,6 @@ export default function AdminNotifications() {
           </tbody>
         </table></div>
       )}
-    </section>
+    </section>}
   </div>;
 }

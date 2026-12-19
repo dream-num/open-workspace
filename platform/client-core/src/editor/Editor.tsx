@@ -1015,7 +1015,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
               <Menu.Portal>
                 <Menu.Positioner className="ow-layer" side="bottom" align="end" sideOffset={4}>
                   <Menu.Popup className="ow-popup ow-list" aria-label={label}>
-                    {action.entries.map((item, index) => {
+                    {(action.entries ?? []).map((item, index) => {
                       if (item === "separator") return <Menu.Separator key={`separator-${index}`} className="ow-menu-separator"/>;
                       const variant = item.labelFor?.(context);
                       const itemLabel = item.literal ? (variant?.label ?? item.label)

@@ -1,4 +1,4 @@
-import { PROJECT_RESOURCE_TYPE } from "@open-workspace/core/projects";
+import { PROJECT_RESOURCE_TYPE, projectScheduleId } from "@open-workspace/core/projects";
 import type {
   ProjectRole,
   ProjectState,
@@ -13,6 +13,7 @@ import type {
 } from "@open-workspace/core/projects";
 import type {
   ProjectsRepository,
+  SuggestionPage,
   StoredProject,
   StoredGoalAdvisorFinding,
   StoredGoalBinding,
@@ -210,6 +211,12 @@ export const projectsMigrations: Migration[] = [
     sqlite: migration862("INTEGER"),
     postgres: migration862("BIGINT"),
   },
+  {
+    id: 874,
+    name: "projects: optional objectives, milestones and task dependencies",
+    sqlite: "ALTER TABLE decision_goals ADD COLUMN plan_json TEXT;",
+    postgres: "ALTER TABLE decision_goals ADD COLUMN plan_json TEXT;",
+  },
 ];
 
 export const projectsTables = [
@@ -228,6 +235,7 @@ interface GoalRow {
   summary: string | null;
   state: string;
   owner_id: string;
+  plan_json: string | null;
   deadline_at: number | string | null;
   primary_decision_id: string | null;
   archive_snapshot_json: string | null;
@@ -238,6 +246,65 @@ interface GoalRow {
   updated_at: number | string;
   version: number | string;
 }
+
+type SuggestionRow = Pick<GoalRow, "id" | "title" | "owner_id" | "state" | "updated_at"> & { role: ProjectRole | null };
+
+/** Keep the picker off archive snapshots and participant rosters. A cursor is
+ * only an ordering boundary. The service still authorizes every returned id. */
+function suggestionQuery(engine: "sqlite" | "postgres", workspace: string, page: SuggestionPage) {
+  const pg = engine === "postgres";
+  const params: (string | number | null)[] = [];
+  function bind(value: string | number | null) {
+    params.push(value);
+    return pg ? "$" + params.length : "?";
+  }
+  function inList(field: string, ids: string[]) {
+    const values = bind(JSON.stringify(ids));
+    return pg ? `${field} IN (SELECT jsonb_array_elements_text(${values}::jsonb))`
+      : `${field} IN (SELECT value FROM json_each(${values}))`;
+  }
+  const rank = page.recentIds.length
+    ? "CASE g.id " + page.recentIds.map((id, i) => `WHEN ${bind(id)} THEN ${i}`).join(" ") + " ELSE 6 END"
+    : "6";
+  let sql = `SELECT g.id, g.title, g.state, g.owner_id, g.updated_at, p.role, ${rank} AS priority
+    FROM decision_goals g LEFT JOIN decision_goal_participants p
+      ON p.workspace_id = g.workspace_id AND p.goal_id = g.id AND p.user_id = ${bind(page.userId ?? null)}
+    WHERE g.workspace_id = ${bind(workspace)}`;
+  if (page.userId) {
+    const visible = [`g.owner_id = ${bind(page.userId)}`, "p.role IS NOT NULL"];
+    if (page.sharedIds.length) visible.push(inList("g.id", page.sharedIds));
+    if (page.teamIds.length) visible.push(inList("g.owner_id", page.teamIds));
+    sql += " AND (" + visible.join(" OR ") + ")";
+  }
+  if (page.state) sql += " AND g.state = " + bind(page.state);
+  if (page.memberId) sql += ` AND (g.owner_id = ${bind(page.memberId)} OR EXISTS (
+    SELECT 1 FROM decision_goal_participants m WHERE m.workspace_id = g.workspace_id AND m.goal_id = g.id AND m.user_id = ${bind(page.memberId)}))`;
+  const query = page.query;
+  // SQLite lower() only folds ASCII letters. For other cased scripts the
+  // service applies the same Unicode matcher to bounded pages on both engines.
+  if (query && !Array.from(query).some(c => c.charCodeAt(0) > 127 && c.toUpperCase() !== c.toLowerCase())) {
+    const match = (column: string) => pg
+      ? `strpos(lower(${column}), ${bind(query)}) > 0`
+      : `instr(lower(${column}), ${bind(query)}) > 0`;
+    sql += ` AND (${match("g.title")} OR g.owner_id IN (SELECT m.user_id FROM memberships m
+      JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ${bind(workspace)} AND ${match("u.name")}))`;
+  }
+  sql = "SELECT * FROM (" + sql + ") candidates";
+  const after = page.after;
+  if (after) {
+    const index = page.recentIds.indexOf(after.id);
+    const boundary = () => `(updated_at, id) < (${bind(after.updatedAt)}, ${bind(after.id)})`;
+    sql += index < 0 ? " WHERE priority = 6 AND " + boundary()
+      : ` WHERE priority > ${bind(index)} OR (priority = ${bind(index)} AND ${boundary()})`;
+  }
+  sql += " ORDER BY priority, updated_at DESC, id DESC LIMIT " + bind(page.limit);
+  return { sql, params };
+}
+
+const toSuggestion = (row: SuggestionRow) => ({
+  id: row.id, title: row.title, state: row.state as ProjectState, ownerId: row.owner_id,
+  updatedAt: Number(row.updated_at), role: row.role ?? undefined,
+});
 
 interface ParticipantRow {
   workspace_id: string;
@@ -322,6 +389,7 @@ const toGoal = (r: GoalRow): StoredProject => ({
   summary: r.summary,
   state: r.state as ProjectState,
   ownerId: r.owner_id,
+  plan: r.plan_json ? JSON.parse(r.plan_json) : undefined,
   deadlineAt: r.deadline_at === null ? null : Number(r.deadline_at),
   primaryDecisionId: r.primary_decision_id,
   archiveSnapshotJson: r.archive_snapshot_json,
@@ -415,19 +483,21 @@ export function sqliteProjects(database: SqliteDatabase): ProjectsRepository {
   const insertGoalStmt = sql(
     `INSERT INTO decision_goals
       (id, workspace_id, title, summary, state, owner_id, deadline_at, primary_decision_id,
-       archive_snapshot_json, archived_by, archived_at, created_by, created_at, updated_at, version)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       archive_snapshot_json, archived_by, archived_at, created_by, created_at, updated_at, version, plan_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const getGoalStmt = sql("SELECT * FROM decision_goals WHERE workspace_id = ? AND id = ?");
   const updateGoalStmt = sql(
     `UPDATE decision_goals
      SET title = ?, summary = ?, state = ?, deadline_at = ?, primary_decision_id = ?,
-         archive_snapshot_json = ?, archived_by = ?, archived_at = ?, updated_at = ?, version = ?, owner_id = ?
+         archive_snapshot_json = ?, archived_by = ?, archived_at = ?, updated_at = ?, version = ?, owner_id = ?, plan_json = ?
      WHERE workspace_id = ? AND id = ?`,
   );
   const deleteArchivedStmt = sql(
     `DELETE FROM decision_goals WHERE workspace_id = ? AND id = ? AND owner_id = ? AND version = ? AND state = 'archived'
-     AND NOT EXISTS (SELECT 1 FROM decision_goal_bindings WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?)`,
+     AND NOT EXISTS (SELECT 1 FROM decision_goal_bindings WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?)
+     AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE workspace_id = ? AND calendar_id = ?)
+     AND NOT EXISTS (SELECT 1 FROM todos WHERE workspace_id = ? AND list_id = ?)`,
   );
   const detachDecisionsStmt = sql("UPDATE decisions SET goal_id = NULL WHERE workspace_id = ? AND goal_id = ?");
   const insertPartStmt = sql(
@@ -508,7 +578,7 @@ export function sqliteProjects(database: SqliteDatabase): ProjectsRepository {
       insertGoalStmt.run(
         goal.id, goal.workspaceId, goal.title, goal.summary, goal.state, goal.ownerId, goal.deadlineAt,
         goal.primaryDecisionId, goal.archiveSnapshotJson, goal.archivedBy, goal.archivedAt,
-        goal.createdBy, goal.createdAt, goal.updatedAt, goal.version,
+        goal.createdBy, goal.createdAt, goal.updatedAt, goal.version, goal.plan ? JSON.stringify(goal.plan) : null,
       );
       for (const p of participants) {
         insertPartStmt.run(p.workspaceId, p.projectId, p.userId, p.role, p.addedBy, p.addedAt, p.responsibility ?? null);
@@ -537,15 +607,20 @@ export function sqliteProjects(database: SqliteDatabase): ProjectsRepository {
       const nextVersion = currentVer + 1;
       updateGoalStmt.run(
         goal.title, goal.summary, goal.state, goal.deadlineAt, goal.primaryDecisionId,
-        goal.archiveSnapshotJson, goal.archivedBy, goal.archivedAt, goal.updatedAt, nextVersion, goal.ownerId,
+        goal.archiveSnapshotJson, goal.archivedBy, goal.archivedAt, goal.updatedAt, nextVersion, goal.ownerId, goal.plan ? JSON.stringify(goal.plan) : null,
         goal.workspaceId, goal.id,
       );
       return { ...goal, version: nextVersion };
     },
     deleteArchivedGoal: (workspaceId, id, ownerId, version) => {
-      if (!deleteArchivedStmt.run(workspaceId, id, ownerId, version, workspaceId, PROJECT_RESOURCE_TYPE, id).changes) return false;
+      if (!deleteArchivedStmt.run(workspaceId, id, ownerId, version, workspaceId, PROJECT_RESOURCE_TYPE, id,
+        workspaceId, projectScheduleId(id), workspaceId, projectScheduleId(id)).changes) return false;
       detachDecisionsStmt.run(workspaceId, id);
       return true;
+    },
+    suggestionPage: (workspaceId, page) => {
+      const { sql, params } = suggestionQuery("sqlite", workspaceId, page);
+      return (database.prepare(sql).all(...params) as SuggestionRow[]).map(toSuggestion);
     },
     listGoals: (workspaceId, filter) => {
       const params: unknown[] = [workspaceId];
@@ -666,12 +741,12 @@ export function postgresProjects(database: PostgresDatabase): ProjectsRepository
       await on.query(
         `INSERT INTO decision_goals
           (id, workspace_id, title, summary, state, owner_id, deadline_at, primary_decision_id,
-           archive_snapshot_json, archived_by, archived_at, created_by, created_at, updated_at, version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+           archive_snapshot_json, archived_by, archived_at, created_by, created_at, updated_at, version, plan_json)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
         [
           goal.id, goal.workspaceId, goal.title, goal.summary, goal.state, goal.ownerId, goal.deadlineAt,
           goal.primaryDecisionId, goal.archiveSnapshotJson, goal.archivedBy, goal.archivedAt,
-          goal.createdBy, goal.createdAt, goal.updatedAt, goal.version,
+          goal.createdBy, goal.createdAt, goal.updatedAt, goal.version, goal.plan ? JSON.stringify(goal.plan) : null,
         ],
       );
       for (const p of participants) {
@@ -723,28 +798,35 @@ export function postgresProjects(database: PostgresDatabase): ProjectsRepository
         throw new Error(`GOAL_VERSION_CONFLICT:${currentVer}`);
       }
       const nextVersion = currentVer + 1;
-      await on.query(
+      const updated = await on.query(
         `UPDATE decision_goals
          SET title = $1, summary = $2, state = $3, deadline_at = $4, primary_decision_id = $5,
-             archive_snapshot_json = $6, archived_by = $7, archived_at = $8, updated_at = $9, version = $10, owner_id = $11
-         WHERE workspace_id = $12 AND id = $13`,
+             archive_snapshot_json = $6, archived_by = $7, archived_at = $8, updated_at = $9, version = $10, owner_id = $11, plan_json = $12
+         WHERE workspace_id = $13 AND id = $14 AND version = $15`,
         [
           goal.title, goal.summary, goal.state, goal.deadlineAt, goal.primaryDecisionId,
-          goal.archiveSnapshotJson, goal.archivedBy, goal.archivedAt, goal.updatedAt, nextVersion, goal.ownerId,
-          goal.workspaceId, goal.id,
+          goal.archiveSnapshotJson, goal.archivedBy, goal.archivedAt, goal.updatedAt, nextVersion, goal.ownerId, goal.plan ? JSON.stringify(goal.plan) : null,
+          goal.workspaceId, goal.id, currentVer,
         ],
       );
+      if (!updated.rowCount) throw new Error(`GOAL_VERSION_CONFLICT:${nextVersion}`);
       return { ...goal, version: nextVersion };
     },
     deleteArchivedGoal: async (on, workspaceId, id, ownerId, version) => {
       const result = await on.query(
         `DELETE FROM decision_goals WHERE workspace_id = $1 AND id = $2 AND owner_id = $3 AND version = $4 AND state = 'archived'
-         AND NOT EXISTS (SELECT 1 FROM decision_goal_bindings WHERE workspace_id = $1 AND resource_type = $5 AND resource_id = $2)`,
-        [workspaceId, id, ownerId, version, PROJECT_RESOURCE_TYPE],
+         AND NOT EXISTS (SELECT 1 FROM decision_goal_bindings WHERE workspace_id = $1 AND resource_type = $5 AND resource_id = $2)
+         AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE workspace_id = $1 AND calendar_id = $6)
+         AND NOT EXISTS (SELECT 1 FROM todos WHERE workspace_id = $1 AND list_id = $6)`,
+        [workspaceId, id, ownerId, version, PROJECT_RESOURCE_TYPE, projectScheduleId(id)],
       );
       if (!result.rowCount) return false;
       await on.query("UPDATE decisions SET goal_id = NULL WHERE workspace_id = $1 AND goal_id = $2", [workspaceId, id]);
       return true;
+    },
+    suggestionPage: async (on, workspaceId, page) => {
+      const { sql, params } = suggestionQuery("postgres", workspaceId, page);
+      return (await on.query<SuggestionRow>(sql, params)).rows.map(toSuggestion);
     },
     listGoals: async (on, workspaceId, filter) => {
       const params: unknown[] = [workspaceId];

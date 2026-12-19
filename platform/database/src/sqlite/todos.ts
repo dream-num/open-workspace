@@ -34,6 +34,11 @@ export function sqliteTodos(database: SqliteDatabase): TodoRepository {
     putList: (entry) => void putList.run(...todoListValues(entry)),
     removeList: (workspace, id) => { removePeopleOfList.run(workspace, workspace, id); removeTodosOfList.run(workspace, id); removeList.run(workspace, id); },
     owned: (workspace, owner) => rows(owned.all(workspace, owner)),
+    // Keep both lookups indexed. Combining them with OR scans every task in the workspace per batch.
+    itemsAndSteps: (workspace, ids) => ids.length === 0 ? [] : rows(database.prepare(`WITH wanted AS (SELECT value AS id FROM json_each(?))
+      SELECT * FROM todos WHERE workspace_id = ? AND id IN wanted
+      UNION ALL SELECT * FROM todos WHERE workspace_id = ? AND parent_id IN wanted AND id NOT IN wanted`)
+      .all(JSON.stringify(ids), workspace, workspace)),
     inLists: (workspace, ids) => ids.length === 0 ? [] : rows(database.prepare(`SELECT * FROM todos WHERE workspace_id = ? AND list_id IN (${ids.map(() => "?").join(", ")})`).all(workspace, ...ids)),
     involving: (workspace, person) => rows(involving.all(workspace, person)),
     todo: (workspace, id) => { const row = one.get(workspace, id) as TodoRow | undefined; return row && todoRow(row); },

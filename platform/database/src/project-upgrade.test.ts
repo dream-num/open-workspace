@@ -29,6 +29,8 @@ const seed = [
 ];
 
 async function verify(query: (sql: string) => Promise<unknown[]>) {
+  const [original] = await query("SELECT title, plan_json FROM decision_goals WHERE id = 'renewal'");
+  assert.deepEqual({ ...original as object }, { title: "Renewal", plan_json: null });
   const [pin] = await query(`SELECT b.id, b.pinned_revision, m.binding_id FROM decision_goal_bindings b
     LEFT JOIN project_material_versions m ON b.workspace_id = m.workspace_id AND b.id = m.binding_id WHERE b.id = 'pin'`);
   assert.deepEqual({ ...pin as object }, { id: "pin", pinned_revision: "collab:4", binding_id: null });

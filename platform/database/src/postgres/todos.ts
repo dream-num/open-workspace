@@ -37,6 +37,8 @@ function todos(database: PostgresDatabase, reads: string[]) {
       await on.query("DELETE FROM todo_lists WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
     owned: async (on, workspace, owner) => (await on.query<TodoRow>("SELECT * FROM todos WHERE workspace_id = $1 AND owner_id = $2", [workspace, owner])).rows.map(todoRow),
+    itemsAndSteps: async (on, workspace, ids) => ids.length === 0 ? [] : (await on.query<TodoRow>(
+      "SELECT * FROM todos WHERE workspace_id = $1 AND (id = ANY($2::text[]) OR parent_id = ANY($2::text[]))", [workspace, ids])).rows.map(todoRow),
     inLists: async (on, workspace, ids) => ids.length === 0 ? [] : (await on.query<TodoRow>("SELECT * FROM todos WHERE workspace_id = $1 AND list_id = ANY($2::text[])", [workspace, ids])).rows.map(todoRow),
     involving: async (on, workspace, person) => (await on.query<TodoRow>(`SELECT t.* FROM todos t JOIN todo_people p ON p.workspace_id = t.workspace_id AND p.todo_id = t.id
       WHERE t.workspace_id = $1 AND p.person_id = $2`, [workspace, person])).rows.map(todoRow),

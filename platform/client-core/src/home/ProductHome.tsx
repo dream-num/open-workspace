@@ -66,6 +66,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const [drawer, setDrawer] = useState(false);
   const [gallery, setGallery] = useState(false);
   const [templateTab, setTemplateTab] = useState<"general" | "org">("general");
+  const [visibility, setVisibility] = useState<{ kind: string; hidden: Set<string> }>();
   const [orgTemplates, setOrgTemplates] = useState<OrgTemplateSummary[]>([]);
   const [creationPolicy, setCreationPolicy] = useState<CreationPolicy>();
   const [dialog, setDialog] = useState<"picker" | "settings" | "help">();
@@ -84,6 +85,8 @@ export default function ProductHome({ app, files }: AppPageProps) {
 
   useEffect(() => {
     setTemplateTab("general");
+    setGallery(false);
+    setVisibility(undefined);
     setOrgTemplates([]);
     if (!sharingHere()) return;
     let active = true;
@@ -91,6 +94,9 @@ export default function ProductHome({ app, files }: AppPageProps) {
       .then((policy) => { if (active) setCreationPolicy(policy); })
       .catch(() => undefined);
     if (supportsOrgTemplates) {
+      callCapability<{ id: string }[]>("office.template.builtin.hidden", { kind })
+        .then(list => { if (active) setVisibility({ kind, hidden: new Set(list.map(item => item.id)) }); })
+        .catch(error => { if (active) setError(errorText(error)); });
       callCapability<OrgTemplateSummary[]>("office.template.org.list", { kind })
         .then((list) => { if (active) setOrgTemplates(list); })
         .catch(() => undefined);
@@ -167,7 +173,9 @@ export default function ProductHome({ app, files }: AppPageProps) {
     const time = activity(file);
     return time ? formatActivity(time, locale) : "—";
   };
-  const productTemplates = made.templates ?? [];
+  // Keep Blank and recent files available while checking the current gallery's audience.
+  const productTemplates = (made.templates ?? []).filter(entry =>
+    !supportsOrgTemplates || visibility?.kind === kind && !visibility.hidden.has(entry.id));
   const homeLabel = t("workspace.productHome", { name: product });
   const other = nextInterfaceLocale(locale);
 
@@ -266,7 +274,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
             </Popover>
           </div>
           {creationDisabledReason && <p className="ph-policy-note" role="status">{creationDisabledReason}</p>}
-          <TemplateRow key={`${kind}-${templateTab}-${gallery}`} made={made} expanded={gallery}
+          <TemplateRow key={`${kind}-${templateTab}-${gallery}`} made={{ ...made, templates: productTemplates }} expanded={gallery}
             published={templateTab === "org" && supportsOrgTemplates ? orgTemplates : undefined}
             disabledReason={creationDisabledReason} create={create} usePublished={createFromOrgTemplate}/>
         </div>

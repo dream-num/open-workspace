@@ -2,6 +2,7 @@ import { useState } from "react";
 import { TEMPLATE_SCOPES, type OrgTemplateSummary } from "@open-workspace/core/document-management";
 import { describe, templateText, type FileKind } from "../apps";
 import { nounParams, useLocale, useT } from "../i18n";
+import { TemplatePicture } from "../covers";
 import { Miniature } from "../Miniature";
 import { nameFilter } from "../names";
 import { NewMark } from "../shell";
@@ -47,7 +48,9 @@ export function TemplateRow({ made, published, expanded, disabledReason, create,
   const shown = choices.filter(choice => matches([choice.title, choice.detail, choice.template?.description].join(" ")));
   const selected = shown.find(entry => entry.id === preview);
   const choose = (choice: Choice) => choice.template ? usePublished(choice.template) : create(choice.id);
-  const picture = (choice: Choice) => <Miniature kind={kind} templateId={choice.template ? undefined : choice.id} preview={choice.template?.preview}/>;
+  const picture = (choice: Choice) => choice.template
+    ? <TemplatePicture key={choice.id} template={choice.template}/>
+    : <Miniature kind={kind} templateId={choice.id}/>;
 
   return <>
     {expanded && (published?.length ?? choices.length) > 0 && <div className="ph-template-filters">
@@ -87,6 +90,7 @@ export function TemplateRow({ made, published, expanded, disabledReason, create,
     {selected && <Dialog title={selected.title} className="ph-template-dialog" onClose={() => setPreview(undefined)}>
       <p><UserText>{selected.detail}</UserText></p>
       <div className="ph-template-picture" data-frame={made.frame ?? "page"}>{picture(selected)}</div>
+      {selected.template?.preview && <p><UserText>{selected.template.preview}</UserText></p>}
       {selected.template?.description && <p><UserText>{selected.template.description}</UserText></p>}
       <div className="dialog-actions">
         <Button variant="text" onClick={() => setPreview(undefined)}>{t("workspace.close")}</Button>

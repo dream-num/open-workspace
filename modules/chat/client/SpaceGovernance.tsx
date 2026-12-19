@@ -1,6 +1,8 @@
 import type { ConversationView, FlagView, InactiveMemberView } from "@open-workspace/chat-contracts";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
-import { useT } from "@open-workspace/client-core/i18n";
+import { translateParts, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { useCallback, useEffect, useState } from "react";
@@ -25,18 +27,29 @@ export function SpaceGovernance({ conversation, hasHousekeeping, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const load = useCallback(() => {
+  const [revision, setRevision] = useState(0);
+  const load = useCallback(() => setRevision(value => value + 1), []);
+  // Moderation may finish after the manager opens the dialog. Refresh on the
+  // recipient's private notification and read through the manager-only APIs.
+  useLiveEvents(["notifications.notification.created"], event => {
+    const notice = event.data as { app?: string; category?: string };
+    if (notice.app === "chat" && notice.category === "agent") load();
+  }, load);
+  useEffect(() => {
+    let live = true;
     void chatApi.pendingRequests().then((all) => {
+      if (!live) return;
       setRequests(all.filter((req) =>
         (req.kind === "access" && req.action === "join" && req.resource?.type === "chat.conversation" && req.resource.id === conversation.id)
         || (req.kind === "confirmation" && (req.capability === "chat.message.pin" || req.capability === "chat.message.unpin")
           && req.deciders.some((d) => d.kind === "managers" && d.type === "chat.conversation" && d.id === conversation.id))));
-    }, () => setRequests([]));
-    void chatApi.flags(conversation.id).then((found) => setFlags(found.flags), () => setFlags([]));
-    void chatApi.inactive(conversation.id).then(setInactive, () => setInactive({ thresholdDays: 90, proposals: [] }));
-  }, [conversation.id]);
-
-  useEffect(load, [load]);
+    }, () => { if (live) setRequests([]); });
+    void chatApi.flags(conversation.id).then(found => { if (live) setFlags(found.flags); }, () => { if (live) setFlags([]); });
+    void chatApi.inactive(conversation.id).then(found => { if (live) setInactive(found); }, () => {
+      if (live) setInactive({ thresholdDays: 90, proposals: [] });
+    });
+    return () => { live = false; };
+  }, [conversation.id, revision]);
 
   async function act(work: () => Promise<unknown>) {
     setError("");
@@ -61,7 +74,9 @@ export function SpaceGovernance({ conversation, hasHousekeeping, onChanged }: {
         const isJoin = req.kind === "access" && req.action === "join";
         return <li key={req.id} className="ch-governance-item" data-kind={isJoin ? "join" : req.capability}>
           <div className="ch-governance-main">
-            <strong>{isJoin ? t("chat.governance.joinFrom", { name: req.asker.name })
+            <strong>{isJoin ? translateParts("chat.governance.joinFrom", {
+              name: <PersonChip key={req.asker.id} id={req.asker.id} name={req.asker.name} size={22}/>,
+            })
               : req.capability === "chat.message.pin" ? t("chat.governance.pinProposal")
                 : t("chat.governance.unpinProposal")}</strong>
             {req.message && <p className="ch-note">{req.message}</p>}
@@ -106,7 +121,7 @@ export function SpaceGovernance({ conversation, hasHousekeeping, onChanged }: {
       </div>
       {openInactive.length ? <ul className="ch-governance-list">{openInactive.map((entry) => <li key={entry.id} className="ch-governance-item" data-state={entry.state}>
         <div className="ch-governance-main">
-          <strong>{entry.name}</strong>
+          <PersonChip id={entry.user} name={entry.name} size={22}/>
           <small className="ch-note">{t("chat.governance.inactiveFor", { days: entry.inactiveDays })}</small>
         </div>
         <div className="ch-governance-actions">

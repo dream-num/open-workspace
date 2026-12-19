@@ -267,7 +267,16 @@ test("search initialization and discovery spend the same timeout and never publi
 
 test("a fresh catalog and its invocation share one handshake and recheck the grant before sending arguments", async () => {
   const methods: string[] = [];
+  let withdraw = false;
+  let permitted = true;
   const client = createMcpClient({
+    searchGuard: createSearchGuard(Date.now, {
+      remaining: async () => {
+        if (withdraw) permitted = false;
+        return 0;
+      },
+      extend: async () => assert.fail(),
+    }),
     rules: async () => ({ privateNetworks: false, loopback: false }),
     transport: async request => {
       const { method, params, id } = JSON.parse(request.body!);
@@ -285,16 +294,17 @@ test("a fresh catalog and its invocation share one handshake and recheck the gra
       return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id, result }), headers: { "content-type": "application/json" }, truncated: false };
     },
   });
-  const session = await client.open("https://tools.example/mcp", undefined, { traceparent: "test-parent" });
+  const session = await client.open("https://tools.example/mcp", undefined, { traceparent: "test-parent" }, "grant");
   try {
     const [tool] = await session.tools();
     assert.equal(tool.reads, true);
     const result = await session.call(tool.name, { query: "sample" }, async () => { methods.push("grant"); }, { traceparent: "test-parent" });
     assert.equal(result.data, "answer");
     assert.deepEqual(methods, ["initialize", "notifications/initialized", "tools/list", "grant", "tools/call"]);
-    // An earlier grant on this connection cannot authorize a later call.
+    // The grant is withdrawn during the next shared store check.
+    withdraw = true;
     await assert.rejects(session.call(tool.name, { query: "private" }, async () => {
-      throw new WorkspaceError("forbidden", "Access was withdrawn.");
+      if (!permitted) throw new WorkspaceError("forbidden", "Access was withdrawn.");
     }), (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden");
     assert.equal(methods.filter(method => method === "tools/call").length, 1);
   } finally {

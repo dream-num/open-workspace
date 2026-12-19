@@ -109,11 +109,14 @@ export function createSearchGuard(now: () => number, shared?: SharedCooldowns) {
       }
     }
 
-    function wrap(send: OutsideTransport): OutsideTransport {
+    function wrap(send: OutsideTransport, authorize?: () => Promise<void>): OutsideTransport {
       return async request => {
         // Check again before each leg. A different replica can be limited
         // while this session is still negotiating its tool catalog.
         await check();
+        // A grant can change during the shared read. Keep authorization
+        // as the last asynchronous step before the actual transmission.
+        if (authorize) await authorize();
         const budget = remaining();
         counts.search_requests_total++;
         const answer = await send({ ...request, timeoutMs: budget }).catch(error => {

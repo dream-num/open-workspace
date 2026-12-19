@@ -52,7 +52,7 @@ export function fingerprint(tool: Pick<ListedTool, "title" | "description" | "in
  * A fetch over the guarded transport. A GET that asks for a stream of events is answered 405 here: the workspace
  * calls a tool and reads its answer, and never keeps a stream open to a server.
  */
-export function guardedFetch(options: { rules(): Promise<AddressRules>; transport?: OutsideTransport; timeoutMs: number; seen?(status: number): void; authorize?(): Promise<void> }): FetchLike {
+export function guardedFetch(options: { rules(): Promise<AddressRules>; transport?: OutsideTransport; search?: ReturnType<SearchGuard["operation"]>; timeoutMs: number; seen?(status: number): void; authorize?(): Promise<void> }): FetchLike {
   const transport = options.transport ?? send;
   return async (input, init = {}) => {
     const request = typeof input === "string" || input instanceof URL ? undefined : input as unknown as Request;
@@ -67,8 +67,9 @@ export function guardedFetch(options: { rules(): Promise<AddressRules>; transpor
     let answer;
     try {
       const rules = await options.rules();
-      if (authorize) await authorize();
-      answer = await transport({ method: method as OutsideRequest["method"], url, headers, ...(body !== undefined ? { body } : {}), timeoutMs: options.timeoutMs, rules, ...(init.signal ? { signal: init.signal } : {}) });
+      if (authorize && !options.search) await authorize();
+      const dispatch = options.search ? options.search.wrap(transport, authorize) : transport;
+      answer = await dispatch({ method: method as OutsideRequest["method"], url, headers, ...(body !== undefined ? { body } : {}), timeoutMs: options.timeoutMs, rules, ...(init.signal ? { signal: init.signal } : {}) });
     } catch (error) {
       if (error instanceof RetryLater || (authorize && error instanceof WorkspaceError)) throw error;
       throw error instanceof Unreachable ? error : new Unreachable(error instanceof Error ? error.message : String(error));
@@ -126,9 +127,8 @@ export function createMcpClient(options: McpClientOptions) {
     // and invocation. Do not replay a POST on an ambiguous transport error.
     const operation = searchGrant ? guard.operation(searchGrant, timeoutMs) : undefined;
     const budget = () => operation ? { timeout: operation.remaining() } : undefined;
-    const search = operation ? operation.wrap(sendRequest) : sendRequest;
     let refused = 0;
-    const network: Parameters<typeof guardedFetch>[0] = { rules: options.rules, transport: search, timeoutMs, seen: (status) => { if (status === 401 || status === 403) refused = status; } };
+    const network: Parameters<typeof guardedFetch>[0] = { rules: options.rules, transport: sendRequest, search: operation, timeoutMs, seen: (status) => { if (status === 401 || status === 403) refused = status; } };
     const mergedHeaders: Record<string, string> = { ...(extraHeaders ?? {}), ...(presented ? { [presented.header]: presented.value } : {}) };
     const hasHeaders = Object.keys(mergedHeaders).length > 0;
     const transport = new StreamableHTTPClientTransport(new URL(address), {

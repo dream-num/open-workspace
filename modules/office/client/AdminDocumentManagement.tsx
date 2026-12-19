@@ -68,7 +68,9 @@ export default function AdminDocumentManagement() {
         callCapability<HiddenStarter[]>("office.template.builtin.hidden", { managedOnly: true }),
       ]);
       setLibrary(access);
-      setTemplates(list);
+      // Member galleries honor type order. In Admin a new entry belongs on page one,
+      // and editing it later should not move the row to another page.
+      setTemplates([...list].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id)));
       setHidden(removed);
       if (created) setSelectedType(created.id);
     } catch (err) {

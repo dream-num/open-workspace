@@ -198,7 +198,8 @@ test("DOCM-AT-04: an administrator publishes an organization template and a memb
     await hedy.getByLabel("Starter content (optional)").fill("# Launch Brief\nExecutive summary for the upcoming launch.");
     await hedy.getByRole("button", { name: "Publish template" }).click();
     await expect(hedy.getByText("Organization template published.")).toBeVisible();
-    await expect(hedy.getByRole("table", { name: "Organization template gallery" })).toContainText(tplTitle);
+    const gallery = hedy.getByRole("table", { name: "Organization template gallery" });
+    await expect(gallery.getByRole("row").nth(1)).toContainText(tplTitle);
 
     // Step 2: Member opens Docs home page, switches to Organization templates tab, and clicks the published template.
     await visit(grace, "#/doc");

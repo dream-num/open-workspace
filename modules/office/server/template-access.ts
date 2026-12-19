@@ -26,12 +26,12 @@ export function missingTemplate(): never {
 }
 
 /** A request's audience is derived from current membership. Management grants never widen the member gallery. */
-export async function libraryAccess(services: LibraryServices, context: ExecutionContext, management = false) {
+export async function libraryAccess(services: LibraryServices, context: ExecutionContext, management = false, checkDepartments = false) {
   const { workspace, actor } = context;
   const directory = services.memberships();
   const stored = await services.repository.templateTypes(workspace);
   const types = new Map(stored.map(type => [type.id, type]));
-  const departments = stored.some(type => type.scope === "department") || management
+  const departments = checkDepartments || stored.some(type => type.scope === "department") || management
     ? await directory?.listDepartments?.(workspace) ?? [] : [];
   const names = new Map(departments.map(row => [row.id, row.displayPath]));
   const role = originalWorkspaceRole(context);
@@ -85,8 +85,7 @@ export async function libraryAccess(services: LibraryServices, context: Executio
     if ((!type || type.scope !== "deployment") && entry.workspace !== workspace) return false;
     if (manageOnly) return type ? manages(type) : organization;
     if (!member || type?.archived || entry.status !== "published") return false;
-    if (type?.scope !== "department") return true;
-    return !!type.departmentId && names.has(type.departmentId) && memberOf.has(type.departmentId);
+    return !type || receives(type);
   }
   function summary(record: OrgTemplateEntry & { snapshot?: unknown }): OrgTemplateSummary {
     const { workspace: _workspace, snapshot: _snapshot, ...result } = record;
@@ -112,6 +111,10 @@ export async function libraryAccess(services: LibraryServices, context: Executio
     if (!entry || !visible(entry, manageOnly)) return missingTemplate();
     return entry;
   }
+  function receives(type: Pick<LibraryType, "scope" | "departmentId">) {
+    if (type.scope !== "department") return true;
+    return !!type.departmentId && names.has(type.departmentId) && memberOf.has(type.departmentId);
+  }
   function settings(): LibraryManagement {
     return {
       deployment, organization,
@@ -122,5 +125,5 @@ export async function libraryAccess(services: LibraryServices, context: Executio
   function position(entry: OrgTemplateEntry) {
     return typeOf(entry)?.position ?? Number.MAX_SAFE_INTEGER;
   }
-  return { manages, writable, visible, find, settings, summary, position };
+  return { manages, receives, writable, visible, find, settings, summary, position };
 }

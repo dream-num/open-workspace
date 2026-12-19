@@ -5,12 +5,14 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ExecutionContext } from "@open-workspace/core/context";
 import {
   isOrgTemplateKind, officeTemplateEvents, ORG_TEMPLATE_KINDS, TEMPLATE_SCOPES,
-  type OrgTemplateKind, type OrgTemplateStatus, type OrgTemplateSummary,
+  type HiddenStarter, type OrgTemplateKind, type OrgTemplateStatus, type OrgTemplateSummary,
 } from "@open-workspace/core/document-management";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema } from "@open-workspace/core/files";
-import { libraryAccess, templateConflict, type LibraryServices } from "./template-access.ts";
+import { libraryAccess, missingTemplate, templateConflict, type LibraryServices } from "./template-access.ts";
 import { bindTemplateImages, requireSelfContained, templateUpload } from "./template-upload.ts";
+import type { CoverStore } from "./covers/store.ts";
+import type { templateCovers } from "./covers/templates.ts";
 import { typeCapabilities } from "./template-types.ts";
 import { rebindSnapshotUnitId } from "./snapshot-unit.ts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -142,6 +144,8 @@ function cloneSnapshotForFile(kind: OrgTemplateKind, snapshot: unknown, fileId: 
 
 export function orgTemplateCapabilities(options: LibraryServices & {
   documents: Documents;
+  covers?: ReturnType<typeof templateCovers>;
+  coverStore?: CoverStore;
   sites: () => SiteTemplateProvider | undefined;
   labels?: FileLabelsPort;
   collaboration?: Collaboration;
@@ -336,6 +340,92 @@ export function orgTemplateCapabilities(options: LibraryServices & {
   return [
     ...typeCapabilities(options),
     {
+      definition: {
+        ...base, id: "office.template.org.cover", kind: "query", effect: "none", idempotent: true,
+        channels: [...memberChannels], requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "office.template", target: "id" }],
+        description: "Returns one permitted template's rendered first page, or the status while the cover worker prepares it.",
+        input: {
+          type: "object", required: ["id", "version"], additionalProperties: false,
+          properties: {
+            id: { type: "string", minLength: 1, description: "The template id." },
+            version: { type: "integer", minimum: 1, description: "The template version shown in the gallery." },
+            managedOnly: { type: "boolean", description: "Require management rights, including for archived templates." },
+          },
+        },
+        output: {
+          type: "object", required: ["state"], properties: {
+            state: { enum: ["queued", "ready", "unavailable", "failed"] }, image: { type: "string" }, crop: { type: "string" },
+          },
+        },
+      },
+      async run({ id, version, managedOnly }: { id: string; version: number; managedOnly?: boolean }, context: ExecutionContext) {
+        const access = await libraryAccess(options, context, managedOnly);
+        const [entry] = await repository.orgTemplates(context.workspace, { id, includeArchived: managedOnly, includeDeployment: true });
+        if (!entry || entry.version !== version || !access.visible(entry, managedOnly)
+          || (entry.kind === "site" && !managedOnly && !await options.sites()?.enabled(context.workspace))) {
+          return missingTemplate();
+        }
+        return options.covers?.read(entry) ?? { state: "unavailable" };
+      },
+    } as Capability,
+    {
+      definition: {
+        ...base, id: "office.template.builtin.hidden", kind: "query", effect: "none", idempotent: true,
+        channels: [...memberChannels], requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "office.template" }],
+        description: "Lists built-in gallery entries hidden for the caller, or removals an administrator can restore.",
+        input: {
+          type: "object", additionalProperties: false, properties: {
+            managedOnly: { type: "boolean", description: "Return only removals the caller can administer, including their audience." },
+            kind: { enum: [...ORG_TEMPLATE_KINDS], description: "Filter by editor." },
+          },
+        },
+        output: { type: "array", items: {
+          type: "object", required: ["id", "kind"], properties: {
+            id: { type: "string" }, kind: { enum: [...ORG_TEMPLATE_KINDS] },
+            scope: { enum: [...TEMPLATE_SCOPES] }, departmentId: { type: "string" },
+          },
+        } },
+      },
+      async run(input: { managedOnly?: boolean; kind?: OrgTemplateKind }, context: ExecutionContext) {
+        const entries = (await repository.hiddenStarters(context.workspace)).filter(row => !input.kind || row.kind === input.kind);
+        if (!entries.length) return [];
+        const access = await libraryAccess(options, context, !!input.managedOnly, true);
+        if (input.managedOnly) return entries.filter(access.manages);
+        const unique = new Map<string, Pick<HiddenStarter, "id" | "kind">>();
+        for (const row of entries) {
+          if (access.receives(row)) unique.set(`${row.kind}:${row.id}`, { id: row.id, kind: row.kind });
+        }
+        return [...unique.values()];
+      },
+    } as Capability,
+    {
+      definition: {
+        ...adminCommand, id: "office.template.builtin.visibility", idempotent: true, acts: [{ act: "edit", resource: "office.template" }],
+        description: "Remove or restore a built-in template on product home pages for one audience. Existing files are unaffected.",
+        input: {
+          type: "object", required: ["id", "kind", "scope", "hidden"], additionalProperties: false,
+          properties: {
+            id: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._-]+$", description: "Built-in template id." },
+            kind: { enum: [...ORG_TEMPLATE_KINDS], description: "Target editor." },
+            scope: { enum: [...TEMPLATE_SCOPES], description: "Audience affected by this change." },
+            departmentId: { type: "string", minLength: 1, description: "Required only for a department." },
+            hidden: { type: "boolean", description: "True removes the gallery entry. False restores it in this scope." },
+          },
+        },
+        output: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } },
+      },
+      async run(input: HiddenStarter & { hidden: boolean }, context: ExecutionContext) {
+        const { hidden, ...starter } = input;
+        if ((starter.scope === "department") !== !!starter.departmentId) throw new WorkspaceError("invalid_input", "Only department entries need a department.");
+        const access = await libraryAccess(options, context, true);
+        if (!access.manages(starter)) throw new WorkspaceError("forbidden", "You cannot manage templates for that audience.");
+        if (await repository.setStarterHidden(context.workspace, starter, hidden)) {
+          await events?.publish(context, officeTemplateEvents.visibility.type, input, { subject: starter.id });
+        }
+        return { hidden };
+      },
+    } as Capability,
+    {
       definition: listDef,
       run: async (input: {
         kind?: OrgTemplateKind; category?: string; typeId?: string; includeArchived?: boolean; managedOnly?: boolean;
@@ -411,6 +501,7 @@ export function orgTemplateCapabilities(options: LibraryServices & {
           createdAt: now, createdBy: context.actor.id, updatedAt: now, updatedBy: context.actor.id,
         };
         await repository.createOrgTemplate(record);
+        await options.covers?.request(record);
         await events?.publish(context, officeTemplateEvents.changed.type, { id: record.id, kind: record.kind, action: "published", version: 1 }, { subject: record.id });
         return access.summary(record);
       },
@@ -459,6 +550,7 @@ export function orgTemplateCapabilities(options: LibraryServices & {
         }
         const ok = await repository.updateOrgTemplate(next, input.expectedVersion);
         if (!ok) throw new WorkspaceError("conflict", "This template was changed by someone else. Read it again and retry.");
+        await options.covers?.request(next);
         await events?.publish(context, officeTemplateEvents.changed.type, { id: next.id, kind: next.kind, action: "updated", version: next.version }, { subject: next.id });
         return access.summary(next);
       },
@@ -473,6 +565,7 @@ export function orgTemplateCapabilities(options: LibraryServices & {
         if ((current.typeId || expectedVersion !== undefined) && expectedVersion !== current.version) return templateConflict();
         const deleted = await repository.deleteOrgTemplate(current.workspace, id, current.version);
         if (!deleted) return templateConflict();
+        await options.coverStore?.remove(current.workspace, current.id).catch(() => undefined);
         await events?.publish(context, officeTemplateEvents.changed.type, { id, kind: current.kind, action: "deleted", version: current.version }, { subject: id });
         return { id, deleted };
       },

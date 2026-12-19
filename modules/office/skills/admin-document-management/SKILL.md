@@ -58,8 +58,18 @@ Nothing. Brand guidelines and template contents are the organization's own choic
 - Turn off automatic branding by calling `capability:office.branding.defaults.set` with `enabled: false`, or reset individual settings with `capability:admin.setting.change`.
 - Unpublish a template by setting `status: "archived"` with `capability:office.template.org.update`. A deleted template must be published again from its source file.
 
+## Manage built-in entries
+
+- Use `capability:office.template.builtin.hidden` with `managedOnly` to see removals for the audiences this administrator manages.
+- Call `capability:office.template.builtin.visibility` with the catalog id, kind, scope and hidden flag. Include the department id only for a department. A removal affects the product gallery for this audience. Other removals remain in force and existing files are unchanged.
+
 ## Maintain a shared template type
 
 - Read `capability:office.template.type.list` for the types and destinations the current administrator may edit. A department role must carry `office.library.manage`. It grants no branding rights. Only a deployment administrator can share across organizations.
 - Use `capability:office.template.type.create` with a name, kind, scope and, for a department only, its id. The editor and audience cannot change. Use `capability:office.template.type.update` with the current version to rename, reorder, retire or restore a type. Retirement hides published entries without deleting them.
 - Use `managedOnly` and `includeArchived` when listing entries for maintenance. Pass the type id to publish. Confirm the audience and redistribution rights before sharing a file. A replacement takes a readable source file of the same kind, an `upload` containing a portable snapshot from that editor, document `text` or a self-contained Site's `files` including `index.html`. The Sites feature must be enabled to copy Sites. They start as unpublished drafts with no data bindings. Supply the version you read for updates and deletion.
+
+## Inspect an uploaded cover
+
+- Publication and replacement queue the saved version for rendering. The service needs `WORKSPACE_COVERS_URL` and a worker. Use `capability:office.template.org.cover` with the ID and version from the list. Pass `managedOnly` when inspecting an archived entry you manage.
+- A ready result supplies the image and optional crop. A queued result can be checked again with backoff. An unavailable result means rendering is off. For a failed render, check the service and file before replacing the template. A preview failure does not undo a successful upload.

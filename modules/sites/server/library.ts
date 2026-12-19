@@ -3,7 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { callerOf, type Documents, type SiteTemplateProvider } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
-import { HOME_PAGE, SITE_KIND, type SiteFileInput } from "@open-workspace/sites-contracts";
+import { HOME_PAGE, SITE_KIND, siteFileType, type SiteFileInput } from "@open-workspace/sites-contracts";
 import type { SiteAccessService } from "./access.ts";
 import type { Drafts, Limits, SettingsChange } from "./drafts.ts";
 import type { SitesRepository } from "./repository.ts";
@@ -40,6 +40,21 @@ export function sharedSiteTemplates(options: {
 
   return {
     enabled: options.enabled,
+    cover(snapshot) {
+      const { files } = snapshot as Content;
+      const assets: { path: string; type: string; content: string }[] = [];
+      let total = 0;
+      for (const file of files) {
+        if (typeof file.content !== "string") continue;
+        const type = siteFileType(file.path).split(";")[0];
+        if (file.path !== HOME_PAGE && !/^(text\/css|image\/|font\/)/.test(type)) continue;
+        const bytes = Buffer.from(file.content, file.encoding === "base64" ? "base64" : "utf8");
+        if (assets.length >= 512 || total + bytes.length > 16 * 1024 * 1024) continue;
+        total += bytes.length;
+        assets.push({ path: file.path, type, content: bytes.toString("base64") });
+      }
+      return { files: assets };
+    },
     async prepare(context, files) {
       const draft = { files: files.map(({ path, content }) => ({ path, content })) };
       await check(context, draft);

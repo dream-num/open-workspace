@@ -4,6 +4,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayTimeZone } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { Check, ChevronRight, Link as LinkIcon, Plus, X } from "@open-workspace/client-core/ui/icons";
 import type { ProjectMilestone, ProjectPlan, ProjectRecord } from "@open-workspace/core/projects";
 import { calendarDays } from "@open-workspace/intl/time";
@@ -62,10 +63,10 @@ function TaskSelect({ tasks, value, choose, label }: {
   return <label>{label}
     {tasks.size > 50 && <input type="search" aria-label={label + " · " + t("projects.plan.find")}
       value={query} onChange={event => { setQuery(event.target.value); choose(""); }} placeholder={t("projects.plan.find")}/>}
-    <select required value={value} aria-label={label} onChange={event => choose(event.target.value)}>
+    <SelectControl required value={value} aria-label={label} onChange={event => choose(event.target.value)}>
       <option value="">{t("projects.plan.select")} · {available.length}</option>
       {options.map(([id, row]) => <option key={id} value={id}>{row.title}</option>)}
-    </select>
+    </SelectControl>
   </label>;
 }
 
@@ -145,7 +146,7 @@ export function PlanControls({ goal, edit: editGoal, reload, initial, dismiss }:
           (task.overdue || (task.planned && Date.parse(task.planned.endAt) > dates.end(item.date)))));
         return <button type="button" key={item.id} disabled={!edit} onClick={() => setMilestone(item)}
           data-stage={item.done ? "done" : warn ? "risk" : "open"} title={item.title}>
-          {item.done ? <Check size={15}/> : <i/>}
+          {item.done ? <Check size={16}/> : <i/>}
           <span><bdi>{item.title}</bdi><small>
             {displayDate(dates.start(item.date), locale, { month: "short", day: "numeric" })}
             {available.length > 0 && " · " + done + "/" + available.length}

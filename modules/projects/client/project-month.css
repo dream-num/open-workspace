@@ -8,8 +8,8 @@
 }
 .pt-schedule { container-type: inline-size; scroll-margin-block-start: 108px; }
 .pt-schedule:fullscreen { background: var(--pt-base); padding: 20px; overflow: auto; }
-.pt-schedule [data-state="event"], .pm-details [data-state="event"] { --pt-color: #8351bf; }
-.pt-schedule [data-state="done"], .pm-details [data-state="done"] { --pt-color: #128069; }
+.pt-schedule [data-state="event"], .pm-details [data-state="event"] { --pt-color: var(--ow-color-tertiary); }
+.pt-schedule [data-state="done"], .pm-details [data-state="done"] { --pt-color: var(--ow-color-success); }
 .pt-schedule [data-state="late"], .pm-details [data-state="late"] { --pt-color: var(--ow-color-error); }
 .pt-tools, .pt-controls, .pt-switch, .pt-key, .pt-key span, .pt-search { display: flex; align-items: center; gap: 6px; }
 .pt-tools, .pt-controls, .pt-key { flex-wrap: wrap; }
@@ -150,7 +150,7 @@
 .psect .pt-add button.psect-primary:hover { filter: brightness(.92); }
 .pt-schedule .pt-switch { margin: 0; background: var(--pt-soft); border: none; }
 .pt-schedule .pt-switch button { color: var(--pt-muted); padding-inline: 16px; }
-.pt-schedule .pt-switch button[aria-pressed=true] { background: var(--pt-base); color: var(--ow-color-primary); box-shadow: 0 1px 3px #0002; }
+.pt-schedule .pt-switch button[aria-pressed=true] { background: var(--pt-base); color: var(--ow-color-primary); box-shadow: 0 1px 3px color-mix(in srgb, var(--ow-color-scrim) 42%, transparent); }
 .pp-overview { margin-block-end: 14px; }
 .pp-overview summary {
   display: flex; gap: 6px; align-items: center; cursor: pointer; list-style: none; min-height: 38px;

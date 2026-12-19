@@ -126,14 +126,14 @@ export function ComposerMenu(props: Props) {
       const status = row.state === "archived" ? t("copilot.project.archived")
         : row.state === "cancelled" ? t("copilot.project.cancelled") : undefined;
       items.push({ id: row.id, name: row.title, detail: status || owner, hint: [row.title, owner, status].filter(Boolean).join(" · "),
-        icon: <FolderKanban size={17}/>, checked, disabled: !checked && atLimit, pick: () => insert(row.title, row.id) });
+        icon: <FolderKanban size={18}/>, checked, disabled: !checked && atLimit, pick: () => insert(row.title, row.id) });
     }
   } else if (kind === "skill") {
     failed = Boolean(error);
     loading = !failed && !skills;
     for (const skill of skills ?? []) {
       if (!skill.active || ![skill.name, skill.slug, skill.description].some(value => value?.toLocaleLowerCase().includes(filter))) continue;
-      items.push({ id: skill.id, name: skill.name, icon: <SkillIcon size={17}/>,
+      items.push({ id: skill.id, name: skill.name, icon: <SkillIcon size={18}/>,
         checked: prompt.tokens.some(token => token.kind === "skill" && prompt.text.slice(token.start, token.end).trim() === "@" + skill.name),
         pick: () => insert(skill.name) });
     }
@@ -145,7 +145,7 @@ export function ComposerMenu(props: Props) {
       const checked = sources.chosen.has(id);
       if (selectedProjects.length && option.selection.kind === "connection") continue;
       if (!sourceName(option).toLocaleLowerCase().includes(filter) && !option.app?.includes(filter)) continue;
-      items.push({ id, name: option.name, detail: option.detail, icon: <SourceIcon option={option} size={17}/>, checked,
+      items.push({ id, name: option.name, detail: option.detail, icon: <SourceIcon option={option} size={18}/>, checked,
         disabled: !checked && (atLimit || !sources.canAdd(option)), pick: () => {
           if (checked) sources.remove(option.selection);
           else sources.add(option);
@@ -157,7 +157,7 @@ export function ComposerMenu(props: Props) {
 
   function branch(key: Kind, name: string, icon: ReactNode, disabled?: string) {
     return <button type="button" className="cp-menu-item" role="menuitem" aria-haspopup="menu" disabled={!!disabled} title={disabled}
-      onClick={() => setKind(key)}>{icon}<span>{name}</span><ChevronRight size={15}/></button>;
+      onClick={() => setKind(key)}>{icon}<span>{name}</span><ChevronRight size={16}/></button>;
   }
   const files = props.canAttach || props.removeSources;
   return <div ref={root} className="cp-popover-menu cp-composer-menu" role="menu" aria-label={t("copilot.composer.add")}
@@ -165,24 +165,24 @@ export function ComposerMenu(props: Props) {
     {!kind ? <>
       {files && <>
         <button type="button" role="menuitem" className="cp-menu-item" disabled={!props.canAttach} title={props.removeSources}
-          onClick={() => { close(); props.upload(); }}><Paperclip size={17}/><span>{t("copilot.composer.uploadFromComputer")}</span></button>
+          onClick={() => { close(); props.upload(); }}><Paperclip size={18}/><span>{t("copilot.composer.uploadFromComputer")}</span></button>
         <button type="button" role="menuitem" className="cp-menu-item" disabled={!props.canAttach} title={props.removeSources}
-          onClick={() => { close(); props.drive(); }}><FolderOpen size={17}/><span>{t("copilot.composer.addFromDrive")}</span></button>
+          onClick={() => { close(); props.drive(); }}><FolderOpen size={18}/><span>{t("copilot.composer.addFromDrive")}</span></button>
         <hr className="cp-menu-divider"/>
       </>}
-      {projects.available && branch("project", t("copilot.project.group"), <FolderKanban size={17}/>)}
-      {branch("skill", t("copilot.composer.skills"), <SkillIcon size={17}/>, selectedProjects.length ? undefined : props.removeSources)}
-      {props.offerSources && branch("app", t("copilot.composer.apps"), <Layers size={17}/>, props.sourceConflict)}
+      {projects.available && branch("project", t("copilot.project.group"), <FolderKanban size={18}/>)}
+      {branch("skill", t("copilot.composer.skills"), <SkillIcon size={18}/>, selectedProjects.length ? undefined : props.removeSources)}
+      {props.offerSources && branch("app", t("copilot.composer.apps"), <Layers size={18}/>, props.sourceConflict)}
     </> : <>
       <div className="cp-menu-head">
         <button type="button" className="cp-menu-item" aria-label={searching ? heading : undefined}
           onClick={searching ? () => setSearch(undefined) : reset}>
-          <ChevronLeft size={17}/>{!searching && <span>{heading}</span>}
+          <ChevronLeft size={18}/>{!searching && <span>{heading}</span>}
         </button>
         {searching && <input type="search" aria-label={placeholder} placeholder={placeholder} value={search}
           maxLength={240} onChange={event => setSearch(event.target.value)}/>}
         <button type="button" className="cp-icon" aria-label={searching ? t("workspace.close") : placeholder}
-          onClick={() => setSearch(searching ? undefined : "")}>{searching ? <X size={17}/> : <Search size={17}/>}</button>
+          onClick={() => setSearch(searching ? undefined : "")}>{searching ? <X size={18}/> : <Search size={18}/>}</button>
       </div>
       <hr className="cp-menu-divider"/>
       <div className="cp-menu-choices" ref={list} role="group" aria-label={heading}
@@ -190,14 +190,14 @@ export function ComposerMenu(props: Props) {
         {items.map(item => <button type="button" className="cp-menu-item" role="menuitemcheckbox" aria-checked={Boolean(item.checked)}
           key={item.id} title={item.disabled ? t("copilot.project.limit", { count: CONTEXT_MAX_RESOURCES }) : item.hint ?? [item.name, item.detail].filter(Boolean).join(" · ")}
           disabled={item.disabled} onClick={item.pick}>
-          {item.icon}<span>{item.name}</span>{item.detail && <small>{item.detail}</small>}{item.checked && <Check size={15}/>}
+          {item.icon}<span>{item.name}</span>{item.detail && <small>{item.detail}</small>}{item.checked && <Check size={16}/>}
         </button>)}
         {loading && <div role="status">{t("copilot.loading")}</div>}
         {failed && <button className="cp-menu-item" type="button" role="menuitem"
           onClick={kind === "project" ? projects.next : kind === "skill" ? () => void loadSkills(true) : sources.refresh}>{t("workspace.tryAgain")}</button>}
         {!loading && !failed && !items.length && <div role="status">{t(kind === "project" ? "copilot.project.empty" : kind === "skill" ? "copilot.composer.noSkills" : "copilot.source.empty")}</div>}
         {kind === "app" && !filter && <button type="button" role="menuitem" className="cp-menu-item" onClick={() => { close(); props.manage(); }}>
-          <Layers size={17}/><span>{t("copilot.composer.sources")}</span><ChevronRight size={15}/>
+          <Layers size={18}/><span>{t("copilot.composer.sources")}</span><ChevronRight size={16}/>
         </button>}
       </div>
     </>}

@@ -74,7 +74,7 @@ function InstantRoom({ goal, task, people, close }: {
       {error && <p role="alert" className="pp-alert">{error}</p>}
       <div className="dialog-actions">
         {room && error ? <a href={room.href}>{t("projects.plan.roomReady")}</a> :
-          <button type="submit" className="psect-primary" disabled={busy || !title.trim()}><Video size={17}/>
+          <button type="submit" className="psect-primary" disabled={busy || !title.trim()}><Video size={18}/>
             {invitees.length ? t("projects.plan.roomInvite", { count: invitees.length }) : t("projects.plan.startRoom")}
           </button>}
       </div>

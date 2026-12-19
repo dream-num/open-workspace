@@ -104,7 +104,7 @@ test("the decision secretary receives the open decision by reference under the r
   expect(hidden.contentRefs).toEqual([]);
 });
 
-test("BP73: Decisions inbox, no-model notice without empty AI controls, existing records, option versions, Chat menu, structured approval, and outside-agent MCP path", async ({ browser }) => {
+test("BP73: Project records, no-model notice without empty AI controls, existing records, option versions, Chat menu, structured approval, and outside-agent MCP path", async ({ browser }) => {
   const [hedy, ada, grace] = accounts;
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
@@ -124,12 +124,15 @@ test("BP73: Decisions inbox, no-model notice without empty AI controls, existing
   const graceId = graceSession.principal.user.id;
   expect(adaSession.modelsConfigured).toBe(false);
 
-  // 1. Notifications inbox exposes the Decisions navigation tab
+  // 1. Historical records belong to Projects. Notifications has no separate decision inbox.
   await visit(ada, "#/notifications");
-  const inboxDecisionsLink = ada.getByRole("navigation", { name: "Notifications" }).getByRole("link", { name: "Project records", exact: true });
-  await expect(inboxDecisionsLink).toBeVisible();
-  await expect(inboxDecisionsLink).toHaveAttribute("href", "#/projects/records");
-  await inboxDecisionsLink.click();
+  const inbox = ada.getByRole("navigation", { name: "Notifications" });
+  await expect(inbox).toBeVisible();
+  await expect(inbox.locator('a[href="#/projects/records"]')).toHaveCount(0);
+  await visit(ada, "#/projects");
+  const records = ada.getByRole("link", { name: "Approval and outcome records", exact: true });
+  await expect(records).toHaveAttribute("href", "#/projects/records");
+  await records.click();
 
   // 2. Decisions page in model-free mode displays Z.14 notice and ZERO empty AI controls
   const notice = ada.getByTestId("decisions-no-model-notice");

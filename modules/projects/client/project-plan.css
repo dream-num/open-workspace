@@ -16,7 +16,7 @@
 .pp-track button[data-stage] { color: var(--ow-color-on-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; padding: 8px 14px; opacity: 1; }
 .pp-track bdi, .pp-track small { display: block; overflow: hidden; text-overflow: ellipsis; max-width: 210px; white-space: nowrap; }
 .pp-track i, .pt-marker i { width: 10px; height: 10px; background: var(--ow-color-primary); border-radius: 2px; transform: rotate(45deg); }
-.pp-track [data-stage=done] svg, .pt-saved { color: #128069; }
+.pp-track [data-stage=done] svg, .pt-saved { color: var(--ow-color-success); }
 .pp-track [data-stage=risk] i { background: var(--ow-color-error); }
 .pp-alert, .pp-summary .pp-alert, .pp-track [data-stage=risk] small, .pt-name small[data-warning=true] { color: var(--ow-color-error); }
 .pp-choices { overflow: auto; max-height: 28dvh; }
@@ -28,7 +28,7 @@
 .pt-links [data-conflict=true] { stroke: var(--ow-color-error); }
 .pt-marker { border-left: 1px dashed var(--ow-color-primary); }
 .pt-marker i { display: block; margin: 3px 0 0 -5px; }
-.pt-marker[data-done=true] i { background: #128069; }
+.pt-marker[data-done=true] i { background: var(--ow-color-success); }
 .pt-bar[data-edit=true], .pt-point[data-edit=true] { cursor: grab; touch-action: none; user-select: none; }
 .pt-bar[data-edit=true]:hover, .pt-line [data-drag=true] { outline: 2px solid var(--pt-color); outline-offset: 2px; }
 .pt-line [data-drag=true] { cursor: grabbing; z-index: 1; }
@@ -113,10 +113,10 @@
 .pt-agenda .pt-track > div { display: flex; align-items: center; justify-content: center; min-width: 0; }
 .pt-agenda .pt-track button, .pt-line .pt-meeting-pin {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px; cursor: pointer;
-  border-radius: 7px; border: none; color: #126358; background: #d8f3ec; padding: 0;
+  border-radius: 7px; border: none; color: var(--ow-color-on-success-container); background: var(--ow-color-success-container); padding: 0;
 }
 .pt-agenda .pt-track button { height: 26px; width: calc(100% - 4px); min-width: 0; font-size: 12px; }
-.pt-agenda .pt-track button:hover, .pt-meeting-pin:hover { box-shadow: 0 0 0 1px #148575; }
+.pt-agenda .pt-track button:hover, .pt-meeting-pin:hover { box-shadow: 0 0 0 1px var(--ow-color-success); }
 .pt-agenda svg { flex: none; }
 .pt-agenda bdi, .pt-related bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pt-agenda [data-group=true]:is([data-zoom="0"], [data-zoom="1"]) svg { display: none; }
@@ -134,7 +134,7 @@
 .pt-composer .pt-related button { display: flex; align-items: center; gap: 10px; border-radius: 10px; padding: 10px; text-align: start; background: var(--ow-color-surface-container-low); font-size: 13px; }
 .pt-composer .pt-related button:hover { background: var(--ow-color-primary-container); }
 .pt-related button bdi { flex: 1; }
-.pt-related svg { color: #148575; }
+.pt-related svg { color: var(--ow-color-success); }
 .pt-discussions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; min-width: 0; }
 .pt-discussions .pt-more-meetings { padding-inline: 8px; gap: 2px; font-size: 13px; }
 .pt-more-meetings[aria-expanded=true] svg { transform: rotate(180deg); }

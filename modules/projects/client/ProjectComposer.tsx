@@ -127,7 +127,7 @@ export function ProjectComposer({ draft, goal, busy, problem, close, create }: {
       {created && !busy && <p>{t("projects.plan.created")}</p>}
       {problem && <p role="alert">{problem}</p>}
       <div className="psect-header pt-submit">
-        <small><CalendarDays size={15}/><bdi>{goal.title}</bdi> · {zone}</small>
+        <small><CalendarDays size={16}/><bdi>{goal.title}</bdi> · {zone}</small>
         <button className="psect-primary" disabled={busy || !name || invalid || invalidExtras(extras)}>{created ? t("projects.save") : submit}</button>
       </div>
     </form>

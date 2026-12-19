@@ -80,7 +80,7 @@ function Evidence({ group, projects, since, related, jump }: {
             {path.personId ? <PersonChip id={path.personId} name={path.title} size={20} embedded defer/> : <bdi>{path.title}</bdi>}
           </button>
           {edge.quote && <q>{edge.quote}</q>}
-          <a href={edge.evidence} title={t("projects.graph.evidence")} aria-label={t("projects.graph.evidence")}><LinkIcon size={15}/></a>
+          <a href={edge.evidence} title={t("projects.graph.evidence")} aria-label={t("projects.graph.evidence")}><LinkIcon size={16}/></a>
         </div>)}
         {limit < related.length && <button type="button" onClick={() => setLimit(n => n + 30)}>{t("projects.graph.next")}</button>}
       </div>
@@ -94,7 +94,7 @@ function Evidence({ group, projects, since, related, jump }: {
       {row.note && <p>{row.note}</p>}
       {row.start !== undefined && <span>{date(row.start)}{row.end !== undefined && " – " + date(row.end)}</span>}
       <small>{t("projects.graph.date", { when: date(Date.parse(row.added)) })}</small>
-      <a href={row.href}>{t("projects.graph.open")}<ChevronRight size={15}/></a>
+      <a href={row.href}>{t("projects.graph.open")}<ChevronRight size={16}/></a>
     </div>)}
     {configured && <button type="button" className="pg-ask" onClick={() => ask(projects, [
       t("projects.graph.why", { title: item.title }), since ? t("projects.graph.since", { when: date(since) }) : "",
@@ -252,9 +252,9 @@ export function ProjectGraph({ goal, refresh }: { goal: ProjectRecord; refresh()
   return <section className="pg" aria-label={t("projects.nav.graph")}>
     <div className="pg-bar">
       {!other ? <button type="button" className="pg-discover" aria-expanded={discover} onClick={() => setDiscover(!discover)}>
-        <Search size={17}/>{t("projects.graph.discover")}</button> : <>
+        <Search size={18}/>{t("projects.graph.discover")}</button> : <>
         {data?.projects.map(project => <span key={project.id} className="pg-tag">@{project.title}</span>)}
-        <button type="button" onClick={() => compare("")}><X size={15}/>{t("projects.graph.remove")}</button>
+        <button type="button" onClick={() => compare("")}><X size={16}/>{t("projects.graph.remove")}</button>
       </>}
       <div className="pg-toggle">{[false, true].map(value => <button type="button" key={String(value)} aria-pressed={list === value}
         onClick={() => { setList(value); setUnavailable(false); setPage(Math.max(0, Math.floor(groups.indexOf(focus) / size))); }}>
@@ -272,7 +272,7 @@ export function ProjectGraph({ goal, refresh }: { goal: ProjectRecord; refresh()
         <option value="30">{t("projects.graph.month")}</option>
       </SelectControl>
       {other && <button type="button" aria-pressed={common} onClick={() => { setCommon(!common); setPage(0); }}>
-        {common && <Check size={15}/>}{t("projects.graph.common")}</button>}
+        {common && <Check size={16}/>}{t("projects.graph.common")}</button>}
       {(matches.length > 6 || query || dense) && <label className="pg-search">
         <Search size={16}/><input type="search" value={query} placeholder={t("projects.graph.search")} aria-label={t("projects.graph.search")}
           onChange={event => { setQuery(event.target.value); setPage(0); }}/>
@@ -339,7 +339,7 @@ export function ProjectGraph({ goal, refresh }: { goal: ProjectRecord; refresh()
               style={list ? undefined : { left: positions[index].x + "%", top: positions[index].y + "%" }}
               data-muted={!list && mode === "focus" && focus !== group && !related.some(row => row.path.key === item.key)}
               aria-pressed={focus === group} onClick={() => choose(item.key)}>
-              {item.personId ? <PersonChip id={item.personId} name={item.title} size={34} avatarOnly embedded defer/> : <i><Icon size={19}/></i>}
+              {item.personId ? <PersonChip id={item.personId} name={item.title} size={34} avatarOnly embedded defer/> : <i><Icon size={20}/></i>}
               <span><small>{t(`projects.graph.${item.category}`)}{(other || list) && " · " + (group.shared ? t("projects.graph.both") : item.project.title)}</small>
                 <strong title={item.title}>{item.title}</strong></span>
               {list && <ChevronRight size={16}/>}

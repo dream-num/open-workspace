@@ -250,8 +250,8 @@ function Controls({ groups, selected, choose, fallback, filter, lines, mode, bun
     return () => { sigma.off("afterRender", draw); };
   }, [sigma, groups, selected, visible, bundles, mode, t]);
   return <div className="pg-camera">
-    <button type="button" title={t("projects.graph.zoomIn")} onClick={() => camera.zoomIn()}><ZoomIn size={19}/></button>
-    <button type="button" title={t("projects.graph.zoomOut")} onClick={() => camera.zoomOut()}><ZoomOut size={19}/></button>
+    <button type="button" title={t("projects.graph.zoomIn")} onClick={() => camera.zoomIn()}><ZoomIn size={20}/></button>
+    <button type="button" title={t("projects.graph.zoomOut")} onClick={() => camera.zoomOut()}><ZoomOut size={20}/></button>
     <button type="button" title={t("projects.graph.reset")} onClick={() => camera.reset()}><RotateCcw size={18}/></button>
     {document.fullscreenEnabled && <button type="button" title={t(expanded ? "projects.graph.collapse" : "projects.graph.expand")}
       onClick={() => {

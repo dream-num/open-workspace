@@ -274,7 +274,7 @@ function Gantt({ track, mark: openMark, compare, reload, items, month, zoom, dea
             return <div key={day.date} data-off={day.off} data-week={day.border}>
               {entries && <button type="button" title={label} aria-label={label} data-group={entries.length > 1} data-zoom={zoom}
                 onClick={() => entries.length > 1 ? setGroup(index) : adjust(entries[0])}>
-                <Icon size={15}/>{entries.length > 1 ? <span>{entries.length}</span> : zoom >= 2 && <bdi>{entries[0].title}</bdi>}
+                <Icon size={16}/>{entries.length > 1 ? <span>{entries.length}</span> : zoom >= 2 && <bdi>{entries[0].title}</bdi>}
               </button>}
             </div>;
           })}</div>
@@ -320,7 +320,7 @@ function Gantt({ track, mark: openMark, compare, reload, items, month, zoom, dea
               onPointerDownCapture={() => { moved.current = false; }}
               title={[title, detail, warning].filter(Boolean).join(" · ")} style={{ top: (visible.start + i) * rowHeight, height: rowHeight }}>
               <div className="pt-name">
-                {item.assigneeId ? <PersonChip className="prj-avatar" id={item.assigneeId} name={item.assignee} size={22}/> : <Icon size={17}/>}
+                {item.assigneeId ? <PersonChip className="prj-avatar" id={item.assigneeId} name={item.assignee} size={22}/> : <Icon size={18}/>}
                 <div role="button" tabIndex={0} onKeyDown={event => {
                   if (event.key === "Enter" || event.key === " ") { event.preventDefault(); adjust(item); }
                 }}><bdi>{title}</bdi><small className="pt-detail" data-warning={schedule.conflicts.has(item.id)}>{warning || detail}</small>
@@ -331,7 +331,7 @@ function Gantt({ track, mark: openMark, compare, reload, items, month, zoom, dea
                 {track && Array.from(agenda.pins.get(item.id) ?? [], ([day, event]) =>
                   <button className="pt-meeting-pin" type="button" key={day} title={event.title} aria-label={event.title}
                     style={{ left: (day + 0.5) * 100 / length + "%" }}
-                    onClick={click => { click.stopPropagation(); adjust(event); }}><Video size={13}/></button>)}
+                    onClick={click => { click.stopPropagation(); adjust(event); }}><Video size={14}/></button>)}
                 {[current, baseline].map((span, layer) => {
                   if (!span) return null;
                   const planned = layer === 1;
@@ -408,7 +408,7 @@ function Gantt({ track, mark: openMark, compare, reload, items, month, zoom, dea
     {group !== undefined && <Dialog className="psect-dialog pt-composer" title={date(days[group].start)} onClose={() => setGroup(undefined)}>
       <div className="pt-related">{agenda.buckets.get(group)?.map(item => <button type="button" key={item.id + "/" + item.start}
         onClick={() => { setGroup(undefined); adjust(item); }}>
-        {hasRoom(item) ? <Video size={17}/> : <CalendarDays size={17}/>}<bdi>{item.title}</bdi>{!item.allDay && detailed(item.start!)}
+        {hasRoom(item) ? <Video size={18}/> : <CalendarDays size={18}/>}<bdi>{item.title}</bdi>{!item.allDay && detailed(item.start!)}
       </button>)}</div>
     </Dialog>}
     {!rows.length && !agenda.buckets.size && <p className="pt-empty">{t("projects.plan.inMonth")}</p>}
@@ -456,7 +456,7 @@ function ScheduleList({ items, edit, open, filtered }: {
         <a href={item.href} title={item.title} onClick={event => {
           if (!event.metaKey && !event.ctrlKey && !event.shiftKey) { event.preventDefault(); open(item); }
         }}>
-          {state === "event" ? hasRoom(item) ? <Video size={17}/> : <CalendarDays size={17}/> : state === "done" ? <Check size={17}/> : <ListChecks size={17}/>}
+          {state === "event" ? hasRoom(item) ? <Video size={18}/> : <CalendarDays size={18}/> : state === "done" ? <Check size={18}/> : <ListChecks size={18}/>}
           <bdi>{item.title}</bdi>
         </a>
         {item.assigneeId ? <PersonChip id={item.assigneeId} name={item.assignee} size={24}/> : <bdi>{item.assignee || "—"}</bdi>}
@@ -548,22 +548,22 @@ export function ProjectSchedule({ rows, month, deadline, offset, change, goal, r
     {view === "gantt" && <div className="pt-tools">
       <div className="pt-controls">
         <button type="button" className="pt-today" onClick={() => { change(0); setFocusToday(value => value + 1); }}>{t("projects.month.today")}</button>
-        <button type="button" aria-label={t("projects.month.previous")} onClick={() => change(offset - 1)}><ChevronLeft size={19}/></button>
-        <button type="button" aria-label={t("projects.month.next")} onClick={() => change(offset + 1)}><ChevronRight size={19}/></button>
+        <button type="button" aria-label={t("projects.month.previous")} onClick={() => change(offset - 1)}><ChevronLeft size={20}/></button>
+        <button type="button" aria-label={t("projects.month.next")} onClick={() => change(offset + 1)}><ChevronRight size={20}/></button>
         <strong aria-live="polite">{heading}</strong>
       </div>
       <div className="pt-controls">
         <button type="button" className="pt-compare" aria-pressed={track} onClick={() => setTrack(!track)}>
-          <CalendarDays size={15}/>{t("projects.plan.track")}</button>
+          <CalendarDays size={16}/>{t("projects.plan.track")}</button>
         {!!unscheduled.length && <button type="button" className="pt-undated" onClick={() => { setQuery(""); setFilter(""); setView("list"); }}>
           {t("projects.plan.unscheduled")} · {displayNumber(unscheduled.length)}</button>}
         <button type="button" className="pt-compare" aria-pressed={compare} onClick={() => setCompare(!compare)}>
-          {compare && <Check size={15}/>}{t("projects.plan.compare")}</button>
+          {compare && <Check size={16}/>}{t("projects.plan.compare")}</button>
         <button type="button" title={t("projects.plan.zoomOut")} disabled={!zoom} onClick={() => setZoom(n => n - 1)}><ZoomOut size={18}/></button>
         <button type="button" title={t("projects.plan.zoomIn")} disabled={zoom === columnWidths.length - 1} onClick={() => setZoom(n => n + 1)}><ZoomIn size={18}/></button>
         {document.fullscreenEnabled && <button type="button" title={t(expanded ? "projects.plan.collapse" : "projects.plan.expand")}
           onClick={() => expanded ? void document.exitFullscreen() : void host.current?.requestFullscreen().catch(() => undefined)}>
-          {expanded ? <Minimize size={17}/> : <Maximize size={17}/>}</button>}
+          {expanded ? <Minimize size={18}/> : <Maximize size={18}/>}</button>}
       </div>
     </div>}
     {view === "list" ? <ScheduleList key={JSON.stringify([query, filter])} items={items}

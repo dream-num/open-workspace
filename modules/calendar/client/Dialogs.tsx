@@ -294,7 +294,7 @@ export function EventDetails({ canAddMeet, featured, toggleFeatured, occurrence,
     </div>
     {occurrence.recurring && occurrence.canEdit && calendar?.owner.id === me && <OccurrenceConflictActions key={occurrence.id} occurrence={occurrence} zone={zone} saved={onDeleted}/>}
     {event && occurrence.canEdit && canAddMeet && !event.attachments.some(link => link.type === appointmentMeetingType) &&
-      <button type="button" className="cal-text-button cal-invite-group" onClick={() => onEdit(event, true)}><Video size={17}/>{t("calendar.meet.add")}</button>}
+      <button type="button" className="cal-text-button cal-invite-group" onClick={() => onEdit(event, true)}><Video size={18}/>{t("calendar.meet.add")}</button>}
     {event && toggleFeatured && <button type="button" className="cal-text-button cal-invite-group" aria-pressed={featured}
       onClick={() => toggleFeatured(event.id)}>{t(featured ? "calendar.project.unpin" : "calendar.project.pin")}</button>}
     <ScheduleHistory changes={event?.scheduleChanges}/>

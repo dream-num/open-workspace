@@ -129,12 +129,14 @@ test("the overview reads and posts in a linked space, respects removal and never
 
 test("the overview counts a calendar event only once and keeps project actions in view on a phone", async ({ page, request }) => {
   const project = await tool(request, "projects_project_create", { title: "Partner schedule review" });
+  // The overview shows only three upcoming events. Keep earlier runs off this calendar.
+  const calendar = await tool(request, "calendar_calendar_create", { name: "Partner reviews", timeZone: "UTC" });
   const title = "Confirm next steps " + Date.now();
   const now = Date.now();
   const event = await tool(request, "calendar_event_create", {
-    title, time: { kind: "instant", start: instant(now + 60000), end: instant(now + 3600000) },
+    calendar: calendar.id, title, time: { kind: "instant", start: instant(now + 60000), end: instant(now + 3600000) },
   });
-  expect(event.calendar).toBeTruthy();
+  expect(event.calendar).toBe(calendar.id);
   for (const [type, id] of [["calendar.event", event.id], ["calendar.calendar", event.calendar]]) {
     await tool(request, "projects_project_bind", {
       projectId: project.id, resource: { workspace: project.workspaceId, type, id }, bindingRole: "supporting",

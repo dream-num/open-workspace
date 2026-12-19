@@ -396,18 +396,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await toolCalls()).map(call => call.user), ["ada", "bob"]);
   });
 
-  test(`${engine}: X9 a member removed from the selected audience during the tool handshake sends no CRM query`, async context => {
+  test(`${engine}: X9 a member removed from the selected audience during the fresh MCP catalog check sends no CRM query`, async context => {
     const w = await workspace(context, engine);
     const connector = await w.addSales();
     await w.signIn(w.ada, connector.id, "ada", "page");
     const [account] = await w.ok<{ connection: string; authorization: string }[]>("automation.connection.operations", { forQuestion: true }, w.ada);
     const source = { kind: "connection", connector: connector.id, connection: account.connection, authorization: account.authorization };
     await script([{ toolCalls: [{ name: "sales_cloud__get_opportunity", arguments: { id: "op-1" } }] }, { text: "Finished." }]);
-    // The first handshake obtains the current tool catalog. Hold the second, which precedes the actual read.
-    await stub("/stub/catalog-gate", { user: "ada", method: "initialize", skip: 1 });
+    // The catalog and dispatch share a session. Revoke access at the last provider round trip before the read.
+    await stub("/stub/catalog-gate", { user: "ada", method: "tools/list" });
     const run = await w.ok<{ id: string }>("copilot.run.start", { prompt: "Read the opportunity", sourceSelection: [source] }, w.ada);
     try {
-      await until(() => stub<{ waiting: boolean }>("/stub/catalog-gate"), gate => gate.waiting, "the tool handshake reached the provider");
+      await until(() => stub<{ waiting: boolean }>("/stub/catalog-gate"), gate => gate.waiting, "the fresh catalog request reached the provider");
       await w.ok("organization.group.remove", { id: w.salesGroup, kind: "user", member: "ada" }, w.hedy);
     } finally { await stub("/stub/catalog-gate", {}); }
     const ended = await until(() => w.ok<{ run: PersonalRun }>("copilot.run.read", { id: run.id }, w.ada),

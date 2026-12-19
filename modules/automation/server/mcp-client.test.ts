@@ -157,6 +157,11 @@ test("a fresh catalog and its invocation share one handshake and recheck the gra
     const result = await session.call(tool.name, { query: "sample" }, async () => { methods.push("grant"); }, { traceparent: "test-parent" });
     assert.equal(result.data, "answer");
     assert.deepEqual(methods, ["initialize", "notifications/initialized", "tools/list", "grant", "tools/call"]);
+    // An earlier grant on this connection cannot authorize a later call.
+    await assert.rejects(session.call(tool.name, { query: "private" }, async () => {
+      throw new WorkspaceError("forbidden", "Access was withdrawn.");
+    }), (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden");
+    assert.equal(methods.filter(method => method === "tools/call").length, 1);
   } finally {
     await session.close();
   }

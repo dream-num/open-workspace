@@ -9,15 +9,16 @@ import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import {
   AlignLeft, CalendarDays, Check, ChevronDown, ChevronRight, Clock3,
-  EllipsisVertical, GripVertical, Link, ListChecks, Pencil, Plus, Repeat, Star, StarFilled, Trash2, Users, X,
+  EllipsisVertical, Flag, GripVertical, ListChecks, Pencil, Plus, Repeat, Star, StarFilled, Trash2, X,
 } from "@open-workspace/client-core/ui/icons";
 import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { spaceIdOfTodoList } from "@open-workspace/core/space-todos";
 import { addDays, createTimeService, dateOf } from "@open-workspace/intl/time";
-import { dateText, timeText } from "./format";
+import { dateText, timeRangeText, timeText } from "./format";
 import { PersonalTaskRules } from "./PersonalTaskRules";
 import { positionBetween } from "./tasks-layout";
+import { TodoSourceLink } from "./TodoSourceLink";
 import { TodoPanel, type TodoDraft } from "./TodoPanel";
 import { dueInput, todosApi, type Todo, type TodoList, type TodoView } from "./todos";
 
@@ -201,7 +202,7 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
   };
   // My Tasks also shows the caller's space work. Both rows act on the same record.
   const inList = (todo: Todo, list: TodoList) => todo.list === list.id
-    || (list.primary && list.owner.id === me && todo.owner.id === me && Boolean(spaceIdOfTodoList(todo.list)));
+    || (list.primary && list.owner.id === me && (todo.owner.id === me || todo.following === true) && Boolean(spaceIdOfTodoList(todo.list)));
   const counts = (list: TodoList) => top.filter((todo) => inList(todo, list) && todo.state === "open").length;
   const toggle = (id: string) => {
     const next = new Set(hidden);
@@ -321,10 +322,19 @@ export function useTasksView({ active, me, zone, item, list, anchor, passage, on
   return { sidebar, sidebarAction, content };
 }
 
+/** The original Chat text and permalink stay in Details. Do not repeat either under the same title. */
+function notesPreview(todo: Todo) {
+  if (todo.source?.type !== "chat.conversation" || !todo.notes) return todo.notes;
+  const first = todo.notes.split("\n\n", 1)[0].trim();
+  const text = first.replace(/\s+/g, " ");
+  if (/^(?:https?:\/\/[^/]+)?\/#\/chat\//.test(first) || text === todo.title || (todo.title.length === 120 && text.startsWith(todo.title))) return undefined;
+  return first;
+}
+
 /** The chips under a to-do's title: when it is due (overdue in red), when it is planned, its repetition, its steps, its people and its source. */
 export function TodoChips({ todo, zone, today, me, spaceName, onClearDue }: {
   spaceName?: string;
-  todo: Todo; zone: TimeZoneId; today: PlainDate; me?: string; onClearDue?: () => void;
+  todo: Todo; zone: TimeZoneId; today: PlainDate; me: string; onClearDue?: () => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -333,24 +343,26 @@ export function TodoChips({ todo, zone, today, me, spaceName, onClearDue }: {
   const due = todo.due && (todo.due.at
     ? t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.due.at, zone))), time: timeText(todo.due.at, zone, locale) })
     : dayWord(todo.due.date));
-  const space = spaceIdOfTodoList(todo.list);
+  const planned = todo.planned && t("calendar.tasks.dayAndTime", {
+    day: dayWord(dateOf(time.toLocal(todo.planned.startAt, zone))),
+    time: timeRangeText(todo.planned.startAt, todo.planned.endAt, zone, locale),
+  });
   return <span className="cal-chips">
+    <TodoSourceLink todo={todo} spaceName={spaceName} me={me}/>
     {todo.acceptedInMeeting && <span className="cal-date-chip cal-accepted-chip" data-testid="accepted-in-meeting">{t("calendar.tasks.acceptedInMeeting")}</span>}
     {me && todo.owner.id !== me && todo.owner.name && <span className="cal-date-chip"><PersonChip id={todo.owner.id} name={todo.owner.name} size={22}/></span>}
     {due && <span className={`cal-date-chip ${todo.overdue ? "overdue" : ""}`} aria-label={t(todo.overdue ? "calendar.tasks.overdueOn" : "calendar.tasks.dueOn", { when: due })}>
-      <Clock3 size={14} aria-hidden/>
-      <span>{due}</span>
+      <Flag size={14} aria-hidden/>
+      <span>{t("calendar.tasks.dueOn", { when: due })}</span>
       {onClearDue && <button type="button" className="cal-chip-clear" aria-label={t("calendar.tasks.clearDue")} title={t("calendar.tasks.clearDue")}
         onClick={(event) => { event.stopPropagation(); onClearDue(); }}><X size={14}/></button>}
     </span>}
-    {todo.planned && <span className={`cal-date-chip planned ${todo.planned.afterDue ? "overdue" : ""}`} aria-label={t("calendar.tasks.plannedAt", { when: t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.planned.startAt, zone))), time: timeText(todo.planned.startAt, zone, locale) }) })}>
-      <ListChecks size={14} aria-hidden/>{t("calendar.tasks.dayAndTime", { day: dayWord(dateOf(time.toLocal(todo.planned.startAt, zone))), time: timeText(todo.planned.startAt, zone, locale) })}</span>}
+    {planned && <span className={`cal-date-chip planned ${todo.planned?.afterDue ? "overdue" : ""}`} aria-label={t("calendar.tasks.plannedAt", { when: planned })}>
+      <Clock3 size={14} aria-hidden/><span title={planned}>{planned}</span></span>}
     {todo.repeat && <span className="cal-chip-icon" title={t("calendar.repeats")} aria-label={t("calendar.repeats")}><Repeat size={14}/></span>}
     {todo.steps.total > 0 && <span className="cal-steps-count" aria-label={t("calendar.tasks.stepsDone", { done: todo.steps.done, total: todo.steps.total })}>{todo.steps.done}/{todo.steps.total}</span>}
     {todo.related.length > 0 && <span className="cal-faces" aria-label={t("calendar.tasks.relatedCount", { count: todo.related.length })}>
       {todo.related.slice(0, 3).map((person) => <PersonChip key={person.id} id={person.id} name={person.name} size={20} avatarOnly/>)}</span>}
-    {space && spaceName && <a href={`#/chat/c/${encodeURIComponent(space)}`} className="cal-date-chip" title={spaceName} aria-label={spaceName}><Users size={16}/></a>}
-    {todo.source && <span className="cal-chip-icon" aria-label={todo.source.available ? t("calendar.tasks.hasSource") : t("calendar.tasks.sourceUnavailable")}><Link size={14}/></span>}
   </span>;
 }
 
@@ -523,6 +535,7 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
     const linked = list?.primary && todo.list !== list.id;
     const reorderable = !step && writable && todo.state !== "done" && !!list && !linked && sortMode === "order";
     const dueDay = todo.due?.date;
+    const preview = notesPreview(todo);
     return <li key={todo.id}
       data-task-id={todo.id}
       data-anchor-highlight={!linked && highlightedTaskId === todo.id ? "true" : undefined}
@@ -555,7 +568,7 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
         <span className="cal-todo-main">
           <button type="button" className="cal-todo-open" onClick={() => onOpen(todo)} onKeyDown={reorderable ? keys(todo, index) : undefined}
             aria-keyshortcuts={reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined}>{todo.title}</button>
-          {todo.notes && <span className="cal-todo-notes-preview">{todo.notes}</span>}
+          {preview && <span className="cal-todo-notes-preview">{preview}</span>}
           <TodoChips todo={todo} zone={zone} today={today} me={me} spaceName={allLists.find((entry) => entry.id === todo.list)?.title}
             onClearDue={todo.access !== "read" && dueDay ? () => void todosApi.update(todo.id, { due: null, expectedVersion: todo.version }).then(() => onChanged(t("calendar.tasks.dueMoved"), true), onFail) : undefined}/>
         </span>
@@ -589,6 +602,12 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
                 </button>
               ))}
             </>}
+            {linked && todo.following && todo.owner.id !== me && <button type="button" role="menuitem" onClick={() => {
+              setTaskMenuId(undefined);
+              void todosApi.unfollow(todo.id).then(() => onChanged(t("calendar.tasks.removedFromMine"), true), onFail);
+            }}>
+              <X size={16} aria-hidden/><span>{t("calendar.tasks.removeFromMine")}</span>
+            </button>}
             {todo.access === "manage" && <>
               <div className="cal-menu-sep" role="separator"/>
               <button type="button" role="menuitem" className="destructive" onClick={() => {
@@ -659,7 +678,7 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
 
     {list && writable && (
       <button type="button" className={`cal-add-task ${adding ? "active" : ""}`} onClick={() => { setAdding(true); window.setTimeout(() => addTitleRef.current?.focus(), 0); }}>
-        {t("calendar.tasks.addTask")}
+        <Plus size={20} aria-hidden/>{t("calendar.tasks.addTask")}
       </button>
     )}
 

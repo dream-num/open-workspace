@@ -1,5 +1,6 @@
 import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
+import { spaceIdOfTodoList } from "@open-workspace/core/space-todos";
 import { scheduleProjectId } from "@open-workspace/core/projects";
 import { addDays, daysBetween } from "@open-workspace/intl/time";
 import { ScheduleHistory } from "./ScheduleHistory";
@@ -10,7 +11,7 @@ import { mentionMade } from "@open-workspace/client-core/people/MentionNotice";
 import { PeoplePicker, useMentions } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { Modal } from "@open-workspace/client-core/shell";
-import { AlignLeft, ArrowDown, ArrowUp, AtSign, CalendarDays, Clock3, Link, ListChecks, Lock, Repeat, Star, StarFilled, Trash2, UserPlus, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AlignLeft, ArrowDown, ArrowUp, AtSign, CalendarDays, Clock3, ListChecks, Lock, Repeat, Star, StarFilled, Trash2, UserPlus, Users, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { CalendarRefusal } from "./api";
@@ -18,7 +19,8 @@ import { dateText } from "./format";
 import { repeatChoices } from "./layout";
 import { TaskRuleActions } from "./PersonalTaskRules";
 import { TodoDraftReview } from "./TodoDraftReview";
-import { dueInput, sourceLink, todosApi, type Todo, type TodoChanges, type TodoList } from "./todos";
+import { TodoSourceLink } from "./TodoSourceLink";
+import { dueInput, todosApi, type Todo, type TodoChanges, type TodoList } from "./todos";
 
 /*
  * A to-do in a panel (CAL-002 to CAL-007, CAL-013, CAL-020 to CAL-022), framed as Google Calendar's task popover
@@ -165,7 +167,6 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
   };
   const pending = todo?.state === "pending";
   const waitsForMe = pending && (todo?.assignedTo ? todo.assignedTo.id === me : todo?.owner.id === me);
-  const link = sourceLink(todo?.source);
 
   return <Modal className={highlighted ? "cal-details cal-todo cal-anchor-detail" : "cal-details cal-todo"} labelledBy={heading} onClose={onClose}>
     <form onSubmit={save} data-anchor-highlight={highlighted ? "true" : undefined} data-task-id={todo?.id} data-list-id={todo?.list}>
@@ -295,9 +296,8 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
               onPick={(entry) => void act(() => todosApi.assign(todo.id, entry.id), t("calendar.tasks.assigned", { name: entry.name }))()}/>}
         </div>
       </div>}
-      {todo?.source && <div className="cal-row"><Link size={20} aria-hidden/>
-        {link ? <a href={link}>{t("calendar.tasks.openSource")}</a>
-          : <span className="cal-muted">{todo.source.available ? t("calendar.tasks.sourceElsewhere") : t("calendar.tasks.sourceUnavailable")}</span>}
+      {todo && (todo.source || spaceIdOfTodoList(todo.list)) && <div className="cal-row cal-source-row">
+        <TodoSourceLink todo={todo} spaceName={lists.find(entry => entry.id === todo.list)?.title} me={me} detail/>
       </div>}
       {todo && <TaskRuleActions todo={todo} mine={todo.owner.id === me} zone={zone} onError={fail} onChanged={() => onChanged(t("calendar.tasks.ruleUpdated"))}/>}
       {todo && (todo.canDelegate || todo.agentWork) && <TodoDraftReview todo={todo} onChange={setTodo} onError={fail}/>}

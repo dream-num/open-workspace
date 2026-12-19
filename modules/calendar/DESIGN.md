@@ -137,7 +137,8 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 - `client/todos.ts` asks the `todos` capabilities; `client/tasks-layout.ts` works out, without a browser, where Due marks and blocks go and what a drag changes: a block moved on the viewer's wall clock is sent back in its own zone, never shorter than a quarter of an hour; a due time is moved in its own zone, a due date by days.
 - The grid lays planned blocks out with events, side by side; a due date is a mark under the all-day events of its day, a due time a 2px line at its minute with its label, taking no height. Each is dragged with the pointer or moved with the arrows (a quarter of an hour, a day; Shift stretches a block), and opens the to-do's panel when pressed. The month view shows them as chips.
-- Create is a menu of Event and Task, as Google Calendar's; "Completed tasks" under My calendars hides done ones.
+- Create offers Event and Task. The view menu can hide completed tasks and show followed tasks. Space tasks and tasks shared through @ enter the personal grid for their owner by default. The viewer's separate choice to display followed work is stored per account on the device.
+- Task rows and details share `TodoSourceLink` (CAL-013). For visible links only, the page uses the reader's live file metadata, Chat conversation without preview or Mail thread without marking it read. Only the name is displayed. Loss of source access disables the link.
 - The Tasks view (`client/Tasks.tsx`): the filters of CAL-004, pending at the top with its count, one card per list shown, reordering by dragging or Alt with the arrows, and the panel (`client/TodoPanel.tsx`) with the due date and time, the planned time, the repetition, the list, steps, related members picked with @ in the notes or with the people picker, assigning, and the source.
 
 ### Built with G7

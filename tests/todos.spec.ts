@@ -234,12 +234,21 @@ test("a wide Tasks board starts at My Tasks and all its lists remain reachable",
 
 test("LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished in the calendar, done in Tasks, its source one click away", async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const minutes = await capability<{ id: string }>(request, "drive.folder.create", { name: `Weekly sync minutes ${Date.now()}` });
+  const fileName = `Weekly sync minutes ${Date.now()}`;
+  const minutes = await capability<{ id: string }>(request, "office.document.create", { kind: "doc", name: fileName, text: "Finish the weekly report." });
   await capability(request, "todos.item.create", { title: "Finish the weekly report", due: "2026-11-27", proposed: true, source: { type: "drive.file", id: minutes.id, anchor: { kind: "action", id: "a1" } } });
   await page.goto("/#/calendar/tasks");
   // Pending: at the top with its count, and nowhere in the calendar until confirmed (CAL-010).
   const pending = page.getByRole("region", { name: "1 task to confirm" });
   await expect(pending).toBeVisible();
+  const source = pending.getByRole("link", { name: fileName });
+  await expect(source).toHaveAttribute("href", `#/file/${minutes.id}?anchor=a1`);
+  await expect(source.locator("svg")).toBeVisible();
+  await test.info().attach("doc-source", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await source.click();
+  await expect(page.getByRole("textbox", { name: "File name", exact: true })).toHaveValue(fileName, { timeout: 30_000 });
+  await test.info().attach("doc-return", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await page.goBack();
   await pending.getByRole("button", { name: "Confirm" }).click();
   await expect(snackbar(page, "Task confirmed")).toBeVisible();
 
@@ -249,6 +258,7 @@ test("LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished
   const panel = dialog(page, "Task");
   await expect(panel).toHaveCSS("width", "496px");
   await expect(panel.getByRole("link", { name: "Open where it came from" })).toHaveAttribute("href", `#/file/${minutes.id}?anchor=a1`);
+  await test.info().attach("doc-calendar", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   await panel.getByLabel("Start date of task").fill("2026-11-26");
   await panel.getByLabel("Task start time").fill("14:00");
   await panel.getByLabel("Task end time").fill("15:00");
@@ -543,6 +553,16 @@ test.describe("with accounts", () => {
       const made = await call<Todo>(hedy, "todos.item.create", { title, due: "2027-03-05", source: { type: "drive.file", id: minutes.id }, related: [hers.owner.id] });
       const planned = await call<Todo>(hedy, "todos.item.create", { title: `Quiet work ${stamp}`, planned: { start: "2027-03-03T12:00", end: "2027-03-03T13:00", timeZone: "UTC" } });
       try {
+        // Being mentioned follows the task without putting someone else's deadline on Grace's calendar.
+        await visit(grace, "#/calendar/week/2027-03-05");
+        await grace.locator(".cal-view-btn").click();
+        const followed = grace.getByRole("menuitemcheckbox", { name: "Tasks I follow" });
+        await expect(followed).toHaveAttribute("aria-checked", "false");
+        await expect(dueMark(grace, title)).toHaveCount(0);
+        await followed.click();
+        await expect(dueMark(grace, title)).toBeVisible();
+        await followed.click();
+        await expect(dueMark(grace, title)).toHaveCount(0);
         // Grace finds it under "Shared with me", without its source.
         await visit(grace, "#/calendar/tasks");
         await grace.getByRole("complementary", { name: "Tasks" }).getByRole("button", { name: "Shared with me", exact: true }).click();

@@ -1,7 +1,7 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
-import { conversationRoute } from "@open-workspace/core/navigation";
+import { conversationRoute, documentRoute } from "@open-workspace/core/navigation";
 import { capability } from "./api";
 
 /*
@@ -18,7 +18,7 @@ export interface Todo {
   id: string; list: string; owner: PersonRef; title: string; notes?: string; state: TodoState;
   due?: { date: PlainDate; time?: string; timeZone?: TimeZoneId; at?: Instant }; overdue: boolean;
   planned?: { start: LocalDateTime; end: LocalDateTime; timeZone: TimeZoneId; startAt: Instant; endAt: Instant; afterDue: boolean };
-  busy: boolean; starred: boolean; repeat?: { rule: string }; series?: string; parent?: string; position: number; steps: { total: number; done: number };
+  busy: boolean; starred: boolean; following?: boolean; repeat?: { rule: string }; series?: string; parent?: string; position: number; steps: { total: number; done: number };
   related: PersonRef[]; membersCanEdit: boolean; assignedTo?: PersonRef; assignedBy?: PersonRef;
   source?: { type: string; id?: string; anchor?: { kind: string; id: string; at?: number; thread?: string }; available: boolean };
   sourceChanged?: boolean;
@@ -68,6 +68,7 @@ export const todosApi = {
   dismiss: (item: string) => callCapability<Todo>("todos.item.dismiss", { item }),
   delegate: (item: string, expectedVersion: number, instruction?: string) => callCapability<Todo>("todos.item.delegate", { item, expectedVersion, ...(instruction && { instruction }) }),
   review: (item: string, expectedVersion: number, decision: "revise" | "accept", feedback?: string) => callCapability<Todo>("todos.item.review", { item, expectedVersion, decision, ...(feedback && { feedback }) }),
+  unfollow: (item: string) => callCapability<Todo>("todos.item.follow", { item, following: false }),
   assign: (item: string, to: string) => callCapability<Todo>("todos.item.assign", { item, to }),
   remove: (item: string) => callCapability<{ deleted: boolean }>("todos.item.delete", { item }),
 };
@@ -81,11 +82,16 @@ export function sourceLink(source: Todo["source"]): string | undefined {
   if (source.type === "minutes.summary" && source.anchor?.kind === "action" && /^\d+$/.test(source.anchor.id))
     return `#/meet/minutes/${encodeURIComponent(source.id)}/${source.anchor.id}`;
   if (source.type === "chat.conversation" && source.anchor?.kind === "message")
-    return "#" + conversationRoute(source.id) + (source.anchor.thread ? "/t/" + encodeURIComponent(source.anchor.thread) : "") + "/m/" + encodeURIComponent(source.anchor.id);
+    return "#" + conversationRoute(source.id, source.anchor.thread, source.anchor.id);
   if (source.type === "chat.conversation") return "#" + conversationRoute(source.id);
-  if (source.type === MAILBOX_SOURCE_TYPE) return "#/mail";
+  if (source.type === MAILBOX_SOURCE_TYPE) {
+    const mailbox = encodeURIComponent(source.id);
+    return source.anchor?.kind === "message" && source.anchor.id
+      ? `#/mail/message/${encodeURIComponent(source.anchor.id)}?mailbox=${mailbox}`
+      : `#/mail/${mailbox}/inbox`;
+  }
   if (source.type === FILE_RESOURCE) {
-    const base = `#/file/${encodeURIComponent(source.id)}`;
+    const base = "#" + documentRoute(source.id);
     return source.anchor?.id ? `${base}?anchor=${encodeURIComponent(source.anchor.id)}` : base;
   }
   return undefined;

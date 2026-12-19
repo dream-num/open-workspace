@@ -74,6 +74,7 @@ Google coexistence reads availability on the configured calendar ID. With organi
 - An invitation gives no access to a file it links
 - Read-only, free and busy only, and details visible are three different answers
 - An event keeps its local time and its time zone; a person's time zone changes how it is shown, never when it is
+- Tasks shows source links on the board and in the detail panel. The personal calendar shows owned space tasks and lets each reader opt into displaying followed tasks in the view menu.
 - To-dos are the `todos` module's: the calendar reads them through its capabilities, never its tables, and dragging a block never moves a due date
 
 ### Suggest a time for two people

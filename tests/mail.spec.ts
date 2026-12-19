@@ -218,6 +218,48 @@ test("an administrator sets the Undo Send period and a member can override it or
   }
 });
 
+test("CAL-013: a task opens the original message in its mailbox and drops the subject when access ends", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [admin, alice, bob] = accounts;
+  const sender = await sessionUserId(alice), receiver = await sessionUserId(bob);
+  let item: string | undefined;
+  try {
+    await setting(admin, "mail.native.mode", "test");
+    await setting(admin, "mail.native.url", await startStandIn());
+    await setting(admin, "mail.native.secret", SECRET);
+    for (const [user, address] of [[sender, ALICE], [receiver, BOB]]) await call(admin, "mail.admin.binding.set", { user, address, bound: true });
+    const subject = "Supplier estimate " + Date.now();
+    await call(alice, "mail.message.send", { mailbox: ALICE, to: [BOB], subject, text: "Review the updated estimate." });
+    const { messages } = await call<{ messages: { id: string }[] }>(bob, "mail.message.search", { mailbox: BOB, folder: "inbox", subject });
+    const message = messages[0].id;
+    const task = await call<{ id: string }>(bob, "todos.item.create", {
+      title: "Reply to the supplier", source: { type: "mail.mailbox", id: BOB, anchor: { kind: "message", id: message } },
+    });
+    item = task.id;
+    await visit(bob, "#/tasks");
+    const row = bob.locator(`[data-task-id="${item}"]`);
+    const link = row.getByRole("link", { name: subject });
+    await expect(link).toHaveAttribute("href", `#/mail/message/${encodeURIComponent(message)}?mailbox=${encodeURIComponent(BOB)}`);
+    await test.info().attach("mail-source", { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await link.getByText(subject).click();
+    await expect(bob.getByRole("heading", { name: subject, level: 2 })).toBeVisible();
+    await expect(bob.getByText("Review the updated estimate.", { exact: true })).toBeVisible();
+    await test.info().attach("mail-return", { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await call(admin, "mail.admin.binding.set", { user: receiver, address: BOB, bound: false });
+    await visit(bob, "#/tasks");
+    await expect(row.getByText("Where it came from cannot be opened")).toBeVisible();
+    await expect(row.getByRole("link")).toHaveCount(0);
+    await expect(row).not.toContainText(subject);
+    await test.info().attach("mail-revoked", { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  } finally {
+    if (item) await call(bob, "todos.item.delete", { item });
+    for (const [user, address] of [[sender, ALICE], [receiver, BOB]]) await call(admin, "mail.admin.binding.set", { user, address, bound: false }).catch(() => undefined);
+    await setting(admin, "mail.native.mode", "off");
+    await closeAccounts(accounts);
+  }
+});
+
 test("Mail undo restores the original draft and the worker delivers only the later send after the tab closes", async ({ browser }) => {
   test.setTimeout(120_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");

@@ -64,6 +64,14 @@ Read in the owner's Business Plus test organization ([references.md](references.
 | The board | One card per shown list, 680px wide, white, radius 16px, 1px `#f1f3f4`: the list's name 400 18px/24px `#1f1f1f` and ⋮; "Add a task" as a 662×32 text button (500 14px `#0b57d0` with an icon); each task an 18px ring, the title 14px/20px and under it a date chip 126×24, white, radius 15px, 1px `#c4c7c5`, with a clock and "Today, 4:30 PM" 500 12px/16px `#0b57d0`; on hover a drag handle, ⋮ and a star. A click opens the task in place: the row turns `#f0f4f9`, the title becomes editable, a "Details" field (12px/16px `#444746`) appears, the date chip gets ×, and a repeat button sits at the end |
 | Side panel | From Calendar's right rail, Tasks opens as a panel 320px wide, white, radius 28px, and the grid narrows: "TASKS" over the list chosen ("My Tasks ▾"), open in a new window, close; "Add a task" and ⋮; the tasks as on the board |
 
+### Task sources and the personal calendar (CAL-013, AGH-231)
+
+**Carry out.** The source sits first beneath the title and optional note. Its icon and name are one link to the original message, email, file or meeting action. A space task without an anchor links to its space. A personal task without a source has no label. A restricted reference shows a lock and no link. The same component appears in the task panel opened from the calendar.
+
+The Google date chip above sets the 24px height and 500 12px/16px type. The workspace source link uses a 16px Material Symbol, a 5px gap and an 8px radius on a tonal surface. The name truncates within the row, with its full text available on hover and to assistive technology. At 340px column and 390px phone widths, other chips wrap onto a new line. A flag identifies a deadline and a clock identifies scheduled time.
+
+Calendar's view menu includes **Tasks I follow**, initially off for each person. Turning it on shows followed space tasks and tasks shared with the person through @ when they have dates or planned times. Access stays unchanged, and only the owner's free/busy can include a planned block. A project calendar keeps its project scope.
+
 ## Private reminders and repeat intervals
 
 In the event editor, choose a repeat pattern and an interval. Timed events offer minutes and hours. Choosing an all-day event resets a sub-day repeat so the user can pick a date-based rule. Monthly events can follow either their date or their weekday. The reminder row follows the notification and number controls measured above. Choose one of the usual leads or enter a number of minutes up to one week. An invited reader can change their own reminder in the event popover. Calendar delivers through the workspace notification inbox, including while the Calendar page is closed. The interaction is exercised in `tests/calendar-reminders.spec.ts`.

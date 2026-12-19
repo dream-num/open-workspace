@@ -12,6 +12,7 @@ import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
+import { spaceIdOfTodoList } from "@open-workspace/core/space-todos";
 import { scheduleProjectId } from "@open-workspace/core/projects";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
@@ -68,6 +69,7 @@ const columnStyle = ({ column, columns }: { column: number; columns: number }) =
 });
 const time = createTimeService();
 const hiddenKey = (owner: string) => `ow.calendar.hidden.${owner}`;
+const followedKey = (owner: string) => `ow.calendar.tasks.followed.${owner}`;
 const doneKey = (owner: string) => `ow.calendar.tasks.done.${owner}`;
 const weekendsKey = (owner: string) => `ow.calendar.weekends.${owner}`;
 
@@ -167,6 +169,8 @@ function CalendarGrid({ app, route, inline }: AppPageProps & { inline?: Schedule
   const calendarAnchor = useMemo(() => parseCalendarEventRoute(route), [route]);
   const invite = useMemo(() => new URLSearchParams(route.split("?")[1] ?? "").get("invite")?.trim() || undefined, [route]);
   const [showWeekends, setShowWeekends] = useState(() => localStorage.getItem(weekendsKey(me)) !== "hidden");
+  const [showFollowed, setShowFollowed] = useState(false);
+  useEffect(() => { setShowFollowed(Boolean(me) && localStorage.getItem(followedKey(me)) === "shown"); }, [me]);
   const [showDone, setShowDone] = useState(() => localStorage.getItem(doneKey(me)) !== "hidden");
   const days = useMemo(() => daysOf(place, firstDay, showWeekends), [place.view, place.date, firstDay, showWeekends]);
   const from = time.dayBounds(days[0], zone).start, to = time.dayBounds(days[days.length - 1], zone).end;
@@ -545,6 +549,7 @@ function CalendarGrid({ app, route, inline }: AppPageProps & { inline?: Schedule
     setUnchecked(next);
     localStorage.setItem(hiddenKey(me), JSON.stringify([...next]));
   };
+  const toggleFollowed = () => { const next = !showFollowed; setShowFollowed(next); localStorage.setItem(followedKey(me), next ? "shown" : "hidden"); };
   const toggleDone = () => { const next = !showDone; setShowDone(next); localStorage.setItem(doneKey(me), next ? "shown" : "hidden"); };
   const toggleWeekends = () => { const next = !showWeekends; setShowWeekends(next); localStorage.setItem(weekendsKey(me), next ? "shown" : "hidden"); };
 
@@ -564,8 +569,17 @@ function CalendarGrid({ app, route, inline }: AppPageProps & { inline?: Schedule
   const saved = (message: string, created?: string) => {
     inline?.onChanged(created);
     setDialog(undefined); setSnack(message); load(); loadLocations(); loadTodos(); };
-  const shownTodos = todos.filter(todo => (showDone || todo.state !== "done")
-    && (inline ? todo.list === scope || inline.itemIds.has(todo.id) : projectCalendar ? todo.list === projectCalendar.id : !unchecked.has(todo.list)));
+  const shownTodos = todos.filter(todo => {
+    if (!showDone && todo.state === "done") return false;
+    if (inline) return todo.list === scope || inline.itemIds.has(todo.id);
+    if (projectCalendar) return todo.list === projectCalendar.id;
+    if (unchecked.has(todo.list)) return false;
+    // A space's board is readable by everyone in it. Only my work belongs on my calendar by default.
+    if (todo.owner.id === me) return true;
+    if (todo.following) return showFollowed;
+    if (spaceIdOfTodoList(todo.list)) return false;
+    return showFollowed || !todo.related.some(person => person.id === me);
+  });
   const failed = (failure: unknown) => setProblem(failure instanceof Error ? failure.message : String(failure));
 
   const moveEvent = async (occurrence: Occurrence, deltaDays: number, deltaMinutes: number, resizeDeltaMinutes: number) => {
@@ -673,6 +687,10 @@ function CalendarGrid({ app, route, inline }: AppPageProps & { inline?: Schedule
         {!todosOff && <button type="button" role="menuitemcheckbox" aria-checked={showDone} onClick={toggleDone}>
           <span className="cal-menu-check">{showDone && <Check size={16} aria-hidden/>}</span>
           <span>{t("calendar.tasks.showCompleted")}</span>
+        </button>}
+        {!todosOff && !inline && !projectCalendar && <button type="button" role="menuitemcheckbox" aria-checked={showFollowed} onClick={toggleFollowed}>
+          <span className="cal-menu-check">{showFollowed && <Check size={16} aria-hidden/>}</span>
+          <span>{t("calendar.tasks.showFollowed")}</span>
         </button>}
       </div>}
     </div>

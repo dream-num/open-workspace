@@ -21,6 +21,8 @@ export const dateText = (date: PlainDate, locale: string, options: Intl.DateTime
 export const datesText = (first: PlainDate, last: PlainDate, locale: string, options: Intl.DateTimeFormatOptions) =>
   first === last ? dateText(first, locale, options) : format(locale, { ...options, timeZone: "UTC" }).formatRange(noon(first), noon(last));
 export const timeText = (at: Instant, zone: TimeZoneId, locale: string) => format(locale, { hour: "numeric", minute: "2-digit", timeZone: zone }).format(new Date(at));
+export const timeRangeText = (start: Instant, end: Instant, zone: TimeZoneId, locale: string) =>
+  format(locale, { hour: "numeric", minute: "2-digit", timeZone: zone }).formatRange(new Date(start), new Date(end));
 /** Format a time input in the user's hour cycle without moving the selected wall time. */
 export function wallClockText(value: string, locale: string): string {
   const [hour, minute] = value.split(":").map(Number);

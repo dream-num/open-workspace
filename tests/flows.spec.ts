@@ -253,8 +253,9 @@ test.describe("Flows in a workspace of one's own", () => {
     expect((await name.boundingBox())!.y).toEqual((await type.boundingBox())!.y);
     await page.keyboard.type("Code");
     await expect(panel.getByRole("alert")).toHaveCount(0);
-    await expect(first).toHaveAccessibleName("platformCode");
     await expect(name).toBeFocused();
+    await name.press("Tab");
+    await expect(first).toHaveAccessibleName("platformCode");
     await type.selectOption({ label: "Number" });
     await panel.getByRole("button", { name: "Add a field" }).click();
     await panel.getByRole("button", { name: "Remove platform", exact: true }).click();
@@ -273,6 +274,37 @@ test.describe("Flows in a workspace of one's own", () => {
         await panel.evaluate(element => { element.scrollTop = element.scrollHeight; });
       }
     }
+  });
+
+  test("Studio commits a complete field name without renaming a sibling or losing a required input (FLW-012)", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("rename", "Rename fields"),
+      input: { schema: { format: "json", document: { type: "object", required: ["cost"],
+        properties: { version: { type: "string" }, cost: { type: "number" } } } } },
+      do: [{ keep: { set: { version: "v1", platform: "macOS" } } }],
+    } });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    await page.locator('[data-pointer="/do/0/keep"]').click();
+    const field = page.getByRole("textbox", { name: "Name of a field of keep" }).nth(1);
+    await field.selectText();
+    await page.keyboard.type("version");
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await field.press("Tab");
+    await expect(field).toHaveValue("platform");
+    await field.selectText();
+    await page.keyboard.type("2026Cost");
+    await field.press("Tab");
+    const saved = async () => (await capability<Flow>(request, "automation.flow.get", { id: flow.id })).definition;
+    await expect.poll(async () => (await saved()).do).toEqual([{ keep: { set: { version: "v1", "2026Cost": "macOS" } } }]);
+
+    await page.locator('[data-pointer="starter"]').click();
+    const input = page.locator(".fl-manual-input").getByRole("textbox", { name: "Name" }).nth(1);
+    await input.selectText();
+    await page.keyboard.type("2026Cost");
+    await input.press("Enter");
+    await expect.poll(async () => (await saved()).input).toEqual({ schema: { format: "json", document: {
+      type: "object", required: ["2026Cost"], properties: { version: { type: "string" }, "2026Cost": { type: "number" } },
+    } } });
   });
 
   test("Check if enables comparison fields after a variable is chosen and saves the comparison", async ({ page, request }) => {

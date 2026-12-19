@@ -374,24 +374,22 @@ function JsonField({ name, hint, value, onChange }: { name: string; hint?: strin
   </div>;
 }
 
-/** A name can pass through another field's name while typing. Never commit a duplicate key. */
+/** Commit once on blur. A partial name can collide with a sibling or sort first as an integer key. */
 function FieldName({ id, label, name, taken, rename }: {
   id?: string; label?: string; name: string; taken(name: string): boolean; rename(name: string): void;
 }) {
   const t = useT();
-  const [duplicate, setDuplicate] = useState<string>();
+  const [draft, setDraft] = useState<string>();
+  const duplicate = draft !== undefined && draft !== name && taken(draft);
   return <>
-    <input id={id} aria-label={label} value={duplicate ?? name} aria-invalid={duplicate !== undefined}
-      onBlur={() => setDuplicate(undefined)} onChange={event => {
-        const next = event.target.value;
-        if (next !== name && taken(next)) {
-          setDuplicate(next);
-          return;
-        }
-        setDuplicate(undefined);
-        if (next !== name) rename(next);
+    <input id={id} aria-label={label} value={draft ?? name} aria-invalid={duplicate}
+      onChange={event => setDraft(event.target.value)}
+      onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }}
+      onBlur={() => {
+        if (draft !== undefined && draft !== name && !duplicate) rename(draft);
+        setDraft(undefined);
       }}/>
-    {duplicate !== undefined && <p role="alert" className="fl-field-problem">{t("flows.panel.duplicateName")}</p>}
+    {duplicate && <p role="alert" className="fl-field-problem">{t("flows.panel.duplicateName")}</p>}
   </>;
 }
 

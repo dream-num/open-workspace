@@ -174,7 +174,7 @@ On narrow My flows pages (600 px and below), each record groups its 48 px compos
 
 ### Step settings review on 2026-12-19 (FLW-012)
 
-In the 576 px settings panel the title uses the same 40 px mark as the selected card. Text, choice and variable inputs use a 48 px frame. Extract and Ask group each output name, type and removal button above its description. The type and description hints appear once under “About these fields”. A duplicate name is flagged while typing and cannot overwrite another field.
+In the 576 px settings panel the title uses the same 40 px mark as the selected card. Text, choice and variable inputs use a 48 px frame. Extract and Ask group each output name, type and removal button above its description. The type and description hints appear once under “About these fields”. A name is saved when the author leaves the field or presses Enter. A duplicate is flagged as the author types and reverts to the original name on leaving the field.
 
 The layout follows the panel width. At 480 px and below the move and remove controls have their own row. At 380 px and below each output type sits below the name. Selecting another step opens its settings at the top. The editor was checked at viewport widths of 1440, 960, 390 and 320 px, with English and Simplified Chinese panels also measured at 576, 376 and 288 px.
 

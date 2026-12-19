@@ -200,7 +200,7 @@ export function DeliverabilityAdmin({ overview }: { overview: MailOverview }) {
       </div>
     </form>
 
-    {!orgDomains || loadingRecords && <LoadingBar/>}
+    {(!orgDomains || loadingRecords) && <LoadingBar/>}
     {error && <p className="ad-error" role="alert">{error}</p>}
 
     {report && <>

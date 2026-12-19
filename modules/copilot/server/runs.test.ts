@@ -928,6 +928,34 @@ test("Office requests keep native creation and readback, with a separate path fo
   }
 });
 
+test("discovery starts with the tools needed to populate empty Office files", async t => {
+  const entries = [
+    ...Array.from({ length: 30 }, (_, i) => catalogTool("app" + i + ".item.list", "app" + i)),
+    ...["document.create", "base.read", "base.write", "base.reshape", "board.add", "board.read"]
+      .map(action => catalogTool("office." + action, "office", action.endsWith(".read") ? "query" : "command")),
+  ];
+  const provider = scripted(async () => ({ state: "done", answer: "Done." }));
+  const initial: string[][] = [];
+  const runs = createRuns({
+    repository: memoryCopilot(), registry: registry(entries), contexts, profiles, settings,
+    provider: {
+      ...provider, toolDiscovery: true,
+      start(task, tools, hooks) {
+        initial.push(task.initialTools ?? []);
+        return provider.start(task, tools, hooks);
+      },
+    },
+  });
+  t.after(() => runs.close());
+  for (const prompt of ["建一份智能表格整理客户名单", "Collect the ideas on a whiteboard"]) {
+    const run = await runs.start({ prompt }, ada);
+    for await (const _event of runs.follow(run.id, 0, ada, AbortSignal.timeout(10_000))) { /* to its end */ }
+  }
+  for (const names of initial) assert.ok(names.includes("office_document_create"));
+  for (const action of ["read", "write", "reshape"]) assert.ok(initial[0].includes("office_base_" + action));
+  for (const action of ["read", "add"]) assert.ok(initial[1].includes("office_board_" + action));
+});
+
 test("a private answer can retry a bad total but cannot create a second file over the same destination", async () => {
   const catalog = registry([catalogTool("office.document.create", "office", "command")]);
   const saved: string[] = [];

@@ -146,7 +146,19 @@ function initialConversationTools(tools: AgentTool[], prompt: string, resolved?:
   if (resolved?.moduleId === "automation") {
     for (const action of ["list", "get", "run"]) preferred.add("automation.flow." + action);
   }
-  if (officeKindsInSpeech.some(([, match]) => match.test(prompt))) preferred.add("office.document.create");
+  for (const [kind, match] of officeKindsInSpeech) {
+    if (!match.test(prompt)) continue;
+    preferred.add("office.document.create");
+    // These files start empty. Offer their population tools alongside creation.
+    if (kind === "base") {
+      preferred.add("office.base.read");
+      preferred.add("office.base.write");
+      preferred.add("office.base.reshape");
+    } else if (kind === "board") {
+      preferred.add("office.board.add");
+      preferred.add("office.board.read");
+    }
+  }
   if (requestsOfficeCopy(prompt)) preferred.add("office.document.export");
   if (requestedPages(prompt).size) preferred.add("chat.link.read");
   if (!resolved || resolved.moduleId === "admin") preferred.add(PLAN_TOOL);

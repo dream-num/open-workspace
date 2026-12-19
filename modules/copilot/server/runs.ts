@@ -2363,7 +2363,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const page = searchable && live.conversation && !meeting && !live.shared && !live.background && !storedAttachments?.length ? pageIntent(prompt) : undefined;
         if (page) {
           live.page = pageLookup(page, measures);
-          if (!page.month && !page.numeric) live.linkEvidence = new Set();
+          if (!page.month && !page.numeric && !page.code) live.linkEvidence = new Set();
         }
         const tools = page ? availableTools.filter(tool => tool.searchProvider && (!page.provider || tool.searchProvider === page.provider))
           : previewList ? availableTools.filter(tool => tool.effect === "none")
@@ -2611,7 +2611,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           } }),
           ...(page?.numeric && !page.count && { verifyNumber: (answer: string) => supportedNumber(answer, live.article ?? []) }),
           ...(sheetTarget && { selectedSheet: sheetTarget }),
-          officeFiles: live.officeFiles, initialTools: recap && pages?.history ? [] : initialTools, requireReadback: page?.month || page?.count ? "publication" : !!live.lookupSheet,
+          officeFiles: live.officeFiles, initialTools: recap && pages?.history ? [] : initialTools, requireReadback: page?.month || page?.count || page?.code ? "publication" : !!live.lookupSheet,
           ...(search && live.searchQuotes && {
             searchReadback: () => {
               const results = live.searchQuotes!;

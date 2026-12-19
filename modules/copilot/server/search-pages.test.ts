@@ -85,6 +85,18 @@ test("lookup measures separate repeated queries, fresh terms, exhaustion and fin
   assert.ok(!JSON.stringify(counts).includes("private"));
 });
 
+test("a named reference needs a matching code in the path, heading and body", () => {
+  const reference = pageIntent("Using Index, look up the HTTP Gone status reference on atlas.example. What is its three-digit status code? Return only the digits.")!;
+  assert.equal(reference.provider, "index");
+  const row = { url: "https://atlas.example/status/410", title: "410 Gone - HTTP", excerpts: ["410 Gone means the resource was removed."] };
+  const find = (...results: typeof row[]) => resolvePage(reference, { outsideOrg: true, data: results }).answer;
+  assert.equal(find(row), "410");
+  assert.equal(find({ ...row, title: "410 Other - HTTP" }), undefined);
+  assert.equal(find({ ...row, url: "https://atlas.example/status/400" }), undefined);
+  assert.equal(find({ ...row, excerpts: ["URL: " + row.url] }), undefined);
+  assert.equal(find(row, { url: "https://atlas.example/status/411", title: "411 Gone - HTTP", excerpts: ["411 Gone"] }), undefined);
+});
+
 test("a precise request binds the publisher and subject independently of the search query", () => {
   assert.deepEqual(intent, { publisher: "atlas", title: "transit maps", provider: "exa" });
   assert.equal(pageIntent("请查找 Atlas 官方关于地铁线路的页面，只返回网址。")?.title, "地铁线路");

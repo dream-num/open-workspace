@@ -1,7 +1,14 @@
 import { incompleteEvidence } from "./search-evidence.ts";
 
 /** An exact page lookup needs a publisher and a subject from the user, independent of the model's query. */
-export function pageIntent(prompt: string): { publisher: string; title: string; provider?: string; month?: boolean; numeric?: boolean; count?: { subject: string; unit: string } } | undefined {
+export function pageIntent(prompt: string): { publisher: string; title: string; provider?: string; month?: boolean; code?: boolean; numeric?: boolean; count?: { subject: string; unit: string } } | undefined {
+  // A named reference lookup must not silently switch to a different
+  // provider or answer from model memory if discovery failed.
+  const reference = /^using ([\w-]+), (?:look up|find) (?:the )?([\w -]{2,100}?) reference on ((?:[a-z0-9-]+\.)+[a-z]{2,})\. What is its (?:three-digit )?(?:status )?code\? (?:return|give) only (?:the )?digits\.?$/i.exec(prompt.trim());
+  if (reference) {
+    const [, provider, subject, publisher] = reference;
+    return { publisher: publisher.toLowerCase().replace(/^www\./, ""), title: words(subject), provider: provider.toLowerCase(), code: true };
+  }
   const fact = /^(?:search|use) ([\w-]+) for (?:the )?([\w -]{2,100}?)(?: page)? on ((?:[a-z0-9-]+\.)+[a-z]{2,})\. According to that page, [^?!\n]{1,250}\? (?:give|return) only (?:the )?(?:number|digits?)\b[^?!\n]{0,48}$/i.exec(prompt.trim());
   if (fact) {
     const [, provider, subject, publisher] = fact;
@@ -303,6 +310,20 @@ export function resolvePage(intent: PageIntent, source: unknown): { answer?: str
     const prefix = /^[a-z0-9-]+ (https:\/\/[^\s/]+)\/? (.+)$/i.exec(page.title);
     const title = words(prefix && prefix[1] === url.origin ? prefix[2] : page.title);
     const publisher = words(intent.publisher);
+    if (intent.code) {
+      if (host !== intent.publisher || url.search || url.hash || !Array.isArray(page.excerpts)) continue;
+      const path = url.pathname.split("/").filter(Boolean);
+      const code = path.at(-1);
+      if (!code || !/^\d{3}$/.test(code) || !title.startsWith(code + " ")) continue;
+      const labels = new Set(title.split(" "));
+      const subject = intent.title.split(" ").filter(term => term !== "status" && term !== "code");
+      if (!subject.length || !subject.every(term => labels.has(term))) continue;
+      if (intent.title.includes("status") && path.at(-2)?.toLowerCase() !== "status") continue;
+      if (page.excerpts.some(text => typeof text === "string" && words(text.replace(/^(?:Title|URL):.*$/gm, "").replace(/https?:\/\/\S+/g, "")).split(" ").includes(code))) {
+        matches.add(code);
+      }
+      continue;
+    }
     if (intent.numeric) {
       if (host !== intent.publisher || url.search || url.hash || /[).,]$/.test(url.pathname) || !Array.isArray(page.excerpts)) continue;
       if (words(page.title.split(/ [|–-] /)[0]) !== intent.title) continue;
@@ -345,6 +366,7 @@ export function resolvePage(intent: PageIntent, source: unknown): { answer?: str
     if (intent.count) return { retry: "site:" + intent.publisher + ' "' + intent.title + '" "' + intent.count.subject + ' has" ' + intent.count.unit };
     return { retry: "site:" + intent.publisher + "/" + intent.title.replaceAll(" ", "/") + " " + intent.title };
   }
+  if (intent.code) return matches.size === 1 ? { answer: [...matches][0] } : {};
   const best = specific.size ? specific : matches;
   if (intent.month && months.size === 1) return { answer: [...months][0] };
   if (hosts.size === 1 && best.size === 1) return { answer: [...best][0] };

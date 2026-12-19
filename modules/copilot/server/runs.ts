@@ -113,6 +113,7 @@ const officeKindsInSpeech: [string, RegExp][] = [
   ["sheet", /\b(?:spreadsheets?|workbooks?|sheets?|excel|xlsx?)\b|\u8868\u683c|\u5de5\u4f5c[\u8868\u7c3f]|\u9884\u7b97\u8868|\u660e\u7ec6\u8868/iu],
   ["slide", /\b(?:presentations?|slides?|decks?|powerpoint|pptx?)\b|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f/iu],
   ["board", /\b(?:whiteboards?|boards?|diagrams?)\b|[\u753b\u767d]\u677f|\u5173\u7cfb\u56fe/iu],
+  ["base", /\bsmart tables?\b|\u667a\u80fd\u8868|\u591a\u7ef4\u8868/iu],
 ];
 function requestsOfficeCopy(prompt: string): boolean {
   // An input filename is not an export request. A declined format only rules out its own clause.
@@ -1198,7 +1199,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const started = now();
           const cited = answerSources(live.record);
           if (entry.id === "mail.external.set" && live.mailReview) input = live.mailReview.check(input);
-          if (created && entry.id === "office.document.create") finishCreation = reserveOfficeOutput(created, input);
+          if (created && entry.id === "office.document.create") finishCreation = reserveOfficeOutput(created, input, await copilotMessages(live.base));
           const result = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: cited ? entry.id : as?.description ?? entry.description, ...(!cited && as?.title ? { title: as.title } : {}), ...(cited ? {} : { shown: input }) }, input, context, signal, async () => {
             const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
             if (refusal && !refusal.allow) {

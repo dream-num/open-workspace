@@ -1,4 +1,7 @@
 export default {
+  "copilot.output.circular": "第 {row} 行第 {column} 列的合计公式包含了自身。文件尚未保存。请从第 1 行开始计数，计入表头，修正范围后重试。",
+  "copilot.output.exists": "文件 {id} 已保存。请读取并直接修正该文件。仅在需要另建文件时使用不同名称。",
+  "copilot.output.creating": "正在创建文件，请等待创建完成。仅在需要另建文件时使用不同名称。",
   "copilot.flow.auditUnavailable": "无人值守的流程无法读取管理审计日志或请求管理操作计划。未读取任何审计记录。",
   "copilot.lookup.drive": "云端硬盘",
   "copilot.lookup.mail": "邮件",

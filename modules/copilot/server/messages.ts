@@ -1,4 +1,7 @@
 export default {
+  "copilot.output.circular": "The total in row {row}, column {column} includes itself. No file was saved. Count rows from 1 including headers, correct the ranges and retry.",
+  "copilot.output.exists": "Already saved as file {id}. Read and correct that file in place. Use a different name only for a separate deliverable.",
+  "copilot.output.creating": "Creation is in progress. Wait for its result. Use a different name only for a separate deliverable.",
   "copilot.flow.auditUnavailable": "This unattended flow cannot read the administration audit log or request an administration plan. No audit records were read.",
   "copilot.lookup.drive": "Drive",
   "copilot.lookup.mail": "Mail",

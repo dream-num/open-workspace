@@ -902,6 +902,7 @@ test("Office requests keep native creation and readback, with a separate path fo
   const entries = [
     catalogTool("office.document.create", "office", "command"), catalogTool("office.document.export", "office", "command"),
     catalogTool("office.doc.read", "office"), catalogTool("office.sheet.read", "office"), catalogTool("office.slide.read", "office"),
+    catalogTool("office.base.read", "office"), catalogTool("office.board.read", "office"),
     catalogTool("workspace.task.get", "workspace"), catalogTool("drive.file.search", "drive"),
   ];
   const native = [
@@ -909,6 +910,7 @@ test("Office requests keep native creation and readback, with a separate path fo
     ["做一份 Excel 预算表，不要导出 XLSX", "sheet"], ["Make a PowerPoint", "slide"],
     ["Use input.csv to create a native workbook", "sheet"], ["Create a document from notes.docx", "doc"],
     ["请根据预算.xlsx创建一份原生工作簿", "sheet"],
+    ["建立客户多维表", "base"], ["Create a smart table", "base"], ["画一张白板", "board"],
   ];
   const copies = ["再导出一份", "Save as DOCX", "请转为 Excel 副本", "Export an XLSX copy, no CSV", "导出 Excel，不要导出 CSV"];
   for (const size of [0, 150]) {

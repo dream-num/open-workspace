@@ -53,7 +53,7 @@
 .pt-invitees > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 42px; padding-inline: 4px 8px; }
 .pt-invitees .pc-chip { min-width: 0; }
 .pt-invitees > div:has(input:checked) { background: var(--ow-color-surface-container-low); border-radius: 8px; }
-.pt-composer .pt-times { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr)); }
+.pt-composer .pt-times { display: grid; align-items: start; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr)); }
 .pt-composer .pt-times label, .pt-composer .pt-times input { min-width: 0; }
 .pt-composer .pt-times input { font-size: 13px; padding-inline: 8px; }
 .pt-composer .pt-submit { margin: 4px 0 0; align-items: center; }

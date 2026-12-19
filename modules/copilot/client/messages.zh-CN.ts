@@ -1420,6 +1420,7 @@ export default {
   "copilot.adminControls.pending.limitsHeading": "工作树陈旧处理周期",
   "copilot.adminControls.pending.storageHeading": "工作树存储与陈旧清理",
   "copilot.adminControls.pending.storageSummary": "活跃草稿：{active} 个（占用 {bytes}，计入云端硬盘配额）· 超过提醒阈值的陈旧草稿：{stale} 个",
+  "copilot.adminControls.pending.storageUnavailable": "暂时无法查看工作副本的存储用量。请确认已启用文档审核，且你有查看权限。",
   "copilot.adminControls.pending.runSweep": "立即执行陈旧清理",
   "copilot.adminControls.pending.sweepDone": "清理完成：检查 {checked} 个，提醒 {reminded} 个，丢弃 {discarded} 个。",
   "copilot.adminControls.pending.injectionHeading": "提示词注入标记",

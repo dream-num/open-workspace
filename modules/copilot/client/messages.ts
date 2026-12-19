@@ -1413,6 +1413,7 @@ export default {
   "copilot.adminControls.pending.limitsHeading": "Worktree staleness windows",
   "copilot.adminControls.pending.storageHeading": "Worktree storage & staleness sweep",
   "copilot.adminControls.pending.storageSummary": "Active drafts: {active} ({bytes} counted in Drive quota) · Stale drafts past reminder threshold: {stale}",
+  "copilot.adminControls.pending.storageUnavailable": "Worktree storage is unavailable. Check that document review is enabled and you have access.",
   "copilot.adminControls.pending.runSweep": "Run staleness sweep now",
   "copilot.adminControls.pending.sweepDone": "Sweep complete: checked {checked}, reminded {reminded}, discarded {discarded}.",
   "copilot.adminControls.pending.injectionHeading": "Prompt-injection flags",

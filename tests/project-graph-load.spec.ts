@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { SERVER, startEmpty, tool } from "./support/workspace";
-
-test.beforeEach(startEmpty);
+import { freshServer } from "./support/first-run";
+import { startEmpty, tool } from "./support/workspace";
 
 // The network payload below represents the already-authorized projection. This isolates
 // layout, rendering and interaction time from server ACL lookup and index throughput.
 test("the project graph scales, filters and keeps a bounded, accessible fallback", async ({ page, request }, info) => {
   test.setTimeout(150_000);
+  await startEmpty({ request });
   const project = await tool(request, "projects_project_create", { title: "Enterprise release" });
   let size = 100;
   const errors: string[] = [];
@@ -85,6 +85,7 @@ test("the project graph scales, filters and keeps a bounded, accessible fallback
 });
 
 test("mixed categories unfold by type and the legend isolates a branch", async ({ page, request }, info) => {
+  await startEmpty({ request });
   const project = await tool(request, "projects_project_create", { title: "Enterprise rollout" });
   const sample = Array.from({ length: 24 }, (_, i) => i);
   await page.route("**/capabilities/projects.project.get", async route => {
@@ -123,56 +124,69 @@ test("mixed categories unfold by type and the legend isolates a branch", async (
   await expect(page.locator(".pg-filters > span")).toContainText("144");
 });
 
-for (const count of [100, 1_000]) test(`${count} real linked tasks reuse authorized titles without a per-node browser request`, async ({ page, request }, info) => {
-  test.setTimeout(150_000);
-  const bindings = [];
-  for (let i = 0; i < count; i++) {
-    const task = await tool(request, "todos_item_create", { title: "Migration check " + i });
-    bindings.push({ resource: { workspace: "default", type: "todos.item", id: task.id }, bindingRole: "supporting" });
-  }
-  // Use HTTP for the bulk command since MCP limits the size of retained command results.
-  const dependencies = bindings.slice(1).map(({ resource }, i) => ({ before: bindings[i].resource.id, after: resource.id }));
-  const response = await request.post(SERVER + "/workspace-api/capabilities/projects.project.create", {
-    data: { title: "Migration review", bindings, plan: { dependencies, milestones: [] } },
+// The shared Drive reset leaves task events and indexing jobs in place.
+// Keep the real import and its embedded worker in a disposable workspace.
+test.describe("Project graph imports", () => {
+  let server: Awaited<ReturnType<typeof freshServer>>;
+  test.beforeAll(async () => {
+    test.setTimeout(150_000);
+    server = await freshServer(process.env.WORKSPACE_MODULES ?? "", "embedded", {
+      WORKSPACE_AUTH: "local", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200",
+    });
   });
-  expect(response.ok()).toBe(true);
-  const project = await response.json();
-  expect(project.bindings).toHaveLength(count);
-  await page.goto("/#/projects");
-  await expect(page.getByRole("heading", { name: "My projects", exact: true })).toBeVisible();
-  let taskRequests = 0;
-  page.on("request", req => { if (req.url().endsWith("/todos.item.get")) taskRequests++; });
-  const start = Date.now();
-  await page.goto("/#/projects/p/" + project.id + "?section=graph");
-  const graph = page.locator(".pg");
-  await expect(graph.locator(".pg-filters > span")).toContainText((count + 1).toLocaleString("en-US"), { timeout: 30000 });
-  await expect(graph.locator(".pg-camera, .pg-list").first()).toBeVisible({ timeout: 15000 });
-  const loadMs = Date.now() - start;
-  const webgl = await graph.locator(".pg-camera").isVisible();
-  if (webgl) {
-    await expect(graph.locator(".pg-large")).toHaveAttribute("data-connections", String(2 * count - 1));
-    const totals = graph.locator(".pg-bundles button");
-    await expect(totals).toHaveCount(2);
-    await expect(totals.first()).toContainText(count.toLocaleString("en-US"));
-    await expect(totals.last()).toContainText((count - 1).toLocaleString("en-US"));
-    await page.screenshot({ path: info.outputPath("overview-" + count + ".png"), animations: "disabled" });
-    await graph.getByRole("button", { name: "Focus", exact: true }).click();
-    // Bulk bindings may have identical timestamps and arrive in any order.
-    const selected = await graph.locator(".pg-evidence h3").innerText();
-    const index = Number(selected.slice("Migration check ".length));
-    const neighbor = index === count - 1 ? index - 1 : index + 1;
-    await expect(graph.locator(".pg-connections [data-kind=precedes]")
-      .getByText("Migration check " + neighbor, { exact: true })).toBeVisible();
-    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-    await page.screenshot({ path: info.outputPath("focus-" + count + ".png"), animations: "disabled" });
-    await graph.getByRole("button", { name: "All connections" }).click();
-    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-  }
-  await page.screenshot({ path: info.outputPath("real-" + count + ".png"), animations: "disabled" });
-  const match = "Migration check " + (count - 1);
-  await graph.locator("input[type=search]").fill(match);
-  await expect(graph.locator(".pg-evidence h3")).toHaveText(match);
-  await expect(graph.locator(".pg-proof a")).toHaveAttribute("href", "#/tasks/item/" + bindings[count - 1].resource.id);
-  console.log("Live project measurements", JSON.stringify({ count, loadMs, taskRequests, webgl, dependencies: dependencies.length }));
-  expect(taskRequests).toBe(0);
+  test.afterAll(async () => { await server?.stop(); });
+
+  for (const count of [100, 1_000]) test(`${count} real linked tasks reuse authorized titles without a per-node browser request`, async ({ page, request }, info) => {
+    test.setTimeout(150_000);
+    const bindings = [];
+    for (let i = 0; i < count; i++) {
+      const task = await tool(request, "todos_item_create", { title: "Migration check " + i }, server.origin);
+      bindings.push({ resource: { workspace: "default", type: "todos.item", id: task.id }, bindingRole: "supporting" });
+    }
+    // Use HTTP for the bulk command since MCP limits the size of retained command results.
+    const dependencies = bindings.slice(1).map(({ resource }, i) => ({ before: bindings[i].resource.id, after: resource.id }));
+    const response = await request.post(server.origin + "/workspace-api/capabilities/projects.project.create", {
+      data: { title: "Migration review", bindings, plan: { dependencies, milestones: [] } },
+    });
+    expect(response.ok()).toBe(true);
+    const project = await response.json();
+    expect(project.bindings).toHaveLength(count);
+    await page.goto(server.origin + "/#/projects");
+    await expect(page.getByRole("heading", { name: "My projects", exact: true })).toBeVisible();
+    let taskRequests = 0;
+    page.on("request", req => { if (req.url().endsWith("/todos.item.get")) taskRequests++; });
+    const start = Date.now();
+    await page.goto(server.origin + "/#/projects/p/" + project.id + "?section=graph");
+    const graph = page.locator(".pg");
+    await expect(graph.locator(".pg-filters > span")).toContainText((count + 1).toLocaleString("en-US"), { timeout: 30000 });
+    await expect(graph.locator(".pg-camera, .pg-list").first()).toBeVisible({ timeout: 15000 });
+    const loadMs = Date.now() - start;
+    const webgl = await graph.locator(".pg-camera").isVisible();
+    if (webgl) {
+      await expect(graph.locator(".pg-large")).toHaveAttribute("data-connections", String(2 * count - 1));
+      const totals = graph.locator(".pg-bundles button");
+      await expect(totals).toHaveCount(2);
+      await expect(totals.first()).toContainText(count.toLocaleString("en-US"));
+      await expect(totals.last()).toContainText((count - 1).toLocaleString("en-US"));
+      await page.screenshot({ path: info.outputPath("overview-" + count + ".png"), animations: "disabled" });
+      await graph.getByRole("button", { name: "Focus", exact: true }).click();
+      // Bulk bindings may have identical timestamps and arrive in any order.
+      const selected = await graph.locator(".pg-evidence h3").innerText();
+      const index = Number(selected.slice("Migration check ".length));
+      const neighbor = index === count - 1 ? index - 1 : index + 1;
+      await expect(graph.locator(".pg-connections [data-kind=precedes]")
+        .getByText("Migration check " + neighbor, { exact: true })).toBeVisible();
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await page.screenshot({ path: info.outputPath("focus-" + count + ".png"), animations: "disabled" });
+      await graph.getByRole("button", { name: "All connections" }).click();
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    }
+    await page.screenshot({ path: info.outputPath("real-" + count + ".png"), animations: "disabled" });
+    const match = "Migration check " + (count - 1);
+    await graph.locator("input[type=search]").fill(match);
+    await expect(graph.locator(".pg-evidence h3")).toHaveText(match);
+    await expect(graph.locator(".pg-proof a")).toHaveAttribute("href", "#/tasks/item/" + bindings[count - 1].resource.id);
+    console.log("Live project measurements", JSON.stringify({ count, loadMs, taskRequests, webgl, dependencies: dependencies.length }));
+    expect(taskRequests).toBe(0);
+  });
 });

@@ -25,16 +25,17 @@ export async function freePort() {
   return String(address.port);
 }
 
-/** A workspace server nobody set up yet, serving the built page, and the link it printed. */
+/** A fresh workspace serving the built page and its setup link, or its home in local mode. */
 export async function freshServer(modules = WITH_AI, worker: "off" | "embedded" = "off", environment: Record<string, string> = {}) {
   const engine = environment.WORKSPACE_DATABASE ?? process.env.WORKSPACE_DATABASE;
   const postgres = engine === "postgres" ? await startTestPostgres(environment.WORKSPACE_DATABASE_URL ?? process.env.WORKSPACE_DATABASE_URL) : undefined;
   const data = await mkdtemp(join(tmpdir(), "workspace-setup-browser-"));
   const databaseUrl = await postgres?.database();
   const port = await freePort(), origin = `http://127.0.0.1:${port}`;
+  const local = environment.WORKSPACE_AUTH === "local";
   const env = {
-    ...process.env, ...environment, PORT: port, HOST: "127.0.0.1", WORKSPACE_DATA: data, WORKSPACE_URL: environment.WORKSPACE_URL ?? origin, WORKSPACE_AUTH: "accounts", WORKSPACE_WEB_ROOT: "dist",
-    WORKSPACE_MODULES: modules, WORKSPACE_WORKER: worker, WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
+    ...process.env, ...environment, PORT: port, HOST: "127.0.0.1", WORKSPACE_DATA: data, WORKSPACE_URL: environment.WORKSPACE_URL ?? origin, WORKSPACE_AUTH: local ? "local" : "accounts", WORKSPACE_WEB_ROOT: "dist",
+    WORKSPACE_MODULES: modules, WORKSPACE_WORKER: worker, WORKSPACE_WORKER_INTERVAL: environment.WORKSPACE_WORKER_INTERVAL ?? "50", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
     ...(postgres && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: databaseUrl }),
   };
   const child: ChildProcess = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "apps/api/src/main.ts"], {
@@ -42,7 +43,10 @@ export async function freshServer(modules = WITH_AI, worker: "off" | "embedded" 
   });
   let output = "";
   child.stdout!.on("data", (chunk) => { output = (output + chunk).slice(-16000); });
-  const link = () => /Set up the workspace: (https?:\/\/\S+)/u.exec(output)?.[1];
+  const link = () => {
+    if (local) return output.includes("Workspace server is running at ") ? origin : undefined;
+    return /Set up the workspace: (https?:\/\/\S+)/u.exec(output)?.[1];
+  };
   await expect.poll(() => Boolean(link()), { timeout: 90_000 }).toBe(true);
   let blobs: BlobStores | undefined;
   return {

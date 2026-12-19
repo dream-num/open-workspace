@@ -299,7 +299,8 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await page.keyboard.press("Escape");
 
       await page.goto("/#/calendar/tasks");
-      await expect(page.getByRole("button", { name: /Add a task/i })).toBeVisible();
+      const myTasks = page.getByRole("region", { name: "My Tasks", exact: true });
+      await expect(myTasks.getByRole("button", { name: "Add a task", exact: true })).toBeVisible();
       await assertNoOverflowOrRawKeys(page, "Calendar Tasks");
 
       // 3. Forms: gallery, blank creation, tabs, Publish dialog Escape close, and Dark Mode contrast

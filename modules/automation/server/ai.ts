@@ -131,6 +131,35 @@ export function skillInstruction(skills: readonly AppliedSkill[]): string {
   return `\n\nApply these skills of the flow's owner to the answer:\n${skills.map((skill) => `<skill name=${JSON.stringify(unmark(skill.name))}>\n${unmark(skill.instructions)}\n</skill>`).join("\n")}`;
 }
 
+/** Encode consecutive rows with identical wording as a template and a table.
+ * Keep every digit (including leading zeroes), every exception and the source order.
+ * Only use the encoding if it avoids the lossy notes pass altogether. */
+function tabulateRows(material: string) {
+  const lines = material.split("\n");
+  const output: string[] = [];
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    const parts = line.split(/[0-9]+/);
+    if (parts.length === 1 || line.includes("{}")) {
+      output.push(line);
+      i++;
+      continue;
+    }
+    const template = parts.join("{}");
+    const rows: string[] = [];
+    const start = i;
+    while (i < lines.length && !lines[i].includes("{}") && lines[i].replace(/[0-9]+/g, "{}") === template) {
+      rows.push(lines[i].match(/[0-9]+/g)!.join(" "));
+      i++;
+    }
+    const table = ["Rows in order, replacing each {} from left to right in " + JSON.stringify(template), ...rows, "End rows"].join("\n");
+    const original = lines.slice(start, i).join("\n");
+    output.push(table.length < original.length ? table : original);
+  }
+  const compact = output.join("\n");
+  return textCost(compact) <= 6000 ? compact : material;
+}
+
 export function startAi(options: AiOptions) {
   const { models, registry } = options;
 
@@ -151,6 +180,7 @@ export function startAi(options: AiOptions) {
     if (material && textCost(material) > 6000) {
       if (material.length > MATERIAL_LIMIT) throw new WorkspaceError("invalid_input", "Limit the material to a smaller range or time interval.");
       material = compactEvidence(material);
+      if (textCost(material) > 6000) material = tabulateRows(material);
     }
     if (material && textCost(material) > 6000) {
       const parts = textParts(material, 5500);

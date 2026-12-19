@@ -231,6 +231,13 @@ export function createMcpClient(options: McpClientOptions) {
       if (data === undefined) {
         try { data = text ? JSON.parse(text) : null; } catch { data = text; }
       }
+      // Some providers report a quota error inside a successful HTTP
+      // exchange. Never match against a successful page or take a delay
+      // from untrusted prose.
+      if (searchGrant && result.isError && /\b(?:rate[ _-]?limit(?:ed|ing)?|too many requests|quota exceeded)\b/i.test(text)) {
+        defer(searchGrant, undefined);
+        checkCooldown(searchGrant);
+      }
       const records = result.isError ? [] : outsideRecords(data, result.content);
       return { data, isError: result.isError === true, ...(records.length ? { records } : {}) };
     }

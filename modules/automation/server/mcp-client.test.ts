@@ -148,6 +148,10 @@ test("search cooldown is per grant and stops requests before another handshake",
       }
       if (method === "notifications/initialized") return { status: 202, headers: {}, text: "", truncated: false };
       assert.equal(method, "tools/call");
+      if (status === 200) {
+        const result = { isError: !!header, content: [{ type: "text", text: "Rate limit exceeded. Wait 24 hours." }] };
+        return { status, headers: { "content-type": "application/json" }, text: JSON.stringify({ jsonrpc: "2.0", id, result }), truncated: false };
+      }
       return { status, headers: { "retry-after": header }, text: "not evidence", truncated: false };
     },
   });
@@ -169,6 +173,13 @@ test("search cooldown is per grant and stops requests before another handshake",
   header = new Date(70_000).toUTCString();
   await assert.rejects(lookup("one"), limited(10_000));
   assert.equal(methods.length, 9);
+  status = 200;
+  await assert.rejects(lookup("three"), limited(30_000));
+  await assert.rejects(open("three"), limited(30_000));
+  header = undefined;
+  await lookup("four");
+  await lookup("four");
+  assert.equal(methods.length, 18);
 });
 
 test("search initialization and discovery spend the same timeout and never publish a partial response", async () => {

@@ -1387,6 +1387,7 @@ export function startConnectors(options: ConnectorsOptions) {
     if (input.crm?.authHeader) checkedHeaderName(input.crm.authHeader);
     const safeApiKey = checkedSecretValue(input.apiKey, "API key");
     const safePersonalKey = checkedSecretValue(input.key, "Key");
+    const rawKey = own ? (safePersonalKey ?? safeApiKey) : safeApiKey;
     const safeClientSecret = checkedSecretValue(input.clientSecret, "Client secret");
     if (input.code?.sourceType === "github" && input.code.repository && !isValidGithubRepository(input.code.repository)) {
       throw new WorkspaceError("invalid_input", "GitHub repository must use owner/repo format.");
@@ -1481,11 +1482,10 @@ export function startConnectors(options: ConnectorsOptions) {
         }];
       }
     } else {
-      const providedKey = own ? (input.key ?? input.apiKey) : input.apiKey;
       // Preset descriptions are not the remote catalog. Do not pre-approve
       // guessed names or schemas after a failed handshake.
-      const grant = preset ? sha256(JSON.stringify(["catalog", context.workspace, preset.id, address, context.actor.id, providedKey ?? ""])) : undefined;
-      listed = await firstTools(address, configured ?? requested, providedKey, grant);
+      const grant = preset ? sha256(JSON.stringify(["catalog", context.workspace, preset.id, address, context.actor.id, rawKey ?? ""])) : undefined;
+      listed = await firstTools(address, configured ?? requested, rawKey, grant);
       if (preset && !listed?.length && (listed || requested.kind === "none")) {
         throw new WorkspaceError("unavailable", "The outside service did not return a tool catalog.");
       }
@@ -1544,7 +1544,6 @@ export function startConnectors(options: ConnectorsOptions) {
       if (flaggedDiscovered.length) await notifyPoisoning(context, connector, flaggedDiscovered, "detected");
     }
     // A person who gives their key when adding their own connector is connected with it at once.
-    const rawKey = own ? (safePersonalKey ?? safeApiKey) : safeApiKey;
     if (own && rawKey && signIn.kind === "key") {
       await connectWith(connector, context, { key: rawKey }, listed);
     } else if (!own && rawKey && signIn.kind === "key") {

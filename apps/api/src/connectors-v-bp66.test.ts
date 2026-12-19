@@ -95,6 +95,10 @@ async function startFakeSearch() {
       if (req.url?.startsWith("/mcp/")) {
         if (!body.method) { res.writeHead(405).end(); return; }
         if (body.id === undefined) { res.writeHead(202).end(); return; }
+        if (req.url === "/mcp/wait") {
+          res.writeHead(429, { "Retry-After": "60" }).end();
+          return;
+        }
         const parallel = req.url.endsWith("parallel");
         if (body.method === "initialize" && (req.url === "/mcp/down" ||
           (parallel && state.requests.filter(entry => entry.path === req.url && entry.body.method === "initialize").length === 1))) {
@@ -288,6 +292,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(metrics, /workspace_module_measure\{module="copilot",measure="search_evidence_hits_total"\} 0\b/);
     assert.ok(!metrics.includes(SEARCH_API_KEY));
     assert.ok(outsidePort);
+    for (const apiKey of [SEARCH_API_KEY, SEARCH_API_KEY + " "]) {
+      const wait = await server.capability("automation.admin.connector.create", {
+        presetId: "parallel", name: "Busy catalog", address: fakeSearch.url + "/mcp/wait",
+        audience: { everyone: true }, apiKey,
+      }, ada);
+      assert.equal(wait.status, 429);
+    }
+    assert.equal(fakeSearch.requests.filter(entry => entry.path === "/mcp/wait").length, 1);
     const down = await server.capability("automation.admin.connector.create", {
       presetId: "parallel", name: "Unavailable catalog", address: fakeSearch.url + "/mcp/down",
       audience: { everyone: true }, apiKey: SEARCH_API_KEY,

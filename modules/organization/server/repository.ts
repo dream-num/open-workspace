@@ -54,6 +54,14 @@ export function directoryCandidates(query: string): DirectoryCandidates | undefi
   return word ? { text: word.toLowerCase() } : undefined;
 }
 
+export interface MemberPage {
+  query?: string;
+  department?: string;
+  activeOnly?: boolean;
+  offset?: number;
+  limit?: number;
+}
+
 export interface OrganizationRepository extends AdminRoleRepository {
   /** Lets designated reads join the active database transaction. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
@@ -73,6 +81,8 @@ export interface OrganizationRepository extends AdminRoleRepository {
   member(workspace: string, userId: string): Promise<Member | undefined>;
   /** All members by name, or a candidate set with only searchable fields and visibility flags for the directory. */
   members(workspace: string, userIds?: string[], candidates?: DirectoryCandidates): Promise<Member[]>;
+  /** A filtered page of non-departed members, in the same name and user ID order as members(). */
+  memberPage(workspace: string, page: MemberPage, userIds?: string[]): Promise<Member[]>;
   /** Follow active manager edges inside this organization, excluding the starting member. */
   reportIds(workspace: string, manager: string): Promise<string[]>;
   /** Only the active roles of the requested users. Callers look them up by user ID. */

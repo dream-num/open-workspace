@@ -38,6 +38,19 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
   const byName = "ORDER BY users.name COLLATE NOCASE, users.id";
   const members = sql(`${workspaceMembers} ${byName}`);
+  const pageCandidates = `${workspaceMembers}
+    AND memberships.state <> 'departed' AND (? = 0 OR memberships.state = 'active')
+    AND (? IS NULL OR memberships.user_id IN (SELECT value FROM json_each(?)))
+    AND (? IS NULL OR memberships.user_id IN (
+      SELECT member_id FROM workspace_department_members WHERE workspace_id = ? AND department_id = ?
+    ))`;
+  const memberPage = sql(`${pageCandidates} ${byName} LIMIT ? OFFSET ?`);
+  // SQLite lower() folds ASCII only. Include non-ASCII candidates and apply Unicode casing before pagination.
+  const searchMembers = sql(`${pageCandidates}
+    AND (instr(lower(users.name), ?) > 0 OR instr(lower(users.email), ?) > 0
+      OR length(CAST(users.name AS BLOB)) <> length(users.name)
+      OR length(CAST(users.email AS BLOB)) <> length(users.email))
+    ${byName}`);
   const activeDirectory = `SELECT ${directoryColumns} WHERE memberships.workspace_id = ? AND memberships.state = 'active'`;
   const directory = sql(`${activeDirectory} AND ${directoryCandidateSql("sqlite", false)}`);
   const byEmail = sql(`${activeDirectory} AND ${directoryCandidateSql("sqlite", true)} ${byName}`);
@@ -545,6 +558,22 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       const rows = userIds ? selectedMembers.all(workspace, JSON.stringify(userIds)) : members.all(workspace);
       return (rows as MemberRow[]).map(memberRow);
     },
+    memberPage: (workspace, page, userIds) => {
+      const ids = userIds ? JSON.stringify(userIds) : null;
+      const department = page.department || null;
+      const term = page.query?.trim().toLowerCase() ?? "";
+      const params = [workspace, page.activeOnly ? 1 : 0, ids, ids, department, workspace, department];
+      let skip = page.offset ?? 0;
+      if (!term) return (memberPage.all(...params, page.limit ?? -1, skip) as MemberRow[]).map(memberRow);
+      const matches: MemberRow[] = [];
+      for (const row of searchMembers.iterate(...params, term, term) as Iterable<MemberRow>) {
+        if (!row.name.toLowerCase().includes(term) && !row.email?.toLowerCase().includes(term)) continue;
+        if (skip > 0) { skip--; continue; }
+        matches.push(row);
+        if (matches.length === page.limit) break;
+      }
+      return matches.map(memberRow);
+    },
     reportIds: (workspace, manager) => (reportIds.all(manager, workspace, manager) as { id: string }[]).map(row => row.id),
     activeRoles: (workspace, userIds) => activeRoles.all(workspace, JSON.stringify(userIds)) as ActiveMemberRole[],
     putMember: (workspace, userId, role: WorkspaceRole, state, source, now, destination) => {
@@ -1046,6 +1075,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       JSON.stringify(entry.components), JSON.stringify(entry.resources),
       entry.appliedBy, entry.appliedAt, entry.removedAt ?? null,
     ),
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupAvatars", "groupByEmail", "groupMemberRole", "groupResponsibilities", "groupPreferences", "groupJoinedAt", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
+  }, { readJoins: ["member", "members", "memberPage", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupAvatars", "groupByEmail", "groupMemberRole", "groupResponsibilities", "groupPreferences", "groupJoinedAt", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "activeOrgRoleIds", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

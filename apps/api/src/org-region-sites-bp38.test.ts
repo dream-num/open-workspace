@@ -103,6 +103,22 @@ async function setupWorkspace(
 for (const engine of engines) {
   const label = engine === "sqlite" ? "SQLite" : "PostgreSQL";
 
+  test(`Member search filters Unicode names before pagination on ${label}`, { skip: needsPostgres(engine) }, async (context) => {
+    const { ws, ada, cap } = await setupWorkspace(context, engine);
+    for (const [id, name] of [["first", "Élodie A"], ["second", "Élodie B"], ["third", "Ольга"]]) {
+      await ws.person(id, "member");
+      await ws.database.accounts.putUser({ id, name, email: `${id}@example.com` }, Date.now(), true);
+    }
+    const find = async (query: string, offset = 0) => {
+      const result = await cap("organization.member.list", { query, activeOnly: true, limit: 1, offset }, ada);
+      assert.equal(result.status, 200);
+      return (result.body as Member[]).map(member => member.userId);
+    };
+    assert.deepEqual(await find("ÉLODIE", 1), ["second"]);
+    assert.deepEqual(await find("ольга"), ["third"]);
+    assert.deepEqual(await find("élo", 2), []);
+  });
+
   test(`BP38 ORG-BP-AT-01: 1-300 seat tenancy, hard/soft enforcement, guest/suspended exclusion & 300-seat provisioning on ${label}`, { skip: needsPostgres(engine) }, async (context) => {
     const { ws, ada, bob, carol, adaApp, cap, mcpCall } = await setupWorkspace(context, engine);
     const guest = await ws.person("guest-seat", "guest", "default");

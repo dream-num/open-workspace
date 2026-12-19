@@ -149,6 +149,19 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       const entries = userIds ? [...new Set(userIds)].map((id) => state.members.get(key(workspace, id))) : [...state.members.values()];
       return entries.filter((entry) => entry !== undefined).filter((entry) => entry.workspace === workspace).map(member).sort(byName);
     },
+    async memberPage(workspace, page, userIds) {
+      const members = await store.members(workspace, userIds);
+      const assignments = page.department ? await store.allMemberDepartments(workspace, userIds) : undefined;
+      const term = page.query?.trim().toLowerCase();
+      const offset = page.offset ?? 0;
+      return members.filter(member => {
+        if (member.state === "departed" || (page.activeOnly && member.state !== "active")) return false;
+        if (term && ![member.name, member.email].some(value => value?.toLowerCase().includes(term))) return false;
+        if (!page.department) return true;
+        const assigned = assignments?.get(member.userId);
+        return assigned?.primaryDepartmentId === page.department || assigned?.secondaryDepartmentIds.includes(page.department);
+      }).slice(offset, page.limit ? offset + page.limit : undefined);
+    },
     async reportIds(workspace, manager) {
       const children = new Map<string, string[]>();
       for (const person of state.members.values()) {

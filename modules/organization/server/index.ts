@@ -734,14 +734,21 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       return { ...organization, members: 1 };
     }),
 
-    capability<{ responsibilitiesFor?: string }>({
+    capability<{ responsibilitiesFor?: string; query?: string; department?: string; activeOnly?: boolean; limit?: number; offset?: number; ids?: string[] }>({
       ...query, ...directory, id: "organization.member.list", acts: [{ act: "read", resource: "organization.member" }],
-      description: "The members of the organization, by name: each with their address, role (owner, admin, member or guest), whether they are active or suspended, how they joined, and their profile and department assignments when set. Guests do not see it.",
-      input: { type: "object", additionalProperties: false, properties: {
-        responsibilitiesFor: { type: "string", minLength: 1, description: "Return just this member with business and group responsibilities. Unrestricted administrators only." },
-      } }, output: { type: "array", items: memberSchema },
-    }, async ({ responsibilitiesFor }, context) => {
+      description: "The members of the organization, by name: each with their address, role (owner, admin, member or guest), whether they are active or suspended, how they joined, and their profile and department assignments when set. Filter by name or email, active state, user IDs or direct department membership. Use limit and offset to page. Guests do not see it.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          responsibilitiesFor: { type: "string", minLength: 1, description: "Return just this member with business and group responsibilities. Unrestricted administrators only." },
+          query: { type: "string", maxLength: 200 }, department: { type: "string" }, activeOnly: { type: "boolean" },
+          ids: { type: "array", items: { type: "string" }, maxItems: 200 },
+          limit: { type: "integer", minimum: 1, maximum: 200 }, offset: { type: "integer", minimum: 0 },
+        },
+      }, output: { type: "array", items: memberSchema },
+    }, async (input, context) => {
       check.member(context);
+      const { responsibilitiesFor } = input;
       if (responsibilitiesFor) {
         if (!await check.isFullAdmin(context)) throw new WorkspaceError("forbidden", "Only unrestricted administrators can preview a handover.");
         const member = await repository.member(context.workspace, responsibilitiesFor);
@@ -751,12 +758,12 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         if (assets.length) responsibilities.assets = assets;
         return [{ ...member, responsibilities }];
       }
-      const [list, departmentsByMember, visible] = await Promise.all([
-        repository.members(context.workspace),
-        repository.allMemberDepartments(context.workspace),
-        visibleDepartmentIdsFor(repository, options.configuration, context),
-      ]);
-      return list.filter((member) => member.state !== "departed").map((member) => {
+      const visible = await visibleDepartmentIdsFor(repository, options.configuration, context);
+      if (input.department && visible && !visible.has(input.department)) return [];
+      const list = await repository.memberPage(context.workspace, input, input.ids);
+      const selected = input.limit || input.ids || input.query || input.department ? list.map(member => member.userId) : undefined;
+      const departmentsByMember = await repository.allMemberDepartments(context.workspace, selected);
+      return list.map((member) => {
         const assigned = departmentsByMember.get(member.userId);
         const primary = assigned?.primaryDepartmentId && (!visible || visible.has(assigned.primaryDepartmentId)) ? assigned.primaryDepartmentId : undefined;
         const secondary = (assigned?.secondaryDepartmentIds ?? []).filter((id) => !visible || visible.has(id));

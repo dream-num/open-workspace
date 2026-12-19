@@ -424,6 +424,7 @@ export default {
   "flows.actionDescription.projects.project.archive": "归档已完成的项目，保留不可改写的完成记录。",
   "flows.actionDescription.projects.project.bind": "将文件、会议、聊天或其他资源关联到项目。",
   "flows.actionDescription.projects.project.create": "按组织允许的发起范围建立项目。",
+  "flows.actionDescription.projects.project.digest": "从本人可见的近期讨论中整理项目进展、待确认事项和风险。",
   "flows.actionDescription.projects.project.get": "读取项目详情、参与人和相关决策资料。",
   "flows.actionDescription.projects.project.list": "查找本人可以访问的项目。",
   "flows.actionDescription.projects.project.participants.set": "替换项目参与人名单，并指定每个人的角色。",

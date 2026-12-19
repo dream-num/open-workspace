@@ -265,6 +265,7 @@ export default {
   "flows.event.projects.project.reopened": "Project reopened",
   "flows.event.projects.project.report.generated": "Project report generated",
   "flows.event.projects.project.resource.bound": "Project resource bound",
+  "flows.event.projects.project.task.discussed": "Meeting linked to project task",
   "flows.event.projects.project.updated": "Project updated",
   "flows.event.projects.project.watch.triggered": "Project monitoring triggered",
   "flows.event.projects.outcome.stepRecorded": "Outcome step recorded",

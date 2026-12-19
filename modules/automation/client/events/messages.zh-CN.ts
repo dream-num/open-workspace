@@ -265,6 +265,7 @@ export default {
   "flows.event.projects.project.reopened": "项目已重新打开",
   "flows.event.projects.project.report.generated": "项目报告已生成",
   "flows.event.projects.project.resource.bound": "项目资源已绑定",
+  "flows.event.projects.project.task.discussed": "项目任务已关联会议",
   "flows.event.projects.project.updated": "项目已更新",
   "flows.event.projects.project.watch.triggered": "项目监控已触发",
   "flows.event.projects.outcome.stepRecorded": "决策结果已记录步骤",

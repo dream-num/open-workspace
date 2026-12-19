@@ -98,23 +98,27 @@ test.afterAll(async () => {
 });
 
 test("the owner can delegate daily management, cancel a transfer and confirm a handover", async () => {
-  const [, ada] = accounts;
+  const [hedy, ada, gracePage] = accounts;
   const group = await call<Conversation>(ada, "chat.conversation.create", { kind: "group", people: [ids.grace, ids.hedy] });
-  await openConversation(ada, group.id);
-  await ada.locator(".ch-conversation-head").getByRole("button", { name: "View members" }).click();
-  await ada.getByRole("button", { name: "Manage members" }).click();
-  const dialog = ada.getByRole("dialog", { name: /Members/ });
-  const grace = dialog.getByRole("listitem").filter({ hasText: "Grace Hopper" });
-  await grace.getByRole("button", { name: "Make manager" }).click();
-  await expect(grace.getByRole("button", { name: "Remove as manager" })).toBeVisible();
-  await grace.getByRole("button", { name: "Transfer ownership" }).click();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(grace.getByText("Owner", { exact: true })).toHaveCount(0);
-  await grace.getByRole("button", { name: "Transfer ownership" }).click();
-  await dialog.locator(".dialog-actions").getByRole("button", { name: "Transfer ownership" }).click();
-  await expect(grace.getByText("Owner", { exact: true })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Transfer ownership" })).toHaveCount(0);
-  await ada.keyboard.press("Escape");
+  try {
+    await openConversation(ada, group.id);
+    await ada.locator(".ch-conversation-head").getByRole("button", { name: "View members" }).click();
+    await ada.getByRole("button", { name: "Manage members" }).click();
+    const dialog = ada.getByRole("dialog", { name: /Members/ });
+    const grace = dialog.getByRole("listitem").filter({ hasText: "Grace Hopper" });
+    await grace.getByRole("button", { name: "Make manager" }).click();
+    await expect(grace.getByRole("button", { name: "Remove as manager" })).toBeVisible();
+    await grace.getByRole("button", { name: "Transfer ownership" }).click();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(grace.getByText("Owner", { exact: true })).toHaveCount(0);
+    await grace.getByRole("button", { name: "Transfer ownership" }).click();
+    await dialog.locator(".dialog-actions").getByRole("button", { name: "Transfer ownership" }).click();
+    await expect(grace.getByText("Owner", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Transfer ownership" })).toHaveCount(0);
+    await ada.keyboard.press("Escape");
+  } finally {
+    for (const page of [ada, hedy, gracePage]) await call(page, "chat.conversation.leave", { conversation: group.id });
+  }
 });
 
 test("group collage sizing, stable order, cover upload/restore, manager inheritance, org admin override, Space settings, MCP parity, and mobile layout", async () => {

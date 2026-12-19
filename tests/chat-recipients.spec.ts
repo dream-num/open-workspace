@@ -102,7 +102,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await visit(ada, "#/chat");
     const search = ada.getByRole("searchbox", { name: "Search in chat" });
     const list = ada.getByRole("listbox", { name: "Find a person or conversation" });
-    const person = list.getByRole("option").filter({ hasText: "Grace Hopper" });
+    const person = list.getByRole("option").filter({ hasText: "Grace Hopper" }).filter({ hasText: "grace@example.com" });
     if (viewport.width < 900) await expect(ada.getByRole("button", { name: "Main menu" })).toHaveAttribute("aria-expanded", "false");
     await search.click();
     await search.fill("Grace Hopper");
@@ -223,7 +223,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await newChat(ada);
     await ada.getByRole("button", { name: "Find a person or conversation" }).click();
     await dialog.getByRole("combobox", { name: "Type a name, or choose Me" }).fill("Grace");
-    await list.getByRole("option").filter({ hasText: "Grace Hopper" }).first().click();
+    await list.getByRole("option").filter({ hasText: "Grace Hopper" }).filter({ hasText: "grace@example.com" }).click();
     await expect(ada.getByRole("heading", { name: "Grace Hopper", exact: true })).toBeVisible();
     await newChat(ada);
     await ada.getByRole("button", { name: "Find a person or conversation" }).click();
@@ -261,7 +261,7 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   await picker.click();
   await dialog.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();
   await picker.fill("Grace Hopper");
-  await dialog.getByRole("option").filter({ hasText: "Grace Hopper" }).first().click();
+  await dialog.getByRole("option").filter({ hasText: "Grace Hopper" }).filter({ hasText: "grace@example.com" }).click();
   const note = `Please look at these numbers ${sent.id}`;
   await dialog.getByRole("textbox", { name: "Add a note (optional)" }).fill(note);
   await dialog.getByRole("button", { name: "Preview forward" }).click();

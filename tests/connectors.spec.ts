@@ -104,7 +104,7 @@ test.describe("Connections for people and agents", () => {
       await page.reload();
       await page.locator('[data-pointer="/do/0/read"]').click();
       await page.getByRole("button", { name: "Use account IDs or variables" }).click();
-      await expect(page.getByLabel("connection", { exact: true })).toHaveValue(second.id);
+      await expect(page.getByRole("textbox", { name: "Connection", exact: true })).toHaveValue(second.id);
       await capability(request, "automation.flow.turnon", { id: flow.id, revision: (await saved()).draftRevision });
       await capability(request, "automation.flow.run", { id: flow.id, mode: "live" });
       await expect.poll(() => service.calls.length).toBe(1);

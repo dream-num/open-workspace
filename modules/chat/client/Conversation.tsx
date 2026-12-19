@@ -1,4 +1,4 @@
-import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type RecalledText } from "@open-workspace/chat-contracts";
+import { chatRoute, CONVERSATION, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, MESSAGE_CREATED, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type EphemeralPolicy, type RecalledText } from "@open-workspace/chat-contracts";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { openedPartnerPlace, useFeatureSuite, useSession } from "@open-workspace/client-core/account";
 import { getAppShellElement } from "@open-workspace/client-core/frames/shell-store";
@@ -252,7 +252,6 @@ export function Conversation({ manageMembers, onDirectAction, calls, narrow, pop
   const projectsCoreEnabled = useFeatureSuite(FEATURE_SUITES.projectsCore) && projectIdentity.loaded && !!projectIdentity.snapshot;
   const meetingPicker = useRef<(() => void) | null>(null);
   const appPicker = useRef<(() => void) | null>(null);
-  const taskMention = useRef<((person: ChatPerson, title: string) => void) | null>(null);
   const [addingTask, setAddingTask] = useState(false);
   const [dialog, setDialog] = useState<"apps" | "members" | "add" | "settings" | "cover" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "privacy" | "ephemeralTimers" | "endEphemeral">();
   useEffect(() => {
@@ -1434,7 +1433,7 @@ export function Conversation({ manageMembers, onDirectAction, calls, narrow, pop
           ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
               {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
             </div>
-          : <Composer meetingPicker={meetingPicker} appPicker={appPicker} taskMention={taskMention} onCreateTask={createTask} onCreateActivity={canCreateActivity ? createInPanel : undefined} activeSurface={!mainCovered && !loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/main`} conversation={view} me={me} people={memberList} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
+          : <Composer meetingPicker={meetingPicker} appPicker={appPicker} onCreateTask={createTask} onCreateActivity={canCreateActivity ? createInPanel : undefined} activeSurface={!mainCovered && !loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} voiceMode={voiceMode} onVoiceMode={chooseVoiceMode} key={`${id}/main`} conversation={view} me={me} people={memberList} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === null ? undefined : current)}
               onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)} onNotice={showToast}
@@ -1489,9 +1488,15 @@ export function Conversation({ manageMembers, onDirectAction, calls, narrow, pop
       {side === "members" && !openThread && <MemberPanel conversation={view} onAdd={() => setDialog("add")} addReason={refused(view.may.addMembers)} onManage={() => setDialog("members")} onClose={() => setSide(undefined)}/>}
       {side === "tasks" && canUseTasks && !openThread && <SpaceTasksPanel key={view.id} conversation={view} me={me}
         adding={addingTask} onAdding={setAddingTask} onClose={() => setSide(undefined)}
-        onMention={!editing && view.may.post.allowed ? (person, title) => {
+        onMention={!editing && !loading && view.id === id && view.may.post.allowed ? async (person, item) => {
+          const text = "@" + person.name;
+          const resource = { workspace: storage.workspace, type: CONVERSATION, id };
+          await send({
+            text,
+            mentions: [{ ref: { kind: "person", id: person.id, resource }, start: 0, length: text.length }],
+            links: [{ url: "#/tasks/item/" + encodeURIComponent(item), ref: { workspace: storage.workspace, type: "todos.item", id: item } }],
+          });
           if (narrow || wide) setSide(undefined);
-          requestAnimationFrame(() => taskMention.current?.(person, title));
         } : undefined}/>}
       {side === "tasks" && canCreateTask && view.kind !== "space" && !openThread && <PersonalTaskPanel me={me}
         onClose={() => setSide(undefined)} onCreated={() => { setSide(undefined); showToast(t("chat.addedToTasks")); }}/>}

@@ -1,4 +1,5 @@
 import type { ChatPerson, ConversationView, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
+import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
@@ -6,7 +7,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { Check, CircleCheck, EllipsisVertical, MessageSquare, Trash2, ChevronDown, ChevronRight, Clock3, Link as LinkIcon, Lock, X } from "@open-workspace/client-core/ui/icons";
+import { Check, CircleCheck, EllipsisVertical, MessageSquare, Trash2, ChevronDown, ChevronRight, Clock3, Link as LinkIcon, Lock, Users, X } from "@open-workspace/client-core/ui/icons";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ConfirmDialog } from "./Dialogs";
 import { Avatar, personCardOf } from "./Message";
@@ -30,7 +31,7 @@ function sourceHref(item: SpaceTodoBoardItem, conversation: string, inHome: bool
 
 export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, onMention }: {
   conversation: ConversationView; me: string; adding: boolean; onAdding(value: boolean): void;
-  onClose(): void; onMention?(person: ChatPerson, title: string): void;
+  onClose(): void; onMention?(person: ChatPerson, item: string): Promise<void>;
 }) {
   const t = useT();
   const inHome = useHomePane();
@@ -79,12 +80,16 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
   useLiveEvents(["todos.*", "chat.todos.*"], scheduleLoad, load);
   useEffect(() => () => window.clearTimeout(soon.current), []);
 
-  async function act(work: () => Promise<unknown>) {
+  async function act(work: () => Promise<unknown>, posting = false) {
     setError("");
     setBusy(true);
-    try { await work(); load(); }
-    catch (failure) { setError(errorText(failure)); load(); }
-    finally { setBusy(false); }
+    try { await work(); }
+    catch (failure) {
+      setError(posting && failure instanceof CapabilityRefusal && failure.code === "not_enabled" ? t("chat.tasks.cardUnavailable") : errorText(failure));
+    } finally {
+      if (!posting) load();
+      setBusy(false);
+    }
   }
 
   function cancelEditor() {
@@ -129,8 +134,8 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
           <span className="ch-task-person-name">{owner.id === me ? t("chat.tasks.mine") : name}</span>
         </PersonName>
         <div className="ch-task-actions">
-          {onMention && person && <button type="button" className="ch-icon-button" title={t("chat.tasks.discuss")} aria-label={t("chat.tasks.discuss")}
-            onClick={() => onMention(person, item.title)}><MessageSquare size={18}/></button>}
+          {onMention && person && <button type="button" disabled={busy} className="ch-icon-button" title={t("chat.tasks.discuss")} aria-label={t("chat.tasks.discuss")}
+            onClick={() => void act(() => onMention(person, item.id), true)}><MessageSquare size={18}/></button>}
           {mine && <button type="button" disabled={busy} className="ch-icon-button" aria-label={t("chat.tasks.remove")} title={t("chat.tasks.remove")}
             onClick={() => setRemoving(item)}><Trash2 size={18}/></button>}
         </div>
@@ -259,22 +264,29 @@ function TaskEditor({ item, people, me, busy, cancel, save }: {
     if (title.trim() && !busy) save(title.trim(), notes.trim(), due, to);
   }
   return <form className="ch-tasks-form" onSubmit={submit}>
-    {!people && <small className="ch-tasks-private"><Lock size={16}/>{t("chat.tasks.personalHint")}</small>}
+    {!item && <small className="ch-tasks-private" aria-live="polite">
+      {people && to === me ? <Users size={16} aria-hidden/> : <Lock size={16} aria-hidden/>}
+      {t(!people ? "chat.tasks.personalHint" : to === me ? "chat.tasks.spaceHint" : "chat.tasks.invitationHint")}
+    </small>}
     <input className="ch-tasks-input" autoFocus required value={title} maxLength={1024} disabled={busy}
       aria-label={t(people ? "chat.tasks.addPlaceholder" : "chat.tasks.column")} placeholder={t("chat.tasks.column")} onChange={(event) => setTitle(event.target.value)}/>
     <textarea aria-label={t("chat.tasks.notes")} placeholder={t("chat.tasks.notes")} rows={2} value={notes} disabled={busy} onChange={event => setNotes(event.target.value)}/>
     <div className="ch-tasks-form-row">
-      <input type="date" className="ch-tasks-date" value={due} disabled={busy} aria-label={t("chat.tasks.dueDate")} onChange={event => setDue(event.target.value)}/>
-      {people && <SelectControl aria-label={t("chat.tasks.assign")} value={to} onChange={event => setTo(event.target.value)} disabled={busy}>
-        <option value={me}>{t("chat.tasks.mine")}</option>
-        {people.filter(person => person.id !== me && !person.external).map(person =>
-          <option key={person.id} value={person.id}>{person.name}</option>)}
-      </SelectControl>}
+      <label><span>{t("chat.tasks.dueDate")}</span>
+        <input type="date" className="ch-tasks-date" value={due} disabled={busy} aria-label={t("chat.tasks.dueDate")} onChange={event => setDue(event.target.value)}/>
+      </label>
+      {people && <label><span>{t("chat.tasks.assignee")}</span>
+        <SelectControl aria-label={t("chat.tasks.assign")} value={to} onChange={event => setTo(event.target.value)} disabled={busy}>
+          <option value={me}>{t("chat.tasks.mine")}</option>
+          {people.filter(person => person.id !== me && !person.external).map(person =>
+            <option key={person.id} value={person.id}>{person.name}</option>)}
+        </SelectControl>
+      </label>}
     </div>
-    {to !== me && <small>{t("chat.tasks.assignHint")}</small>}
+    {item && to !== me && <small>{t("chat.tasks.assignHint")}</small>}
     <div className="dialog-actions">
       <Button disabled={busy} onClick={cancel}>{t("chat.cancel")}</Button>
-      <Button type="submit" disabled={busy || !title.trim()}>{t(item ? "chat.save" : "chat.tasks.add")}</Button>
+      <Button variant="filled" type="submit" disabled={busy || !title.trim()}>{t(item ? "chat.save" : "chat.tasks.add")}</Button>
     </div>
   </form>;
 }

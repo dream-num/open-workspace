@@ -76,9 +76,8 @@ function hasDraggedFiles(transfer: DataTransfer | null): boolean {
   return [...transfer.types].includes("Files");
 }
 
-export function Composer({ workspace, activeSurface, appPicker, meetingPicker, taskMention, onCreateTask, onCreateActivity, drafts, voiceMode, onVoiceMode, conversation, thread, me, people, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
+export function Composer({ workspace, activeSurface, appPicker, meetingPicker, onCreateTask, onCreateActivity, drafts, voiceMode, onVoiceMode, conversation, thread, me, people, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
   meetingPicker?: RefObject<(() => void) | null>;
-  taskMention?: RefObject<((person: ChatPerson, title: string) => void) | null>;
   onCreateTask?(): void;
   onCreateActivity?(kind: "poll" | "survey"): void;
   appPicker?: RefObject<(() => void) | null>; workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[];
@@ -459,24 +458,6 @@ export function Composer({ workspace, activeSurface, appPicker, meetingPicker, t
     write(next);
     suggest(input.text, input.caret);
   }
-
-  useEffect(() => {
-    if (!taskMention || editing) return;
-    taskMention.current = (person, title) => {
-      const at = model.text.length;
-      const prefix = at ? "\n" : "";
-      const text = prefix + "@" + person.name + " " + title + " ";
-      if (at + text.length > MESSAGE_LIMIT) { onNotice?.(t("chat.tooLong")); return; }
-      const next = editedRange(at, at, text);
-      next.picked.push({
-        ref: { kind: "person", id: person.id, resource: { workspace, type: CONVERSATION, id: conversation.id } },
-        start: at + prefix.length, length: person.name.length + 1,
-      });
-      commit(next, at + text.length);
-      field.current?.focus();
-    };
-    return () => { taskMention.current = null; };
-  }, [taskMention, editing, writing, conversation.id, workspace]);
 
   useEffect(() => {
     if (!appPicker || !activeSurface) return;

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { ChatMessage, ConversationView } from "../modules/chat/contracts/index.ts";
 
 /*
@@ -211,6 +211,191 @@ test("PEO-002: hovering task assignees and space members opens the person card i
   }
 });
 
+test("CAL-013, CHAT-145: composer and message actions respect personal, direct, group and space scope", async ({ page, browser }) => {
+  await checkTaskActions(page, browser, false);
+});
+
+test.describe("phone task actions", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("CAL-013, CHAT-145: create and long-press in personal, direct, group and space chats", async ({ page, browser }) => {
+    await checkTaskActions(page, browser, true);
+  });
+});
+
+async function checkTaskActions(page: Page, browser: Browser, phone: boolean) {
+  const other = await browser.newPage();
+  try {
+    for (const [reader, person] of [[page, "ada"], [other, "bob"]] as const) {
+      await reader.context().addCookies([{ name: "ow_session", value: sessions[person], url: origin, httpOnly: true }]);
+    }
+    const capture = async (name: string) => test.info().attach((phone ? "phone-" : "") + name, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    const tasks = async (actor: Page) => (await call<{ items: { id: string; title: string; list: string }[] }>(actor, "todos.item.list", {})).items;
+    for (const kind of ["self", "direct", "group", "space"] as const) {
+      const shared = kind === "space";
+      const conversation = kind === "self"
+        ? await call<ConversationView>(page, "chat.conversation.self", {})
+        : await call<ConversationView>(page, "chat.conversation.create", {
+          kind, people: kind === "direct" ? ["bob"] : ["bob", "grace"], ...(shared && { name: "Design review" }),
+        });
+      const room = conversation.id;
+      const text = "Review the " + kind + " notes";
+      const message = await call<ChatMessage>(kind === "self" ? page : other, "chat.message.send", { conversation: room, text });
+      await page.goto(origin + "/#/chat/c/" + room);
+      const row = page.locator(`[data-message="${message.id}"]`);
+      await expect(row).toBeVisible();
+      const draft = page.getByRole("textbox", { name: "Message", exact: true });
+      await draft.fill("Keep my draft");
+      const add = page.locator(".ch-plus .popover-trigger");
+      if (phone) await add.tap();
+      else await add.click();
+      const create = page.getByRole("button", { name: "Create task", exact: true });
+      await expect(create).toBeVisible();
+      await capture(kind + "-01-menu");
+      await create.click();
+      const form = page.locator(".ch-tasks-form");
+      const submit = form.getByRole("button", { name: "Add", exact: true });
+      await expect(submit).toBeDisabled();
+      await expect(form.getByLabel("Assign to a member")).toHaveCount(shared ? 1 : 0);
+      const title = "Plan the " + kind + " review";
+      await form.getByLabel(shared ? "Add a space task" : "Title", { exact: true }).fill(title);
+      await form.getByLabel("Details").fill("Check the delivery dates");
+      await form.getByLabel("Due date").fill("2031-07-31");
+      await capture(kind + "-02-create");
+      await submit.click();
+      await expect(form).toHaveCount(0);
+      await expect(draft).toHaveValue("Keep my draft");
+      if (shared) {
+        await expect(page.locator(".ch-task-row", { hasText: title })).toBeVisible();
+        await page.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
+      }
+      const created = (await tasks(page)).find(item => item.title === title)!;
+      expect(created.list).toBe(shared ? "space:" + room : "primary:ada");
+      expect((await tasks(other)).some(item => item.id === created.id)).toBe(shared);
+      await expect(page.locator(".ch-message", { hasText: title })).toHaveCount(0);
+      if (phone) {
+        const box = (await row.locator(".ch-bubble").boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.waitForTimeout(550);
+        await page.mouse.up();
+      } else {
+        await row.locator("[data-message-content]").hover();
+        await row.getByRole("button", { name: "More options", exact: true }).click();
+      }
+      const convert = phone
+        ? page.getByTestId("chat-message-sheet").getByRole("button", { name: "Add to Tasks" })
+        : row.getByTestId("chat-more-menu").getByRole("menuitem", { name: "Add to Tasks" });
+      await expect(convert).toBeVisible();
+      await capture(kind + "-03-message");
+      const saved = page.waitForResponse(api("chat.message.to.task"));
+      await convert.click();
+      expect((await saved).ok()).toBe(true);
+      const personal = (await tasks(page)).find(item => item.title === text)!;
+      expect(personal.list).toBe("primary:ada");
+      expect((await tasks(other)).some(item => item.id === personal.id)).toBe(false);
+      await page.goto(origin + "/#/tasks");
+      const mine = page.getByRole("region", { name: "My Tasks", exact: true });
+      await expect(mine.getByText(title, { exact: true })).toBeVisible();
+      const link = mine.locator(`[data-task-id="${personal.id}"]`).getByRole("link");
+      await expect(link).toHaveAttribute("href", "#/chat/c/" + encodeURIComponent(room) + "/m/" + encodeURIComponent(message.id));
+      await link.scrollIntoViewIfNeeded();
+      await expect(link).not.toHaveText("Chat message");
+      await capture(kind + "-04-tasks");
+      await link.click();
+      await expect(row).toBeVisible();
+      await capture(kind + "-05-return");
+    }
+  } finally {
+    await other.close();
+  }
+}
+
+test("CAL-013, CHAT-145: source names return to the exact Chat reply or direct message", async ({ page }) => {
+  await page.context().addCookies([{ name: "ow_session", value: sessions.ada, url: origin, httpOnly: true }]);
+  const space = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Product review", people: ["grace", "bob"] });
+  const direct = await call<ConversationView>(page, "chat.conversation.create", { kind: "direct", people: ["grace"] });
+  const root = await call<ChatMessage>(page, "chat.message.send", { conversation: space.id, text: "Launch checklist" });
+  const reply = await call<ChatMessage>(page, "chat.message.send", { conversation: space.id, thread: root.id, text: "Review the new landing page" });
+  const note = await call<ChatMessage>(page, "chat.message.send", { conversation: direct.id, text: "Send the revised proposal" });
+  await page.goto(origin + "/#/chat/c/" + space.id + "/t/" + root.id);
+  const row = page.locator(`.ch-thread [data-message="${reply.id}"]`);
+  await row.locator("[data-message-content]").hover();
+  await row.getByRole("button", { name: "More options", exact: true }).click();
+  const saved = page.waitForResponse(api("chat.message.to.task"));
+  await row.getByTestId("chat-more-menu").getByRole("menuitem", { name: "Add to Tasks" }).click();
+  expect((await saved).ok()).toBe(true);
+  await call(page, "chat.message.to.task", { conversation: direct.id, message: note.id });
+  await call(page, "todos.item.create", { title: "Weekly notes" });
+  await page.goto(origin + "/#/tasks");
+  const room = page.getByRole("link", { name: space.name, exact: true });
+  const person = page.getByRole("link", { name: "Grace Hopper", exact: true });
+  await expect(room).toHaveAttribute("href", `#/chat/c/${space.id}/t/${root.id}/m/${reply.id}`);
+  await expect(person).toHaveAttribute("href", `#/chat/c/${direct.id}/m/${note.id}`);
+  await expect(page.locator(".cal-todo-row", { hasText: "Weekly notes" }).getByRole("link")).toHaveCount(0);
+  await expect(page.locator(".cal-todo-notes-preview")).toHaveCount(0);
+  await room.click();
+  await expect(page.locator(`.ch-thread [data-message="${reply.id}"]`)).toContainText(reply.text);
+  await test.info().attach("thread-return", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  await page.goBack();
+  await person.click();
+  await expect(page.locator(`[data-message="${note.id}"]`)).toContainText(note.text);
+});
+
+test("AGH-231: only the assignee can accept a private assignment from its task card", async ({ browser, page }) => {
+  const bob = await browser.newPage();
+  const grace = await browser.newPage();
+  try {
+    for (const [reader, id] of [[page, "ada"], [bob, "bob"], [grace, "grace"]] as const) {
+      await reader.context().addCookies([{ name: "ow_session", value: sessions[id], url: origin, httpOnly: true }]);
+    }
+    const { preferences } = await call<{ preferences: { uiLocale: { version: number } } }>(bob, "localization.preferences.get", {});
+    await call(bob, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: preferences.uiLocale.version } } });
+    const space = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Support", people: ["grace", "bob"] });
+    const { list } = await call<{ list: string }>(page, "chat.todos.board", { conversation: space.id });
+    const { id } = await call<{ id: string }>(page, "todos.item.create", { list, title: "Review onboarding", proposed: true });
+    await call(page, "todos.item.assign", { item: id, to: "bob" });
+    const href = origin + "/#/chat/c/" + space.id;
+    await page.goto(href);
+    await page.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
+    const send = page.getByRole("button", { name: "Send task card and mention the assignee" });
+    await send.click();
+    const card = page.getByRole("region", { name: "Task: Review onboarding" });
+    await expect(card).toContainText("Pending acceptance");
+    await expect(card.getByRole("button", { name: "Add to My Tasks" })).toHaveCount(0);
+    await grace.goto(href);
+    await expect(grace.locator('.ch-message [data-state="restricted"]')).toBeVisible();
+    await expect(grace.locator(".ch-message")).not.toContainText("Review onboarding");
+    await test.info().attach("task-restricted", { body: await grace.screenshot({ animations: "disabled" }), contentType: "image/png" });
+
+    await bob.goto(href);
+    const invitation = bob.getByRole("region", { name: "任务：Review onboarding" });
+    await expect(invitation).toContainText("添加后，你将成为这项任务的负责人。");
+    const accept = invitation.getByRole("button", { name: "添加到我的任务" });
+    await test.info().attach("task-invitation-zh", { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await bob.route(api("todos.item.confirm"), route => route.abort(), { times: 1 });
+    await accept.click();
+    await expect(invitation.getByRole("alert")).toHaveText("任务更新失败，请重试。");
+    await test.info().attach("task-card-zh", { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await accept.click();
+    await expect(invitation).toContainText("已在我的任务中");
+    await test.info().attach("task-accepted-zh", { body: await bob.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await expect(card.locator(".ch-chip")).toHaveText("Open");
+    await expect(grace.getByRole("region", { name: "Task: Review onboarding" })).toBeVisible();
+    const task = await call<{ owner: { id: string }; list: string }>(bob, "todos.item.get", { item: id });
+    expect(task.owner.id).toBe("bob");
+    expect(task.list).toBe(list);
+    const message = await invitation.evaluate(element => element.closest("[data-message]")!.getAttribute("data-message"));
+    await bob.goto(origin + "/#/tasks");
+    const source = bob.getByRole("region", { name: "我的任务", exact: true }).getByRole("link", { name: "Support" });
+    await expect(source).toHaveAttribute("href", "#/chat/c/" + space.id + "/m/" + message);
+    await source.click();
+    await expect(invitation).toBeVisible();
+  } finally {
+    await grace.close();
+    await bob.close();
+  }
+});
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`HAT-84, HAT-85, HAT-86: space task board, commitment proposal, thread reminder card, and owner-only completion at ${viewport.width}x${viewport.height}`, async ({ browser, page }) => {
     const bob = await browser.newPage({ viewport });
@@ -238,6 +423,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         await route.fulfill({ response, json: { ...view, people: view.people.filter(person => person.id !== "bob") } });
       });
       await grace.goto(href);
+      const composer = grace.getByRole("textbox", { name: "Message", exact: true });
+      await composer.fill("Unsent notes");
       await grace.getByRole("region", { name: "Sales" }).getByRole("button", { name: "Tasks", exact: true }).click();
       const gracePanel = grace.getByRole("complementary", { name: "Tasks" });
       await expect(gracePanel).toBeVisible();
@@ -253,7 +440,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(bobPanel.getByText("Prepare renewal deck")).toBeVisible();
       await expect(bobPanel.getByRole("button", { name: "Mark Prepare renewal deck done" })).toBeDisabled();
 
-      // Hand-off stays in Sales after acceptance. Only the owner can delete, and a mention stays a draft.
+      // Hand-off stays in Sales after acceptance. Only the owner can delete. Posting a card leaves the draft alone.
       const board = (conversation: string) => call<{ items: { title: string }[]; pending: { title: string }[] }>(page, "chat.todos.board", { conversation });
       await gracePanel.getByRole("button", { name: "Add a space task" }).click();
       await gracePanel.getByLabel("Add a space task").fill("Private until accepted");
@@ -296,12 +483,70 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       expect((await board(other.id)).items).toHaveLength(0);
       await row.hover();
       await test.info().attach(`shared-tasks-${viewport.width}`, { body: await grace.screenshot({ animations: "disabled" }), contentType: "image/png" });
-      await row.getByRole("button", { name: "Mention the assignee in chat" }).click();
-      await expect(grace.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/@Bob Kahn Check contract terms/);
+      await row.getByRole("button", { name: "Send task card and mention the assignee" }).click();
+      const posted = grace.getByRole("region", { name: "Task: Check contract terms" });
+      await expect(posted).toBeVisible();
+      await expect(posted.locator('.ch-mention[data-user="bob"]')).toContainText("@Bob Kahn");
+      await expect(posted.locator("time")).toHaveAttribute("dateTime", friday);
+      await expect(composer).toHaveValue("Unsent notes");
+      const taskId = await posted.getAttribute("data-todo");
+      await expect(posted.getByRole("link", { name: "Open task" })).toHaveAttribute("href", origin + "/#/tasks/item/" + taskId);
+      await page.goto(href);
+      const sharedCard = page.getByRole("region", { name: "Task: Check contract terms" });
+      await expect(sharedCard.getByRole("button", { name: "Add to My Tasks" })).toBeVisible();
+      await test.info().attach(`shared-task-card-${viewport.width}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      await sharedCard.getByRole("button", { name: "Add to My Tasks" }).click();
+      await expect(sharedCard.getByRole("status")).toHaveText("In My Tasks");
+      await page.reload();
+      await expect(sharedCard.getByRole("status")).toHaveText("In My Tasks");
+      const cardMessage = await sharedCard.evaluate(element => element.closest("[data-message]")!.getAttribute("data-message"));
+      await sharedCard.getByRole("button", { name: "Remove from My Tasks" }).click();
+      await expect(sharedCard.getByRole("button", { name: "Add to My Tasks" })).toBeEnabled();
+      await sharedCard.getByRole("button", { name: "Add to My Tasks" }).click();
+      await expect(sharedCard.getByRole("status")).toHaveText("In My Tasks");
+      await page.goto(origin + "/#/tasks");
+      const followed = page.getByRole("region", { name: "My Tasks", exact: true }).locator(".cal-todo-row").filter({ hasText: "Check contract terms" });
+      await expect(followed).toHaveAttribute("data-task-id", taskId!);
+      await expect(followed.getByRole("button", { name: "Mark completed: Check contract terms" })).toBeDisabled();
+      const back = followed.getByRole("link", { name: "Sales", exact: true });
+      await expect(back).toHaveText("Sales");
+      await expect(back).toHaveAttribute("href", "#/chat/c/" + space.id + "/m/" + cardMessage);
+      await test.info().attach(`tasks-followed-${viewport.width}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      await back.locator("svg").click();
+      await expect(sharedCard).toBeVisible();
+      if (viewport.width > 600) {
+        const week = origin + "/#/calendar/week/" + friday;
+        const due = page.getByRole("button", { name: /^Due: Check contract terms,/ });
+        await page.goto(week);
+        await page.locator(".cal-view-btn").click();
+        const toggle = page.getByRole("menuitemcheckbox", { name: "Tasks I follow" });
+        await expect(toggle).toHaveAttribute("aria-checked", "false");
+        await test.info().attach("calendar-before", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+        await expect(due).toHaveCount(0);
+        await toggle.click();
+        await expect(due).toBeVisible();
+        await page.reload();
+        await expect(due).toBeVisible();
+        await test.info().attach("calendar-after", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+        await page.locator(".cal-view-btn").click();
+        await toggle.click();
+        await expect(due).toHaveCount(0);
+      }
+      await page.goto(origin + "/#/tasks");
+      await followed.hover();
+      await followed.getByRole("button", { name: "Task options", exact: true }).click();
+      await followed.getByRole("menuitem", { name: "Remove from My Tasks" }).click();
+      await expect(followed).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Sales", exact: true }).locator('[data-task-id="' + taskId + '"]')).toBeVisible();
       if (viewport.width < 600) await grace.locator(".ch-conversation-head").getByRole("button", { name: "Tasks", exact: true }).click();
       // Completing the original item in the standalone Tasks app updates the other member's space board.
       await bobPanel.getByRole("link", { name: "Open in Tasks" }).click();
       await expect(bob).toHaveURL(origin + "/#/tasks");
+      if (viewport.width > 600) {
+        await bob.goto(origin + "/#/calendar/week/" + friday);
+        await expect(bob.getByRole("button", { name: /^Due: Check contract terms,/ })).toBeVisible();
+        await bob.goto(origin + "/#/tasks");
+      }
       const mine = bob.getByRole("region", { name: "My Tasks", exact: true });
       await expect(mine.getByText("Check contract terms")).toBeVisible();
       await expect(mine.getByText("Prepare renewal deck")).toHaveCount(0);
@@ -312,6 +557,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(personal.getByRole("link", { name: "Sales" })).toHaveAttribute("href", "#/chat/c/" + space.id);
       await personal.getByRole("button", { name: "Mark completed: Check contract terms" }).click();
       await expect(row).toHaveCount(0);
+      await expect(posted).toContainText("Done");
       const options = mine.getByRole("button", { name: "List options" });
       await options.click();
       await expect(mine.getByRole("menuitem", { name: "Delete all completed tasks" })).toBeDisabled();

@@ -318,10 +318,11 @@ export const chatApi = {
     callCapability<SpaceTodoBoardItem>("todos.item.create", input),
   updateSpaceTodo: (item: string, changes: { title: string; notes: string; due?: string | null; expectedVersion: number }) =>
     callCapability<SpaceTodoBoardItem>("todos.item.update", { item, ...changes }),
+  followTodo: (item: string, following: boolean, message: string) => callCapability<SpaceTodoBoardItem>("todos.item.follow", { item, following, ...(following && { message }) }),
   assignTodo: (item: string, to: string) => callCapability<SpaceTodoBoardItem>("todos.item.assign", { item, to }),
   deleteTodo: (item: string) => callCapability<{ deleted: boolean }>("todos.item.delete", { item }),
-  confirmTodo: (item: string, expectedVersion?: number) =>
-    callCapability<SpaceTodoBoardItem>("todos.item.confirm", { item, ...(expectedVersion !== undefined ? { expectedVersion } : {}) }),
+  confirmTodo: (item: string, expectedVersion?: number, message?: string) =>
+    callCapability<SpaceTodoBoardItem>("todos.item.confirm", { item, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(message && { message }) }),
   dismissTodo: (item: string) => callCapability<SpaceTodoBoardItem>("todos.item.dismiss", { item }),
   completeTodo: (item: string) => callCapability<{ item: SpaceTodoBoardItem }>("todos.item.complete", { item }),
   decideApprovalCard: (conversation: string, message: string, decision: "approved" | "declined", comment?: string) =>

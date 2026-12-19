@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { ConversationView } from "../modules/chat/contracts/index.ts";
 
 /*
@@ -38,6 +38,23 @@ async function call<T>(page: Page, name: string, data: object): Promise<T> {
   return response.json();
 }
 
+async function expectCardWidth(card: Locator, viewport: number) {
+  const { width, overflow, offset } = await card.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const own = element.closest(".ch-message.own");
+    return {
+      width: bounds.width,
+      overflow: bounds.left < 0 || bounds.right > window.innerWidth
+        || [element, ...element.querySelectorAll(".ch-poll-option-row")].some(row => row.scrollWidth > row.clientWidth),
+      offset: own ? own.querySelector(".ch-body")!.getBoundingClientRect().right - bounds.right : 0,
+    };
+  });
+  expect(overflow).toBe(false);
+  expect(offset).toBeCloseTo(0, 0);
+  if (viewport === 1440) expect(width).toBe(460);
+  else expect(width).toBeGreaterThan(260);
+}
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`HAT-96 and HAT-97: poll and anonymous survey panels at ${viewport.width}x${viewport.height}`, async ({ browser, page }) => {
     const bob = await browser.newPage({ viewport });
@@ -62,7 +79,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const pollDialog = page.getByRole("complementary", { name: "Create a poll" });
       await expect(pollDialog).toBeVisible();
       await pollDialog.getByLabel("Question").fill("Friday lunch spot?");
-      await pollDialog.getByLabel("Option 1").fill("Pizza");
+      await pollDialog.getByLabel("Option 1").fill(viewport.width === 390 ? "MargheritaPizzaWithExtraMozzarella" : "Pizza");
       await pollDialog.getByLabel("Option 2").fill("Sushi");
       await test.info().attach(`create-poll-${viewport.width}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
       await pollDialog.getByRole("button", { name: "Post poll" }).click();
@@ -76,6 +93,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await bob.goto(spaceHref);
       const bobPoll = bob.getByRole("region", { name: "Poll: Friday lunch spot?" });
       await expect(bobPoll).toBeVisible({ timeout: 15_000 });
+      await expectCardWidth(bobPoll, viewport.width);
       await bobPoll.getByRole("button", { name: "Sushi" }).click();
       await expect(bobPoll).toContainText("1 voter");
 
@@ -85,6 +103,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(pollCard).toContainText("2 voters");
       await pollCard.getByRole("button", { name: "Close poll" }).click();
       await expect(pollCard).toHaveAttribute("data-state", "closed", { timeout: 15_000 });
+      await expectCardWidth(pollCard, viewport.width);
       await test.info().attach(`poll-${viewport.width}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
 
       // -----------------------------------------------------------------------------------------------------------
@@ -106,6 +125,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const surveyCard = page.getByRole("region", { name: "Survey: Sprint Pulse" });
       await expect(surveyCard).toBeVisible({ timeout: 15_000 });
 
+      await expectCardWidth(surveyCard, viewport.width);
+
       // Ada submits privately.
       await surveyCard.getByRole("button", { name: "Answer privately" }).click();
       const answerDialog = page.getByRole("dialog", { name: "Sprint Pulse" });
@@ -119,6 +140,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       // Bob submits privately.
       const bobSurvey = bob.getByRole("region", { name: "Survey: Sprint Pulse" });
       await expect(bobSurvey).toBeVisible({ timeout: 15_000 });
+      await expectCardWidth(bobSurvey, viewport.width);
       await bobSurvey.getByRole("button", { name: "Answer privately" }).click();
       const bobAnswerDialog = bob.getByRole("dialog", { name: "Sprint Pulse" });
       await bobAnswerDialog.getByRole("radio", { name: "Too fast" }).check();
@@ -133,6 +155,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(surveyCard).toContainText("Faster test runner");
       await expect(surveyCard).toContainText("Shorter meetings");
       // Verify neither Ada nor Bob's names appear anywhere inside the anonymous survey card!
+      await expectCardWidth(surveyCard, viewport.width);
       const surveyText = await surveyCard.innerText();
       expect(surveyText).not.toContain("Ada Lovelace");
       expect(surveyText).not.toContain("Bob Kahn");

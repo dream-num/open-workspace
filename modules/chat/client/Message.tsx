@@ -1,6 +1,6 @@
 import { LazyHairlineStage } from "@open-workspace/client-core/atmosphere";
 import { googleMeeting, workspaceMeeting } from "./meeting-link";
-import { callCardState, chatRoute, extractFirstOutsideUrl, DEFAULT_QUICK_REACTIONS, MESSAGE, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationAgent, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, isTaskMention, extractFirstOutsideUrl, DEFAULT_QUICK_REACTIONS, MESSAGE, TODO_REMINDER_EVENT, TODO_REMINDER_MESSAGE_PREFIX, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationAgent, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { MessageReceipt, Readers } from "./Receipts";
 import { Quote } from "./Quote";
 import { conversationHref, paneRoute, useHomePane } from "./home-pane";
@@ -32,6 +32,7 @@ import { clock } from "./recording";
 import { MessageText } from "./Text";
 import { ThreadTaskStatus } from "./Task";
 import { formatMeetingRange, MeetingProposalCard } from "./SpaceMeeting";
+import { SpaceTaskCard } from "./SpaceTaskCard";
 import { PollCard } from "./SpacePolls";
 import { SurveyCard } from "./SpaceSurveys";
 import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
@@ -728,7 +729,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const pendingTodoReminder = !message.todoReminder && conversation.kind === "space" && message.sender.kind === "app"
     && (message.sender.personalAgent || message.sender.organizationAgent || message.sender.spaceAgent) && message.id.startsWith(TODO_REMINDER_MESSAGE_PREFIX);
   const mine = !app && message.sender.id === me;
-  const readable = Boolean(message.text && !message.voice && !message.unavailable && !message.removed && !message.notice);
+  const taskLink = conversation.kind === "space" && !app && !message.quote && !message.forwarded && !message.voice && !message.files.length
+    && isTaskMention(message, message.links) ? message.links?.[0] : undefined;
+  const readable = Boolean(!taskLink && message.text && !message.voice && !message.unavailable && !message.removed && !message.notice);
   const canTranslate = Boolean(actions.translate && readable && !translation);
   const automatic = actions.automatic;
   useEffect(() => {
@@ -772,7 +775,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   } else if (receipts && mine && (group || conversation.kind === "direct")) {
     marker = <MessageReceipt message={message} direct={!group} open={() => setReadersOpen(true)}/>;
   }
-  const hasBubble = Boolean(message.text || message.quote || message.voice);
+  const hasBubble = !taskLink && Boolean(message.text || message.quote || message.voice);
   const [sheetOpen, setSheetOpen] = useState(false);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -871,7 +874,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         ? formatMessageWindowReason("delete", messageWindows.deleteWindowMinutes, t)
         : undefined;
   const quickEmojis = actions.quickReactions?.length ? actions.quickReactions.slice(0, 3) : [...DEFAULT_QUICK_REACTIONS];
-  const canEdit = Boolean(mine && actions.edit && !message.voice && !message.unavailable);
+  const canEdit = Boolean(!taskLink && mine && actions.edit && !message.voice && !message.unavailable);
 
   type MoreItem = {
     key: string;
@@ -917,7 +920,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   if (actions.toInbox && !message.unavailable) {
     group2.push({ key: "toInbox", label: t("chat.forwardToInbox"), icon: <MoveToInbox size={18}/>, onSelect: () => actions.toInbox!(message) });
   }
-  if (actions.toTask && !message.unavailable) {
+  if (actions.toTask && !taskLink && !message.unavailable) {
     group2.push({ key: "toTask", label: t("chat.addToTasks"), icon: <CircleCheck size={18}/>, onSelect: () => actions.toTask!(message) });
   }
   if (actions.copyLink) {
@@ -1027,18 +1030,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {files.map(card => (
         <Card key={`file:${card.id}`} card={card} message={message} conversation={conversation} me={me}/>
       ))}
-      {(message.links ?? []).map((card, index) => (
-        <MessageResourceCard
-          key={`link:${card.ref.type}:${card.ref.id}:${index}`}
-          card={card}
-          message={message}
-          conversation={conversation}
-          me={me}
-        />
-      ))}
+      {taskLink ? <SpaceTaskCard key={taskLink.ref.id} card={taskLink} message={message} people={people} me={me}/>
+        : (message.links ?? []).map((card, index) => (
+          <MessageResourceCard key={`link:${card.ref.type}:${card.ref.id}:${index}`} card={card} message={message} conversation={conversation} me={me}/>
+        ))}
     </div>
   );
-  const bubble = !removed && (
+  const bubble = !removed && !taskLink && (
     <div data-message-content={hasBubble || message.unavailable || undefined} className={(() => {
       const agentSender = message.sender.kind === "app" && Boolean(message.sender.personalAgent || message.sender.organizationAgent || message.sender.spaceAgent);
       if (!app && !message.quote && !message.forwarded && isSingleEmoji(translation && !original ? translation.text : message.text)) return "ch-emoji-only";

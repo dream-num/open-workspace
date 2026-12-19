@@ -528,12 +528,14 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
     filters.push(`(${rankedScore} < ${score} OR (${rankedScore} = ${score} AND p.id > ${bind(query.after.id)}))`);
   }
   const limit = bind(query.limit);
+  // SQLite can otherwise walk the entire workspace and probe a temporary index of the top hits.
+  const hitJoin = engine === "sqlite" ? "CROSS JOIN" : "JOIN";
   const statement = lexicalOnly ? `WITH candidates AS (${candidates[0]}),
     first_hits AS MATERIALIZED (
       SELECT p.id,p.score FROM candidates p WHERE ${filters.join(" AND ")}
       ORDER BY p.score DESC,p.id ASC LIMIT ${limit}
     )
-    SELECT p.id,p.passage,r.score,m.passage_revision,m.passage_updated_at FROM first_hits r JOIN knowledge_passages p ON p.workspace_id=${workspace} AND p.id=r.id ${resourceJoin}
+    SELECT p.id,p.passage,r.score,m.passage_revision,m.passage_updated_at FROM first_hits r ${hitJoin} knowledge_passages p ON p.workspace_id=${workspace} AND p.id=r.id ${resourceJoin}
     ORDER BY r.score DESC,p.id ASC` : `WITH candidates AS (${candidates.join(" UNION ALL ")}),
     ranked AS (SELECT id,SUM(score) AS score FROM candidates WHERE score>0 GROUP BY id)
     SELECT p.id,p.passage,r.score,m.passage_revision,m.passage_updated_at FROM ranked r JOIN knowledge_passages p ON p.id=r.id ${resourceJoin}

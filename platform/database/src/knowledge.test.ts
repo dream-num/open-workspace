@@ -17,10 +17,22 @@ import { openPostgres } from "./postgres/database.ts";
 import { postgresKnowledge } from "./postgres/knowledge.ts";
 import { openDatabase } from "./sqlite/database.ts";
 import { sqliteKnowledge } from "./sqlite/knowledge.ts";
+import { openTestDatabase } from "./testing/sqlite.ts";
 import { startTestPostgres } from "./testing/postgres.ts";
 
 const file: ResourceRef = { workspace: "default", type: "drive.file", id: "f" };
 const folder = { ...file, id: "folder" };
+test("sqlite: keyword search fetches the ranked page by workspace and passage ID", async t => {
+  const database = openTestDatabase("workspace-knowledge-page-");
+  const repository = sqliteKnowledge(database);
+  const prepare = t.mock.method(database, "prepare");
+  await repository.search({ workspace: file.workspace, words: ["renewal"], limit: 20 });
+  const query = prepare.mock.calls.map(call => call.arguments[0]).find(sql => sql.includes("knowledge_fts"));
+  assert.ok(query);
+  const plan = database.prepare("EXPLAIN QUERY PLAN " + query).all(...Array(query.split("?").length - 1).fill(1)) as { detail: string }[];
+  assert.match(plan.map(row => row.detail).join("\n"), /SEARCH p .*workspace_id=\? AND id=\?/);
+});
+
 test("source vocabularies preserve duplicate terms through deletion and leave oversized or unknown content eligible", () => {
   const first = sourceTermCounts([["ledger", "ledger", "__proto__"], ["ledger", "surname"]]);
   assert.ok(first);

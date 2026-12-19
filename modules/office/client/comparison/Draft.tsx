@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { pendingChangeCapabilities } from "@open-workspace/core/pending-changes";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Check, Pencil, Send, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -82,6 +83,6 @@ export default function CompareDraft({ file, snapshots, revision, worktree, revi
     {input ? <SnapshotComparison input={input} left={t("office.review.reviewNow")} right={t("office.review.reviewAfter")}>
       <ReviewActions review={review}/>
     </SnapshotComparison>
-      : <p role="status" className="oc-status">{t("office.comparison.loading")}</p>}
+      : <LoadingBar label={t("office.comparison.loading")}/>}
   </CompareFrame>;
 }

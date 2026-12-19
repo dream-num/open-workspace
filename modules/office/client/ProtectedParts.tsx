@@ -9,6 +9,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { AskForPart } from "@open-workspace/client-core/PartsRefused";
 import { readCard } from "@open-workspace/client-core/people/directory";
 import { can } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { PartPeople, type NamedSubject } from "./parts-people";
 import "./settings.css";
 
@@ -69,7 +70,7 @@ export function ProtectedPartsDialog({ file, flush, onClose }: EditorDialogProps
   return <Dialog title={t("office.parts.title")} className="office-settings office-parts" onClose={onClose}>
     <p className="office-settings-help">{t("office.parts.hint")}</p>
     {error && <p role="alert">{error}</p>}
-    {!parts && !error && <p role="status">{t("office.parts.loading")}</p>}
+    {!parts && !error && <LoadingBar label={t("office.parts.loading")}/>}
     {parts && !parts.length && <p>{t("office.parts.none")}</p>}
     {parts && parts.length > 0 && <ul className="parts-list" aria-label={t("office.parts.title")}>{parts.map((part) => {
       const name = part.name || t("workspace.parts.unnamed");

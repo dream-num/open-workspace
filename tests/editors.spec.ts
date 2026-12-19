@@ -5,6 +5,30 @@ import { resetPreferences } from "./support/localization";
 // The editors in the editor shell: what a person does in a file, and what the shell does around it.
 test.beforeEach(startEmpty);
 
+test("a slow spreadsheet opens with a bar at the canvas edge without moving the canvas", async ({ page }) => {
+  await page.goto("/#/sheet");
+  const resume = Promise.withResolvers<void>();
+  await page.route("**/sheet-*.js", async route => {
+    await resume.promise;
+    await route.continue();
+  });
+  const bar = page.getByRole("progressbar", { name: "Opening spreadsheet…" });
+  try {
+    await page.getByRole("button", { name: /Blank spreadsheet/ }).click();
+    await expect(bar).toBeVisible();
+    await expect(bar).toBeEmpty();
+    await expect(page.getByRole("progressbar", { name: "Loading page…" })).toBeHidden();
+    const canvas = await page.locator(".univer-host").boundingBox();
+    expect(await bar.boundingBox()).toEqual({ ...canvas, height: 3 });
+    await expect(bar).toHaveCSS("animation-delay", "0.18s");
+    await page.evaluate(() => { document.documentElement.dir = "rtl"; });
+    await expect(bar).toHaveCSS("transform", "matrix(-1, 0, 0, 1, 0, 0)");
+    await page.evaluate(() => { document.documentElement.dir = "ltr"; });
+  } finally { resume.resolve(); }
+  await saved(page, 30_000);
+  await expect(bar).toBeHidden();
+});
+
 test("Office Help explains phone feature availability for the current file", async ({ page }, info) => {
   await openProduct(page, "Sheets");
   await page.getByRole("button", { name: /^Sales targets/ }).click();

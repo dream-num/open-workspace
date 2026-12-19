@@ -6,6 +6,7 @@ import { UnitAction, UnitObject, UnitRole, type ICollaborator } from "@univerjs/
 import { ComponentManager, openObjectPermissionDialog, type IObjectPermissionButtonProps } from "@univerjs/ui";
 import type { Subject } from "@open-workspace/core/access";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { PartPeople, type NamedSubject } from "./parts-people";
 import type { OfficeKind } from "./kinds";
 
@@ -97,7 +98,7 @@ function permissionDialog(injector: Injector) {
     const locked = !can.manage || busy;
     return <div className="part-dialog" onClick={(event) => event.stopPropagation()}>
       <p className="parts-name">{name}</p>
-      {!policy && !error && <p role="status">{t("office.parts.loading")}</p>}
+      {!policy && !error && <LoadingBar label={t("office.parts.loading")}/>}
       {policy && <>
         {!can.manage && <p className="parts-hint">{t("office.parts.notYours")}</p>}
         <fieldset disabled={locked}>

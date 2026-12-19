@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fileSpaceOperations, type FileSpace as Space, type FileSpaceFreed } from "@open-workspace/core/file-parts";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -50,7 +51,7 @@ export default function FileSpace({ id, onFreed }: { id: string; onFreed: () => 
   return <section className="dr-labels-panel" aria-labelledby="dr-space-title">
     <h3 id="dr-space-title">{t("drive.space.title")}</h3>
     {error && <p className="dr-labels-error" role="alert">{error}</p>}
-    {!space && !error && <p className="dr-labels-empty">{t("drive.space.loading")}</p>}
+    {!space && !error && <LoadingBar label={t("drive.space.loading")}/>}
     {space && <p className="dr-space-used">{unused
       ? t("drive.space.usedWithUnused", { size: formatSize(space.bytes), unused: formatSize(unused) })
       : t("drive.space.used", { size: formatSize(space.bytes) })}</p>}

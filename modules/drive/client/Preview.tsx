@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, Download, EllipsisVertical, Lock, Pencil, ProgressActivity, Star, Trash2, StarFilled } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, ChevronDown, Download, EllipsisVertical, Lock, Pencil, Star, Trash2, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -6,6 +6,8 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { appById, appName, appOfKind, returnLabel, type FileViewProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
+import { PreviewMedia } from "@open-workspace/client-core/ui/PreviewMedia";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { formatBytes, type Kind } from "@open-workspace/client-core/model";
 import { AppPanels } from "@open-workspace/client-core/panels";
@@ -205,25 +207,23 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
     {citation?.stale && <p role="status" className="dv-note">{t("drive.citationChanged")}</p>}
     {error && <p className="error dv-error" role="alert">{error}</p>}
     <div className={`dv-stage ${officePreview ? "dv-office" : `dv-${broken ? "none" : viewer}`}`}>
-      {waiting && <p role="status">{t("drive.waitingForFileContent")}</p>}
-      {viewer === "image" && url && !broken && <img src={url} alt={file.name} onError={() => setUndecoded(`${file.id}:${file.savedAt}`)}/>}
-      {viewer === "video" && url && <video src={url} controls/>}
-      {viewer === "audio" && url && <div className="dv-card"><Icon size={48}/><audio src={url} controls/></div>}
-      {viewer === "pdf" && url && <iframe src={page ? url + "#page=" + page : url} title={file.name}/>}
-      {viewer === "markdown" && text !== undefined && <Suspense fallback={null}>
+      {!error && (waiting || (!officePreview && viewer !== "none" && !blob)) &&
+        <LoadingBar placement="overlay" label={t("drive.waitingForFileContent")}/>}
+      {viewer === "image" && url && !broken && <PreviewMedia kind="image" src={url} name={file.name} onError={() => setUndecoded(`${file.id}:${file.savedAt}`)}/>}
+      {viewer === "video" && url && <PreviewMedia kind="video" src={url} name={file.name}/>}
+      {viewer === "audio" && url && <div className="dv-card"><Icon size={48}/><PreviewMedia kind="audio" src={url} name={file.name}/></div>}
+      {viewer === "pdf" && url && <PreviewMedia kind="pdf" src={page ? url + "#page=" + page : url} name={file.name}/>}
+      {viewer === "markdown" && text !== undefined && <Suspense fallback={<LoadingBar placement="overlay"/>}>
         <Markdown source={text} offset={citation?.passage?.anchor.kind === "paragraph" ? citation.passage.anchor.start : undefined}/>
       </Suspense>}
       {viewer === "text" && text !== undefined && <article className="dv-paper"><pre>{text}</pre>
         {(blob?.size ?? 0) > TEXT_LIMIT && <p className="dv-note">{t("drive.thePreviewShowsTheBeginningOf")}</p>}</article>}
+      {/* A single indicator spans the download, the viewer chunk and conversion of the original. */}
+      {officePreview && !waiting && !error && <div className="dv-office-loading" data-testid="drive-office-preview-loading">
+        <LoadingBar label={t("drive.preview.loadingOffice", { name })}/>
+      </div>}
       {officePreview && !waiting && blob && (
-        <Suspense fallback={
-          <div className="dv-office-stage">
-            <div className="dv-office-loading" role="status">
-              <ProgressActivity size={24} className="dv-spinner" aria-hidden/>
-              <span>{t("drive.preview.loadingOffice", { name })}</span>
-            </div>
-          </div>
-        }>
+        <Suspense fallback={null}>
           <OfficePreview
             file={file}
             blob={blob}
@@ -234,14 +234,6 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
             onEdit={() => openCopyDialog(editors[0])}
           />
         </Suspense>
-      )}
-      {officePreview && !waiting && !blob && !error && (
-        <div className="dv-office-stage">
-          <div className="dv-office-loading" role="status">
-            <ProgressActivity size={24} className="dv-spinner" aria-hidden/>
-            <span>{t("drive.preview.loadingOffice", { name })}</span>
-          </div>
-        </div>
       )}
       {(viewer === "none" || broken) && !officePreview && !waiting && <div className="dv-card">
         <Icon size={48}/>

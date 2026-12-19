@@ -5,6 +5,7 @@ import type { EditorDialogProps } from "@open-workspace/client-core/editor/sessi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { localeNames, useT } from "@open-workspace/client-core/i18n";
 import { can } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./settings.css";
 
@@ -63,7 +64,7 @@ export function DocumentSettingsDialog({ file, onClose }: EditorDialogProps) {
   const formulas = limitOf(settings, "calculationLocale");
   const title = file.kind === "sheet" ? "office.settings.sheet" : file.kind === "slide" ? "office.settings.slide" : file.kind === "base" ? "office.settings.base" : "office.settings.document";
   return <Dialog className="office-settings" title={t(title)} onClose={onClose}>
-    {!settings && !error && <p role="status">{t("office.settings.loading")}</p>}
+    {!settings && !error && <LoadingBar label={t("office.settings.loading")}/>}
     {settings && <form onSubmit={save}>
       <div className="office-settings-field">
         <label htmlFor={`${id}-language`}>{t("office.settings.contentLanguage")}</label>

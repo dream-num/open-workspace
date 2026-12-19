@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   UNIT_TYPE_BASE,
   UNIT_TYPE_BOARD,
@@ -84,7 +85,7 @@ function renderSheetComparison(
 ): ReactElement {
   return (
     <div className="min-h-0 flex-1 overflow-hidden p-2">
-      <Suspense fallback={<div className="h-full" />}>
+      <Suspense fallback={<div className="h-full"><LoadingBar/></div>}>
         <WorkbookDiffViewer
           formulaPreview={props.formulaPreview}
           createUniver={props.createUniver}

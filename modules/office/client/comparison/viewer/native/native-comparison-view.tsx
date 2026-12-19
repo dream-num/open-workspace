@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { Badge } from "../ui/badge.js";
-import { Spinner } from "../ui/spinner.js";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { structuralDiffItemsFromContext } from "../comparison-presentation.js";
 import { structuralDiffFocusTarget } from "./comparison-focus.js";
 import { useUnitComparisonViewerMessages } from "../i18n/messages.js";
@@ -618,8 +618,8 @@ function NativeDiffSide(input: {
             data-native-diff-product={input.hideSlideAddControl ? "slide" : "other"}
           />
           {!input.contentReady && input.pagePresent ? (
-            <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-background">
-              <Spinner className="size-5" />
+            <div className="pointer-events-none absolute inset-0 z-10 bg-background">
+              <LoadingBar/>
             </div>
           ) : null}
           {!input.pagePresent ? (

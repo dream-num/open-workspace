@@ -66,7 +66,7 @@ test("a preview opened during an upload displays the content when it arrives", a
     await page.goto("/#/files");
     await page.getByLabel("File upload").setInputFiles({ name: "delayed.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
     await cell(page, "delayed.csv").dblclick();
-    await expect(page.getByRole("status")).toHaveText("Waiting for file contents…");
+    await expect(page.getByRole("progressbar", { name: "Waiting for file contents…" })).toBeVisible();
     await expect(page.getByTestId("drive-preview-edit-btn")).toBeDisabled();
     await expect(page.getByRole("button", { name: "Download", exact: true })).toBeDisabled();
   } finally { resume(); }
@@ -87,7 +87,7 @@ test("an unavailable upload shows an error and cannot be converted", async ({ pa
     await page.goto(`/#/file/${id}`);
     await page.reload();
     await expect(page.getByRole("alert")).toContainText(status === 404 ? "The uploaded file is unavailable." : String(status));
-    await expect(page.getByText("Waiting for file contents…")).toHaveCount(0);
+    await expect(page.getByRole("progressbar", { name: "Waiting for file contents…" })).toHaveCount(0);
     await expect(page.getByTestId("drive-preview-edit-btn")).toBeDisabled();
     await expect(page.getByRole("button", { name: "Download", exact: true })).toBeDisabled();
     await page.unroute(content);

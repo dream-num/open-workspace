@@ -6,6 +6,7 @@ import { ProductIcon } from "@open-workspace/client-core/shell";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { fileAsNow, listFiles } from "@open-workspace/client-core/storage";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   Check,
   ChevronLeft,
@@ -363,7 +364,7 @@ export function FormWorkspace({
     return (
       <div className="fm-shell">
         <div className="fm-canvas">
-          <div className="fm-card" role="status">{t("forms.loading")}</div>
+          <LoadingBar label={t("forms.loading")}/>
         </div>
       </div>
     );
@@ -603,7 +604,7 @@ export function FormWorkspace({
       )}
 
       {shareTarget && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingBar placement="dialog"/>}>
           <ShareDialog
             file={shareTarget.file}
             files={shareTarget.files}
@@ -936,7 +937,7 @@ function RespondPage({ formId, query }: { formId: string; query: string }) {
     return (
       <div className="fm-shell">
         <div className="fm-canvas">
-          <div className="fm-card" role="status">{t("forms.loading")}</div>
+          <LoadingBar label={t("forms.loading")}/>
         </div>
       </div>
     );

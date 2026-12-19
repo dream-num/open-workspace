@@ -117,7 +117,7 @@
 }
 .office-historical-actions { display: flex; align-items: center; gap: 8px; }
 .office-historical-canvas { position: relative; min-block-size: 0; inline-size: 100%; block-size: 100%; overflow: hidden; }
-.office-historical-loading { padding: 24px; color: var(--ow-color-on-surface-variant); }
+.office-historical-overlay > .ow-loading-bar, .office-historical-canvas { grid-area: 2 / 1; }
 .office-review-facts ul { margin-block: 6px 0; padding-inline-start: 18px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-18); color: var(--ow-color-on-surface); }
 .office-review-rejected { text-decoration: line-through; color: var(--ow-color-on-surface-muted); }
 .office-review-decision {

@@ -6,6 +6,7 @@ import { displayDate, isContainer, type WorkspaceFile } from "@open-workspace/cl
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Check, CircleCheck, History, Lock, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 
 function InlinePerson({ text, userId, name, size = 18 }: { text: string; userId?: string; name?: string; size?: number }) {
@@ -201,7 +202,7 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
     {error && <p className="dr-labels-error" role="alert">{error}</p>}
     {status && <p className="dr-labels-status" role="status">{status}</p>}
 
-    {loading && <p className="dr-labels-empty">{t("drive.approvals.loading")}</p>}
+    {loading && <LoadingBar label={t("drive.approvals.loading")}/>}
 
     {lock?.locked && <div className="dr-approval-lock-banner" role="status">
       <div className="dr-approval-lock-info">

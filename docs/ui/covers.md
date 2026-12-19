@@ -83,7 +83,7 @@ The page's queue handles one file at a time, and the server draws one picture at
 | Smart Tables | The current view of the current table. The rendering includes the table list and the toolbar; the cover crops to the top-left 720×540 grid area for sharp table text | Full width from the top |
 | PDF (native and uploaded `.pdf`) | Page 1 rendered directly via `pdfjs-dist` in `services/covers` (`POST /cover/pdf`, returning crisp WebP at 960px wide when negotiated), without converting uploaded PDFs to Univer PDF | Full width from the top, like Google Drive |
 | Uploaded Office originals (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.tsv`, `.pptx`, `.ppt`) | The configured cover service renders an in-memory Univer import of files up to 50 MiB. The original stays unchanged and no editable copy is created | Same framing as the matching native kind (including adaptive portrait slide framing) |
-| Forms | The native canvas draws the saved title, theme and first two questions | 960 × 720 WebP shared by the Forms list and Drive |
+| Forms | The [gallery layout](forms.md) draws the saved header, title, colors and first two questions on a native canvas | 960 × 720 WebP shared by the Forms list and Drive. The first request after an upgrade refreshes the older layout without changing the form revision |
 | Sites | Chromium captures the saved home page visible to the viewer | 960 × 720 WebP shared by the Sites list and Drive |
 | Other uploads | Pictures and videos get their thumbnail at upload. Other binaries show their file mark | The file type is in the mark's tooltip |
 

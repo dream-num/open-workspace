@@ -12,7 +12,9 @@ For response summaries, each question keeps its own scrubbed answers. The servic
 
 ## Starter artwork (FRM-BP-003)
 
-The server copies the localized starter into a new form. The theme stores an optional `headerArtwork` key taken from the starter IDs in `forms.templates.list`. The client resolves that key against its packaged WebP files, so the form contains no image bytes or deployment-specific asset path. A custom `headerImageUrl` takes priority. Setting `headerArtwork` to `null` clears the illustration through the existing partial theme update. Existing forms without this key keep their previous appearance.
+The server copies the localized starter into a new form. The theme stores an optional `headerArtwork` key taken from the starter IDs in `forms.templates.list`. The client and cover service resolve the key against the same packaged WebP files. A custom `headerImageData` holds a static raster copy in the existing theme JSON on both databases. Device, Drive and URL imports use the same browser conversion and size limits as question images. The optional `headerPosition` stores `x` and `y` as integer percentages of the image overflow, matching CSS object-position. The default is 50 on each axis. A null position resets the crop. The native renderer applies those percentages to its own crop. Applying a new header clears the other sources and resets the position. To remove it through a partial theme update, set `headerArtwork`, `headerImageData` and `headerPosition` to `null` and `headerImageUrl` to an empty string.
+
+Existing `headerImageUrl` values take precedence in the editor, response and confirmation. The renderer never receives or fetches these addresses. An author can preview and apply a legacy URL as a static copy if the image host permits browser access. The gallery and saved thumbnails share the [cover projection and drawing](contracts/cover.ts). The projection includes the first two ordered questions in the first section, up to two visible choices per question and no answer keys or responses.
 
 ## 1:1 Smart Table Binding & Security Model
 

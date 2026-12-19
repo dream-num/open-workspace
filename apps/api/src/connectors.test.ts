@@ -269,10 +269,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(through.isError, true, "an app does not decide for its person");
     assert.equal((await ok<Asked>("workspace.request.get", { id: proposal.id }, ada)).state, "waiting");
     await ok("workspace.request.decide", { id: proposal.id, decision: "approve" }, ada);
-    await until(() => stub<{ by: string; title: string }[]>("/stub/tasks"), (tasks) => tasks.length === 2, "the approved write is made");
+    // The provider shows the task before the worker receives its reply and records the completed write.
+    const writes = await until(() => w.audit("automation.connection.write"),
+      (entries) => entries.some((entry) => entry.outcome === "done" && entry.operation?.confirmedBy === proposal.id),
+      "the approved write names its request");
     assert.deepEqual((await stub<{ by: string; title: string }[]>("/stub/tasks")).map((task) => [task.by, task.title]), [["ada", "Call Acme"], ["ada", "Send the pilot plan"]]);
-    const writes = await w.audit("automation.connection.write");
-    assert.ok(writes.some((entry) => entry.outcome === "done" && entry.operation?.confirmedBy === proposal.id), "the approved write names its request");
     assert.ok(writes.some((entry) => entry.outcome === "done" && entry.operation?.resource?.type === "automation.flow" && entry.operation.resource.id === made.id), "the flow's write is tied to the flow");
   });
 

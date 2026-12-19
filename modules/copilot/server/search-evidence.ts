@@ -87,11 +87,16 @@ function plainValue(value: unknown) {
     && !/\bwww\.|\.\S+\./i.test(value)) return value;
 }
 
+/** Early publication requires a complete, successful and unflagged result. */
+export function incompleteEvidence(source: Row) {
+  return !!(source.failed || source.isError || source.error || source.truncated || source.injectionFlagged || source.requiresDetailReview
+    || source.next != null || source.nextCursor || source.hasMore);
+}
+
 export function exactResult(prompt: string, capability: string, result: unknown, filename?: string, input?: unknown) {
   if (!result || typeof result !== "object") return;
   const source = result as Row;
-  if (source.failed || source.error || source.truncated || source.injectionFlagged || source.requiresDetailReview
-    || source.next != null || source.nextCursor || source.hasMore) return;
+  if (incompleteEvidence(source)) return;
   if ((capability === "drive.file.list" || capability === "drive.file.search") && filename && filenamePrefix(prompt) === filename) {
     const args = (input ?? {}) as Row;
     if (Object.keys(args).some(key => key !== "query") || (capability === "drive.file.search" && args.query !== filename)) return;

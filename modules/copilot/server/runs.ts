@@ -1065,7 +1065,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         field: { type: "string", enum: passageFields, description: "Use formula for spreadsheet expressions. By default searches values and other visible text." },
         query: { type: "string", minLength: 1, maxLength: 2000 }, type: { enum: types }, cursor: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 10 },
       }, required: types.length === 1 ? ["query"] : ["query", "type"], additionalProperties: false } }),
-      ...(as ? { request: as.request, title: as.title, webSearch: webSearch(as) } : {}),
+      ...(as ? { request: as.request, title: as.title, searchProvider: webSearch(as) ? as.connectorName?.trim().toLowerCase() : undefined } : {}),
       ...(live.flowProposal && entry.id === live.flowProposal.save ? live.flowProposal.saveTool : {}),
       async execute(call, given, signal) {
         const supplied = as ? as.request(given) : given;
@@ -1291,9 +1291,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
                 live.linkEvidence.add(link);
                 return { text: link, isError: false, readback: link };
               }
-              if (live.pageMiss) return { text: (await copilotMessages(live.base))("copilot.lookup.sources"), isError: true, incompleteSource: true };
+              const text = (await copilotMessages(live.base))("copilot.lookup.sources");
+              if (live.pageMiss) return { text, isError: true, incompleteSource: true };
               live.pageMiss = true;
-              return { text: "No matching page. Retry with the quoted title and publisher. Do not return a related page.", isError: true };
+              return { text, isError: true };
             }
             for (const link of evidenceLinks(material)) live.linkEvidence.add(link);
           }
@@ -2342,7 +2343,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live.page = page;
           live.linkEvidence = new Set();
         }
-        const tools = page ? availableTools.filter(tool => tool.webSearch && (!page.provider || tool.name.split("__")[0] === page.provider))
+        const tools = page ? availableTools.filter(tool => tool.searchProvider && (!page.provider || tool.searchProvider === page.provider))
           : previewList ? availableTools.filter(tool => tool.effect === "none")
           : lookup ? availableTools.filter(tool => lookup.has(tool.capability) || tool.capability === "mail.mailbox.list") : availableTools;
         if (includePlan && !lookup && !page) tools.push(planTool(live));
@@ -2465,7 +2466,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           reviewedAddress ? "The initial mail_external_get in this turn is the fresh read. Check it before acting. Do not repeat a successful read until after saving. A reviewConflict requires a new confirmation." : "",
           discard ? "Acknowledge withdrawal of the unsaved group mail proposal in one sentence. No settings changed and no mail was sent." : "",
           listPolicy && !runbook ? "Changing group email delivery or send-as permissions requires a workspace administrator. A group owner or manager role alone is insufficient." : "",
-          page ? "Search the web using the publisher and quoted subject. The application verifies the page title and URL. Only send public search terms." :
+          page ? "Search the web using the publisher and quoted subject. The application verifies the page title and URL. Only send public search terms. On a miss, refine the query once. Never substitute a related page." :
           live.linkEvidence ? "For an exact URL, compare multiple search results. Prefer the dedicated page over a general index. Return only a URL present in the results." : "",
           pages && !profile.items.language.value && !input.language && /\p{Script=Han}{2}/u.test(prompt) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prompt)
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",

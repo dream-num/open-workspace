@@ -30,7 +30,7 @@ export interface AgentTool {
   /** How a proposal or a question names the call, where the capability's own description would not say which. */
   title?: string;
   /** An approved outside search operation, distinct from fetch and extraction. */
-  webSearch?: boolean;
+  searchProvider?: string;
   /** Runs the capability as the run's person; the text is what the model reads of the answer. */
   execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; readback?: string; pending?: { source: string; offset: number }; incompleteSource?: true }>;
 }

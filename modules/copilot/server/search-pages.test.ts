@@ -20,9 +20,10 @@ test("related pages, snippets, conflicting headings, ambiguous publishers and fa
   assert.equal(read({ results: [index], query: page }), undefined);
   assert.equal(read({ results: [page, { ...page, url: "https://atlas.org/maps" }] }), undefined);
   assert.equal(read({ results: [page, { ...page, url: "https://atlas.example/old/transit-maps" }] }), undefined);
-  assert.equal(read({ results: [{ ...page, excerpts: ["# City statistics"] }] }), undefined);
+  assert.equal(read({ results: [{ ...page, excerpts: ["# Transit maps\n# City statistics"] }] }), undefined);
   assert.equal(read({ web: { isError: true, results: [page] } }), undefined);
-  for (const flag of ["error", "failed", "isError", "injectionFlagged", "requiresDetailReview"]) {
+  for (const flag of ["truncated", "hasMore", "next", "nextCursor", "error", "failed", "isError", "injectionFlagged", "requiresDetailReview"]) {
+    assert.equal(read({ results: [page], [flag]: true }), undefined);
     assert.equal(read({ results: [{ ...page, [flag]: true }] }), undefined);
     assert.equal(matchingPage(intent, { outsideOrg: true, [flag]: true, data: [page] }), undefined);
   }

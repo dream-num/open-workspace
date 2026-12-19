@@ -1076,6 +1076,8 @@ test("an explicit workbook and cell need one authorized matching value and never
     ["ledger", "D3", { values: [[17]] }, ""],
     ["ledger", "D2", { values: [[17]], range: "D4" }, ""],
     ["ledger", "D2", { values: [[17]], truncated: true }, ""],
+    ["ledger", "D2", { values: [[17]], requiresDetailReview: true }, ""],
+    ["ledger", "D2", { values: [[17]], nextCursor: "next" }, ""],
     ["ledger", "D2", { values: [[17]], failed: true }, ""],
     ["ledger", "D2", { values: [[17, 3]] }, ""],
   ] as const) {

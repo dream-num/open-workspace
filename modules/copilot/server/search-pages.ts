@@ -1,3 +1,5 @@
+import { incompleteEvidence } from "./search-evidence.ts";
+
 /** An exact page lookup needs a publisher and a subject from the user, independent of the model's query. */
 export function pageIntent(prompt: string) {
   const request = /^(?:please\s+)?(?:find|search for|look up|fetch) (?:the )?official ([a-z0-9.-]+) (?:web)?page (?:about|for|on) (.+?)(?: (?:in ([\w-]+) search results|(?:using|via) ([\w-]+)))?[.!]?\s+(?:return|give|reply with) only (?:its |the )?(?:exact )?url[.!]?$/iu.exec(prompt.trim())
@@ -16,10 +18,6 @@ function words(text: string) {
 type Page = { url: string; title: string; excerpts?: unknown };
 type Row = Record<string, unknown>;
 
-function rejected(row: Row) {
-  return row.failed || row.error || row.isError || row.injectionFlagged || row.requiresDetailReview;
-}
-
 // Read record headers, not links embedded in snippets, query echoes or metadata.
 function pages(data: unknown): Page[] {
   if (typeof data === "string") {
@@ -33,18 +31,18 @@ function pages(data: unknown): Page[] {
   }
   if (!data || typeof data !== "object") return [];
   const record = data as Row;
-  if (rejected(record)) return [];
+  if (incompleteEvidence(record)) return [];
   const web = record.web as Row | undefined;
-  const results = Array.isArray(data) ? data : record.results ?? (web && !rejected(web) && web.results);
+  const results = Array.isArray(data) ? data : record.results ?? (web && !incompleteEvidence(web) && web.results);
   if (!Array.isArray(results)) return [];
   return results.filter((item): item is Page => typeof item?.title === "string" && typeof item.url === "string"
-    && !rejected(item));
+    && !incompleteEvidence(item));
 }
 
 /** A single dedicated result wins. Never construct, shorten or follow an untrusted URL. */
 export function matchingPage(intent: NonNullable<ReturnType<typeof pageIntent>>, source: unknown) {
   const row = source as Row;
-  if (!row?.outsideOrg || rejected(row)) return;
+  if (!row?.outsideOrg || incompleteEvidence(row)) return;
   const hosts = new Set<string>();
   const matches = new Set<string>();
   const specific = new Set<string>();
@@ -58,8 +56,11 @@ export function matchingPage(intent: NonNullable<ReturnType<typeof pageIntent>>,
     const publisher = words(intent.publisher);
     if (title !== intent.title && title !== publisher + " " + intent.title && title !== intent.title + " " + publisher) continue;
     if (Array.isArray(page.excerpts) && page.excerpts.some(text => {
-      const heading = typeof text === "string" && /^#\s+(.+)$/m.exec(text);
-      return heading && words(heading[1]) !== intent.title && words(heading[1]) !== title;
+      if (typeof text !== "string") return false;
+      for (const [, heading] of text.matchAll(/^#\s+(.+)$/gm)) {
+        if (words(heading) !== intent.title && words(heading) !== title) return true;
+      }
+      return false;
     })) continue;
     hosts.add(host);
     matches.add(page.url);

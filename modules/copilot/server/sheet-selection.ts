@@ -1,3 +1,4 @@
+import { incompleteEvidence } from "./search-evidence.ts";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResolvedContext, SheetAction } from "@open-workspace/copilot-contracts";
@@ -144,7 +145,7 @@ export function namedCellResult(request: { id: string; cell: string }, args: unk
   if (input?.id !== request.id || !matches(input.range) || Object.keys(input).some(key => !["id", "range", "includeSheets"].includes(key))) return;
   let row: Record<string, unknown>;
   try { row = JSON.parse(text); } catch { return; }
-  if (!row || row.note || row.error || row.isError || row.failed || row.next || row.truncated || row.source || row.injectionFlagged
+  if (!row || row.note || row.source || incompleteEvidence(row)
     || (row.id !== undefined && row.id !== request.id) || (row.range !== undefined && !matches(row.range))) return;
   const values = row.values;
   if (!Array.isArray(values) || values.length !== 1 || !Array.isArray(values[0]) || values[0].length !== 1) return;

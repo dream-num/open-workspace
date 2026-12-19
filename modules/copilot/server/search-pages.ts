@@ -73,7 +73,14 @@ export function pageLookup(intent: PageIntent, measures = searchMeasures()) {
         // For a count, ask for the subject and the counted noun together.
         // Mixing generic title queries into this batch can displace the
         // passage with the answer. The agent's objective stays unchanged.
-        if (intent.count && args.search_queries.every(term => !/\bsite:/i.test(term) || normal(term).includes(site + " "))) {
+        const compatible = (term: string) => {
+          for (const [operator] of normal(term).matchAll(/\bsite:\S+/g)) {
+            const scope = operator.replace(/\/$/, "");
+            if (scope !== site && scope !== article) return false;
+          }
+          return true;
+        };
+        if (intent.count && args.search_queries.every(compatible)) {
           return { ...args, search_queries: [article + " " + intent.count.subject + " " + intent.count.unit] };
         }
         // Keep the subject terms chosen by the agent. A path is only
@@ -245,7 +252,9 @@ function articleCount(count: NonNullable<PageIntent["count"]>, excerpts: string[
   let found: { amount: string; qualifier: string; list?: string } | undefined;
   for (const excerpt of excerpts) {
     for (const line of excerpt.split(/\r?\n/)) {
-      const text = line.trim().replace(/\s+/g, " ");
+      // Providers may link the names in a list. Keep the visible names
+      // only, never read numbers from link targets.
+      const text = line.trim().replace(/\[([A-Z][a-z-]+)\]\(https?:\/\/[^\s()]+\)/g, "$1").replace(/\s+/g, " ");
       for (const match of text.matchAll(sentence)) {
         const value = match[1].toLowerCase();
         const index = digits.indexOf(value);

@@ -40,10 +40,15 @@ test("a count binds the subject, unit and affirmative statement to one publisher
   const original = { objective: "Count engines", search_queries: ["Ferry facts", "engine count"], limit: 2 };
   const lookup = pageLookup(query);
   assert.deepEqual(lookup.prepare("web_search", original), { ...original, search_queries: ["site:atlas.example/ferry/facts ferry engines"] });
+  const scoped = ["site:atlas.example/ferry/facts/ engine count", "ferry engines SITE:atlas.example"];
+  assert.deepEqual(lookup.prepare("web_search", { ...original, search_queries: scoped }), lookup.prepare("web_search", original));
+  const restricted = { ...original, search_queries: ["engine count site:atlas.example/archive"] };
+  assert.deepEqual(lookup.prepare("web_search", restricted), restricted);
   const doc = { url: "https://atlas.example/ferry/facts", title: "Ferry: Facts - Atlas" };
   const find = (...excerpts: string[]) => resolvePage(query, { outsideOrg: true, data: [{ ...doc, excerpts }] });
   assert.equal(find("Ferry has two small engines.").answer, "2");
   assert.equal(find("In service. Ferry has 12 engines.").answer, "12");
+  assert.equal(find("Ferry has two engines, [North](https://atlas.example/7) and [South](https://atlas.example/9).").answer, "2");
   assert.equal(find("Ferry has three engines, North, South and West.").answer, "3");
   assert.equal(find("Ferry has two engines, North and South, which share a shaft.").answer, "2");
   for (const phrase of ["Ferry has two engines per side.", "Ferry has two engines fewer than Lake.", "Ferry has two engines? No.",

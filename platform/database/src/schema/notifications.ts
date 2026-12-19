@@ -1,6 +1,6 @@
 import type { NotificationSource } from "@open-workspace/core/notification";
-import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
-import type { DeviceRevocation, StoredDelivery, StoredDevice, StoredMailState, StoredNotice, StoredNotification, StoredPendingMention, StoredPreference } from "@open-workspace/notifications-server/repository";
+import type { CommentNotificationLevel, EditNotificationLevel, NoticeAudience, NoticeChannel, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
+import type { DeviceRevocation, StoredDelivery, StoredDevice, StoredMailState, StoredNotice, StoredNotification, StoredPendingMention, StoredPreference, StoredResourceSubscription } from "@open-workspace/notifications-server/repository";
 import type { Migration } from "./migration.ts";
 
 export const activeNotification = `NOT EXISTS (
@@ -153,15 +153,33 @@ const pendingMentions = (big: string) => `
   CREATE INDEX notification_pending_mentions_place ON notification_pending_mentions (workspace_id, notification_key);
 `;
 
+const resourceSubscriptions = (big: string) => `
+  CREATE TABLE notification_resource_subscriptions (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
+    resource_id TEXT NOT NULL,
+    comments_level TEXT NOT NULL CHECK (comments_level IN ('all', 'yours', 'none')),
+    edits_level TEXT NOT NULL CHECK (edits_level IN ('all', 'none')),
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, resource_type, resource_id)
+  );
+  CREATE INDEX notification_resource_subs_target ON notification_resource_subscriptions (workspace_id, resource_type, resource_id);
+  CREATE INDEX notification_resource_subs_user ON notification_resource_subscriptions (workspace_id, user_id, updated_at);
+`;
+
 export const notificationsMigrations: Migration[] = [{ id: 130, name: "notifications, people's choices, their devices and deliveries", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 131, name: "notification device registration generations", sqlite: registerGeneration, postgres: registerGeneration },
   { id: 229, name: "administrators' notices, notifications kept only for phones or mail, and what became of the workspace's own mail", sqlite: noticesAndMail("INTEGER"), postgres: noticesAndMail("BIGINT") },
-  { id: 829, name: "mentions held before their people are told", sqlite: pendingMentions("INTEGER"), postgres: pendingMentions("BIGINT") }];
+  { id: 829, name: "mentions held before their people are told", sqlite: pendingMentions("INTEGER"), postgres: pendingMentions("BIGINT") },
+  { id: 870, name: "per-resource comment and edit notification subscriptions", sqlite: resourceSubscriptions("INTEGER"), postgres: resourceSubscriptions("BIGINT") }];
 
 /** The tables migration 229 adds, in the order their references keep. */
 export const noticeTables = ["notification_notices", "notification_mail_state"];
 /** The table migration 829 adds. */
 export const pendingMentionTables = ["notification_pending_mentions"];
+/** The table migration 870 adds. */
+export const resourceSubscriptionTables = ["notification_resource_subscriptions"];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
@@ -192,6 +210,28 @@ export interface PreferenceRow { workspace_id: string; user_id: string; app: str
 export const preferenceValues = (entry: StoredPreference) => [entry.workspace, entry.user, entry.app, entry.inApp ? 1 : 0, entry.push ? 1 : 0, entry.changedAt];
 export const preferenceRow = (row: PreferenceRow): StoredPreference => ({
   workspace: row.workspace_id, user: row.user_id, app: row.app, inApp: Boolean(row.in_app), push: Boolean(row.push), changedAt: Number(row.changed_at),
+});
+
+export interface ResourceSubscriptionRow {
+  workspace_id: string;
+  user_id: string;
+  resource_type: string;
+  resource_id: string;
+  comments_level: string;
+  edits_level: string;
+  updated_at: number | string;
+}
+export const resourceSubscriptionValues = (entry: StoredResourceSubscription) => [
+  entry.workspace, entry.user, entry.resourceType, entry.resourceId, entry.comments, entry.edits, entry.updatedAt,
+];
+export const resourceSubscriptionRow = (row: ResourceSubscriptionRow): StoredResourceSubscription => ({
+  workspace: row.workspace_id,
+  user: row.user_id,
+  resourceType: row.resource_type,
+  resourceId: row.resource_id,
+  comments: row.comments_level as CommentNotificationLevel,
+  edits: row.edits_level as EditNotificationLevel,
+  updatedAt: Number(row.updated_at),
 });
 
 export const deviceColumns = "id, workspace_id, user_id, service, token, voip_token, app_id, name, environment, client, created_at, seen_at, revoked_at, revoked_by, registration";

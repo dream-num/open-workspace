@@ -26,7 +26,7 @@ import { rebindSnapshotUnitId } from "./snapshot-unit";
 import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import {
-  commandEntry, exportEntry, commandRun, fileMenu, fullScreen, helpMenu, historyTools, pickImage, unavailable, undoRedo, zoomMenu, zoomTool, type CommandRef,
+  accessibilityEntry, commandEntry, exportEntry, commandRun, fileMenu, fullScreen, helpMenu, historyTools, notificationSettingsEntry, pickImage, unavailable, undoRedo, zoomMenu, zoomTool, type CommandRef,
 } from "./shared";
 
 const localePacks = {
@@ -218,7 +218,8 @@ export function menus(session: PdfSession): MenuGroup<Context>[] {
       ...modes.map(({ mode, label }) => command(`tools.mode.${mode}`, label, commands.toolMode, { mode })),
       command("tools.clear-ink", "Clear drawings on this page", commands.clearInk),
       "separator",
-      unavailable("tools.accessibility", "Accessibility", "unsupported"),
+      notificationSettingsEntry<PdfSession>(),
+      accessibilityEntry<PdfSession>(),
     ] },
     helpMenu(session, false),
   ];

@@ -1,4 +1,4 @@
-import { ArrangeTypeEnum, CommandType, CustomCommandExecutionError, HorizontalAlign, IAuthzIoService, ICommandService, IImageIoService, IMentionIOService, IPermissionService, IUndoRedoService, mergeLocales, Univer, VerticalAlign } from "@univerjs/core";
+import { ArrangeTypeEnum, CommandType, CustomCommandExecutionError, HorizontalAlign, IAuthzIoService, ICommandService, IImageIoService, IMentionIOService, IPermissionService, IUndoRedoService, mergeLocales, Univer, VerticalAlign, type Injector } from "@univerjs/core";
 import { UnitAction } from "@univerjs/protocol";
 import { FUniver } from "@univerjs/core/facade";
 import { ShapeTypeEnum } from "@univerjs-pro/engine-shape";
@@ -157,6 +157,7 @@ export const localePacks = {
 export { SlidePageLayoutTypeEnum };
 
 export interface SlideSession extends EditorSession {
+  injector: Injector;
   /** The text of every slide, a blank line between slides. */
   text: () => string;
   /** Appends a slide, optionally built from one of the SDK's preset layouts, and makes it active. */
@@ -371,7 +372,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     }
 
     return {
-      api, commands: commandBridge(univer),
+      api, injector: univer.__getInjector(), commands: commandBridge(univer),
       readOnly: (locked) => setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       // @ in a shape, a text box, a placeholder or a table's cell, on a presentation shared through the workspace server (MN2).

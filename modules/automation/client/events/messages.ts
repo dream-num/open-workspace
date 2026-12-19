@@ -529,6 +529,7 @@ export default {
   "flows.event.notifications.notification.created": "Message notification created",
   "flows.event.notifications.notification.read": "Message notification read",
   "flows.event.notifications.preference.changed": "Notification setting changed",
+  "flows.event.notifications.subscription.changed": "File notification setting changed",
   "flows.event.office.branding.defaults.changed": "Default branding changed",
   "flows.event.office.comment.reaction.changed": "Comment reaction changed",
   "flows.event.office.doc.content.edited": "Document content edited",

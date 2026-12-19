@@ -1,6 +1,6 @@
 import type { FileSentRecord } from "@open-workspace/core/file-sending";
 import {
-  Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Cloud, CloudUpload, Copy, Download,
+  Archive, ArrowDown, ArrowUp, Bell, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Cloud, CloudUpload, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileArchive, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
   FolderOpen, FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, Plus, RotateCcw, Search,
   Settings, ShieldCheck, Star, Trash2, X,
@@ -92,6 +92,7 @@ const ImportWizard = lazy(() => import("@open-workspace/client-core/export-impor
 const FileApprovalModal = lazy(() => import("./FileApprovalModal"));
 const FileApprovalsPanel = lazy(() => import("./FileApprovalsPanel").then((m) => ({ default: m.FileApprovalsPanel })));
 const FileSpace = lazy(() => import("./FileSpace"));
+const FileNotificationDialog = lazy(() => import("@open-workspace/client-core/files/FileNotificationDialog").then((m) => ({ default: m.FileNotificationDialog })));
 const PublishToDriveModal = lazy(() => import("./PublishToDriveModal"));
 const AdvancedSearch = lazy(() => import("./AdvancedSearch"));
 const DateRangeDialog = lazy(() => import("./AdvancedSearch").then((m) => ({ default: m.DateRangeDialog })));
@@ -229,6 +230,7 @@ export function Drive({ app, route, files }: AppPageProps) {
   const [creationPolicy, setCreationPolicy] = useState<CreationPolicy>();
   const [approvalPolicy, setApprovalPolicy] = useState<DriveApprovalPolicy>();
   const [approvalTarget, setApprovalTarget] = useState<WorkspaceFile>();
+  const [notifyTarget, setNotifyTarget] = useState<WorkspaceFile>();
   const [publishTarget, setPublishTarget] = useState<WorkspaceFile>();
   const [detailsKey, setDetailsKey] = useState(0);
   const [orgTemplatesOpen, setOrgTemplatesOpen] = useState(false);
@@ -791,6 +793,8 @@ export function Drive({ app, route, files }: AppPageProps) {
       ] : []),
       ...(sharingHere() && labelDefs.length > 0 ? [{ id: "labels", label: t("drive.labels.menu"), icon: <Info size={20}/>,
         run: () => setDetails(file) }] : []),
+      ...(sharingHere() && !isContainer(file.kind) ? [{ id: "notifications", label: t("drive.notificationSettings"), icon: <Bell size={20}/>,
+        run: () => setNotifyTarget(file) }] : []),
       { id: "offline", label: t("drive.makeAvailableOffline"), icon: <CircleCheck size={20}/>, disabled: true,
         title: t(filesPlace().note) }] : []),
       "separator",
@@ -1480,6 +1484,13 @@ export function Drive({ app, route, files }: AppPageProps) {
           setDetailsKey((k) => k + 1);
           setNotice({ text: t("drive.approvals.requestedNotice") });
         }}
+      />
+    </Suspense>}
+    {notifyTarget && <Suspense fallback={null}>
+      <FileNotificationDialog
+        fileId={notifyTarget.id}
+        onClose={() => setNotifyTarget(undefined)}
+        onSaved={() => setNotice({ text: t("drive.notificationSettingsSaved") })}
       />
     </Suspense>}
     {publishTarget && <Suspense fallback={null}>

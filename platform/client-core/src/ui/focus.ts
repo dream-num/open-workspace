@@ -1,5 +1,38 @@
 import { useRef } from "react";
 
+interface FocusClaim {
+  element: HTMLElement;
+  afterFocus?: () => void;
+}
+
+let claimed: FocusClaim | undefined;
+
+/**
+ * Declares an intentional focus destination for a menu action (such as File › Rename focusing the file name input)
+ * so closing the menu hands focus directly to that element instead of restoring focus to the editor canvas.
+ */
+export function claimEditorFocus(element: HTMLElement | null | undefined, afterFocus?: () => void): void {
+  if (!element) return;
+  const initialValue = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : undefined;
+  const guarded = afterFocus ? () => {
+    if (initialValue !== undefined && (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && element.value !== initialValue) return;
+    afterFocus();
+  } : undefined;
+  claimed = { element, afterFocus: guarded };
+  element.focus();
+  guarded?.();
+}
+
+/** Consumes any focus claim registered by the just-invoked menu action. */
+export function consumeEditorFocusClaim(): HTMLElement | undefined {
+  const next = claimed;
+  claimed = undefined;
+  if (!next || !next.element.isConnected) return undefined;
+  // Run right after Base UI applies finalFocus, before any subsequent key event is dispatched.
+  if (next.afterFocus) queueMicrotask(() => next.afterFocus?.());
+  return next.element;
+}
+
 /**
  * A bar of controls above the editor must not keep the focus it takes: when one of its popups closes, focus goes
  * back to where it was, so typing carries on in the document.

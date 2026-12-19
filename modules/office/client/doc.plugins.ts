@@ -30,7 +30,6 @@ import { UniverDocsCorePreset } from "@univerjs/preset-docs-core";
 import { UniverDocsDrawingPreset } from "@univerjs/preset-docs-drawing";
 import { UniverDocsHyperLinkPreset } from "@univerjs/preset-docs-hyper-link";
 import { UniverDocsThreadCommentPreset } from "@univerjs/preset-docs-thread-comment";
-import { UniverWatermarkPlugin } from "@univerjs/watermark";
 import "@univerjs/preset-docs-core/lib/index.css";
 import "@univerjs/preset-docs-drawing/lib/index.css";
 import "@univerjs/preset-docs-hyper-link/lib/index.css";
@@ -63,7 +62,6 @@ import "@univerjs-pro/docs-quote/facade";
 import "@univerjs-pro/docs-shape/facade";
 import "@univerjs-pro/docs-table/facade";
 import "@univerjs-pro/engine-chart/facade";
-import "@univerjs/watermark/facade";
 import "@univerjs/ui/facade";
 import { license } from "./license";
 
@@ -95,7 +93,6 @@ export const docPlugins = [
   UniverDocsSdtPlugin, UniverDocsSdtUIPlugin,
   UniverDocsShapePlugin, UniverDocsShapeUIPlugin,
   UniverDocsTablePlugin, UniverDocsTableUIPlugin,
-  UniverWatermarkPlugin,
 ];
 
 // Each preset and UI plugin ships its own locale pack; only the active language is loaded.

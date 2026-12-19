@@ -212,4 +212,10 @@ export default {
   "notifications.admin.colEscalationRate": "升级占比",
   "notifications.admin.orgUnassigned": "全组织",
   "notifications.admin.suppressedCohort": "少于 {count} 人",
+  "notifications.files.title": "已自定义通知的文件",
+  "notifications.files.note": "你单独设置过评论或编辑提醒的文档、表格及其他文件。",
+  "notifications.files.none": "暂未对任何文件自定义通知设置。",
+  "notifications.files.summary": "评论：{comments} · 编辑：{edits}",
+  "notifications.files.reset": "恢复默认",
+  "notifications.files.resetDone": "已恢复该文件的默认通知设置。",
 } satisfies Record<string, string>;

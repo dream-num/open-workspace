@@ -181,6 +181,32 @@ export const translationCapabilities = {
     } },
     output: automatic,
   },
+  glossaries: {
+    ...base, id: "translation.glossary.list", kind: "query", effect: "none", openWorld: false, idempotent: true, execution: "inline",
+    acts: [{ act: "read", resource: "localization.glossary" }],
+    requires: { scopes: ["read"] },
+    description: "Lists the organization's translation glossaries available for translating documents or messages, optionally filtered by target language (`to`) or a search term (`query`). Returns each glossary's ID, language pair, term count and version.",
+    input: { type: "object", additionalProperties: false, properties: {
+      to: { ...language, description: "Optional target language tag to match glossaries for this target language." },
+      query: { type: "string", maxLength: 128, description: "Optional search text matched against glossary ID and language tags." },
+      limit: { type: "integer", minimum: 1, maximum: 100, description: "Maximum number of glossaries returned; defaults to 50." },
+    } },
+    output: { type: "object", additionalProperties: false, required: ["glossaries"], properties: {
+      glossaries: {
+        type: "array",
+        items: {
+          type: "object", additionalProperties: false, required: ["id", "from", "to", "termCount", "version"],
+          properties: {
+            id,
+            from: language,
+            to: language,
+            termCount: { type: "integer", minimum: 0 },
+            version: { type: "integer", minimum: 1 },
+          },
+        },
+      },
+    } },
+  },
 } satisfies Record<string, CapabilityDefinition>;
 
 /** The event subject is the new file. Subscribers read its content through Drive with their own permissions. */

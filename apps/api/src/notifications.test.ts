@@ -161,6 +161,7 @@ test(database + ": a person's notifications over HTTP and MCP: read, unread, rem
     "notifications_mention_pending", "notifications_mention_undo",
     "notifications_notice_list", "notifications_notice_send", "notifications_notification_count", "notifications_notification_list",
     "notifications_notification_read", "notifications_notification_remove", "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
+    "notifications_subscription_get", "notifications_subscription_list", "notifications_subscription_set",
   ]);
   // Nobody reads notifications without signing in.
   assert.equal((await capability("notifications.notification.list", {}, {})).status, 401);
@@ -341,5 +342,38 @@ test(database + ": a delayed provider result preserves device removal, token tra
       assert.ok(devices.some((d) => d.id === renewed?.id && d.revokedAt === undefined));
     }
   }
+});
+
+test(database + ": per-resource comment and edit notification subscriptions work over HTTP and MCP", async (context) => {
+  const { person, app, ok, tool, capability } = await workspace(context, database);
+  const bob = await person("bob", "member");
+  const carol = await person("carol", "member");
+  const assistant = await app("Bob's assistant", bob);
+  const created = await ok<{ id: string }>("drive.folder.create", { name: "Quarterly Notes" }, bob);
+  const resource = { resourceType: "drive.file", resourceId: created.id };
+
+  // Default state via HTTP
+  const initial = await ok<{ comments: string; edits: string }>("notifications.subscription.get", resource, bob);
+  assert.deepEqual({ comments: initial.comments, edits: initial.edits }, { comments: "yours", edits: "none" });
+
+  // Customize via HTTP, verify via MCP
+  const updated = await ok<{ comments: string; edits: string }>("notifications.subscription.set", { ...resource, comments: "all", edits: "all" }, bob);
+  assert.deepEqual({ comments: updated.comments, edits: updated.edits }, { comments: "all", edits: "all" });
+  const viaMcp = await tool<{ subscriptions: { resource: { type: string; id: string }; comments: string; edits: string }[] }>("notifications_subscription_list", { resourceType: "drive.file" }, assistant.headers);
+  assert.equal(viaMcp.isError, undefined);
+  assert.equal(viaMcp.value.subscriptions.length, 1);
+  assert.deepEqual(viaMcp.value.subscriptions[0].resource, { type: "drive.file", id: created.id });
+  assert.equal(viaMcp.value.subscriptions[0].comments, "all");
+  assert.equal(viaMcp.value.subscriptions[0].edits, "all");
+
+  // Another person without access to the file cannot subscribe to it
+  const denied = await capability("notifications.subscription.set", { ...resource, comments: "all", edits: "all" }, carol);
+  assert.ok(denied.status === 403 || denied.status === 404, `expected 403/404, got ${denied.status}`);
+
+  // Reset via MCP back to defaults and verify it drops from the customized list
+  const resetRes = await tool("notifications_subscription_set", { ...resource, comments: "yours", edits: "none" }, assistant.headers);
+  assert.equal(resetRes.isError, undefined);
+  const afterReset = await ok<{ subscriptions: unknown[] }>("notifications.subscription.list", { resourceType: "drive.file" }, bob);
+  assert.deepEqual(afterReset.subscriptions, []);
 });
 }

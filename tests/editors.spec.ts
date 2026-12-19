@@ -145,23 +145,30 @@ test("builds a paged document with a table, a code block and a word count", asyn
   await page.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
   await page.keyboard.type("Launch plan for the workspace");
   await page.keyboard.press("Enter");
-  await menu(page, "Insert", "Table", "2 × 2");
+  await menu(page, "Insert", "Table");
+  await page.locator('.office-table-cell[data-row="2"][data-col="2"]').click();
   await page.keyboard.press("Control+End");
   await menu(page, "Insert", "Building blocks", "Code block");
   await page.keyboard.type("x = 1");
   await menu(page, "Tools", "Word count");
-  await expect(page.getByText(/Words: \d+ · Characters: \d+/)).toBeVisible();
+  const wcDialog = page.getByRole("dialog", { name: "Word Count" });
+  await expect(wcDialog).toBeVisible();
+  await expect(wcDialog.getByTestId("wc-pages")).toHaveText("1");
+  await expect(wcDialog.getByTestId("wc-words")).not.toHaveText("0");
+  await wcDialog.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(wcDialog).toHaveCount(0);
   const exported = await downloadSnapshot(page);
   // New documents have pages, which footnotes, breaks and headers depend on.
   expect(exported.data.documentStyle.documentFlavor).toBe(1);
   expect(exported.data.body.tables).toHaveLength(1);
   expect(exported.data.body.blockRanges).toHaveLength(1);
-  await menu(page, "Insert", "Footnote");
+  await menu(page, "Insert", "Page elements", "Footnote");
   await expect(page.getByRole("alert")).toHaveCount(0);
-  // Inline data formula plugin is registered alongside the Docs advanced preset.
-  await menu(page, "Insert", "Formula");
-  await expect(page.getByRole("button", { name: "Number format", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  // Formula is removed from Docs Insert while Equation remains available.
+  await menu(page, "Insert");
+  await expect(page.locator('.ow-menu:not(.nested) .ow-menu-label').getByText("Equation", { exact: true })).toBeVisible();
+  await expect(page.locator('.ow-menu:not(.nested) .ow-menu-label').getByText("Formula", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
@@ -282,8 +289,8 @@ test("renders Google Docs visual list grids, skips empty lines in lists, and exp
     expect(firstStyle.spaceAbove?.v).toBe(10);
     expect(firstStyle.indentStart?.v).toBe(36);
 
-    // Page number inserts a dynamic PAGE field into the footer.
-    await menu(page, "Insert", "Page elements", "Page number");
+    // Page numbers inserts a dynamic PAGE field into the footer.
+    await menu(page, "Insert", "Page elements", "Page numbers", "Bottom of page (footer)");
     const withPageNumber = await downloadSnapshot(page);
     const footers = Object.values(withPageNumber.data.footers ?? {}) as { body?: { customRanges?: { properties?: { fieldType?: string } }[] } }[];
     expect(footers.some((footer) => footer.body?.customRanges?.some((range) => range.properties?.fieldType === "PAGE"))).toBe(true);
@@ -316,7 +323,7 @@ test("writes a smart doc on one page without page-only entries", async ({ page }
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByRole("menubar").getByRole("menuitem", { name: "Insert", exact: true }).click();
   await expect(page.getByRole("menu").locator(".ow-menu-label").getByText("Image", { exact: true })).toBeVisible();
-  for (const absent of ["Footnote", "Break", "Table of contents"]) {
+  for (const absent of ["Footnote", "Break", "Table of contents", "Page elements"]) {
     await expect(page.getByRole("menu").locator(".ow-menu-label").getByText(absent, { exact: true })).toHaveCount(0);
   }
   await page.keyboard.press("Escape");
@@ -364,7 +371,10 @@ test("runs a menu entry from the toolbar's search box and hides the menus", asyn
   await search.fill("word count");
   await expect(page.getByRole("option", { name: /Word count/ })).toContainText("Tools");
   await search.press("Enter");
-  await expect(page.getByText(/Words: \d+ · Characters: \d+/)).toBeVisible();
+  const wcDialog = page.getByRole("dialog", { name: "Word Count" });
+  await expect(wcDialog).toBeVisible();
+  await expect(wcDialog.getByTestId("wc-words")).not.toHaveText("0");
+  await wcDialog.getByRole("button", { name: "OK", exact: true }).click();
   await expect(search).toHaveValue("");
 
   // Docs has an editing mode at the end of its toolbar; only editing is available.
@@ -408,4 +418,147 @@ test("opening a spreadsheet does not save it, so a second tab does not stand in 
   await page.keyboard.press("Enter");
   await expect.poll(() => read("A1:A1")).toBe("Typed in the first tab");
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("Docs menus support rename focus, table grid, shape gallery, page elements, context-aware Format > Table, word count pill, submenu icons and Tools dialogs", async ({ page }) => {
+  await openProduct(page, "Docs");
+  await page.getByRole("button", { name: /Blank document/ }).click();
+  await saved(page);
+  const canvas = page.locator('.univer-host canvas[data-u-comp="render-canvas"]:visible').first();
+  await canvas.click({ position: { x: 420, y: 180 } });
+  await page.keyboard.type("Alpha beta gamma");
+
+  // 1. File > Rename focuses and selects the full file name even when focus was in the canvas.
+  await menu(page, "File", "Rename");
+  const nameInput = page.getByRole("textbox", { name: "File name", exact: true });
+  await expect(nameInput).toBeFocused();
+  expect(await nameInput.evaluate((el: HTMLInputElement) => ({ start: el.selectionStart, end: el.selectionEnd, len: el.value.length }))).toEqual({
+    start: 0, end: "Untitled document".length, len: "Untitled document".length,
+  });
+  await page.keyboard.type("Quarterly Spec");
+  await page.keyboard.press("Enter");
+  await expect(nameInput).toHaveValue("Quarterly Spec");
+
+  // 3. View > Watermark is disabled in Docs.
+  await menu(page, "View");
+  await expect(page.getByRole("menuitem", { name: "Watermark", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+
+  // 4, 6, 8. Insert > Image has a 2-level submenu (no stray top-level Image from Drive), Content controls is disabled, Formula is absent.
+  await menu(page, "Insert");
+  await expect(page.locator('.ow-menu:not(.nested) .ow-menu-label').getByText("Image from Drive", { exact: true })).toHaveCount(0);
+  await expect(page.locator('.ow-menu:not(.nested) .ow-menu-label').getByText("Formula", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Content controls", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("menuitem", { name: "Image", exact: true }).hover();
+  await expect(page.locator(".ow-menu.nested .ow-menu-item .ow-menu-label")).toHaveText(["Upload from computer", "Image from Drive"]);
+  await expect(page.locator(".ow-menu.nested .ow-menu-item .ow-menu-mark svg")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+
+  // 12a. Format > Table is disabled when cursor is outside a table; Format > Text submenu items have icons.
+  await menu(page, "Format");
+  await expect(page.getByRole("menuitem", { name: "Table", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("menuitem", { name: "Text", exact: true }).hover();
+  await expect(page.locator(".ow-menu.nested .ow-menu-item .ow-menu-mark svg")).toHaveCount(7);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+
+  // 5 & 12b. Insert > Table shows interactive grid selector, inserts table, and enables Format > Table inside the table.
+  await canvas.click({ position: { x: 650, y: 180 } });
+  await page.keyboard.press("Enter");
+  await menu(page, "Insert", "Table");
+  const cell = page.locator('.office-table-cell[data-row="3"][data-col="4"]');
+  await cell.hover();
+  await expect(page.locator(".office-table-size")).toHaveText("4 × 3");
+  await cell.click();
+  await expect(page.locator(".office-table-picker")).toHaveCount(0);
+  await menu(page, "Format");
+  await expect(page.getByRole("menuitem", { name: "Table", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("menuitem", { name: "Table", exact: true }).hover();
+  await expect(page.locator(".ow-menu.nested .ow-menu-item .ow-menu-mark svg")).toHaveCount(7);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+
+  // 7. Insert > Drawing opens Univer's categorized shape gallery.
+  await menu(page, "Insert", "Drawing");
+  await expect(page.locator(".office-shape-gallery")).toBeVisible();
+  await expect.poll(() => page.locator(".office-shape-gallery button").count()).toBeGreaterThan(50);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+
+  // 9. Insert > Page elements aligns with Google Docs & Univer references (Watermark disabled, Page numbers enabled).
+  await menu(page, "Insert", "Page elements");
+  await expect(page.locator(".ow-menu.nested .ow-menu-item .ow-menu-label")).toHaveText([
+    "Table of contents", "Header", "Footer", "Inline caption", "Cross-reference",
+    "Table of captions", "Watermark", "Page numbers", "Footnote", "Endnote",
+  ]);
+  await expect(page.locator(".ow-menu.nested").getByRole("menuitem", { name: "Watermark", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await expect(page.locator(".ow-menu.nested .ow-menu-item .ow-menu-mark svg")).toHaveCount(10);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+
+  // 13. Word count modal + live word count pill while typing.
+  await menu(page, "Tools", "Word count");
+  const wcDialog = page.getByRole("dialog", { name: "Word Count" });
+  await expect(wcDialog.getByTestId("wc-pages")).toHaveText("1");
+  await expect(wcDialog.getByTestId("wc-words")).toHaveText("3");
+  await wcDialog.getByLabel("Display word count while typing").check();
+  await wcDialog.getByRole("button", { name: "OK", exact: true }).click();
+  const pill = page.getByTestId("office-word-count-pill");
+  await expect(pill).toContainText("3 words");
+  await pill.getByRole("button").click();
+  await page.getByRole("button", { name: "Hide word count", exact: true }).click();
+  await expect(pill).toHaveCount(0);
+
+  // 14. Tools: Accessibility is disabled (SDK unsupported); Notification settings aligns with Google Docs radios;
+  // Translate document shows language dropdown (hiding empty glossary); Spelling and grammar opens non-modal review panel.
+  await page.getByRole("menubar").getByRole("menuitem", { name: "Tools", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Accessibility", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("menuitem", { name: "Notification settings", exact: true }).click();
+  const notifDialog = page.getByRole("dialog", { name: "Notification settings" });
+  await expect(notifDialog).toBeVisible();
+  await notifDialog.getByRole("radio", { name: /All comments/ }).check();
+  await notifDialog.getByRole("radio", { name: /Added or removed content/ }).check();
+  await notifDialog.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(notifDialog).toHaveCount(0);
+  // Reopen and verify persisted per-file notification choices.
+  await menu(page, "Tools", "Notification settings");
+  const notifReopened = page.getByRole("dialog", { name: "Notification settings" });
+  await expect(notifReopened.getByRole("radio", { name: /All comments/ })).toBeChecked();
+  await expect(notifReopened.getByRole("radio", { name: /Added or removed content/ })).toBeChecked();
+  await page.keyboard.press("Escape");
+
+  // Translate document uses target language dropdown and hides glossary field when org has no glossaries.
+  await menu(page, "Tools", "Translate document");
+  const translateDialog = page.getByRole("dialog", { name: "Translate document" });
+  await expect(translateDialog.getByLabel("Target language")).toBeVisible();
+  await expect(translateDialog.getByLabel("Organization glossary (optional)")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Spelling and grammar opens non-modal right-side review panel with wavy underlines and Accept/Ignore controls.
+  await page.route("**/workspace-api/capabilities?availability=*office.doc.proofread*", route => route.fulfill({
+    json: [{ id: "office.doc.proofread", availability: { state: "ready" } }],
+  }));
+  await page.route("**/workspace-api/capabilities/office.doc.proofread", route => route.fulfill({
+    json: {
+      applied: false,
+      revision: 1,
+      changed: true,
+      correctedText: "Alpha beta gamma",
+      suggestions: [
+        { id: "s1", category: "spelling", original: "Alpha", replacement: "Alfa", explanation: "Check spelling." },
+        { id: "s2", category: "grammar", original: "gamma", replacement: "Gamma", explanation: "Capitalize term." },
+      ],
+    },
+  }));
+  await menu(page, "Tools", "Spelling and grammar");
+  const proofPanel = page.getByTestId("office-proofread-panel");
+  await expect(proofPanel).toBeVisible();
+  await expect(proofPanel.getByTestId("proofread-counter")).toHaveText("1 of 2");
+  await proofPanel.getByRole("button", { name: "Next suggestion", exact: true }).click();
+  await expect(proofPanel.getByTestId("proofread-counter")).toHaveText("2 of 2");
+  await proofPanel.getByRole("button", { name: "Ignore", exact: true }).click();
+  await expect(proofPanel.getByTestId("proofread-counter")).toHaveText("1 of 1");
+  await proofPanel.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(proofPanel).toHaveCount(0);
 });

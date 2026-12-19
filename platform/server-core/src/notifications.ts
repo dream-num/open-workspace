@@ -1,6 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { LocaleTag } from "@open-workspace/core/localization";
-import type { NotificationRequest } from "@open-workspace/core/notification";
+import type { CommentNotificationLevel, EditNotificationLevel, NotificationRequest } from "@open-workspace/core/notification";
 import { token } from "./module.ts";
 
 /*
@@ -34,6 +34,10 @@ export interface Notifications {
   withdraw(context: ExecutionContext, key: string): Promise<void>;
   /** Records a K.3 priority reaction signal (for example, an ignored/expired pending change) so personal attention priority adapts over time. */
   recordAttentionReaction?(workspace: string, userId: string, kind: string, reaction: "ignore" | "snooze" | "quick_act"): Promise<void>;
+  /** Lists user IDs subscribed to all comments or all edits on a specific workspace resource. */
+  resourceSubscribers?(workspace: string, resource: { type: string; id: string }, kind: "comments" | "edits"): Promise<string[]>;
+  /** Reads a user's effective comment and edit notification levels for a specific resource. */
+  resourceSubscription?(workspace: string, user: string, resource: { type: string; id: string }): Promise<{ comments: CommentNotificationLevel; edits: EditNotificationLevel }>;
 }
 
 /** The notifications module provides it. */

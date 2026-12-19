@@ -224,6 +224,8 @@ export default {
   "drive.askAccess.already": "You have that access already. Reload the page to open it.",
   "drive.askAccess.failed": "Could not ask. Try again.",
   "drive.sharingNeedsTheServer": "Sharing needs the workspace server: files kept in this browser are yours alone.",
+  "drive.notificationSettings": "Notification settings",
+  "drive.notificationSettingsSaved": "Notification settings saved",
   "drive.someoneElse": "Someone else",
   "drive.sort": "Sort",
   "drive.starred": "Starred",

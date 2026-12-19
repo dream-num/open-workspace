@@ -6,10 +6,12 @@ import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { Popover } from "@open-workspace/client-core/shell";
+import { listFiles } from "@open-workspace/client-core/storage";
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { EllipsisVertical, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ATTENTION_FILTER_KINDS, type AttentionKindDeclaration, type AttentionPreferencesView } from "@open-workspace/core/attention";
-import type { DeviceView, NotificationPreferences } from "@open-workspace/core/notification";
+import { DEFAULT_RESOURCE_SUBSCRIPTION, type DeviceView, type NotificationPreferences, type ResourceNotificationSubscription } from "@open-workspace/core/notification";
 import {
   buildAttentionDigest,
   desktopState,
@@ -19,11 +21,13 @@ import {
   notificationRoute,
   prefer,
   readDevices,
+  readFileSubscriptions,
   readPreferences,
   refresh,
   revokeDevice,
   sendTest,
   setDesktop,
+  setFileSubscription,
   updateAttentionPreferences,
   useUnread,
   useVersion,
@@ -103,6 +107,8 @@ function SettingsView() {
   const [declaredKinds, setDeclaredKinds] = useState<AttentionKindDeclaration[]>([]);
   const [newDigestTime, setNewDigestTime] = useState("12:00");
   const [devices, setDevices] = useState<DeviceView[]>();
+  const [fileSubs, setFileSubs] = useState<ResourceNotificationSubscription[]>();
+  const [fileNames, setFileNames] = useState<Record<string, string>>({});
   const [savingPreference, setSavingPreference] = useState(false);
   const [desktop, setDesktopState] = useState<DesktopState>(desktopState);
   const [message, setMessage] = useState<{ text: string; failed?: boolean }>();
@@ -113,6 +119,18 @@ function SettingsView() {
     void readPreferences().then((result) => { if (current) setPreferences(result); }, (error: Error) => { if (current) failed(error); });
     void listAttentionKinds().then((result) => { if (current) setDeclaredKinds(result.kinds); }, () => undefined);
     void readDevices().then((result) => { if (current) setDevices(result); }, (error: Error) => { if (current) failed(error); });
+    void readFileSubscriptions().then((result) => {
+      if (!current) return;
+      setFileSubs(result.subscriptions);
+      if (result.subscriptions.length > 0) {
+        void listFiles().then((listed: WorkspaceFile[]) => {
+          if (!current) return;
+          const map: Record<string, string> = {};
+          for (const entry of listed) map[entry.id] = entry.name;
+          setFileNames(map);
+        }, () => undefined);
+      }
+    }, () => undefined);
     return () => { current = false; };
   }, [version, savingPreference]);
 
@@ -278,6 +296,36 @@ function SettingsView() {
           })}
         </tbody>
       </table>
+    </section>
+
+    <section className="nt-card" aria-labelledby="nt-files">
+      <h2 id="nt-files">{t("notifications.files.title")}</h2>
+      <p className="nt-note">{t("notifications.files.note")}</p>
+      {fileSubs && !fileSubs.length && <p className="nt-empty">{t("notifications.files.none")}</p>}
+      {fileSubs && fileSubs.length > 0 && <ul className="nt-devices">
+        {fileSubs.map((sub) => {
+          const label = fileNames[sub.resource.id] || sub.resource.id;
+          return <li key={sub.resource.id}>
+            <span>
+              <strong><a href={`#/file/${encodeURIComponent(sub.resource.id)}`}>{label}</a></strong>
+              <small>{t("notifications.files.summary", {
+                comments: t(`workspace.fileNotifications.comments.${sub.comments}`),
+                edits: t(`workspace.fileNotifications.edits.${sub.edits}`),
+              })}</small>
+            </span>
+            <button type="button" className="nt-text-button" onClick={() => void setFileSubscription({
+              resourceId: sub.resource.id,
+              comments: DEFAULT_RESOURCE_SUBSCRIPTION.comments,
+              edits: DEFAULT_RESOURCE_SUBSCRIPTION.edits,
+            }).then(() => {
+              setFileSubs((prev) => prev?.filter((entry) => entry.resource.id !== sub.resource.id));
+              setMessage({ text: t("notifications.files.resetDone") });
+            }, failed)}>
+              {t("notifications.files.reset")}
+            </button>
+          </li>;
+        })}
+      </ul>}
     </section>
 
     <section className="nt-card" aria-labelledby="nt-devices">

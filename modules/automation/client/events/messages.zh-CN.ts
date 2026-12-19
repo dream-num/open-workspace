@@ -529,6 +529,7 @@ export default {
   "flows.event.notifications.notification.created": "消息通知已创建",
   "flows.event.notifications.notification.read": "消息通知已读",
   "flows.event.notifications.preference.changed": "通知设置已更改",
+  "flows.event.notifications.subscription.changed": "文件通知设置已更改",
   "flows.event.office.branding.defaults.changed": "默认品牌设置已更改",
   "flows.event.office.comment.reaction.changed": "评论表情回应已更改",
   "flows.event.office.doc.content.edited": "文档内容已编辑",

@@ -163,7 +163,8 @@
 .ow-step-value:focus { border-color: var(--ow-color-primary); outline: 0; background: var(--ow-color-surface); }
 
 /* What a toolbar control opens. Base UI positions the layer; the popup is a Google menu. */
-.ow-layer { z-index: 1001; outline: 0; }
+.ow-layer { z-index: 1025; outline: 0; }
+.ow-menu-panel { padding: 0; overflow: visible; min-width: 0; }
 .ow-popup { background: var(--ow-color-surface); border-radius: var(--ow-radius-4); box-shadow: var(--ow-elevation-menu); outline: 0; }
 .ow-list { min-width: max(120px, var(--anchor-width)); max-height: min(420px, var(--available-height)); padding: 6px 0; overflow-y: auto; }
 .ow-list-item { display: flex; align-items: center; height: var(--ow-control-height-32); padding-block: 0; padding-inline: 13px 24px; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); white-space: nowrap; outline: 0; cursor: default; }

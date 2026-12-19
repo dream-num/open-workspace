@@ -142,6 +142,8 @@ export interface CollaborationOptions {
   runtime: ConstructorParameters<typeof UnitSnapshotMaterializer>[0];
   /** How long after the last change of a document its copy in Drive is written. */
   mirrorDelayMs?: number;
+  /** Called after non-comment content changes commit so subscribers watching edits on the file are notified. */
+  onContentEdited?: (context: ExecutionContext, file: string, revision: number) => Promise<void>;
   /**
    * Whether a change of this caller to this file's content is held for review (AP5, review/holds.ts). Asked for
    * every change to a file's main document, whichever way it came: an editor's session, a tool, a task.
@@ -1100,6 +1102,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
       // The SDK commitment already succeeded. The durable intent retries an unavailable outbox without editing twice.
       if (notification) await notification.publish(result.changeset.revision).catch(log);
       if (!commentOnly) await documents?.onExternalEdit?.(caller, id, result.changeset.revision);
+      if (!commentOnly && caller.context && options.onContentEdited) await options.onContentEdited(caller.context, id, result.changeset.revision).catch(log);
       return result.changeset.revision;
     },
   };
@@ -1165,6 +1168,10 @@ export function setUpCollaboration(options: CollaborationOptions) {
     if (!commentOnly && !customData?.syncExternalEdit && by.workspace && documents?.onExternalEdit) {
       const resetWork = documents.onExternalEdit(by, unitID, changeset.revision).catch(log).finally(() => writing.delete(resetWork));
       writing.add(resetWork);
+    }
+    if (!commentOnly && !customData?.syncExternalEdit && context && options.onContentEdited) {
+      const editNotice = options.onContentEdited(context, unitID, changeset.revision).catch(log).finally(() => writing.delete(editNotice));
+      writing.add(editNotice);
     }
     const mirrorBy = contentBy ?? by;
     const timer = setTimeout(() => {

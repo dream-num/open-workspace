@@ -57,8 +57,8 @@ test("AI-07: an interrupted editor request resumes one translated copy through t
         const dialog = page.getByRole("dialog", { name: "Translate document" });
         const name = preset + " " + glossary;
         await dialog.getByLabel("New file name").fill(name);
-        await dialog.getByLabel("Target language").fill("fr");
-        await dialog.getByLabel("Organization glossary ID (optional)").fill(glossary);
+        await dialog.getByLabel("Target language").selectOption("fr");
+        await dialog.getByRole("combobox", { name: "Organization glossary (optional)" }).selectOption(glossary);
         const submit = dialog.getByRole("button", { name: "Translate", exact: true });
         await submit.click();
         await expect(dialog.getByRole("alert")).toBeVisible();

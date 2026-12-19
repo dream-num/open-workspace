@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { PresentationViewOperation } from "@open-workspace/core/call-presentation";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { EmbedMutation } from "@open-workspace/core/embedding";
@@ -101,6 +101,8 @@ export interface EditorSession {
    * Absent: a reader knows which file is open and says it does not see inside it.
    */
   surface?: (saved: boolean) => EditorSurface;
+  /** Optional editor-owned floating overlay rendered inside the shell's overlay layer (for example, live word count or non-modal review panel). */
+  overlay?: (context: { locale: Locale; file: WorkspaceFile; flush: () => Promise<void>; openDialog: AppActions["openDialog"] }) => ReactNode;
   /**
    * Present when mounted for an in-call file presentation (MA4; AGH-130 to AGH-135): captures and replays whitelisted
    * view operations over the file's collaboration room and exposes in-call deck controls for slide presentations.

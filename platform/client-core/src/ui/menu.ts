@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { IconComponent } from "./symbol";
 import { translate, translateText, type Locale } from "../i18n";
 import { filesPlace } from "../storage";
@@ -16,8 +17,9 @@ import { filesPlace } from "../storage";
  * - `organization`: the workspace server does it, and the person's organization does not offer it; an administrator
  *   turns it on in Admin. An editor reads that from the server once it opens, so its entry follows the setting.
  * - `agent`: the page works for an app, as a browser agent's page does, and the action is the person's own.
+ * - `selection`: the action applies only when a matching element (such as a table) is selected.
  */
-export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "planned" | "unsupported" | "pages" | "pageless" | "local" | "access" | "organization" | "agent";
+export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "planned" | "unsupported" | "pages" | "pageless" | "local" | "access" | "organization" | "agent" | "selection";
 
 export interface MenuAction<C> {
   id: string;
@@ -49,6 +51,8 @@ export interface MenuAction<C> {
   /** Three-level miniature markers (e.g. `["●", "○", "■"]` or `["1.", "a.", "i."]`) drawn in a visual preset grid tile. */
   preview?: readonly [string, string, string];
   children?: MenuEntry<C>[];
+  /** Custom interactive panel shown as the submenu popup (for example, a table grid or shape gallery). */
+  panel?: (context: C, close: () => void) => ReactNode;
 }
 
 export type MenuEntry<C> = MenuAction<C> | "separator";
@@ -60,8 +64,9 @@ export interface MenuGroup<C> {
 }
 
 export function isAvailable<C>(entry: MenuAction<C>, context: C): boolean {
+  if (entry.blocked?.(context)) return false;
   if (entry.children) return entry.children.some((child) => child !== "separator" && isAvailable(child, context));
-  return Boolean(entry.run) && !entry.blocked?.(context);
+  return Boolean(entry.run || entry.panel);
 }
 
 /** The message ids of the reasons. */
@@ -78,6 +83,7 @@ const reasons: Record<UnavailableReason, string> = {
   access: "workspace.askForAccess",
   organization: "workspace.unavailable.organization",
   agent: "workspace.unavailable.agent",
+  selection: "workspace.unavailable.selection",
 };
 
 /** The label of a menu entry in `locale`, under its id in the namespace of the app's messages. */
@@ -113,7 +119,8 @@ export function menuTexts<C>(namespace: string, groups: MenuGroup<C>[], context:
 export const groupLabel = <C>(namespace: string, group: MenuGroup<C>, locale: Locale) => translateText(`${namespace}.menu.${group.id}`, group.label, locale);
 
 export function reasonText<C>(entry: MenuAction<C>, locale: Locale, context: C) {
-  const reason = (entry.run && entry.blocked?.(context)) || entry.reason || "unsupported";
+  const blocked = entry.blocked?.(context);
+  const reason = ((entry.run || entry.panel || entry.children) && blocked) || entry.reason || "unsupported";
   // What "offline" means depends on where the files are kept, which the storage knows.
   return translate(reason === "local" ? filesPlace().note : reasons[reason], locale);
 }

@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 869,
-  "migrationCount": 367,
+  "lastMigrationId": 870,
+  "migrationCount": 368,
   "migrations": {
     "1": {
       "name": "files",
@@ -1470,9 +1470,13 @@
     "869": {
       "name": "scoped visibility of built-in templates",
       "sha256": "1a894ed218f9a396ae65ccd1e2e0a193a5bfb7fbff2ddba8cc7efd21959d7690"
+    },
+    "870": {
+      "name": "per-resource comment and edit notification subscriptions",
+      "sha256": "6ab6e427ed50afa40422959353f7a974c9c0360a50e2316d5e652467c728e90c"
     }
   },
-  "migrationsHash": "788123e02b694524364653e7c4ebdcb73d39dbe9673e75e4b4e870ec60ea1a74",
+  "migrationsHash": "6f8b3c5215e463babb3d172f0dfb24452d540862fffb8c65c58653a888b1460c",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -39715,6 +39719,89 @@
         "workspace_id",
         "user_id",
         "app"
+      ],
+      "uniqueConstraints": []
+    },
+    "notification_resource_subscriptions": {
+      "columns": {
+        "comments_level": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "edits_level": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "resource_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 4,
+          "type": "TEXT"
+        },
+        "resource_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "notification_resource_subs_target": {
+          "definition": "CREATE INDEX notification_resource_subs_target ON notification_resource_subscriptions (workspace_id, resource_type, resource_id)",
+          "unique": false
+        },
+        "notification_resource_subs_user": {
+          "definition": "CREATE INDEX notification_resource_subs_user ON notification_resource_subscriptions (workspace_id, user_id, updated_at)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "user_id",
+        "resource_type",
+        "resource_id"
       ],
       "uniqueConstraints": []
     },

@@ -40,11 +40,11 @@ test("OD2-AT-17: a picture inserted in a Doc and a Sheet is a part of the file, 
     const sheet = await make(hedy, "sheet", `Site costs ${stamp}`);
     made.push(doc, sheet);
 
-    // A Doc: Insert › Image, from the computer. The picture is uploaded for the document and kept as its part.
+    // A Doc: Insert › Image › Upload from computer. The picture is uploaded for the document and kept as its part.
     await visit(hedy, `#/file/${doc}`);
     await saved(hedy);
     await hedy.locator(".univer-host canvas:visible").last().click({ position: { x: 320, y: 100 } });
-    const inDoc = await insertPicture(hedy, "Insert", "Image");
+    const inDoc = await insertPicture(hedy, "Insert", "Image", "Upload from computer");
     await saved(hedy);
     expect(await partNames(hedy, doc)).toEqual([inDoc]);
     // After a reload the document draws it from its part, its address naming the document.

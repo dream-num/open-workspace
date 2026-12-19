@@ -4,6 +4,7 @@ import { Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
 import { localeNames, locales, translateText } from "@open-workspace/client-core/i18n";
 import { fileKinds } from "@open-workspace/client-core/apps";
 import { can } from "@open-workspace/client-core/model";
+import { sharingHere } from "@open-workspace/client-core/storage";
 import { isFileOffline, toggleFileOffline } from "@open-workspace/client-core/home/offline";
 import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
@@ -58,6 +59,20 @@ export function driveImageEntry<S extends EditorSession>(insert: (session: S, pa
     id: "insert.image.drive", label: "Image from Drive", blocked: ({ server }) => server ? false : "offline",
     run: ({ app, session }) => app.openDialog((props) => createElement(DriveImage, { ...props, insert: (part) => insert(session, part) })),
   };
+}
+
+/** Tools › Notification settings: opens the in-editor notification preferences dialog (backed by notifications module). */
+export function notificationSettingsEntry<S extends EditorSession>(): MenuAction<Context<S>> {
+  return {
+    id: "tools.notifications", label: "Notification settings",
+    blocked: ({ server }) => !server || !sharingHere() ? "offline" : false,
+    run: async ({ app }) => app.openDialog((await import("./NotificationSettingsDialog")).NotificationSettingsDialog),
+  };
+}
+
+/** Tools › Accessibility: disabled across editors because Univer canvas editors do not expose screen-reader, braille or magnifier modes. */
+export function accessibilityEntry<S extends EditorSession>(): MenuAction<Context<S>> {
+  return unavailable<Context<S>>("tools.accessibility", "Accessibility", "unsupported");
 }
 
 export function exportEntry<S extends EditorSession>(label: string, extension: string): MenuAction<Context<S>> {

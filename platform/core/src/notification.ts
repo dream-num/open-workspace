@@ -166,6 +166,28 @@ export interface NotificationPreferences {
   pushAllowed: boolean;
 }
 
+/** Per-resource comment notification level (aligned with Google Docs Notification settings). */
+export const commentNotificationLevels = ["all", "yours", "none"] as const;
+export type CommentNotificationLevel = (typeof commentNotificationLevels)[number];
+
+/** Per-resource edit notification level (aligned with Google Docs Notification settings). */
+export const editNotificationLevels = ["all", "none"] as const;
+export type EditNotificationLevel = (typeof editNotificationLevels)[number];
+
+/** Default per-resource notification setting when the person has not customized a resource. */
+export const DEFAULT_RESOURCE_SUBSCRIPTION: { comments: CommentNotificationLevel; edits: EditNotificationLevel } = {
+  comments: "yours",
+  edits: "none",
+};
+
+/** A person's notification subscription for a specific workspace resource (such as a Drive file). */
+export interface ResourceNotificationSubscription {
+  resource: { type: string; id: string };
+  comments: CommentNotificationLevel;
+  edits: EditNotificationLevel;
+  updatedAt?: number;
+}
+
 /**
  * The services a phone is reached through. Apple's for iOS; Google's for Android; a phone maker's own where Google's
  * messaging is not available, as on phones sold in mainland China (decision 0015).
@@ -259,6 +281,15 @@ export const notificationEvents: EventDefinition[] = [{
   type: "notifications.preference.changed", version: 1, resource: NOTIFICATION_INBOX,
   description: "A person changed what an app may tell them: in the list, on their phones.",
   data: notificationData({ app: { type: "string" } }, ["app"]),
+}, {
+  type: "notifications.subscription.changed", version: 1, resource: NOTIFICATION_INBOX,
+  description: "A person changed their comment or edit notification level for a specific resource.",
+  data: notificationData({
+    resourceType: { type: "string" },
+    resourceId: { type: "string" },
+    comments: { type: "string", enum: [...commentNotificationLevels] },
+    edits: { type: "string", enum: [...editNotificationLevels] },
+  }, ["resourceType", "resourceId", "comments", "edits"]),
 }, {
   type: "notifications.device.registered", version: 1, resource: NOTIFICATION_INBOX,
   description: "A person's phone registered for push notifications, or registered again with a new token.",

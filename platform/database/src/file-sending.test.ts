@@ -35,14 +35,20 @@ for (const engine of databaseKinds) {
       const directory = await mkdtemp(join(tmpdir(), "workspace-file-sending-"));
       t.after(() => removeTestDirectory(directory));
       const old = openDatabase(directory, before);
-      for (const statement of seed) old.exec(statement);
-      old.close();
+      try {
+        for (const statement of seed) old.exec(statement);
+      } finally {
+        old.close();
+      }
       const migrated = openDatabase(directory, workspaceMigrations);
-      const files = sqliteFiles(migrated);
-      for (const [user, place, folder] of expected) assert.equal(await files.uploadFolder("default", user, "chat", place), folder);
-      assert.equal(await files.uploadFolder("gone", "ada", "chat", "c2"), undefined);
-      assert.equal((migrated.prepare("SELECT COUNT(*) AS count FROM chat_upload_folders").get() as { count: number }).count, 4, "Chat's table is left as it was");
-      migrated.close();
+      try {
+        const files = sqliteFiles(migrated);
+        for (const [user, place, folder] of expected) assert.equal(await files.uploadFolder("default", user, "chat", place), folder);
+        assert.equal(await files.uploadFolder("gone", "ada", "chat", "c2"), undefined);
+        assert.equal((migrated.prepare("SELECT COUNT(*) AS count FROM chat_upload_folders").get() as { count: number }).count, 4, "Chat's table is left as it was");
+      } finally {
+        migrated.close();
+      }
     } else {
       const postgres = await startTestPostgres();
       t.after(() => postgres.stop());

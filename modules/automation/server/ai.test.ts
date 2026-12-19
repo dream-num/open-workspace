@@ -42,6 +42,17 @@ function setup(answers: unknown[], more: { knowledge?: boolean; web?: boolean } 
   const run = async (id: string, input: object): Promise<unknown> => ai.capabilities.find((capability) => capability.definition.id === id)!.run(input as Record<string, unknown>, ada);
   return { ai, run, asked, calls };
 }
+test("a large uniform table retains ordered digits and exceptions without a notes pass", async () => {
+  const { asked, run } = setup([{ text: "Approved" }]);
+  const rows = Array.from({ length: 500 }, (_, i) => "Line " + i + " belongs to department 003 and is still under review.");
+  rows.splice(200, 0, "Approved exception QF-123.", "Literal {} in 2024.");
+  await run(aiSteps.ask.id, { prompt: "Find exceptions", material: rows.join("\n") });
+  assert.equal(asked.length, 1);
+  const sent = userOf(asked[0]);
+  assert.match(sent, /199 003\nEnd rows\nApproved exception QF-123\.\nLiteral \{\} in 2024\./);
+  assert.match(sent, /499 003\nEnd rows/);
+});
+
 const refused = (code: string, message: RegExp, detail?: string) => (problem: unknown) => {
   assert.ok(problem instanceof WorkspaceError, String(problem));
   assert.equal(problem.code, code);

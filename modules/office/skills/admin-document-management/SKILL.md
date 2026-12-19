@@ -10,7 +10,10 @@ metadata:
 
 Open Workspace {{version}}. Use this when an administrator wants newly created Docs, Smart Docs, Sheets and Slides to inherit organization branding automatically, or wants to manage reusable templates in the organization template gallery.
 
-Where things are in Admin: Admin › Apps › Document templates & branding (`#/admin/p/office.document-management`).
+In Admin, open Apps › Files & documents. The two pages have separate navigation links and permission checks.
+
+- **Template library** (`#/admin/p/office.document-management`) manages built-in and shared entries. **Template categories** sets the editor and audience for a group of uploads. Each managed category is a template type in the API.
+- **Document branding** (`#/admin/p/office.document-branding`) sets the defaults for new files. A template library grant alone does not give access to this page.
 
 ## Rules
 
@@ -32,7 +35,7 @@ Where things are in Admin: Admin › Apps › Document templates & branding (`#/
 1. **Configure default branded documents and themes**: call `capability:office.branding.defaults.set` (or `capability:admin.setting.change` on the individual `setting:office.branding.enabled`, `setting:office.branding.useOrgBrand`, `setting:office.branding.fontFamily`, `setting:office.branding.accentColor`, `setting:office.branding.headerText`, `setting:office.branding.slideTheme`, `setting:office.branding.sheetHeaderStyle` keys). Turning `setting:office.branding.enabled` on applies the effective font, accent color, header text, slide theme and spreadsheet header style to newly created Docs, Smart Docs, Sheets and Slides automatically.
 2. **Publish an organization template**: call `capability:office.template.org.publish` with `title`, optional `category` and `description`, and either `sourceFileId` (a readable, non-protected Drive file) or `kind` (`doc`, `smartdoc`, `sheet`, `slide`) with optional starter `text`, `rows` or `slides`. Members instantiate published templates with `capability:office.template.org.use`. A template carries its pictures inside it: more than `setting:office.template.maxPictureMegabytes` (50 by default) is refused at publishing. Offer smaller pictures first, and raise the setting only when asked.
 3. **Update or archive an organization template**: call `capability:office.template.org.update` with `id`, `expectedVersion` and the fields to change (`title`, `description`, `category`, `status`: `"published"` or `"archived"`).
-4. **Delete an organization template**: ask the administrator to confirm first, then call `capability:office.template.org.delete` with `id`. Files previously created from the template remain untouched.
+4. **Delete an organization template**: ask the administrator to confirm first, then call `capability:office.template.org.delete` with `id` and `expectedVersion`. Files previously created from the template remain untouched.
 5. **Manage document worktree staleness and storage**: read `capability:office.worktree.storage` first. Adjust `setting:office.worktree.staleResyncDays` (default 7 days before re-syncing and sending a P2 reminder) and `setting:office.worktree.staleDiscardDays` (default 30 days before discarding with notice and audit, keeping retention metadata) with `capability:admin.setting.change`. Ask the administrator before running an immediate stale sweep with `capability:office.worktree.sweepstale`.
 
 ## Outside the workspace
@@ -50,10 +53,26 @@ Nothing. Brand guidelines and template contents are the organization's own choic
 | What you see | What it means, and what to do |
 | --- | --- |
 | `conflict` | Another administrator updated the template in between; read `capability:office.template.org.list` again and pass the new `expectedVersion` |
-| `forbidden` | The caller is not an organization administrator, or the source file is protected or cannot be duplicated |
-| `invalid_input` | Check that accent color is `inherit` or `#rrggbb`, font is in the allowed list, and template kind is one of `doc`, `smartdoc`, `sheet`, `slide` |
+| `forbidden` | The caller lacks the required scope, or the source file is protected or cannot be duplicated |
+| `invalid_input` | Check that accent color is `inherit` or `#rrggbb`, font is in the allowed list, and the template editor matches the source and type. Editors are `doc`, `smartdoc`, `sheet`, `slide`, `base`, `board`, `pdf` and `site` |
 
 ## Undo
 
 - Turn off automatic branding by calling `capability:office.branding.defaults.set` with `enabled: false`, or reset individual settings with `capability:admin.setting.change`.
 - Unpublish a template by setting `status: "archived"` with `capability:office.template.org.update`. A deleted template must be published again from its source file.
+
+## Manage built-in entries
+
+- Use `capability:office.template.builtin.hidden` with `managedOnly` to see removals for the audiences this administrator manages.
+- Call `capability:office.template.builtin.visibility` with the catalog id, kind, scope and hidden flag. Include the department id only for a department. A removal affects the product gallery for this audience. Other removals remain in force and existing files are unchanged.
+
+## Maintain a shared template type
+
+- Read `capability:office.template.type.list` for the types and destinations the current administrator may edit. A department role must carry `office.library.manage`. It grants no branding rights. Only a deployment administrator can share across organizations.
+- Use `capability:office.template.type.create` with a name, kind, scope and, for a department only, its id. The editor and audience cannot change. Use `capability:office.template.type.update` with the current version to rename, reorder, retire or restore a type. Retirement hides published entries without deleting them.
+- Use `managedOnly` and `includeArchived` when listing entries for maintenance. Pass the type id to publish. Confirm the audience and redistribution rights before sharing a file. A replacement takes a readable source file of the same kind, an `upload` containing a portable snapshot from that editor, document `text` or a self-contained Site's `files` including `index.html`. The Sites feature must be enabled to copy Sites. They start as unpublished drafts with no data bindings. Supply the version you read for updates and deletion.
+
+## Inspect an uploaded cover
+
+- Publication and replacement queue the saved version for rendering. The service needs `WORKSPACE_COVERS_URL` and a worker. Use `capability:office.template.org.cover` with the ID and version from the list. Pass `managedOnly` when inspecting an archived entry you manage.
+- A ready result supplies the image and optional crop. A queued result can be checked again with backoff. An unavailable result means rendering is off. For a failed render, check the service and file before replacing the template. A preview failure does not undo a successful upload.

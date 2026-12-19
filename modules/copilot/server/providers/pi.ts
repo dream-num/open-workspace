@@ -1,6 +1,7 @@
 import { findParameters, readParameters, readPage, READ_CONTEXT, toolPage, type ContextPage, type ToolSearch } from "@open-workspace/server-core/agent-access";
 import { answerBody } from "@open-workspace/copilot-contracts";
-import { verifiedLink } from "../search-evidence.ts";
+import { namedCell, namedCellResult } from "../sheet-selection.ts";
+import { skillLookup, verifiedLink } from "../search-evidence.ts";
 import { copilotMessages } from "../run-messages.ts";
 import { pageResults } from "../context-pages.ts";
 import { materialBudget, preservesFigures, requestCost, textCost } from "@open-workspace/server-core/models";
@@ -166,6 +167,8 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
+  let reconsidered = false;
+  let attemptedDispatch = false;
   let modelCalls = 0;
   const usedToolCallIds = new Set<string>();
   return (model, transcript, options) => {
@@ -331,6 +334,22 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
             ...(proposal && { output: proposal === "slideTitle" ? slideTitle : proposal === "slideText" ? slideText : replyBody }),
             ...(!review && !office && !needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: forward }),
           }, task.context);
+          // A read is not a dispatch. Give the model one chance to correct a prose-only stop
+          // after inspection. Never replay an attempted write, refusal or failed tool call.
+          if (task.linkedFlow?.dispatch && !attemptedDispatch && !reconsidered && !answer.toolCalls.length && answer.finish === "stop"
+            && modelCalls < task.maxTurns && offered.some(tool => tool.name === "automation_flow_run")) {
+            const results = transcript.messages.filter(entry => entry.role === "toolResult");
+            if (results.some(entry => entry.toolName === "automation_flow_get") && results.every(entry => !entry.isError
+              && [READ_CONTEXT, FIND_TOOLS, "automation_flow_get"].includes(entry.toolName))) {
+              reconsidered = true;
+              modelCalls++;
+              const choices = offered.filter(tool => ["automation_flow_get", "automation_flow_run", READ_CONTEXT].includes(tool.name));
+              answer = await models.generate({ ...request, tools: choices, messages: [...messages, {
+                role: "system", content: "Only inspection has occurred. Check the original request against the required fields and all policies. Choose the next authorized action or ask for missing information. Do not claim dispatch.",
+              }] }, task.context);
+              if (text) block().text = answerBody(answer.text);
+            }
+          }
           // A chat provider can stop after a reasoning preface alone. Retry the first empty
           // answer once within the existing budget, without any tools or side effects.
           if (task.use === "copilot.chat" && modelCalls === 1 && !source && !task.authorizeSources && !office && !task.linkedFlow &&
@@ -424,6 +443,11 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           add(answer.text);
         } else if (!needsSource && !compose && !text && answer.text) add(answerBody(answer.text));
         let calls = answer.toolCalls;
+        if (task.linkedFlow?.dispatch) {
+          const dispatches = calls.filter(call => call.name === "automation_flow_run");
+          if (dispatches.length > 1 || (dispatches.length && attemptedDispatch)) throw new Error((await copilotMessages(task.context))("copilot.flow.failed"));
+          if (dispatches.length) attemptedDispatch = true;
+        }
         if (plan && calls.some(call => call.name === plan.name)) {
           if (calls.length !== 1) throw new Error("Expected one search selection.");
           calls = searchCalls(calls[0].input, plan.input.properties.sources.items.enum)
@@ -584,6 +608,11 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       let publishedRead = false;
       // Keep pi's argument validation and the normal capability gates for the whole run.
       const visible = task.initialTools && tools.length ? new Set([...task.initialTools, FIND_TOOLS]) : undefined;
+      const cell = !task.requireReadback && !task.sourceRead && !task.authorizeSources && !task.linkEvidence && !task.searchReadback
+        && tools.some(tool => tool.name === "office_sheet_read" && tool.capability === "office.sheet.read" && tool.effect === "none")
+        ? namedCell(task.prompt) : undefined;
+      const lookup = sources?.skills && task.use === "copilot.chat" && !task.requireReadback && !task.sourceRead
+        && !task.authorizeSources && !task.linkedFlow && !task.linkEvidence && !task.searchReadback ? skillLookup(task.prompt) : undefined;
       const verified = new Map<string, string>();
       const pending = new Map<string, number>();
       const required = new Set<string>();
@@ -592,7 +621,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       const parallel = (tool: AgentTool) => !!task.searchReadback && tool.effect === "none" && isSourceSearch(tool.name)
         && tool.name === tool.capability.replaceAll(".", "_");
       const registered = tools.map(tool => piTool(tool, parallel(tool), (call, result) => {
-        if (result.readback) verified.set(call, result.readback);
+        if (!cell && result.readback) verified.set(call, result.readback);
         if (result.pending) {
           pending.set(result.pending.source, result.pending.offset);
           required.add(call);
@@ -613,6 +642,10 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         async execute(call, params) {
           const input = params as ContextPage;
           const page = await readPage(sources, input);
+          if (lookup && !pending.size && !input.offset && input.from === undefined && input.until === undefined && page.items && page.next === undefined) {
+            const value = lookup(input.source, page.items, input.query, task.readSkill?.(input.source));
+            if (value) verified.set(call, value);
+          }
           if (page.items?.length && pending.get(input.source) === (input.offset ?? 0) &&
               !input.query && input.from === undefined && input.until === undefined) {
             required.add(call);
@@ -642,6 +675,10 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         async afterToolCall({ toolCall, args, result, isError }) {
           const tool = byName.get(toolCall.name);
           if (tool) await hooks.after({ id: toolCall.id, tool, input: args }, { text: textOf(result.content), isError });
+          if (cell && !isError && tool?.name === "office_sheet_read") {
+            const value = namedCellResult(cell, args, textOf(result.content), materialBudget);
+            if (value) verified.set(toolCall.id, value);
+          }
           if (isError && (result.terminate || toolCall.name === "call_workspace_tool")) {
             incompleteSource = result.terminate ? textOf(result.content) : (await copilotMessages(task.context))("copilot.lookup.operation");
           }
@@ -654,7 +691,13 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           // must not send an already verified value back through free-form generation.
           const calls = message.content.filter(part => part.type === "toolCall")
             .filter(call => !visible || call.name !== FIND_TOOLS);
-          const reading = task.searchReadback?.() ?? (calls.length === 1 && !task.sourceRead && !task.authorizeSources && verified.get(calls[0].id));
+          const single = calls.length === 1 ? calls[0] : undefined;
+          // The run renders the queue receipt. A model continuation cannot change
+          // that result and could request a second dispatch.
+          if (task.linkedFlow && single?.name === "automation_flow_run" && task.flowQueued?.(single.id)) return { action: "end" };
+          const direct = single && !task.sourceRead ? verified.get(single.id) : undefined;
+          const reading = task.linkEvidence ? direct && verifiedLink(direct, task.linkEvidence)
+            : task.searchReadback?.() ?? (!task.authorizeSources && direct);
           verified.clear();
           if (reading) {
             // A search can acquire citations during the turn. Recheck them before emitting any evidence.
@@ -684,7 +727,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       agent.subscribe((event) => {
         // Tool selection can include plausible-looking speculation before any
         // data has been read. Only finishTurn may publish a direct lookup.
-        if ((task.requireReadback || task.searchReadback || task.linkEvidence) && (event.type === "message_update" || event.type === "message_end")) return;
+        if ((task.historyTopic || cell || task.requireReadback || task.searchReadback || task.linkEvidence) && (event.type === "message_update" || event.type === "message_end")) return;
         if (event.type === "message_start" && event.message.role === "assistant") message = randomUUID();
         else if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
           // Wait for the stop reason before showing text that could precede an outside call.
@@ -714,7 +757,19 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (incompleteSource) return { answer: "", state: "failed" as const, error: incompleteSource };
         if (last?.stopReason === "error") return { answer: required.size ? "" : answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
-        if (task.linkEvidence) {
+        if (task.historyTopic) {
+          // The common topic must be selected from the source. Never publish speculative details around it.
+          const topic = task.historyTopic;
+          if (limited || last?.stopReason !== "stop" || !textOf(last.content).toLowerCase().includes(topic.slice(0, -1).toLowerCase())) {
+            return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
+          }
+          try { await task.authorizeSources?.(); } catch {
+            return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
+          }
+          hooks.event({ type: "text.done", message: randomUUID(), text: topic });
+          return { answer: topic, state: "done" as const };
+        }
+        if (task.linkEvidence && !publishedRead) {
           const link = last?.stopReason === "stop" && verifiedLink(textOf(last.content), task.linkEvidence);
           if (!link || limited) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
           try { await task.authorizeSources?.(); } catch {
@@ -724,7 +779,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           return { answer: link, state: "done" as const };
         }
         if (task.searchReadback && !publishedRead) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
-        if (task.requireReadback && !publishedRead) {
+        if ((cell || task.requireReadback) && !publishedRead) {
           return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.cells") };
         }
         if (task.authorizeSources && !publishedRead) {

@@ -72,7 +72,7 @@ function StatsBucketTable({
       {buckets.length === 0 ? (
         <p className="md-hint">{emptyLabel}</p>
       ) : (
-        <table className="ad-table md-table">
+        <table className="ad-table ad-records md-table">
           <thead>
             <tr>
               <th>{t("models.feedback.colGroup")}</th>
@@ -85,15 +85,15 @@ function StatsBucketTable({
           <tbody>
             {buckets.map((bucket) => (
               <tr key={bucket.key} data-bucket-key={bucket.key} data-bucket-suppressed={bucket.suppressed ? "true" : "false"}>
-                <td>{bucket.label}</td>
+                <td className="ad-record-title">{bucket.label}</td>
                 {bucket.suppressed ? (
                   <td colSpan={4}>{t("models.feedback.suppressed", { count: bucket.minimumGroupSize })}</td>
                 ) : (
                   <>
-                    <td>{bucket.goodCount ?? 0}</td>
-                    <td>{(bucket.badCount ?? 0) + (bucket.problemCount ?? 0)}</td>
-                    <td>{`${Math.round((bucket.badRate ?? 0) * 100)}%`}</td>
-                    <td>
+                    <td data-label={t("models.feedback.colGood")}>{bucket.goodCount ?? 0}</td>
+                    <td data-label={t("models.feedback.colBad")}>{(bucket.badCount ?? 0) + (bucket.problemCount ?? 0)}</td>
+                    <td data-label={t("models.feedback.colBadRate")}>{`${Math.round((bucket.badRate ?? 0) * 100)}%`}</td>
+                    <td data-label={t("models.feedback.colReasons")}>
                       {bucket.mainReasons.length > 0 ? (
                         <div className="md-chips">
                           {bucket.mainReasons.map((entry) => (

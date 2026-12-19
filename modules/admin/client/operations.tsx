@@ -53,12 +53,12 @@ export default function Operations() {
     {report && <>
       <section className="ad-section" aria-labelledby="op-checks">
         <h2 id="op-checks">{t("admin.operations.checks")}</h2>
-        <div className="ad-scroll"><table className="ad-table rg-checks-table" aria-labelledby="op-checks">
+        <div className="ad-scroll"><table className="ad-table ad-records rg-checks-table" aria-labelledby="op-checks">
           <thead><tr><th>{t("admin.operations.check")}</th><th>{t("admin.operations.state")}</th><th>{t("admin.operations.affects")}</th><th>{t("admin.operations.says")}</th></tr></thead>
           <tbody>{report.checks.map((check) => <tr key={check.id}>
-            <td>{translateText(`admin.operations.check.${check.id}`, check.id)}</td>
-            <td><span className={`ad-status rg-${check.state}`}>{t(`admin.operations.state.${check.state}`)}</span></td>
-            <td>{t(`admin.operations.affects.${check.affects}`)}</td>
+            <td className="ad-record-title">{translateText(`admin.operations.check.${check.id}`, check.id)}</td>
+            <td className="ad-record-status"><span className={`ad-status rg-${check.state}`}>{t(`admin.operations.state.${check.state}`)}</span></td>
+            <td data-label={t("admin.operations.affects")}>{t(`admin.operations.affects.${check.affects}`)}</td>
             <td>{check.message}</td>
           </tr>)}</tbody>
         </table></div>
@@ -82,18 +82,18 @@ export default function Operations() {
 
       <section className="ad-section" aria-labelledby="op-languages">
         <h2 id="op-languages">{t("admin.operations.languages")}</h2>
-        <div className="ad-scroll"><table className="ad-table" aria-labelledby="op-languages">
+        <div className="ad-scroll"><table className="ad-table ad-records" aria-labelledby="op-languages">
           <thead><tr><th>{t("admin.operations.language")}</th><th>{t("admin.operations.texts")}</th><th>{t("admin.operations.missing")}</th><th>{t("admin.operations.formats")}</th></tr></thead>
           <tbody>{report.languages.map((language) => {
             const own = pack(language.tag);
             return <tr key={language.tag}>
-              <td>{language.name} <code className="ad-code">{language.tag}</code></td>
+              <td className="ad-record-title">{language.name} <code className="ad-code">{language.tag}</code></td>
               <td><span className={`ad-status${language.texts === "fallback" ? " rg-degraded" : ""}`}>{language.texts === "fallback" ? t("admin.operations.fallback") : t("admin.operations.ownTexts")}</span></td>
-              <td>{language.texts === "fallback" ? "" : !own ? t("admin.loading") : own.missing.length === 0 ? t("admin.operations.noneMissing") : <details>
+              <td data-label={t("admin.operations.missing")}>{language.texts === "fallback" ? "" : !own ? t("admin.loading") : own.missing.length === 0 ? t("admin.operations.noneMissing") : <details>
                 <summary>{t("admin.operations.missingCount", { count: own.missing.length })}</summary>
                 <p className="rg-missing">{own.missing.slice(0, 50).map((entry) => <code key={entry.id} className="ad-code">{entry.id}</code>)}</p>
               </details>}</td>
-              <td>{language.formats ? t("admin.operations.yes") : t("admin.operations.no")}</td>
+              <td data-label={t("admin.operations.formats")}>{language.formats ? t("admin.operations.yes") : t("admin.operations.no")}</td>
             </tr>;
           })}</tbody>
         </table></div>
@@ -101,14 +101,14 @@ export default function Operations() {
 
       <section className="ad-section" aria-labelledby="op-providers">
         <h2 id="op-providers">{t("admin.operations.providers")}</h2>
-        {report.providers.length === 0 ? <p className="ad-message">{t("admin.operations.noProviders")}</p> : <div className="ad-scroll"><table className="ad-table" aria-labelledby="op-providers">
+        {report.providers.length === 0 ? <p className="ad-message">{t("admin.operations.noProviders")}</p> : <div className="ad-scroll"><table className="ad-table ad-records" aria-labelledby="op-providers">
           <thead><tr><th>{t("admin.operations.provider")}</th><th>{t("admin.operations.kind")}</th><th>{t("admin.operations.providerRegion")}</th><th>{t("admin.operations.does")}</th><th>{t("admin.operations.policy")}</th></tr></thead>
           <tbody>{report.providers.map((provider) => <tr key={provider.id}>
-            <td>{provider.name} <code className="ad-code">{provider.id}</code></td>
-            <td>{provider.kind}</td>
-            <td>{provider.region ? <code className="ad-code">{provider.region}</code> : t("admin.operations.notDeclared")}{provider.private && <span className="ad-status">{t("admin.operations.private")}</span>}</td>
-            <td>{[provider.stores && t("admin.operations.stores"), provider.processes && t("admin.operations.processes")].filter(Boolean).join(", ")}</td>
-            <td><span className={`ad-status${provider.allowed ? "" : " refused"}`}>{provider.allowed ? t("admin.operations.allowed") : t("admin.operations.notAllowed")}</span></td>
+            <td className="ad-record-title">{provider.name} <code className="ad-code">{provider.id}</code></td>
+            <td data-label={t("admin.operations.kind")}>{provider.kind}</td>
+            <td data-label={t("admin.operations.providerRegion")}>{provider.region ? <code className="ad-code">{provider.region}</code> : t("admin.operations.notDeclared")}{provider.private && <span className="ad-status">{t("admin.operations.private")}</span>}</td>
+            <td data-label={t("admin.operations.does")}>{[provider.stores && t("admin.operations.stores"), provider.processes && t("admin.operations.processes")].filter(Boolean).join(", ")}</td>
+            <td className="ad-record-status"><span className={`ad-status${provider.allowed ? "" : " refused"}`}>{provider.allowed ? t("admin.operations.allowed") : t("admin.operations.notAllowed")}</span></td>
           </tr>)}</tbody>
         </table></div>}
       </section>

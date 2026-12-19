@@ -1,4 +1,4 @@
-import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Activity, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { frequencies, parseRepeatInterval, repeatIntervalLabel, type Frequency } from "@open-workspace/intl/recurrence";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, GroupExceptionOrder, ServiceDisplay, SettingTranslation, StoredSettingState } from "@open-workspace/core/configuration";
@@ -20,7 +20,8 @@ import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frame
 import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
-import { ArrowLeft, Layers, Lock, Menu, Pencil } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, ChevronRight, Layers, Lock, Menu, Pencil, Search } from "@open-workspace/client-core/ui/icons";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf, settingsPageOf } from "./console";
 import { Navigation, NavigationSection, SectionCard } from "./navigation";
@@ -126,7 +127,7 @@ function RepeatIntervalField({ value, disabled, onChange }: { value: string; dis
     onChange(amount ? `FREQ=${frequency};INTERVAL=${amount}` : "");
   };
   return <div className="ad-repeat">
-    <input className="ad-input" type="number" required min={1} max={100000} step={1} disabled={disabled} aria-label={t("admin.repeat.count")}
+    <input autoFocus className="ad-input" type="number" required min={1} max={100000} step={1} disabled={disabled} aria-label={t("admin.repeat.count")}
       value={count} onChange={event => change(event.target.value, unit)}/>
     <SelectControl className="ad-input" aria-label={t("admin.repeat.unit")} value={unit} disabled={disabled} onChange={event => change(count, event.target.value as Frequency)}>
       {frequencies.map(freq => <option key={freq} value={freq}>{t(`admin.repeat.${freq}`)}</option>)}
@@ -141,16 +142,16 @@ function Field({ setting, value, disabled, onChange }: { setting: Setting; value
   const name = label(setting, locale);
   if (setting.repeatInterval) return <RepeatIntervalField value={value} disabled={disabled} onChange={onChange}/>;
   if (setting.type === "boolean") {
-    return <label className="ad-switch"><input type="checkbox" disabled={disabled} checked={value === "true"} onChange={(event) => onChange(String(event.target.checked))}/>
+    return <label className="ad-switch"><input autoFocus type="checkbox" disabled={disabled} checked={value === "true"} onChange={(event) => onChange(String(event.target.checked))}/>
       <span>{value === "true" ? t("admin.on") : t("admin.off")}</span></label>;
   }
   if (setting.type === "enum") {
-    return <SelectControl className="ad-input" disabled={disabled} aria-label={name} value={value} onChange={(event) => onChange(event.target.value)}>
+    return <SelectControl autoFocus className="ad-input" disabled={disabled} aria-label={name} value={value} onChange={(event) => onChange(event.target.value)}>
       {setting.options?.map((option) => <option key={option} value={option}>{optionLabel(setting, option, locale)}</option>)}
     </SelectControl>;
   }
   const kind = setting.type === "integer" || setting.type === "number" ? "number" : setting.type === "secret" ? "password" : setting.type === "url" ? "url" : "text";
-  return <input className="ad-input" disabled={disabled} aria-label={name} type={kind} value={value} min={setting.minimum} max={setting.maximum}
+  return <input autoFocus className="ad-input" disabled={disabled} aria-label={name} type={kind} value={value} min={setting.minimum} max={setting.maximum}
     step={setting.type === "integer" ? 1 : "any"} autoComplete="off" placeholder={setting.type === "list" ? t("admin.listHint") : undefined}
     onChange={(event) => onChange(event.target.value)}/>;
 }
@@ -261,7 +262,45 @@ function ExceptionOrderEditor({ settingKey, workspace, groups, groupsById, onSav
   </div>;
 }
 
-function SettingRow({ setting, onSaved, workspace, departmentId, groupId, departmentsById, groupsById, allGroups, page, onSelect }: {
+function matchesSetting(setting: Setting, locale: Locale, words: string) {
+  return `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLocaleLowerCase(locale).includes(words);
+}
+
+/** Keep drafts mounted when an administrator filters a long list or looks up a related policy. */
+function SettingsList({ settings, policy, ...row }: Omit<ComponentProps<typeof SettingRow>, "setting"> & {
+  settings: Setting[]; policy?: boolean;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const [filter, setFilter] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const words = filter.trim().toLocaleLowerCase(locale);
+  const matching = new Set(words ? settings.filter(setting => matchesSetting(setting, locale, words)) : settings);
+  const prompt = t(policy ? "admin.filterPolicies" : "admin.filterSettings");
+  if (!settings.length) return null;
+  return <div className="ad-settings-list">
+    {(settings.length > 1 || filter) && <div className="ad-setting-filter">
+      <div className="ad-filter-input">
+        <Search size={20}/>
+        <TextField inputRef={input} type="search" aria-label={prompt} placeholder={prompt} value={filter}
+          onChange={event => setFilter(event.target.value)}/>
+      </div>
+      <span className="ad-hint" aria-live="polite" aria-atomic="true">{t("admin.settingCount", { count: matching.size })}</span>
+    </div>}
+    {!matching.size && <div className="ad-filter-empty">
+      {t("admin.noSettings")}
+      <button type="button" className="ad-text-button" onClick={() => { setFilter(""); input.current?.focus(); }}>{t("admin.clearFilter")}</button>
+    </div>}
+    <div className="ad-setting-rows" hidden={!matching.size}>
+      {settings.map(setting => <Activity key={setting.key} mode={matching.has(setting) ? "visible" : "hidden"}>
+        <SettingRow key={`${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`} setting={setting} {...row}/>
+      </Activity>)}
+    </div>
+  </div>;
+}
+
+function SettingRow({ context, setting, onSaved, workspace, departmentId, groupId, departmentsById, groupsById, allGroups, page, onSelect }: {
+  context?: string;
   setting: Setting;
   onSaved: () => void;
   workspace?: string;
@@ -276,7 +315,22 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
   const t = useT();
   const locale = useLocale();
   const modelsConfigured = useModelsConfigured();
+  const headingId = useId();
   const [editing, setEditing] = useState(false);
+  const changeButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!editing && returnFocus.current) {
+      changeButton.current?.focus();
+      returnFocus.current = false;
+    }
+  }, [editing]);
+  function cancel() {
+    returnFocus.current = true;
+    setEditing(false);
+    setError(undefined);
+    setText(asText(setting));
+  }
   const [text, setText] = useState(() => asText(setting));
   const [lock, setLock] = useState(setting.own?.lock ?? "");
   const [error, setError] = useState<{ code: string; message: string }>();
@@ -329,7 +383,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
   const submit = (event: FormEvent) => {
     event.preventDefault();
     // An empty secret field leaves the secret as it is.
-    if (setting.type === "secret" && !text) { setEditing(false); return; }
+    if (setting.type === "secret" && !text) { cancel(); return; }
     void save(draft());
   };
 
@@ -374,14 +428,15 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
     }
   }
 
-  return <section className="ad-setting" aria-labelledby={`${setting.key}-label`} data-setting-key={setting.key} onClick={() => onSelect?.(setting)}>
+  return <section className="ad-setting" aria-labelledby={headingId} data-setting-key={setting.key} onClick={() => onSelect?.(setting)}>
     <div className="ad-setting-head">
-      <h3 id={`${setting.key}-label`}>{label(setting, locale)}</h3>
+      {context && <span className="ad-setting-context">{context}</span>}
+      <h3 id={headingId}>{label(setting, locale)}</h3>
       <p>{description(setting, locale)}</p>
     </div>
     <div className="ad-setting-body">
       {!editing && <>
-        <div className="ad-value">{shown(setting, effective.value, locale, t)}</div>
+        <div className="ad-value" data-state={setting.type === "boolean" && typeof effective.value === "boolean" ? String(effective.value) : undefined}>{shown(setting, effective.value, locale, t)}</div>
         <div className="ad-source">
           <span>{provenanceLabel()}</span>
           {effective.locked && <span className="ad-locked"><Lock size={16}/>{t("admin.lockedBy", { layer: lockLayerLabel(), reason: effective.locked.reason })}</span>}
@@ -393,18 +448,18 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
           {localization && own && <span>{t("admin.settingVersion", { version: own.version })}</span>}
         </div>
         <div className="ad-actions">
-          {editable && <button type="button" className="ad-button" disabled={busy} onClick={() => { onSelect?.(setting); setText(asText(setting)); setLock(own?.lock ?? ""); setError(undefined); setPreview(undefined); setEditing(true); }}>{t("admin.change")}</button>}
+          {editable && <button ref={changeButton} type="button" className="ad-button" disabled={busy} onClick={() => { onSelect?.(setting); setText(asText(setting)); setLock(own?.lock ?? ""); setError(undefined); setPreview(undefined); setEditing(true); }}><Pencil size={16}/>{t("admin.change")}</button>}
           {editable && kept && <button type="button" className="ad-button" disabled={busy} onClick={() => void save({})}>{t("admin.inherit")}</button>}
           {(departmentId || groupId) && <button type="button" className="ad-button" disabled={busy} aria-expanded={Boolean(history)}
             onClick={() => history ? setHistory(undefined) : void inspect("history")}>{t("admin.groupHistory")}</button>}
           {groupId && !setting.floor && allGroups && groupsById && <button type="button" className="ad-button" disabled={busy} aria-expanded={showOrder}
             onClick={() => setShowOrder((previous) => !previous)}>{t("admin.exceptionOrder")}</button>}
-          <button type="button" className="ad-button" disabled={busy} aria-expanded={Boolean(explanation)} data-explain-setting={setting.key} onClick={() => void explainWhy()}>
+          <button type="button" className="ad-text-button" disabled={busy} aria-expanded={Boolean(explanation)} data-explain-setting={setting.key} onClick={() => void explainWhy()}>
             {t("admin.aiops.explainWhy")}
           </button>
           {modelsConfigured && <button
             type="button"
-            className="ad-button"
+            className="ad-text-button"
             data-ask-setting={setting.key}
             onClick={() => {
               onSelect?.(setting);
@@ -449,7 +504,12 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
           {change.lock && <span> · {change.lock}</span>}
         </li>)}</ol> : <p>{t("admin.noGroupHistory")}</p>)}
       </>}
-      {editing && <form className="ad-edit" onSubmit={submit}>
+      {editing && <form className="ad-edit" onSubmit={submit} onKeyDown={event => {
+        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && !busy) {
+          event.stopPropagation();
+          cancel();
+        }
+      }}>
         <Field setting={setting} value={text} disabled={busy} onChange={(value) => { setText(value); setPreview(undefined); }}/>
         {canLock && <label className="ad-hint">{t("admin.settingLockReason")}
           <input className="ad-input" disabled={busy} value={lock} onChange={(event) => { setLock(event.target.value); setPreview(undefined); }}/>
@@ -464,7 +524,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
         {preview && <p role="status">{t("admin.previewValue", { value: shown(setting, preview.value, locale, t) })}</p>}
         <div className="ad-actions">
           {(departmentId || groupId || (workspace && canLock && setting.type !== "secret")) && <button type="button" className="ad-button" disabled={busy} onClick={() => void inspect("preview")}>{t("admin.previewGroupPolicy")}</button>}
-          <button type="button" className="ad-button" disabled={busy} onClick={() => setEditing(false)}>{t("admin.cancel")}</button>
+          <button type="button" className="ad-button" disabled={busy} onClick={cancel}>{t("admin.cancel")}</button>
           <button type="submit" className="ad-button primary" disabled={busy}>{t("admin.save")}</button>
         </div>
       </form>}
@@ -488,7 +548,7 @@ function DeploymentLanguage() {
     <a className="ad-button" href="#/admin/localization">{t("admin.organizationLanguages")}</a>
     <h1>{t("admin.deploymentLanguages")}</h1>
     {failure ? <p role="alert">{failure}</p> : settings
-      ? settings.map((setting) => <SettingRow key={setting.key} setting={setting} onSaved={() => {}}/>)
+      ? <SettingsList settings={settings} onSaved={() => {}}/>
       : <p role="status">{t("admin.loading")}</p>}
   </>;
 }
@@ -603,7 +663,7 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
   );
   const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: displayByModule.get(id)?.name ?? (id ? id[0].toUpperCase() + id.slice(1) : "") })),
     grants && { overview: holdsPrivilege(grants, adminPrivilegeIds.workspaceServicesManage) }), [modules, contributedPages, displayByModule, grants]);
-  const words = query.trim().toLowerCase();
+  const words = query.trim().toLocaleLowerCase(locale);
   const minuteFallbacks = new Set(settings?.flatMap(setting => setting.repeatInterval ? [setting.repeatInterval.fallbackMinutes] : []));
   const searchSettings = [...Object.values(searchBackendSettings), ...Object.values(knowledgeOcrSettings)];
   const organizationSearchSettings = [searchBackendSettings.enabled, knowledgeOcrSettings.mode, knowledgeOcrSettings.tier, knowledgeOcrSettings.maxMiB];
@@ -613,16 +673,16 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
   const remoteSettings = [knowledgeOcrSettings.address, knowledgeOcrSettings.region, knowledgeOcrSettings.credential];
   const ocrFields = [knowledgeOcrSettings.mode, knowledgeOcrSettings.tier, ...remoteSettings];
   const searchVersion = settings?.filter(setting => searchSettings.includes(setting.key)).map(setting => setting.own?.version).join(",");
-  const listed = (settings ?? []).filter(({ key, module }) => {
+  const searchable = (settings ?? []).filter(({ key, module }) => {
     if (module === "projects" && !projectsEnabled) return false;
     if (key === knowledgeOcrSettings.enabled) return false;
     if (key === knowledgeOcrSettings.tier && ocrMode !== "local") return false;
     if (remoteSettings.includes(key)) return deployment && ocrMode === "remote";
     return deployment || organizationSearchSettings.includes(key) || !searchSettings.includes(key);
   }).map(setting => setting === selected && ocrMode !== setting.effective.value && legacy
-    ? { ...setting, effective: { ...setting.effective, value: ocrMode, source: legacy.effective.source } } : setting).filter((setting) => words
-    ? `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words)
-    : settingGroup(setting.module) === settingGroup(module) && !minuteFallbacks.has(setting.key));
+    ? { ...setting, effective: { ...setting.effective, value: ocrMode, source: legacy.effective.source } } : setting);
+  const listed = searchable.filter(setting => settingGroup(setting.module) === settingGroup(module) && !minuteFallbacks.has(setting.key));
+  const results = words ? searchable.filter(setting => matchesSetting(setting, locale, words)) : [];
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
   const rawPageId = module === "p" ? routePath.split("/")[3] ?? "" : module === "projects" ? settingsPageOf(module) : "";
   const pageId = rawPageId === legacyChatOverviewPageId ? settingsPageOf("chat") : rawPageId;
@@ -665,7 +725,7 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
     </div>;
   }
 
-  const matches = words ? pages.filter((entry) => name(entry).toLowerCase().includes(words)) : [];
+  const matches = words ? pages.filter((entry) => name(entry).toLocaleLowerCase(locale).includes(words)) : [];
   const navigation = <Navigation key={current?.id} pages={pages} name={name} current={words ? undefined : current} home={!module && !words}/>;
   const offers = (href: string) => contributedPages.some((entry) => `#/admin/p/${entry.id}` === href);
   const nonAdminKnowledgeReview = module === "knowledge" && !words && !pageId && Boolean(principal?.workspace)
@@ -706,58 +766,65 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
         : grants ? <p role="alert">{t("admin.noGroupAccess")}</p>
         : <p className="ad-message">{t("admin.noPage")}</p>)}
       {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
-      {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => settingGroup(setting.module) === settingsModuleOf(contributed.id) && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))
-        .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
-          setting={setting} onSaved={load} workspace={principal?.workspace?.id} page={contributed.id} onSelect={setFocusedSetting}/>)}
+      {contributed && settings && settingsModuleOf(contributed.id) && <SettingsList key={contributed.id}
+        settings={settings.filter(setting => settingGroup(setting.module) === settingsModuleOf(contributed.id)
+          && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))}
+        onSaved={load} workspace={principal?.workspace?.id} page={contributed.id} onSelect={setFocusedSetting}/>}
       {pageId === groupPageId && groupFromRoute(route) && (!grants || holdsPrivilege(grants, adminPrivilegeIds.adminSettingsManage, adminPrivilegeIds.settingsDepartment)) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}
       {pageId === departmentPageId && departmentFromRoute(route) && (!grants || editsDepartmentPolicies(grants)) && <DepartmentPolicy key={route} departmentId={departmentFromRoute(route)!} workspace={principal?.workspace?.id}/>}
       {deploymentLanguages && <DeploymentLanguage/>}
+      {settings && !nonAdminKnowledgeReview && !pageId && !deploymentLanguages && module && <>
+        <h1>{moduleName(module)}</h1>
+        {module === "localization" && deployment && <div className="ad-actions"><a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a></div>}
+        {module === "knowledge" && principal?.workspace && <div key={principal.workspace.id}>
+          {/* The index and the organization's ontology are its administrators' own; a role reaches the settings. */}
+          {listed.length > 0 && !grants && <>
+            <nav className="ad-knowledge-jump" aria-label={t("admin.mappings.jump")}>
+              <button type="button" className="ad-button" onClick={() => document.getElementById("knowledge-ontology")?.focus()}>
+                <Layers size={18}/>{t("admin.ontology.title")}
+              </button>
+              <button type="button" className="ad-button" onClick={() => document.getElementById("ontology-mappings")?.focus()}>
+                <Pencil size={18}/>{t("admin.mappings.edit")}
+              </button>
+            </nav>
+            <Indexing workspace={principal.workspace.id}/><SearchBackend key={searchVersion} deployment={deployment} mode={ocrMode}>
+              {ocrFields.flatMap(key => listed.filter(setting => setting.key === key))
+                .map(setting => <SettingRow key={setting.key + ":" + setting.own?.version} setting={setting} onSaved={load}
+                  workspace={principal.workspace?.id} page={module} onSelect={setFocusedSetting}/>)}
+            </SearchBackend>
+            <Ontology
+              workspace={principal.workspace.id}
+              revision={ontologyRevision}
+              onOpenMapping={(termId, kind, createFromSource) => setOntologyFocus((prev) => ({ termId, kind, ...(createFromSource ? { createFromSource } : {}), seq: (prev?.seq ?? 0) + 1 }))}
+              onDraftCreated={(rev) => { setOntologyRevision(rev); setOntologyExternalRevision(rev); }}
+            />
+            <OntologyMappings
+              workspace={principal.workspace.id}
+              onPublished={setOntologyRevision}
+              suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}
+              focusRequest={ontologyFocus}
+              externalRevision={ontologyExternalRevision}
+            />
+          </>}
+          <KnowledgeConflicts workspace={principal.workspace.id}/>
+        </div>}
+        {module === "workspace" && <p className="ad-lead">{t("admin.serverLead")}</p>}
+        <SettingsList key={module} settings={listed.filter(({ key }) => module !== "knowledge" || grants || !ocrFields.includes(key))}
+          onSaved={load} workspace={principal?.workspace?.id} page={module} onSelect={setFocusedSetting}/>
+        {!listed.length && <p className="ad-message">{t("admin.noSettings")}</p>}
+      </>}
     </Activity>
-    {settings && !nonAdminKnowledgeReview && (words || (!pageId && !deploymentLanguages && module)) && <>
-      <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
+    {settings && words && <>
+      <h1>{t("admin.searchResults")}</h1>
       {matches.length > 0 && <ul className="ad-page-results">
         {matches.map((entry) => <li key={entry.id}><a href={entry.href} onClick={() => setQuery("")}>
-          <span>{sectionName(entry.section)}</span>{name(entry)}
+          <span>{sectionName(entry.section)}</span>{name(entry)}<ChevronRight size={18}/>
         </a></li>)}
       </ul>}
-      {module === "localization" && !words && deployment && <div className="ad-actions"><a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a></div>}
-      {module === "knowledge" && !words && principal?.workspace && <div key={principal.workspace.id}>
-        {/* The index and the organization's ontology are its administrators' own; a role reaches the settings. */}
-        {listed.length > 0 && !grants && <>
-          <nav className="ad-knowledge-jump" aria-label={t("admin.mappings.jump")}>
-            <button type="button" className="ad-button" onClick={() => document.getElementById("knowledge-ontology")?.focus()}>
-              <Layers size={18}/>{t("admin.ontology.title")}
-            </button>
-            <button type="button" className="ad-button" onClick={() => document.getElementById("ontology-mappings")?.focus()}>
-              <Pencil size={18}/>{t("admin.mappings.edit")}
-            </button>
-          </nav>
-          <Indexing workspace={principal.workspace.id}/><SearchBackend key={searchVersion} deployment={deployment} mode={ocrMode}>
-            {ocrFields.flatMap(key => listed.filter(setting => setting.key === key))
-              .map(setting => <SettingRow key={setting.key + ":" + setting.own?.version} setting={setting} onSaved={load}
-                workspace={principal.workspace?.id} page={module} onSelect={setFocusedSetting}/>)}
-          </SearchBackend>
-          <Ontology
-            workspace={principal.workspace.id}
-            revision={ontologyRevision}
-            onOpenMapping={(termId, kind, createFromSource) => setOntologyFocus((prev) => ({ termId, kind, ...(createFromSource ? { createFromSource } : {}), seq: (prev?.seq ?? 0) + 1 }))}
-            onDraftCreated={(rev) => { setOntologyRevision(rev); setOntologyExternalRevision(rev); }}
-          />
-          <OntologyMappings
-            workspace={principal.workspace.id}
-            onPublished={setOntologyRevision}
-            suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}
-            focusRequest={ontologyFocus}
-            externalRevision={ontologyExternalRevision}
-          />
-        </>}
-        <KnowledgeConflicts workspace={principal.workspace.id}/>
-      </div>}
-      {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
-      {listed.length ? listed.filter(({ key }) => module !== "knowledge" || words || grants || !ocrFields.includes(key))
-        .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
-        setting={setting} onSaved={load} workspace={principal?.workspace?.id} page={module || "settings"} onSelect={setFocusedSetting}/>)
-        : !matches.length && <p className="ad-message">{t("admin.noSettings")}</p>}
+      {results.map(setting => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}`}
+        setting={setting} context={moduleName(settingGroup(setting.module))} onSaved={load} workspace={principal?.workspace?.id}
+        page={module || "settings"} onSelect={setFocusedSetting}/>)}
+      {!results.length && !matches.length && <p className="ad-message" role="status">{t("admin.noSettings")}</p>}
     </>}
   </ConsoleShell>;
 }
@@ -785,10 +852,8 @@ const departmentFromRoute = (route: string) => segmentAfter(route, departmentPat
 
 function DepartmentPolicy({ departmentId, workspace }: { departmentId: string; workspace?: string }) {
   const t = useT();
-  const locale = useLocale();
   const [settings, setSettings] = useState<Setting[]>();
   const [departments, setDepartments] = useState<Department[]>([]);
-  const [filter, setFilter] = useState("");
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -811,21 +876,13 @@ function DepartmentPolicy({ departmentId, workspace }: { departmentId: string; w
     () => new Map(departments.map((dept) => [dept.id, dept.displayPath ?? dept.name])),
     [departments],
   );
-  const words = filter.trim().toLowerCase();
-  const filtered = (settings ?? []).filter((setting) => !words
-    || `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words));
 
   return <section className="ad-policy-section" aria-label={t("admin.departmentPolicies")}>
     <h2>{t("admin.departmentPolicies")}</h2>
     <p className="ad-lead">{t("admin.departmentPoliciesLead")}</p>
     {error && <p className="ad-error" role="alert">{error}</p>}
-    {settings && <div className="ad-policy-filter">
-      <input type="search" className="ad-input" aria-label={t("admin.filterPolicies")} placeholder={t("admin.filterPolicies")}
-        value={filter} onChange={(event) => setFilter(event.target.value)}/>
-    </div>}
-    {filtered.map((setting) => <SettingRow key={setting.key}
-      setting={setting} workspace={workspace} departmentId={departmentId} departmentsById={departmentsById}
-      onSaved={() => setRevision((previous) => previous + 1)}/>)}
+    {settings && <SettingsList policy settings={settings} workspace={workspace} departmentId={departmentId} departmentsById={departmentsById}
+      onSaved={() => setRevision((previous) => previous + 1)}/>}
   </section>;
 }
 
@@ -855,9 +912,8 @@ function GroupPolicy({ groupId, workspace }: { groupId: string; workspace?: stri
   return <section className="ad-policy-section" aria-label={t("admin.groupPolicies")}>
     <h2>{t("admin.groupPolicies")}</h2>
     {error && <p className="ad-error" role="alert">{error}</p>}
-    {settings?.map((setting) => <SettingRow key={setting.key}
-      setting={setting} workspace={workspace} groupId={groupId} groupsById={groupsById} allGroups={groups}
-      onSaved={() => setRevision((previous) => previous + 1)}/>)}
+    {settings && <SettingsList policy settings={settings} workspace={workspace} groupId={groupId} groupsById={groupsById} allGroups={groups}
+      onSaved={() => setRevision((previous) => previous + 1)}/>}
   </section>;
 }
 

@@ -76,15 +76,15 @@ export function ConnectorCatalog({ connectors, mcpActions, turn }: {
       <Filter title={t("flows.connectors.state")} options={["allowed", "waiting", "changedCard", "off", "failing"]} value={state} onChange={setState}/>
     </div>
     {!rows.length ? <p className="ad-message">{t(connectors.length ? "flows.connectors.noMatches" : "flows.connectors.none")}</p>
-      : <div className="cn-table-scroll"><table className="cn-catalog-table" aria-label={t("flows.connectors.connectors")}>
+      : <div className="cn-table-scroll"><table className="cn-catalog-table ad-records" aria-label={t("flows.connectors.connectors")}>
         <thead><tr>{["flows.mine.name", "flows.connectors.kind", "flows.connectors.addressColumn", "flows.connectors.audience", "flows.connectors.places", "flows.connectors.state", "flows.admin.actions"].map((key) => <th key={key} scope="col">{t(key)}</th>)}</tr></thead>
         <tbody>{rows.map((c) => <tr key={c.id}>
-          <td><a href={connectorHref(c.id)}><ProviderMark id={mcpProviderFor(c)?.id} size={24}/>{c.name}</a>
+          <td className="ad-record-title"><a href={connectorHref(c.id)}><ProviderMark id={mcpProviderFor(c)?.id} size={24}/>{c.name}</a>
             {c.kind === "mcp" && <code className="cn-tool-summary fl-conn-sub">{c.operations.filter((op) => op.state === "allowed").map((op) => op.name).join(", ")}</code>}
           </td>
-          <td>{t(labels[c.kind])}{c.kind === "mcp" && <small className="fl-conn-sub">{c.signIn.kind === "none" ? t("flows.connectors.signInKind.none") : t(`flows.connections.proofKind.${c.signIn.kind}`)}</small>}</td><td><span className="cn-address" title={c.address}>{c.address}</span></td>
-          <td><AudienceLabel audience={c.audience}/></td><td>{t(c.audience.places.includes("chat") ? "flows.connectors.chat" : "flows.connectors.noPlaces")}</td>
-          <td><ConnectorState connector={c}/>{c.kind === "mcp" && c.waiting > 0 && <small className="fl-conn-sub">{t("flows.connectors.waitingCount", { count: String(c.waiting) })}</small>}{c.review === "changed" && <small className="fl-conn-sub">{t("flows.connectors.heldReason")}</small>}
+          <td data-label={t("flows.connectors.kind")}>{t(labels[c.kind])}{c.kind === "mcp" && <small className="fl-conn-sub">{c.signIn.kind === "none" ? t("flows.connectors.signInKind.none") : t(`flows.connections.proofKind.${c.signIn.kind}`)}</small>}</td><td data-label={t("flows.connectors.addressColumn")}><span className="cn-address" title={c.address}>{c.address}</span></td>
+          <td data-label={t("flows.connectors.audience")}><AudienceLabel audience={c.audience}/></td><td data-label={t("flows.connectors.places")}>{t(c.audience.places.includes("chat") ? "flows.connectors.chat" : "flows.connectors.noPlaces")}</td>
+          <td data-label={t("flows.connectors.state")}><ConnectorState connector={c}/>{c.kind === "mcp" && c.waiting > 0 && <small className="fl-conn-sub">{t("flows.connectors.waitingCount", { count: String(c.waiting) })}</small>}{c.review === "changed" && <small className="fl-conn-sub">{t("flows.connectors.heldReason")}</small>}
             {c.monthlyUsage && c.monthlyCallLimit !== undefined && <small className="fl-conn-sub">{t("flows.connectors.usageRatio", { used: String(c.monthlyUsage.calls), limit: String(c.monthlyCallLimit) })}</small>}
             {c.health?.ok === false && <small className="fl-conn-sub">{c.health.message}</small>}</td>
           <td><Menu.Root><Menu.Trigger className="cn-menu-trigger">{t("flows.admin.actions")} <ChevronDown size={16}/></Menu.Trigger>

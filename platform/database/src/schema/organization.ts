@@ -512,7 +512,7 @@ const groupAvatar = "ALTER TABLE workspace_groups ADD COLUMN avatar_png TEXT;";
 const businessHeads = "ALTER TABLE memberships ADD COLUMN business_head_order INTEGER;";
 
 export const organizationMigrations: Migration[] = [{
-  id: 870, name: "organization business heads independent of administrative access",
+  id: 872, name: "organization business heads independent of administrative access",
   sqlite: businessHeads, postgres: businessHeads,
 }, {
   id: 866, name: "optional group avatar thumbnail",

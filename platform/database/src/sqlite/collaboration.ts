@@ -32,10 +32,21 @@ export async function sqliteCollaboration(directory: string, objects?: Collabora
   const files = new SQLiteFileDatabaseAdapter({ filename });
   // Worktrees (AP5) in the same file, as the SDK allows: a contract and a lifecycle of their own.
   const worktrees = new SQLiteWorktreeDatabaseAdapter({ filename });
+  // As on PostgreSQL, check all candidate files in one fresh read. A file with comments
+  // still needs the SDK's thread and anchor checks before it can be shown.
+  const reader = new Database(filename, { readonly: true, fileMustExist: true, timeout: 250 });
+  const fileHeads: NonNullable<CollaborationStorage["fileHeads"]> = async (workspace, ids) => {
+    const rows = reader.prepare(`SELECT u.unit_id, u.head_revision,
+        EXISTS (SELECT 1 FROM collaboration_comments c WHERE c.unit_id=u.unit_id) AS comments
+      FROM collaboration_units u WHERE u.unit_id IN (SELECT value FROM json_each(?))
+        AND json_extract(u.metadata, '$.workspace')=? AND json_type(u.metadata, '$.file')='true'
+        AND json_type(u.metadata, '$.kind')='text'`).all(JSON.stringify(ids), workspace) as { unit_id: string; head_revision: number; comments: number }[];
+    return new Map(rows.map(row => [row.unit_id, { revision: row.head_revision, comments: !!row.comments }]));
+  };
   return {
-    database, commitChecklist: database.commitChangeset.bind(database), files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}),
+    database, fileHeads, commitChecklist: database.commitChangeset.bind(database), files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}),
     // Every adapter holds the file open: one left undisposed keeps it locked after the server has closed.
-    close: async () => { await worktrees.dispose(); await files.dispose(); await comments.dispose(); await history.dispose(); await database.dispose(); },
+    close: async () => { reader.close(); await worktrees.dispose(); await files.dispose(); await comments.dispose(); await history.dispose(); await database.dispose(); },
   };
 }
 

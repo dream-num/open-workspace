@@ -1,8 +1,9 @@
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AdminPageProps } from "@open-workspace/client-core/admin";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useCallback, useEffect, useRef, useMemo, useState } from "react";
+import { holdsPrivilege, useAdminGrants, type AdminPageProps } from "@open-workspace/client-core/admin";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
+import { callCapability, capabilityAvailability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -345,7 +346,7 @@ function PolicyControlsPanel({
 function PendingSafetyPanel() {
   const t = useT();
   const locale = useLocale();
-  const [storage, setStorage] = useState<WorktreeStorageSummary>();
+  const [storage, setStorage] = useState<WorktreeStorageSummary | null>();
   const [flags, setFlags] = useState<PromptInjectionFlagView[]>();
   const [clearReasons, setClearReasons] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
@@ -355,10 +356,12 @@ function PendingSafetyPanel() {
   const load = useCallback(async () => {
     setError("");
     const [wtStorage, injFlags] = await Promise.all([
-      callCapability<WorktreeStorageSummary>(officeReviewCapabilities.storage, {}).catch(() => undefined),
+      capabilityAvailability(officeReviewCapabilities.storage).then(availability => {
+        if (availability?.state === "ready") return callCapability<WorktreeStorageSummary>(officeReviewCapabilities.storage, {});
+      }).catch(() => undefined),
       callCapability<PromptInjectionFlagView[]>(pendingChangeCapabilities.injectionList, {}).catch(() => []),
     ]);
-    setStorage(wtStorage);
+    setStorage(wtStorage ?? null);
     setFlags(injFlags);
   }, []);
 
@@ -408,7 +411,8 @@ function PendingSafetyPanel() {
           stale: storage.staleCount,
         })}
       </p>}
-      <p><button type="button" className="ad-button" disabled={busy !== ""} onClick={() => void runSweep()}>
+      {storage === null && <p className="ad-hint">{t("copilot.adminControls.pending.storageUnavailable")}</p>}
+      <p><button type="button" className="ad-button" disabled={!storage || busy !== ""} onClick={() => void runSweep()}>
         {t("copilot.adminControls.pending.runSweep")}
       </button></p>
     </section>
@@ -698,10 +702,14 @@ function ActivityPanel() {
 
 export default function AdminAgents({ route = "" }: Partial<AdminPageProps>) {
   const t = useT();
+  const grants = useAdminGrants();
+  const managesAccounts = !grants || holdsPrivilege(grants, adminPrivilegeIds.identityServiceAccountsManage);
   const [agents, setAgents] = useState<AgentView[]>();
   const [error, setError] = useState("");
   const first = route.split("/")[0];
   const tab: Tab = (TABS as readonly string[]).includes(first) ? first as Tab : "agents";
+  const activeTab = useRef<HTMLAnchorElement>(null);
+  useEffect(() => { activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab]);
 
   useEffect(() => {
     if (tab !== "agents") return;
@@ -710,24 +718,24 @@ export default function AdminAgents({ route = "" }: Partial<AdminPageProps>) {
 
   return <>
     <h1>{t("copilot.adminAgents.title")}</h1>
-    <div className="md-tabs" role="tablist" aria-label={t("copilot.adminAgents.title")}>
-      {TABS.map((each) => <a key={each} role="tab" aria-selected={tab === each} className="md-tab"
+    <div className="ad-tabs" role="tablist" aria-label={t("copilot.adminAgents.title")}>
+      {TABS.map((each) => <a key={each} ref={tab === each ? activeTab : undefined} role="tab" aria-selected={tab === each} className="ad-tab"
         href={each === "agents" ? "#/admin/p/copilot.agents" : `#/admin/p/copilot.agents/${each}`}>
         {t(`copilot.adminControls.tab.${each}`)}
       </a>)}
     </div>
     {tab === "agents" && <>
-      <OrganizationAgents/>
+      {managesAccounts && <OrganizationAgents/>}
       <p className="ad-lead">{t("copilot.adminAgents.lead")}</p>
       <p><a href="#/admin/copilot">{t("copilot.adminAgents.rules")}</a></p>
       {error && <p className="ad-error" role="alert">{error}</p>}
       {agents && !agents.length && <p>{t("copilot.adminAgents.empty")}</p>}
-      {agents && agents.length > 0 && <div className="ad-scroll"><table className="cp-admin-agents" aria-label={t("copilot.adminAgents.title")}>
+      {agents && agents.length > 0 && <div className="ad-scroll"><table className="cp-admin-agents ad-records" aria-label={t("copilot.adminAgents.title")}>
         <thead><tr><th scope="col">{t("copilot.adminAgents.agent")}</th><th scope="col">{t("copilot.agent.persona")}</th><th scope="col">{t("copilot.adminAgents.state")}</th></tr></thead>
         <tbody>{agents.map((agent) => <tr key={agent.id}>
-          <td><div className="cp-agent-cell"><AgentAvatar agentId={agent.id} agentName={agent.label} face={agent.face} size={32} still owner={agent.owner ?? { kind: "person", id: agent.person }}/><span>{agent.label}</span></div></td>
-          <td>{t(`copilot.persona.${agent.persona}`)}</td>
-          <td>{t(`copilot.adminAgents.${agent.state}`)}</td>
+          <td className="ad-record-title"><div className="cp-agent-cell"><AgentAvatar agentId={agent.id} agentName={agent.label} face={agent.face} size={32} still owner={agent.owner ?? { kind: "person", id: agent.person }}/><span>{agent.label}</span></div></td>
+          <td data-label={t("copilot.agent.persona")}>{t(`copilot.persona.${agent.persona}`)}</td>
+          <td className="ad-record-status">{t(`copilot.adminAgents.${agent.state}`)}</td>
         </tr>)}</tbody>
       </table></div>}
     </>}

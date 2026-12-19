@@ -231,14 +231,16 @@ export default function AiModels({ route }: AdminPageProps) {
   const defaultTab: Tab = modelsConfigured ? "roles" : "connections";
   const tab: Tab = first === "uses" ? "features" : first === "feedback" ? "learning" : (tabs as readonly string[]).includes(first) ? first as Tab : defaultTab;
   const blockedByNoModel = !modelsConfigured && modelRequiredTabs.has(tab);
+  const activeTab = useRef<HTMLAnchorElement>(null);
+  useEffect(() => { activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab, modelsConfigured, aiOperationsEnabled]);
   const blockedBySuite = !blockedByNoModel && !aiOperationsEnabled && aiOperationsTabs.has(tab);
   const setUp = modelsConfigured && (tab === "roles" || tab === "features") && second === "setup";
   const openSetUp = (open: boolean) => { location.hash = `#/admin/p/models.ai/${tab}${open ? "/setup" : ""}`; };
   return <>
     <h1>{t("models.title")}</h1>
     <p className="ad-lead">{t("models.lead")}</p>
-    <div className="md-tabs" role="tablist" aria-label={t("models.title")}>
-      {visibleTabs.map((each) => <a key={each} role="tab" aria-selected={tab === each} className="md-tab" href={`#/admin/p/models.ai/${each}`}>{t(`models.tab.${each}`)}</a>)}
+    <div className="ad-tabs" role="tablist" aria-label={t("models.title")}>
+      {visibleTabs.map((each) => <a key={each} ref={tab === each ? activeTab : undefined} role="tab" aria-selected={tab === each} className="ad-tab" href={`#/admin/p/models.ai/${each}`}>{t(`models.tab.${each}`)}</a>)}
     </div>
     {reader.administers && reader.canManageFeatures && <NewFeatures/>}
     {reader.loading && <p className="ad-message" role="status">{t("models.loading")}</p>}
@@ -291,7 +293,7 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
       <a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("models.roles.goConnections")}</a>
     </div>}
     {!roles.answer && !roles.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
-    {roles.answer && <div className="ad-scroll"><table className="ad-table md-table" aria-label={t("models.tab.roles")}>
+    {roles.answer && <div className="ad-scroll"><table className="ad-table ad-records md-table" aria-label={t("models.tab.roles")}>
       <thead><tr>
         <th>{t("models.roles.role")}</th>
         <th>{t("models.roles.model")}</th>
@@ -305,14 +307,14 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
         const expanded = Boolean(openOverrides[entry.role]);
         return <Fragment key={entry.role}>
           <tr data-role={entry.role}>
-            <td>
+            <td className="ad-record-title">
               <strong>{roleName}</strong>
               <span className="md-sub">{t(`models.roles.${entry.role}.about`)}</span>
               {entry.role === "chat" && entry.mainSupportsVision && <span className="md-chips md-declared">
                 <span className="md-chip">{t("models.roles.handlesImagesIn")}</span>
               </span>}
             </td>
-            <td>
+            <td data-label={t("models.roles.model")}>
               {entry.model ? <>
                 <span>{label(entry.model)}</span>
                 {entry.source === "deployment_default" && <span className="md-sub">{t("models.roles.fromDefault")}</span>}
@@ -321,8 +323,8 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
                 </span>}
               </> : <span className="md-sub">{t("models.roles.unset")}</span>}
             </td>
-            <td>{entry.fallback ? <span>{label(entry.fallback)}</span> : <span className="md-sub">{t("models.roles.noFallback")}</span>}</td>
-            <td>
+            <td data-label={t("models.roles.fallback")}>{entry.fallback ? <span>{label(entry.fallback)}</span> : <span className="md-sub">{t("models.roles.noFallback")}</span>}</td>
+            <td data-label={t("models.roles.following")}>
               <div className="md-role-summary">
                 <span>{t("models.roles.followingCount", { count: entry.followingFeatureCount })}</span>
                 {entry.followingFeatures.length > 0 && <span className="md-sub">{entry.followingFeatures.map((each) => each.name).join(", ")}</span>}
@@ -333,7 +335,7 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
                 </button>}
               </div>
             </td>
-            <td className="md-spend-cell">
+            <td data-label={t("models.roles.spend30d")} className="md-spend-cell">
               {formatUsd(entry.spend30dMicros)}
               <span className="md-sub">{t("models.features.callsValue", { count: entry.calls30d })}</span>
             </td>
@@ -655,22 +657,22 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
     {!connections.answer && !connections.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {connections.answer && (connections.answer.length === 0
       ? <p className="ad-message">{t("models.connections.none")}</p>
-      : <div className="ad-scroll"><table className="ad-table md-table md-table-connections" aria-label={t("models.tab.connections")}>
+      : <div className="ad-scroll"><table className="ad-table ad-records md-table md-table-connections" aria-label={t("models.tab.connections")}>
         <thead><tr>
           <th>{t("models.name")}</th><th>{t("models.connections.kind")}</th><th>{t("models.connections.region")}</th><th>{t("models.connections.data")}</th>
           <th>{t("models.connections.key")}</th><th>{t("models.connections.status")}</th><th><span className="ad-hidden">{t("models.actions")}</span></th>
         </tr></thead>
         <tbody>{connections.answer.map((connection) => <tr key={connection.id} className={connection.enabled ? undefined : "md-off"}>
-          <td><strong>{connection.name}</strong>{connection.address && <span className="md-sub">{connection.address}</span>}</td>
-          <td>{presetName(connection.preset)}
+          <td className="ad-record-title"><strong>{connection.name}</strong>{connection.address && <span className="md-sub">{connection.address}</span>}</td>
+          <td data-label={t("models.connections.kind")}>{presetName(connection.preset)}
             {deployment && <span className="md-sub">{routeLabel(connection.route ?? "default")}</span>}
             {deployment && Object.entries(timings[JSON.stringify([connection.id, connection.address])] ?? {}).map(([route, ms]) =>
               <span key={route} className="md-sub">{t("models.network.test", { route: routeLabel(route), ms })}</span>)}
           </td>
-          <td>{connection.region ?? "—"}</td>
-          <td>{connection.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
-          <td>{connection.keySet ? t("models.connections.keySet") : t("models.connections.keyNotSet")}</td>
-          <td>{!connection.enabled ? <span className="ad-status not_loaded">{t("models.off")}</span>
+          <td data-label={t("models.connections.region")}>{connection.region ?? "—"}</td>
+          <td data-label={t("models.connections.data")}>{connection.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
+          <td data-label={t("models.connections.key")}>{connection.keySet ? t("models.connections.keySet") : t("models.connections.keyNotSet")}</td>
+          <td className="ad-record-status">{!connection.enabled ? <span className="ad-status not_loaded">{t("models.off")}</span>
             : !connection.health ? <span className="ad-status not_loaded">{t("models.connections.untested")}</span>
             : connection.health.ok ? <span className="ad-status" title={when(connection.health.at)}>{t("models.connections.working", { count: connection.health.models ?? connection.models })}</span>
             : <span className="md-problem"><span className="ad-status refused">{t("models.connections.failing")}</span>{connection.health.message}</span>}</td>
@@ -795,18 +797,18 @@ function ModelsTab({ deployment }: { deployment: boolean }) {
     <Failure text={models.failure || failure}/>
     {!models.answer && !models.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {models.answer && (models.answer.length === 0 ? <p className="ad-message">{t("models.models.none")}</p>
-      : <div className="ad-scroll"><table className="ad-table md-table" aria-label={t("models.tab.models")}>
+      : <div className="ad-scroll"><table className="ad-table ad-records md-table" aria-label={t("models.tab.models")}>
         <thead><tr><th>{t("models.models.model")}</th><th>{t("models.models.connection")}</th><th>{t("models.models.can")}</th><th>{t("models.models.price")}</th>
           <th>{t("models.connections.data")}</th><th>{t("models.models.on")}</th><th><span className="ad-hidden">{t("models.actions")}</span></th></tr></thead>
         <tbody>{models.answer.map((model) => <tr key={keyOf(model)} className={model.enabled ? undefined : "md-off"}>
-          <td><strong>{model.name}</strong>{model.name !== model.model && <span className="md-sub">{model.model}</span>}
+          <td className="ad-record-title"><strong>{model.name}</strong>{model.name !== model.model && <span className="md-sub">{model.model}</span>}
             {model.restingUntil && <span className="md-sub md-warn">{t("models.models.resting", { time: time(model.restingUntil) })}</span>}</td>
-          <td>{model.connectionName}</td>
-          <td><span className="md-chips">{model.capabilities.map((each) => <span key={each} className="md-chip">{t(`models.capability.${each}`)}</span>)}</span>
+          <td data-label={t("models.models.connection")}>{model.connectionName}</td>
+          <td data-label={t("models.models.can")}><span className="md-chips">{model.capabilities.map((each) => <span key={each} className="md-chip">{t(`models.capability.${each}`)}</span>)}</span>
             {model.corrected && <span className="md-sub">{t("models.models.corrected")}</span>}</td>
-          <td>{model.price ? t("models.models.priceValue", { input: displayMoney(model.price.input, "USD", { maximumFractionDigits: 10 }), output: displayMoney(model.price.output, "USD", { maximumFractionDigits: 10 }) }) : "—"}</td>
-          <td>{model.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
-          <td><label className="ad-switch"><input type="checkbox" role="switch" checked={turning[keyOf(model)] ?? model.enabled} disabled={!deployment}
+          <td data-label={t("models.models.price")}>{model.price ? t("models.models.priceValue", { input: displayMoney(model.price.input, "USD", { maximumFractionDigits: 10 }), output: displayMoney(model.price.output, "USD", { maximumFractionDigits: 10 }) }) : "—"}</td>
+          <td data-label={t("models.connections.data")}>{model.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
+          <td data-label={t("models.models.on")}><label className="ad-switch"><input type="checkbox" role="switch" checked={turning[keyOf(model)] ?? model.enabled} disabled={!deployment}
             aria-label={t("models.models.turn", { name: model.name })} onChange={(event) => turn(model, event.target.checked)}/>
             <span>{turning[keyOf(model)] ?? model.enabled ? t("models.on") : t("models.off")}</span></label></td>
           <td className="md-row-actions"><button type="button" className="ad-button md-icon" disabled={!deployment} title={t("models.edit")}
@@ -910,17 +912,17 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
       {modules.length === 0 && <p className="ad-message">{t("models.features.none")}</p>}
       {modules.map((module) => <div key={module} className="ad-section">
         <h2>{t("models.uses.module", { module })}</h2>
-        <div className="ad-scroll"><table className="ad-table md-table" aria-label={t("models.features.of", { module })}>
+        <div className="ad-scroll"><table className="ad-table ad-records md-table" aria-label={t("models.features.of", { module })}>
           <thead><tr><th>{t("models.features.feature")}</th><th>{t("models.uses.model")}</th><th>{t("models.features.calls")}</th><th>{t("models.uses.status")}</th><th>{t("models.models.on")}</th></tr></thead>
           <tbody>{list.filter((feature) => feature.module === module).map((feature) => {
             const on = turning[feature.id] ?? feature.enabled;
             const name = text.name(feature);
             return <Fragment key={feature.id}>
               <tr className={feature.enabled ? undefined : "md-off"} data-feature={feature.id}>
-                <td><strong>{name}</strong><span className="md-sub">{text.description(feature)}</span><Declared feature={feature}/>
+                <td className="ad-record-title"><strong>{name}</strong><span className="md-sub">{text.description(feature)}</span><Declared feature={feature}/>
                   <button type="button" className="md-link" aria-expanded={Boolean(open[feature.id])} aria-label={t("models.features.detailsOf", { feature: name })}
                     onClick={() => setOpen((current) => ({ ...current, [feature.id]: !current[feature.id] }))}>{t("models.features.details")}</button></td>
-                <td>{feature.uses.map((use) => {
+                <td data-label={t("models.uses.model")}>{feature.uses.map((use) => {
                   const roleName = t(`models.roles.${use.role}`);
                   if (use.followsRole) {
                     return <span key={use.id} className="md-use">
@@ -944,13 +946,13 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
                   }
                   return <span key={use.id} className="md-use">{use.proposal ? t("models.features.proposed", { model: label(use.proposal) }) : t("models.features.noProposal")}</span>;
                 })}</td>
-                <td>{t("models.features.callsValue", { count: feature.calls })}</td>
-                <td>{feature.withheld ? <span className="md-problem"><span className="ad-status not_loaded">{t("models.features.withheld")}</span>{t("models.features.withheldWhy")}</span>
+                <td data-label={t("models.features.calls")}>{t("models.features.callsValue", { count: feature.calls })}</td>
+                <td data-label={t("models.uses.status")}>{feature.withheld ? <span className="md-problem"><span className="ad-status not_loaded">{t("models.features.withheld")}</span>{t("models.features.withheldWhy")}</span>
                   : !feature.enabled ? <span className="ad-status not_loaded">{t("models.off")}</span>
                   : feature.setupIssue ? <span className="md-problem">{feature.setupIssue}</span>
                   : feature.availability.state === "ready" ? <span className="ad-status">{t("models.features.ready")}</span>
                   : <span className="md-problem"><span className="ad-status refused">{t(`models.state.${feature.availability.state}`)}</span>{feature.availability.reason}</span>}</td>
-                <td><label className="ad-switch"><input type="checkbox" role="switch" checked={on} disabled={feature.withheld || turning[feature.id] !== undefined}
+                <td data-label={t("models.models.on")}><label className="ad-switch"><input type="checkbox" role="switch" checked={on} disabled={feature.withheld || turning[feature.id] !== undefined}
                   aria-label={t("models.features.turn", { feature: name })}
                   onChange={(event) => {
                     if (event.target.checked) { setOpening(feature); return; }
@@ -964,9 +966,9 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
                 const draft = overriding[use.id];
                 const options = usable(use.kind, use.needs);
                 return <tr key={use.id} className={`md-use-row${use.enabled ? "" : " md-off"}`} data-use={use.id}>
-                  <td><span className="md-indent"><strong>{use.label}</strong><span className="md-sub">{use.description}</span>
+                  <td className="ad-record-title"><span className="md-indent"><strong>{use.label}</strong><span className="md-sub">{use.description}</span>
                     <span className="md-sub"><code className="ad-code">{use.id}</code> · {roleName}</span></span></td>
-                  <td>
+                  <td data-label={t("models.uses.model")}>
                     <div className="md-override-controls">
                       {draft ? <div className="md-override-form">
                         <label className="md-field">{t("models.uses.modelOf", { use: use.label })}
@@ -1031,9 +1033,9 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
                     </div>
                   </td>
                   <td/>
-                  <td>{use.availability.state === "ready" ? <span className="ad-status">{t("models.features.ready")}</span>
+                  <td data-label={t("models.uses.status")}>{use.availability.state === "ready" ? <span className="ad-status">{t("models.features.ready")}</span>
                     : <span className="md-problem"><span className={`ad-status ${use.availability.state === "not_enabled" ? "not_loaded" : "refused"}`}>{t(`models.state.${use.availability.state}`)}</span>{use.availability.reason}</span>}</td>
-                  <td><label className="ad-switch"><input type="checkbox" role="switch" checked={use.enabled} aria-label={t("models.uses.turn", { use: use.label })}
+                  <td data-label={t("models.models.on")}><label className="ad-switch"><input type="checkbox" role="switch" checked={use.enabled} aria-label={t("models.uses.turn", { use: use.label })}
                     onChange={(event) => changeUse(use, { enabled: event.target.checked })}/>
                     <span>{use.enabled ? t("models.on") : t("models.off")}</span></label></td>
                 </tr>;
@@ -1395,21 +1397,21 @@ function UsageTab() {
     <Failure text={failure}/>
     {!shown && !failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {shown && (shown.length === 0 ? <p className="ad-message">{t("models.usage.none")}</p>
-      : <div className="ad-scroll"><table className="ad-table md-table" aria-label={t("models.tab.usage")}>
+      : <div className="ad-scroll"><table className="ad-table ad-records md-table" aria-label={t("models.tab.usage")}>
         <thead><tr><th>{t("models.usage.when")}</th><th>{t("models.uses.use")}</th><th>{t("models.usage.who")}</th><th>{t("models.usage.meter")}</th><th>{t("models.models.model")}</th>
           <th>{t("models.usage.tokens")}</th><th>{t("models.usage.cost")}</th><th>{t("models.usage.time")}</th><th>{t("models.usage.outcome")}</th></tr></thead>
         <tbody>{shown.map((entry) => <tr key={entry.id}>
-          <td>{when(entry.at)}</td>
-          <td><code className="ad-code">{entry.use}</code>{entry.attempt > 0 && <span className="md-sub">{t("models.usage.fallback", { count: entry.attempt })}</span>}</td>
-          <td>{entry.actor.name}</td>
-          <td>{t(`models.meter.${entry.meter}`)}
+          <td className="ad-record-title">{when(entry.at)}</td>
+          <td data-label={t("models.uses.use")}><code className="ad-code">{entry.use}</code>{entry.attempt > 0 && <span className="md-sub">{t("models.usage.fallback", { count: entry.attempt })}</span>}</td>
+          <td data-label={t("models.usage.who")}>{entry.actor.name}</td>
+          <td data-label={t("models.usage.meter")}>{t(`models.meter.${entry.meter}`)}
             {entry.place && <span className="md-sub">{entry.place.id}</span>}
             {entry.app && <span className="md-sub">{t("models.usage.through", { app: entry.app.name })}</span>}</td>
-          <td>{entry.model}<span className="md-sub">{entry.connectionName ?? entry.connection}</span></td>
-          <td>{t("models.usage.tokensValue", { input: number(entry.inputTokens), output: number(entry.outputTokens) })}</td>
-          <td>{cost(entry.costMicros)}</td>
-          <td>{t("models.usage.seconds", { seconds: (entry.durationMs / 1000).toFixed(1) })}</td>
-          <td><span className={`ad-status ${entry.outcome === "done" ? "" : entry.outcome === "waited" || entry.outcome === "rate_limited" ? "task-waiting" : "refused"}`}>{t(`models.outcome.${entry.outcome}`)}</span>
+          <td data-label={t("models.models.model")}>{entry.model}<span className="md-sub">{entry.connectionName ?? entry.connection}</span></td>
+          <td data-label={t("models.usage.tokens")}>{t("models.usage.tokensValue", { input: number(entry.inputTokens), output: number(entry.outputTokens) })}</td>
+          <td data-label={t("models.usage.cost")}>{cost(entry.costMicros)}</td>
+          <td data-label={t("models.usage.time")}>{t("models.usage.seconds", { seconds: (entry.durationMs / 1000).toFixed(1) })}</td>
+          <td className="ad-record-status"><span className={`ad-status ${entry.outcome === "done" ? "" : entry.outcome === "waited" || entry.outcome === "rate_limited" ? "task-waiting" : "refused"}`}>{t(`models.outcome.${entry.outcome}`)}</span>
             {entry.detail && <span className="md-sub">{entry.detail}</span>}</td>
         </tr>)}</tbody>
       </table></div>)}
@@ -1503,13 +1505,13 @@ function PoliciesTab({ canEdit }: { canEdit: boolean }) {
         onChange={(event) => void save([{ key: policy.allowed, value: event.target.checked ? models.map(keyOf) : undefined }])}/>{t("models.policies.limitModels")}</label>
       <Lock name={policy.allowed}/>
       {models.length === 0 ? <p className="ad-message">{t("models.models.none")}</p>
-        : <div className="ad-scroll"><table className="ad-table md-table md-policies-models" aria-labelledby="md-policy-models">
+        : <div className="ad-scroll"><table className="ad-table ad-records md-table md-policies-models" aria-labelledby="md-policy-models">
           <thead><tr><th>{t("models.models.model")}</th><th>{t("models.models.connection")}</th><th>{t("models.connections.data")}</th><th>{t("models.policies.allowed")}</th></tr></thead>
           <tbody>{models.map((model) => <tr key={keyOf(model)} className={model.enabled ? undefined : "md-off"}>
-            <td><strong>{model.name}</strong>{model.name !== model.model && <span className="md-sub">{model.model}</span>}</td>
-            <td>{model.connectionName}</td>
-            <td>{model.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
-            <td><label className="ad-switch"><input type="checkbox" role="switch" checked={allowed.has(keyOf(model))} disabled={!canEdit || busy || !limited || Boolean(locked(policy.allowed))}
+            <td className="ad-record-title"><strong>{model.name}</strong>{model.name !== model.model && <span className="md-sub">{model.model}</span>}</td>
+            <td data-label={t("models.models.connection")}>{model.connectionName}</td>
+            <td data-label={t("models.connections.data")}>{model.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
+            <td data-label={t("models.policies.allowed")}><label className="ad-switch"><input type="checkbox" role="switch" checked={allowed.has(keyOf(model))} disabled={!canEdit || busy || !limited || Boolean(locked(policy.allowed))}
               aria-label={t("models.policies.allow", { name: model.name, connection: model.connectionName })}
               onChange={(event) => void save([{ key: policy.allowed, value: models.map(keyOf).filter((each) => each === keyOf(model) ? event.target.checked : allowed.has(each)) }])}/>
               <span>{allowed.has(keyOf(model)) ? t("models.policies.yes") : t("models.policies.no")}</span></label></td>

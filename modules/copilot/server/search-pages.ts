@@ -1,0 +1,97 @@
+import { incompleteEvidence } from "./search-evidence.ts";
+
+/** An exact page lookup needs a publisher and a subject from the user, independent of the model's query. */
+export function pageIntent(prompt: string) {
+  const request = /^(?:please\s+)?(?:find|search for|look up|fetch) (?:the )?official ([a-z0-9.-]+) (?:web)?page (?:about|for|on) (.+?)(?: (?:in ([\w-]+) search results|(?:using|via) ([\w-]+)))?[.!]?\s+(?:return|give|reply with) only (?:its |the )?(?:exact )?url[.!]?$/iu.exec(prompt.trim())
+    ?? /^(?:\u8bf7)?(?:\u67e5\u627e|\u641c\u7d22|\u627e\u5230)\s*([a-z0-9.-]+)\s*\u5b98\u65b9(?:\u5173\u4e8e)?(.+?)\u7684?\u9875\u9762[\uff0c\u3002, ]+\u53ea\u8fd4\u56de(?:\u51c6\u786e)?(?:URL|\u94fe\u63a5|\u7f51\u5740)[\u3002.]?$/iu.exec(prompt.trim());
+  if (!request) return;
+  const [, publisher, subject, provider, via] = request;
+  const title = words(subject);
+  if (!title) return;
+  return { publisher: publisher.toLowerCase().replace(/^www\./, ""), title, provider: (provider ?? via)?.toLowerCase() };
+}
+
+function words(text: string) {
+  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+type Page = { url: string; title: string; excerpts?: unknown };
+type Row = Record<string, unknown>;
+
+// Read record headers, not links embedded in snippets, query echoes or metadata.
+function pages(data: unknown): Page[] {
+  if (typeof data === "string") {
+    if (/^\s*[[{]/.test(data)) {
+      try { return pages(JSON.parse(data)); } catch { return []; }
+    }
+    return data.split(/\r?\n\r?\n---\r?\n\r?\n/).flatMap(block => {
+      const match = /^Title: ([^\r\n]+)\r?\nURL: (\S+)(?:\r?\n|$)/.exec(block.trim());
+      return match ? [{ title: match[1], url: match[2], excerpts: [block] }] : [];
+    });
+  }
+  if (!data || typeof data !== "object") return [];
+  const record = data as Row;
+  if (incompleteEvidence(record)) return [];
+  const web = record.web as Row | undefined;
+  const results = Array.isArray(data) ? data : record.results ?? (web && !incompleteEvidence(web) && web.results);
+  if (!Array.isArray(results)) return [];
+  return results.filter((item): item is Page => typeof item?.title === "string" && typeof item.url === "string"
+    && !incompleteEvidence(item));
+}
+
+/** A numbered publication may put its acronym before or after its title.
+ * Require the complete number in the last path segment, including minor versions. */
+function publication(title: string, path: string) {
+  const id = /(?:^| )([a-z]{2,}) (\d+(?: \d+)*)(?: |$)/.exec(title);
+  let segment: string;
+  try { segment = decodeURIComponent(path).toLowerCase(); } catch { return false; }
+  const slug = /^([a-z]{2,})[-_]?(\d+(?:[._-]\d+)*)(?:\.html?|\.pdf)?$/.exec(segment);
+  if (!id || !slug || slug[1] !== id[1]) return;
+  const expected = id[2].split(" ");
+  const actual = slug[2].split(/[._-]/);
+  if (actual.length === 1 && expected.length > 1) return actual[0] === expected.join("") ? id[1] : false;
+  if (actual.length !== expected.length) return false;
+  const normalize = (part: string) => part.replace(/^0+(?=\d)/, "");
+  return actual.every((part, i) => normalize(part) === normalize(expected[i])) ? id[1] : false;
+}
+
+function conflictingHeadings(text: string, title: string, subject: string, acronym?: string) {
+  const headings = [...text.matchAll(/^#\s+(.+)$/gm)].map(match => words(match[1]));
+  return headings.some((heading, index) => {
+    if (heading === title || heading === subject) return false;
+    // Some publishers prepend the series masthead above the individual publication.
+    const initials = heading.split(" ").map(word => word[0]).join("");
+    return !(index === 0 && acronym && initials === acronym && headings[1] === subject);
+  });
+}
+
+/** A single dedicated result wins. Never construct, shorten or follow an untrusted URL. */
+export function matchingPage(intent: NonNullable<ReturnType<typeof pageIntent>>, source: unknown) {
+  const row = source as Row;
+  if (!row?.outsideOrg || incompleteEvidence(row)) return;
+  const hosts = new Set<string>();
+  const matches = new Set<string>();
+  const specific = new Set<string>();
+  for (const page of pages(row.data)) {
+    const url = URL.parse(page.url);
+    if (!url || !page.url.startsWith("https://") || page.url.length > 2048 || url.protocol !== "https:" || url.username || url.password || url.port || /[\s\\<>]/.test(page.url)) continue;
+    const host = url.hostname.replace(/^www\./, "");
+    const [label, suffix, extra] = host.split(".");
+    if (host !== intent.publisher && !(label === intent.publisher && suffix && !extra)) continue;
+    // A provider may prefix the title with the publisher and its exact origin.
+    const prefix = /^[a-z0-9-]+ (https:\/\/[^\s/]+)\/? (.+)$/i.exec(page.title);
+    const title = words(prefix && prefix[1] === url.origin ? prefix[2] : page.title);
+    const publisher = words(intent.publisher);
+    if (title !== intent.title && title !== publisher + " " + intent.title && title !== intent.title + " " + publisher) continue;
+    const path = url.pathname.split("/").filter(Boolean).at(-1) ?? "";
+    const series = publication(intent.title, path);
+    if (series === false || (series && (url.search || url.hash))) continue;
+    if (Array.isArray(page.excerpts) && page.excerpts.some(text =>
+      typeof text === "string" && conflictingHeadings(text, title, intent.title, series))) continue;
+    hosts.add(host);
+    matches.add(page.url);
+    if (series || words(path) === intent.title) specific.add(page.url);
+  }
+  const best = specific.size ? specific : matches;
+  if (hosts.size === 1 && best.size === 1) return [...best][0];
+}

@@ -32,6 +32,10 @@
   .ad-body:has(.td-admin) .ad-nav h2 { margin-inline-start: 8px; }
   .ph .ad-body:has(.td-admin) .ad-nav a { min-height: 36px; height: auto; padding: 4px 8px; }
   .ad-main:has(.td-admin) { padding-inline: 16px; }
+  .td-dialog .td-table :is(th, td) { padding-inline: 4px; }
+  .td-dialog .td-table select { min-width: 128px; }
+}
+@container admin-content (max-width: 600px) {
   .td-admin .ad-table :is(th, td) { padding-inline: 8px; }
   .td-admin .td-section > .td-form select { flex-basis: 100%; }
   .td-admin .td-settings, .td-admin .td-settings tbody { display: block; }
@@ -39,8 +43,6 @@
   .td-admin .td-settings tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-bottom: 1px solid var(--ow-color-divider-subtle); }
   .td-admin .td-settings tbody tr:last-child, .td-admin .td-settings tbody :is(th, td) { border: 0; }
   .td-admin .td-settings tbody td:last-child { grid-column: 1 / -1; padding-top: 0; }
-  .td-dialog .td-table :is(th, td) { padding-inline: 4px; }
-  .td-dialog .td-table select { min-width: 128px; }
 }
 
 .app-dialog.td-dialog h2 { padding-inline-end: 44px; font-size: var(--ow-font-size-22); line-height: var(--ow-font-line-28); }

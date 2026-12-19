@@ -113,11 +113,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": original 
   assert.equal(opened.status, 200);
   const first = await find(id, "Revenue", "chart");
   const reader = sources.canonical!("sheet")! as Required<CanonicalPassages>;
+  const headsBefore = await reader.revisions("default", [id, "missing", id]);
+  assert.deepEqual(headsBefore, await reader.revisions("default", [id]));
+  assert.equal(headsBefore.get(id), String(opened.body.revision));
+  assert.equal((await reader.revisions("other", [id, "missing"])).size, 0);
   const delta = t.mock.method(reader, "changes");
   const write = (revision: number, row: number, value: string) => collaboration.submit(caller, id, [{
     id: "sheet.mutation.set-range-values", params: { unitId: id, subUnitId: initial.sheetOrder[0], cellValue: { [row]: { 1: { v: value, t: 1 } } } },
   }], revision);
   const next = await write(opened.body.revision, 0, "Turnoverword");
+  assert.equal((await reader.revisions("default", [id, "missing"])).get(id), String(next));
   const renamed = await find(id, "Turnoverword", "chart");
   assert.equal(renamed.id, first.id);
   assert.equal((await search("Revenue")).some(p => p.resource.id === id), false);

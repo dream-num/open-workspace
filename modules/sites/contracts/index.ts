@@ -14,6 +14,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
  * as any file is (DRV-05). Its draft's editors are the file's editors. Its source stays in the sites module.
  */
 export const SITE_KIND = "site";
+export { dashboards, dashboardScript, sampleColumns, sampleRows, type Dashboard } from "./dashboard.ts";
 
 /**
  * The resource of a Site's published site, as authorization knows it, by the Site's id: a viewer sees the published

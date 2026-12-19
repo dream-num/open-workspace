@@ -14,7 +14,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(heading).toBeVisible();
     await expect(heading).toHaveCSS("color", "rgb(31, 31, 31)");
     await expect(heading).toHaveCSS("font-family", /Google Sans Variable/);
-    await expect(page.getByRole("searchbox", { name: "Search" })).toHaveCSS("font-family", /Roboto Variable/);
+    await expect(page.getByRole("searchbox", { name: "Search", exact: true })).toHaveCSS("font-family", /Roboto Variable/);
 
     const bundled = await page.evaluate(async () => {
       const loaded = await Promise.all([

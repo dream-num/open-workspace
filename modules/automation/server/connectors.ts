@@ -950,6 +950,7 @@ export function startConnectors(options: ConnectorsOptions) {
     let link: ConnectorLink | undefined;
     let connector: Connector | undefined;
     let sentArguments: Record<string, unknown> | undefined;
+    let session: Awaited<ReturnType<typeof mcp.open>> | undefined;
     try {
       if (input.connector.startsWith("api:")) {
         const selected = context.privateSource;
@@ -1035,11 +1036,11 @@ export function startConnectors(options: ConnectorsOptions) {
           : {}),
       };
       const mergedHeaders = { ...agentHeaders, ...outboundTrace.headers };
-      const mcpOptions = { headers: mergedHeaders, meta: mcpMeta };
       // The server is read before each call, so that what it says of the tool now is what was allowed (AGF-022).
       let listed: ListedTool[];
       try {
-        listed = await mcp.tools(connector.address, shown, mcpOptions);
+        session = await mcp.open(connector.address, shown, mergedHeaders);
+        listed = await session.tools();
       } catch (error) {
         if (error instanceof SignInNeeded && link) throw new Lapsed(`${connector.name} did not take the sign-in: it ended or was taken back.`, link);
         throw error;
@@ -1086,7 +1087,7 @@ export function startConnectors(options: ConnectorsOptions) {
         ...(link ? { linkKind: link.kind } : {}),
       };
       try {
-        answer = await mcp.call(connector.address, shown, operation.name, sentArguments, selected ? recheckSelection : undefined, mcpOptions);
+        answer = await session.call(operation.name, sentArguments, selected ? recheckSelection : undefined, mcpMeta);
       } catch (error) {
         const mcpEndedAt = now();
         await recordCrossSystemSpan(options.traces, events, context, {
@@ -1162,6 +1163,8 @@ export function startConnectors(options: ConnectorsOptions) {
       await record(context, capability, code, { connector: connector?.id ?? input.connector, ...(connector ? { connectorName: connector.name } : {}), ...(link ? { link: link.id } : {}), operation: input.operation, maker, ending: error instanceof Lapsed ? "signIn" : error instanceof Held ? "held" : code, ...(sentArguments ? { sentArguments } : {}) });
       if (error instanceof Lapsed && connector) await lapse(error.link, connector, error.message, context);
       throw error;
+    } finally {
+      await session?.close();
     }
   }
 

@@ -16,6 +16,10 @@ The database move can use a transfer-capable Univer SDK to preserve the stopped 
 
 Migration 837 (SRC-006, SRC-007) copies existing keyword checkpoints to `knowledge_search_targets` on both databases. Each target advances independently. A resource's `acl_version` shares the publication clock, so an up-to-date reader can apply a grant change without reloading the text or vectors. A reader that also missed a content change gets the full export. A resource's `purge_version` keeps an erasure pending for each search host until its own checkpoint passes the erasure, even when someone edits the resource again.
 
+Migration 869 stores built-in gallery exclusions by editor, template and audience. Removing an exclusion restores that entry without changing any document.
+
+Migration 868 adds `office_template_types` and an optional foreign key on `office_org_templates`. The original workspace owns the type and its files, including those shared across the deployment. The read path opts into deployment visibility. Old records without a type keep their original category and organization.
+
 ## Owns
 
 - Opening SQLite or PostgreSQL as the deployment chose

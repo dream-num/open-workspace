@@ -16,8 +16,13 @@ export const officePages: AdminPage[] = [
     Page: lazy(() => import("./AdminCollaboration")),
   },
   {
-    id: "office.document-management", section: "apps", name: "Document templates & branding", messages: "office", order: 51,
-    privileges: { organization: [ids.officeTemplatesManage] },
+    id: "office.document-management", section: "apps", name: "Template library", messages: "office", order: 51,
+    privileges: { organization: [ids.officeTemplatesManage, ids.officeLibraryManage], department: [ids.officeLibraryManage] },
     Page: lazy(() => import("./AdminDocumentManagement")),
+  },
+  {
+    id: "office.document-branding", section: "apps", name: "Document branding", messages: "office", order: 52,
+    privileges: { organization: [ids.officeTemplatesManage] },
+    Page: lazy(() => import("./AdminDocumentBranding")),
   },
 ];

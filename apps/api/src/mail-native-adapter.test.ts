@@ -561,8 +561,8 @@ test("nativeClient & nativeProvider over HTTP support full mailbox CRUD, SSE wat
 test("nativeClient uses the local socket transport (unix://)", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ow-native-uds-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  // Node's socketPath uses named pipes on Windows and filesystem sockets on Unix.
-  const sockPath = process.platform === "win32" ? "\\\\.\\pipe\\" + basename(dir) : join(dir, "mail.sock");
+  // Node uses named pipes for socketPath on Windows and Unix domain sockets elsewhere.
+  const sockPath = process.platform === "win32" ? `\\\\.\\pipe\\${basename(dir)}` : join(dir, "mail.sock");
   const mock = await createMockNativeServer(t, { listen: { path: sockPath } });
   assert.ok(mock.url.startsWith("unix://"));
 

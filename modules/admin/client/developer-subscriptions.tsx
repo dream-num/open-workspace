@@ -51,15 +51,15 @@ function SubscriptionList({ root }: { root: string }) {
     {failure && <p className="ad-error" role="alert">{failure}<button type="button" className="ad-button" onClick={() => request()}>{t("admin.reload")}</button></p>}
     {!rows && busy && <p className="ad-message" role="status">{t("admin.loading")}</p>}
     {rows && (rows.length ? <div className="ad-developer-scroll">
-      <table className="ad-table ad-developer-subscriptions" aria-label={t("admin.developer.subscriptions")}>
+      <table className="ad-table ad-records ad-developer-subscriptions" aria-label={t("admin.developer.subscriptions")}>
         <thead><tr><th>{t("admin.developer.destination")}</th><th>{t("admin.developer.owner")}</th>
           <th>{t("admin.developer.eventTypes")}</th><th>{t("admin.tasks.state")}</th></tr></thead>
         <tbody>{rows.map((subscription) => <tr key={subscription.id}>
-          <td><a href={`${root}/${subscription.id}`}>{subscription.description || subscription.address}</a>
+          <td className="ad-record-title"><a href={`${root}/${subscription.id}`}>{subscription.description || subscription.address}</a>
             {subscription.description && <p className="ad-hint">{subscription.address}</p>}</td>
-          <td>{subscription.owner.user.name}{subscription.owner.app && <p className="ad-hint">{subscription.owner.app.name}</p>}</td>
-          <td><code className="ad-code">{subscription.types.join(", ")}</code></td>
-          <td><SubscriptionState subscription={subscription}/></td>
+          <td data-label={t("admin.developer.owner")}>{subscription.owner.user.name}{subscription.owner.app && <p className="ad-hint">{subscription.owner.app.name}</p>}</td>
+          <td data-label={t("admin.developer.eventTypes")}><code className="ad-code">{subscription.types.join(", ")}</code></td>
+          <td className="ad-record-status"><SubscriptionState subscription={subscription}/></td>
         </tr>)}</tbody>
       </table>
     </div> : <p className="ad-message">{t("admin.developer.noSubscriptions")}</p>)}
@@ -156,19 +156,19 @@ function SubscriptionDetail({ id }: { id: string }) {
       {attemptsFailure && <p className="ad-error" role="alert">{attemptsFailure}</p>}
       {!rows && loadingAttempts && <p className="ad-message" role="status">{t("admin.loading")}</p>}
       {rows && (rows.length ? <div className="ad-developer-scroll">
-        <table className="ad-table ad-developer-deliveries" aria-label={t("admin.developer.deliveries")}>
+        <table className="ad-table ad-records ad-developer-deliveries" aria-label={t("admin.developer.deliveries")}>
           <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.developer.eventType")}</th>
             <th>{t("admin.developer.attempt")}</th><th>{t("admin.audit.outcome")}</th><th>{t("admin.developer.httpStatus")}</th></tr></thead>
           <tbody>{rows.map((attempt) => <tr key={attempt.id}>
-            <td>{when(attempt.at)}</td>
-            <td><code className="ad-code">{attempt.type}</code><p className="ad-hint ad-developer-event-id">{attempt.event}</p>
+            <td className="ad-record-title">{when(attempt.at)}</td>
+            <td data-label={t("admin.developer.eventType")}><code className="ad-code">{attempt.type}</code><p className="ad-hint ad-developer-event-id">{attempt.event}</p>
               {attempt.test && <p className="ad-hint">{t("admin.developer.testDelivery")}</p>}</td>
-            <td>{attempt.attempt}</td>
-            <td><span className={`ad-status${attempt.outcome === "delivered" ? "" : attempt.outcome === "retrying" ? " task-retrying" : " refused"}`}>
+            <td data-label={t("admin.developer.attempt")}>{attempt.attempt}</td>
+            <td className="ad-record-status"><span className={`ad-status${attempt.outcome === "delivered" ? "" : attempt.outcome === "retrying" ? " task-retrying" : " refused"}`}>
               {t(`admin.developer.delivery.${attempt.outcome}`)}
             </span>{attempt.error && <p className="ad-hint">{attempt.error}</p>}
               {attempt.retryAt !== undefined && <p className="ad-hint">{t("admin.developer.retryAt", { time: when(attempt.retryAt) })}</p>}</td>
-            <td>{attempt.status ?? t("admin.developer.noStatus")}</td>
+            <td data-label={t("admin.developer.httpStatus")}>{attempt.status ?? t("admin.developer.noStatus")}</td>
           </tr>)}</tbody>
         </table>
       </div> : <p className="ad-message">{t("admin.developer.noDeliveries")}</p>)}

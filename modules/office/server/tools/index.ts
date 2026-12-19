@@ -13,7 +13,9 @@ import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-work
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { contentDigest } from "@open-workspace/server-core/requests";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
-import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
+import { FILE_LABELS } from "@open-workspace/server-core/data-sync";
+import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, SITE_TEMPLATES } from "@open-workspace/server-core/documents";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { DRIVE_APPROVALS_PORT } from "@open-workspace/server-core/drive-approvals";
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS, mergeBaseRecordLocks, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
@@ -43,6 +45,9 @@ import {
   applyBrandingToDocSnapshot, applyBrandingToSlideSnapshot, applyBrandingToWorkbookSnapshot,
   brandedBlankSnapshot, brandingCapabilities, brandingSettings, readBrandingDefaults,
 } from "../branding.ts";
+import { coverClient } from "../covers/client.ts";
+import { createCoverStore } from "../covers/store.ts";
+import { templateCovers } from "../covers/templates.ts";
 import { orgTemplateCapabilities, templateSettings } from "../templates.ts";
 import settingsZhCN from "../settings.zh-CN.ts";
 import featuresZhCN from "../features.zh-CN.ts";
@@ -156,14 +161,24 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [{ ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...DRIVE_APPROVALS_PORT, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_COMMENTS, TEXT_TRANSLATOR, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, AUTHORIZATION, REQUESTS], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings, ...templateSettings, quietMentions], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [FILE_LABELS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, { ...SITE_TEMPLATES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, { ...MEMBERSHIPS, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...DRIVE_APPROVALS_PORT, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_COMMENTS, TEXT_TRANSLATOR, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, RESOURCE_LINKS, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, AUTHORIZATION, REQUESTS], resourceLinks: [officeResourceLinks], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings, ...templateSettings, quietMentions], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(officeMentionEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
+    capabilities: ["office.template.type.list", "office.template.type.create"],
     acts: ["edit", "publish", "delete"],
     resourceKinds: ["office.template", "office.branding"],
     settingPrefixes: ["office."],
     departmentScopable: false,
+  }, {
+    id: "office.library.manage",
+    name: "Template library",
+    description: "Maintains template types and the templates in assigned departments or across the organization.",
+    acts: ["read", "create", "edit", "publish", "delete"],
+    resourceKinds: ["office.template"],
+    departmentScopable: true,
+    capabilities: ["office.template.type.list", "office.template.type.create", "office.template.type.update", "office.template.builtin.visibility",
+      "office.template.org.publish", "office.template.org.update", "office.template.org.delete"],
   }, {
     id: "office.worktrees.manage",
     name: "Office worktree operations",
@@ -840,7 +855,21 @@ export const office: ServerModule = {
     const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
     const preferences = configuration ? mentionPreferences(configuration) : [];
     const branding = brandingCapabilities({ configuration, events });
-    const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events, configuration, blobs: services.find(BLOB_STORAGE)?.area("blobs") }) : [];
+    const sites = () => services.find(SITE_TEMPLATES);
+    const coverStore = createCoverStore(services.find(BLOB_STORAGE)?.area("template-covers"));
+    const covers = repository && tasks && config.coversUrl ? templateCovers({
+      repository, tasks, sites, renderer: coverClient(config.coversUrl),
+      store: coverStore,
+      get serverLicense() { return services.find(EDITOR_SNAPSHOTS) ? undefined : config.serverLicense; },
+    }) : undefined;
+    const coverSweep = covers && config.roles.includes("worker")
+      ? setInterval(() => { void coverStore.sweepStale().catch(() => undefined); }, 60 * 60_000) : undefined;
+    coverSweep?.unref();
+    const templates = repository ? orgTemplateCapabilities({
+      repository, documents, collaboration, license, events, configuration, blobs, covers, coverStore,
+      sites, labels: services.find(FILE_LABELS),
+      memberships: () => services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY), privileges: () => services.find(ADMIN_PRIVILEGES),
+    }) : [];
     const snapshots = versionSnapshotTools({ documents, collaboration: main, blobs, configuration, driveApprovals: () => services.find(DRIVE_APPROVALS_PORT) });
     // Periodic staleness sweep (default 7d re-sync/remind, 30d discard) across all workspaces with active worktrees.
     let staleTimer: NodeJS.Timeout | undefined;
@@ -860,7 +889,10 @@ export const office: ServerModule = {
     return {
       // Protected parts need no headless editor: they read and submit through collaboration, outside the queue.
       capabilities: [...queued, ...partTools(partOptions), ...generated, ...own, ...commenting, ...review, ...samples, ...meetingDocuments, ...preferences, ...branding, ...templates, ...snapshots],
-      close: async () => { if (staleTimer) clearInterval(staleTimer); },
+      close: async () => {
+        if (staleTimer) clearInterval(staleTimer);
+        if (coverSweep) clearInterval(coverSweep);
+      },
     };
   },
 };

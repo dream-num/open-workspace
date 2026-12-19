@@ -172,7 +172,7 @@ export default function Regions() {
           overrides: compliance.summary.departmentOverrides,
         })}</span>
       </div>
-      <div className="ad-scroll"><table className="ad-table" aria-labelledby="rg-compliance">
+      <div className="ad-scroll"><table className="ad-table ad-records" aria-labelledby="rg-compliance">
         <thead><tr>
           <th>{t("admin.regions.compliance.service")}</th>
           <th>{t("admin.regions.compliance.providers")}</th>
@@ -181,10 +181,10 @@ export default function Regions() {
         </tr></thead>
         <tbody>{compliance.services.map((svc) => (
           <tr key={svc.service}>
-            <td><strong>{svc.label}</strong></td>
-            <td>{svc.providers.length ? svc.providers.map((p) => p.name).join(", ") : t("admin.regions.compliance.none")}</td>
-            <td>{svc.providers.length ? [...new Set(svc.providers.map((p) => p.region ?? t("admin.regions.compliance.undeclared")))].join(", ") : "—"}</td>
-            <td><span className={`ad-status ${svc.status === "compliant" ? "rg-ok" : svc.status === "non_compliant" ? "rg-failed" : "rg-warning"}`}>
+            <td className="ad-record-title"><strong>{svc.label}</strong></td>
+            <td data-label={t("admin.regions.compliance.providers")}>{svc.providers.length ? svc.providers.map((p) => p.name).join(", ") : t("admin.regions.compliance.none")}</td>
+            <td data-label={t("admin.regions.compliance.region")}>{svc.providers.length ? [...new Set(svc.providers.map((p) => p.region ?? t("admin.regions.compliance.undeclared")))].join(", ") : "—"}</td>
+            <td className="ad-record-status"><span className={`ad-status ${svc.status === "compliant" ? "rg-ok" : svc.status === "non_compliant" ? "rg-failed" : "rg-warning"}`}>
               {t(`admin.regions.compliance.serviceStatus.${svc.status}`)}
             </span></td>
           </tr>
@@ -198,7 +198,7 @@ export default function Regions() {
       {compliance.departments.length === 0
         ? <p className="ad-message">{t("admin.regions.departments.empty")}</p>
         : <>
-          <div className="ad-scroll"><table className="ad-table" aria-labelledby="rg-departments">
+          <div className="ad-scroll"><table className="ad-table ad-records" aria-labelledby="rg-departments">
             <thead><tr>
               <th>{t("admin.regions.departments.department")}</th>
               <th>{t("admin.regions.departments.effective")}</th>
@@ -207,9 +207,9 @@ export default function Regions() {
             </tr></thead>
             <tbody>{compliance.departments.map((dept) => (
               <tr key={dept.departmentId}>
-                <td><strong>{dept.displayPath}</strong>{dept.note && <div className="ad-hint">{dept.note}</div>}</td>
-                <td><code className="ad-code">{dept.effectiveRegionId}</code></td>
-                <td><span className={`ad-status ${dept.inherited ? "rg-cancelled" : "rg-ok"}`}>
+                <td className="ad-record-title"><strong>{dept.displayPath}</strong>{dept.note && <div className="ad-hint">{dept.note}</div>}</td>
+                <td data-label={t("admin.regions.departments.effective")}><code className="ad-code">{dept.effectiveRegionId}</code></td>
+                <td className="ad-record-status"><span className={`ad-status ${dept.inherited ? "rg-cancelled" : "rg-ok"}`}>
                   {dept.inherited ? t("admin.regions.departments.inherited") : t("admin.regions.departments.override")}
                 </span></td>
                 <td className="ad-row-actions">
@@ -326,11 +326,11 @@ export default function Regions() {
         {move.error && <p className="ad-error" role="status">{move.error.message}</p>}
         {move.oldCopies && <p className="ad-hint">{move.oldCopies.state === "kept"
           ? t("admin.regions.oldKept", { region: move.source, when: when(move.oldCopies.until) }) : t("admin.regions.oldRemoved", { region: move.source })}</p>}
-        <div className="ad-scroll"><table className="ad-table" aria-label={t("admin.regions.checks")}>
+        <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("admin.regions.checks")}>
           <thead><tr><th>{t("admin.regions.check")}</th><th>{t("admin.regions.result")}</th><th>{t("admin.regions.found")}</th></tr></thead>
           <tbody>{move.findings.map((finding, index) => <tr key={`${finding.check}:${index}`}>
-            <td>{translateText(`admin.regions.check.${finding.check}`, finding.check)}</td>
-            <td><span className={`ad-status rg-${finding.state}`}>{t(`admin.regions.finding.${finding.state}`)}</span></td>
+            <td className="ad-record-title">{translateText(`admin.regions.check.${finding.check}`, finding.check)}</td>
+            <td className="ad-record-status"><span className={`ad-status rg-${finding.state}`}>{t(`admin.regions.finding.${finding.state}`)}</span></td>
             <td>{finding.message}</td>
           </tr>)}</tbody>
         </table></div>

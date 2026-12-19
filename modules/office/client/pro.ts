@@ -7,6 +7,7 @@ import { UniverDrawingPlugin } from "@univerjs/drawing";
 import { UniverRenderEnginePlugin } from "@univerjs/engine-render";
 import "@univerjs/design/lib/index.css";
 import "@univerjs/ui/lib/index.css";
+import "@univerjs/ui/facade";
 import "@univerjs-pro/exchange-client/facade";
 import type { Locale } from "@open-workspace/client-core/i18n";
 import { exchangeEndpoints } from "@open-workspace/client-core/server";
@@ -22,8 +23,11 @@ type LocalePack = { default: ILocales[string] };
  * The shared half of Office import and export in plugin mode; each product adds its own exchange client after it.
  * The routes are the workspace server's, so nothing happens until an import or export is asked for.
  */
-export function registerExchangeClient(univer: Univer) {
-  univer.registerPlugin(UniverExchangeClientPlugin, exchangeEndpoints());
+export function registerExchangeClient(univer: Univer, unit?: string) {
+  const endpoints = exchangeEndpoints();
+  // PDF resolves embedded pictures through Exchange. Sign each part in the context of its owning document.
+  if (unit) endpoints.signUrlServerUrl += `?unitID=${encodeURIComponent(unit)}`;
+  univer.registerPlugin(UniverExchangeClientPlugin, endpoints);
 }
 
 /**
@@ -35,7 +39,7 @@ export function registerExchangeClient(univer: Univer) {
  * `phone` swaps each plugin registered on it for its mobile part (phone.ts). A Univer that collaborates leaves undo,
  * permissions and mentions to the collaboration client (collaboration.ts).
  */
-export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>, phone?: PhonePlugins, collaborates = false) {
+export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>, phone?: PhonePlugins, collaborates = false, unit?: string) {
   const type = univerLocale(locale);
   const [placed, loadedPacks, editorLicense] = await Promise.all([editorLocale(locale), packs, resolveLicense(collaborates)]);
   const univer = new Univer({
@@ -51,6 +55,6 @@ export async function createProUniver(locale: Locale, packs: Promise<LocalePack[
   univer.registerPlugin(UniverRenderEnginePlugin);
   // A collaborated file keeps its pictures on the server: the collaboration client takes their storage over.
   univer.registerPlugin(UniverDrawingPlugin, { override: collaborates ? [[IImageIoService, null]] : [] });
-  registerExchangeClient(univer);
+  registerExchangeClient(univer, unit);
   return { univer, license: editorLicense, newAPI: () => FUniver.newAPI(univer) };
 }

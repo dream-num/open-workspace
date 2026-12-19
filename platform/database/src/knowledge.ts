@@ -493,16 +493,16 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   const candidates: string[] = [];
   const words = [...new Set(query.words.filter(word => word.trim()))];
   // One lexical match per passage needs no score aggregation. Filter and rank its IDs before fetching any passage JSON.
-  const lexicalOnly = engine === "postgres" && !usableVector(query.vector);
+  const lexicalOnly = !usableVector(query.vector);
+  const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key,p.field,p.passage," : "";
   if (words.length && engine === "sqlite") {
     const expression = sqliteMatch(words);
-    candidates.push(`SELECT p.id, 0.5 + 0.5 * (-rank)/(1-rank) AS score FROM knowledge_fts
+    candidates.push(`SELECT ${metadata}p.id, 0.5 + 0.5 * (-rank)/(1-rank) AS score FROM knowledge_fts
       JOIN knowledge_passages p ON p.rowid=knowledge_fts.rowid
       WHERE p.workspace_id=${workspace} AND knowledge_fts MATCH ${bind(expression)}`);
   } else if (words.length) {
     // Build the OR directly from pre-tokenized words so punctuation is never tsquery syntax and CJK never depends on LC_CTYPE.
     const tsquery = postgresWordsQuery(bind(JSON.stringify(words)));
-    const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key,p.field,p.passage," : "";
     candidates.push(`SELECT ${metadata}p.id, 0.5 + 0.5 * ts_rank_cd(knowledge_words_vector(p.words),q.words,32) AS score
       FROM knowledge_passages p CROSS JOIN (SELECT ${tsquery} AS words) q
       WHERE p.workspace_id=${workspace} AND knowledge_words_vector(p.words) @@ q.words`);
@@ -528,12 +528,14 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
     filters.push(`(${rankedScore} < ${score} OR (${rankedScore} = ${score} AND p.id > ${bind(query.after.id)}))`);
   }
   const limit = bind(query.limit);
+  // SQLite can otherwise walk the entire workspace and probe a temporary index of the top hits.
+  const hitJoin = engine === "sqlite" ? "CROSS JOIN" : "JOIN";
   const statement = lexicalOnly ? `WITH candidates AS (${candidates[0]}),
     first_hits AS MATERIALIZED (
       SELECT p.id,p.score FROM candidates p WHERE ${filters.join(" AND ")}
       ORDER BY p.score DESC,p.id ASC LIMIT ${limit}
     )
-    SELECT p.id,p.passage,r.score,m.passage_revision,m.passage_updated_at FROM first_hits r JOIN knowledge_passages p ON p.workspace_id=${workspace} AND p.id=r.id ${resourceJoin}
+    SELECT p.id,p.passage,r.score,m.passage_revision,m.passage_updated_at FROM first_hits r ${hitJoin} knowledge_passages p ON p.workspace_id=${workspace} AND p.id=r.id ${resourceJoin}
     ORDER BY r.score DESC,p.id ASC` : `WITH candidates AS (${candidates.join(" UNION ALL ")}),
     ranked AS (SELECT id,SUM(score) AS score FROM candidates WHERE score>0 GROUP BY id)
     SELECT p.id,p.passage,r.score,m.passage_revision,m.passage_updated_at FROM ranked r JOIN knowledge_passages p ON p.id=r.id ${resourceJoin}

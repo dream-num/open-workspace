@@ -131,9 +131,14 @@ test("DOCM-AT-03: an administrator enables default branded documents and themes 
     await resetCreationSettings(hedy);
     await resetBrandingDefaults(hedy);
 
-    // Step 1: Administrator configures branded defaults in Admin › Apps › Document templates & branding.
+    // Step 1: Administrator configures defaults through the separate Document branding page.
     await visit(hedy, "#/admin/p/office.document-management");
-    await expect(hedy.getByRole("heading", { name: "Document templates & branding", level: 1 })).toBeVisible();
+    await expect(hedy.getByRole("heading", { name: "Template library", level: 1 })).toBeVisible();
+    await expect(hedy.getByLabel("Default font family")).toHaveCount(0);
+    await hedy.getByRole("link", { name: "Document branding", exact: true }).click();
+    await expect(hedy).toHaveURL(/#\/admin\/p\/office\.document-branding$/);
+    await expect(hedy.getByRole("heading", { name: "Document branding", level: 1 })).toBeVisible();
+    await expect(hedy.getByRole("button", { name: "Add templates" })).toHaveCount(0);
     await hedy.getByLabel("Apply branded document defaults automatically").check();
     await hedy.getByLabel("Default font family").selectOption("Georgia");
     await hedy.getByLabel("Primary accent color").fill("#0b5c4a");
@@ -186,17 +191,19 @@ test("DOCM-AT-04: an administrator publishes an organization template and a memb
   try {
     await resetCreationSettings(hedy);
 
-    // Step 1: Administrator publishes an organization template in Admin › Apps › Document templates & branding.
+    // Step 1: Administrator publishes an organization template in Admin › Apps › Template library.
     await visit(hedy, "#/admin/p/office.document-management");
     await expect(hedy.getByRole("heading", { name: "Organization template gallery", level: 2 })).toBeVisible();
+    await hedy.getByRole("button", { name: "Add templates" }).click();
     await hedy.getByLabel("Template title").fill(tplTitle);
     await hedy.getByLabel("Document kind").selectOption("doc");
-    await hedy.getByLabel("Category").fill("Product");
+    await hedy.getByRole("textbox", { name: "Category", exact: true }).fill("Product");
     await hedy.getByLabel("Description").fill("Standard launch brief template");
     await hedy.getByLabel("Starter content (optional)").fill("# Launch Brief\nExecutive summary for the upcoming launch.");
     await hedy.getByRole("button", { name: "Publish template" }).click();
     await expect(hedy.getByText("Organization template published.")).toBeVisible();
-    await expect(hedy.getByRole("table", { name: "Organization template gallery" })).toContainText(tplTitle);
+    const gallery = hedy.getByRole("table", { name: "Organization template gallery" });
+    await expect(gallery.getByRole("row").nth(1)).toContainText(tplTitle);
 
     // Step 2: Member opens Docs home page, switches to Organization templates tab, and clicks the published template.
     await visit(grace, "#/doc");

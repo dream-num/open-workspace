@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import type { MiniatureProps } from "@open-workspace/client-core/apps";
 import { PlainMiniature } from "@open-workspace/client-core/Miniature";
 import { useLocale } from "@open-workspace/client-core/i18n";
+import { starterCovers } from "./starter-covers";
 import { localTemplate, templateStyles } from "./templates";
 
 /** A heading in a document preview: a short line that does not end like a sentence. */
@@ -35,7 +36,12 @@ function display(rows: Cell[][], cell: Cell, depth = 0): Cell {
  * saved. It fills its parent, which sets the proportions: a page for Docs, a slide for Slides, and so on.
  */
 export function Thumbnail({ kind, templateId, preview }: MiniatureProps) {
-  const template = localTemplate(templateId, useLocale());
+  const locale = useLocale();
+  const template = localTemplate(templateId, locale);
+  if (preview === undefined && template?.kind === kind && Object.hasOwn(starterCovers, template.id)) {
+    const cover = starterCovers[template.id];
+    return <img src={cover} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }}/>;
+  }
   const colors = template && templateStyles[template.style];
   const style = colors && { "--accent": colors.accent, "--tint": colors.tint } as CSSProperties;
 

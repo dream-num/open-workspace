@@ -547,9 +547,10 @@ export const knowledge: ServerModule = {
       const task = await tasks.enqueue("knowledge.resource.extract", { ...job, generation }, context, { idempotencyKey: JSON.stringify(["knowledge.extract.v1", resource, generation]) });
       if (task.state === "failed") await tasks.retry(task.id);
     }
-    tasks.define({ kind: "knowledge.resource.index", queue: "knowledge.index", description: "Update the passages of a changed resource.",
+    type IndexInput = ResourceRef & { facts?: GraphFact[]; rebuild?: boolean };
+    tasks.define({ kind: "knowledge.resource.index", queue: "knowledge.index", waitForService: true, description: "Update the passages of a changed resource.",
       // `facts`: what the event that asked for this said for certain, with this resource as its source (KG2).
-      async run({ facts = [], rebuild, ...resource }: ResourceRef & { facts?: GraphFact[]; rebuild?: boolean }, { context, signal, task }) {
+      async run({ facts = [], rebuild, ...resource }: IndexInput, { context, signal, task }) {
         if (context.actor.kind !== "system" || resource.workspace !== context.workspace) throw new Error("The indexing task does not own this resource.");
         const start = performance.now();
         timings.index_jobs++;
@@ -575,7 +576,7 @@ export const knowledge: ServerModule = {
       }, { idempotencyKey: key, waitForCapacity: true });
     };
     // Batch admission only. Each original keeps its own lease, retry key, facts and publication fence.
-    async function scheduleResources(entries: { input: ResourceRef & { facts?: GraphFact[]; rebuild?: boolean }; key: string }[],
+    async function scheduleResources(entries: { input: IndexInput; key: string; refresh?: boolean }[],
       context: ExecutionContext, priority: "interactive" | "batch", signal?: AbortSignal) {
       const kind = "knowledge.resource.index";
       for (let offset = 0; offset < entries.length; offset += 32) {
@@ -742,7 +743,7 @@ export const knowledge: ServerModule = {
           facts.push(...entry.facts);
         }
         // Facts describe a particular event. Only duplicate requests to read current text
-        // may collapse, and only within this transaction's page.
+        // may collapse, on this page or while an identical refresh still awaits its first lease.
         return { kind: "knowledge.resource.index", key, input: facts.length ? { ...original, facts } : original,
           ...(!facts.length && { replace: JSON.stringify(original) }) };
       },
@@ -754,15 +755,16 @@ export const knowledge: ServerModule = {
         // The facts the event states, by their source. One nobody offers to the index cannot be checked for a reader,
         // so its facts are not kept.
         const stated = ontology.facts(event).filter(entry => types.has(entry.resource.type));
-        const entries = new Map<string, ResourceRef & { facts?: GraphFact[] }>();
+        const entries = new Map<string, { input: IndexInput; refresh?: boolean }>();
         for (const { resource, facts } of stated) {
           const key = JSON.stringify([event.id, resource]);
-          const previous = entries.get(key);
-          entries.set(key, { ...resource, facts: previous?.facts ? [...previous.facts, ...facts] : facts });
+          const previous = entries.get(key)?.input;
+          entries.set(key, { input: { ...resource, facts: previous?.facts ? [...previous.facts, ...facts] : facts } });
         }
         for (const [type, source] of types) {
           if (!source.events.includes(event.type)) continue;
-          const refs = [...await source.affected(event)];
+          const direct = !source.affectedPlaces && source.directOriginal?.(event);
+          const refs = direct ? [direct] : [...await source.affected(event)];
           for (const place of source.affectedPlaces?.(event) ?? []) {
             refs.push(...(await store.resourcesInPlace(event.workspace, place)).filter(ref => ref.type === type));
           }
@@ -770,10 +772,10 @@ export const knowledge: ServerModule = {
             if (ref.workspace !== event.workspace || ref.type !== type) throw new Error("The index event named a resource outside its source.");
             // The task that carries a resource's facts indexes it too.
             const key = JSON.stringify([event.id, ref]);
-            if (!entries.has(key)) entries.set(key, ref);
+            if (!entries.has(key)) entries.set(key, { input: ref, refresh: !!direct });
           }
         }
-        await scheduleResources([...entries].map(([key, input]) => ({ key, input })), context, "interactive");
+        await scheduleResources([...entries].map(([key, entry]) => ({ key, ...entry })), context, "interactive");
       },
     });
     const sourceList: Capability = { definition: knowledgeCapabilities.sources, async run(_input, context) {

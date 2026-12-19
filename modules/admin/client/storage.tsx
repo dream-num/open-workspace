@@ -362,7 +362,7 @@ export default function Storage() {
         {users.length === 0
           ? <p className="stg-muted">{t("admin.storage.noUsers")}</p>
           : <div className="stg-scroll">
-            <table className="ad-table" aria-label={t("admin.storage.usersHeading")}>
+            <table className="ad-table ad-records" aria-label={t("admin.storage.usersHeading")}>
               <thead>
                 <tr>
                   <th>{t("admin.storage.col.user")}</th>
@@ -379,17 +379,17 @@ export default function Storage() {
               <tbody>
                 {users.map((user) => (
                   <tr key={user.userId}>
-                    <td>
+                    <td className="ad-record-title">
                       <div>{user.name}</div>
                       {user.email && <div className="stg-muted">{user.email}</div>}
                     </td>
-                    <td>{formatStorageBytes(user.byApp.drive)}</td>
-                    <td>{formatStorageBytes(user.byApp.mail)}</td>
-                    <td>{formatStorageBytes(user.byApp.chat)}</td>
-                    <td>{formatStorageBytes(user.byApp.meet)}</td>
-                    <td><strong>{formatStorageBytes(user.usedBytes)}</strong></td>
-                    <td>{user.effectiveLimitBytes !== null ? formatStorageBytes(user.effectiveLimitBytes) : t("admin.storage.poolShared")}</td>
-                    <td><span className={`stg-badge ${user.status}`}>{t(`admin.storage.status.${user.status}`)}</span></td>
+                    <td data-label={t("admin.storage.app.drive")}>{formatStorageBytes(user.byApp.drive)}</td>
+                    <td data-label={t("admin.storage.app.mail")}>{formatStorageBytes(user.byApp.mail)}</td>
+                    <td data-label={t("admin.storage.app.chat")}>{formatStorageBytes(user.byApp.chat)}</td>
+                    <td data-label={t("admin.storage.app.meet")}>{formatStorageBytes(user.byApp.meet)}</td>
+                    <td data-label={t("admin.storage.col.total")}><strong>{formatStorageBytes(user.usedBytes)}</strong></td>
+                    <td data-label={t("admin.storage.col.limit")}>{user.effectiveLimitBytes !== null ? formatStorageBytes(user.effectiveLimitBytes) : t("admin.storage.poolShared")}</td>
+                    <td className="ad-record-status"><span className={`stg-badge ${user.status}`}>{t(`admin.storage.status.${user.status}`)}</span></td>
                     <td>
                       <button type="button" className="ad-button" onClick={() => openUserEditor(user)}>
                         {t("admin.storage.setLimit")}
@@ -409,7 +409,7 @@ export default function Storage() {
         {drives.length === 0
           ? <p className="stg-muted">{t("admin.storage.noDrives")}</p>
           : <div className="stg-scroll">
-            <table className="ad-table" aria-label={t("admin.storage.drivesHeading")}>
+            <table className="ad-table ad-records" aria-label={t("admin.storage.drivesHeading")}>
               <thead>
                 <tr>
                   <th>{t("admin.storage.col.drive")}</th>
@@ -424,12 +424,12 @@ export default function Storage() {
               <tbody>
                 {drives.map((drive) => (
                   <tr key={drive.driveId}>
-                    <td>{drive.name}</td>
-                    <td>{drive.fileCount}</td>
-                    <td>{formatStorageBytes(drive.trashedBytes)}</td>
-                    <td><strong>{formatStorageBytes(drive.usedBytes)}</strong></td>
-                    <td>{drive.limitBytes !== null ? formatStorageBytes(drive.limitBytes) : t("admin.storage.poolShared")}</td>
-                    <td><span className={`stg-badge ${drive.status}`}>{t(`admin.storage.status.${drive.status}`)}</span></td>
+                    <td className="ad-record-title">{drive.name}</td>
+                    <td data-label={t("admin.storage.col.files")}>{drive.fileCount}</td>
+                    <td data-label={t("admin.storage.col.trash")}>{formatStorageBytes(drive.trashedBytes)}</td>
+                    <td data-label={t("admin.storage.col.total")}><strong>{formatStorageBytes(drive.usedBytes)}</strong></td>
+                    <td data-label={t("admin.storage.col.limit")}>{drive.limitBytes !== null ? formatStorageBytes(drive.limitBytes) : t("admin.storage.poolShared")}</td>
+                    <td className="ad-record-status"><span className={`stg-badge ${drive.status}`}>{t(`admin.storage.status.${drive.status}`)}</span></td>
                     <td>
                       <button type="button" className="ad-button" onClick={() => openDriveEditor(drive)}>
                         {t("admin.storage.setLimit")}
@@ -463,7 +463,7 @@ export default function Storage() {
         {overview.cleanup.largestFiles.length === 0
           ? <p className="stg-muted">{t("admin.storage.noLargestFiles")}</p>
           : <div className="stg-scroll">
-            <table className="ad-table" aria-label={t("admin.storage.largestFilesHeading")}>
+            <table className="ad-table ad-records" aria-label={t("admin.storage.largestFilesHeading")}>
               <thead>
                 <tr>
                   <th>{t("admin.storage.col.file")}</th>
@@ -475,9 +475,9 @@ export default function Storage() {
               <tbody>
                 {overview.cleanup.largestFiles.map((item) => (
                   <tr key={item.id}>
-                    <td>{item.name}</td>
-                    <td>{item.ownerName ?? item.ownerId ?? "—"}</td>
-                    <td><strong>{formatStorageBytes(item.bytes)}</strong></td>
+                    <td className="ad-record-title">{item.name}</td>
+                    <td data-label={t("admin.storage.col.owner")}>{item.ownerName ?? item.ownerId ?? "—"}</td>
+                    <td data-label={t("admin.storage.col.size")}><strong>{formatStorageBytes(item.bytes)}</strong></td>
                     <td className="stg-muted">{item.recommendation}</td>
                   </tr>
                 ))}

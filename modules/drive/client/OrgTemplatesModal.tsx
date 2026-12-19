@@ -62,7 +62,9 @@ export function OrgTemplatesModal({
                 <ProductIcon kind={tpl.kind} size={20}/>
                 <div>
                   <strong><UserText>{tpl.title}</UserText></strong>
-                  <div className="dr-labels-empty">{describe(tpl.kind, locale).label} · {tpl.category}{tpl.description ? ` — ${tpl.description}` : ""}</div>
+                  <div className="dr-labels-empty">{describe(tpl.kind, locale).label} · <UserText>{tpl.category}</UserText>
+                    {tpl.scope && <> · <UserText>{tpl.departmentName ?? t(`workspace.templates.scope.${tpl.scope}`)}</UserText></>}
+                    {tpl.description && <> — <UserText>{tpl.description}</UserText></>}</div>
                 </div>
               </div>
               <button type="button" className="primary" disabled={busy || Boolean(disabledReason)} title={disabledReason}

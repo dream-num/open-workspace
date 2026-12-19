@@ -1,4 +1,6 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
+import { recapRequest, repeatedTopic } from "./recap.ts";
+import { matchingPage, pageIntent } from "./search-pages.ts";
 import { evidenceLinks, exactResult, lookupSources, requestsExactLink, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, groupMailPolicy, groupMailPreview, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
@@ -49,7 +51,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort, LearningGovernancePort } from "@open-workspace/server-core/learning";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
+import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer, ReadSkill } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import { flowProposal, savedFlow } from "./flow-proposal.ts";
 import { chatConversation } from "./chat-conversation.ts";
@@ -282,12 +284,29 @@ function namedSkill(choice: Choice, id: string) {
   return choice?.used.some(skill => skill.id === id && skill.how === "named") ?? false;
 }
 
+export function requiredFlowInputs(result: unknown, link: SkillFlow) {
+  const flow = result as { id?: string; activeRevision?: number; definition?: { input?: { schema?: { document?: { required?: unknown } } } } };
+  if (flow?.id !== link.id || flow.activeRevision !== link.revision) return;
+  const fields = flow.definition?.input?.schema?.document?.required;
+  if (Array.isArray(fields) && fields.length && fields.length <= 20 && fields.every(name => typeof name === "string" && /^[\p{L}\p{N}_.-]{1,64}$/u.test(name))) {
+    return fields.join(", ");
+  }
+}
+
+function immediateDispatch(prompt: string, skill: string) {
+  const mention = "@" + skill;
+  if (!prompt.startsWith(mention + " ")) return false;
+  const request = prompt.slice(mention.length).trim();
+  return /^(?:please )?(?:run|send|dispatch|execute|start)\b[^?!.\n]*\bnow\b/i.test(request)
+    && !/\b(?:if|unless|except|not|never|preview|draft|simulate|test|dry.run|before|after|without|don.t)\b|\?/i.test(request);
+}
+
 function linkedFlows(choice: Choice) {
   const linked = choice?.applied.filter(skill => skill.flows?.length) ?? [];
   const selected = linked.filter(skill => namedSkill(choice, skill.id));
   const single = selected.length === 1 && selected[0].flows?.length === 1 ? selected[0] : undefined;
   return {
-    ...(single && { binding: { skill: single.id, flow: single.flows![0] } }),
+    ...(single && { binding: { skill: single.id, name: single.name, flow: single.flows![0] } }),
     skillFlows: linked.flatMap(skill => skill.flows ?? []),
     namedFlow: selected.length > 0,
   };
@@ -298,13 +317,16 @@ interface Live {
   mailReview?: ReturnType<typeof addressReview>;
   contextSources?: ContextSources;
   linkEvidence?: Set<string>;
+  page?: ReturnType<typeof pageIntent>;
+  pageMiss?: boolean;
   incompleteRead?: boolean;
   searchQuotes?: Map<string, string | undefined>;
   lookupSheet?: { name: string; id?: string };
   skillFlows?: SkillFlow[];
   namedFlow?: boolean;
-  binding?: { skill: string; flow: SkillFlow };
+  binding?: { skill: string; name: string; flow: SkillFlow };
   queuedFlows?: Set<string>;
+  requiredInputs?: string;
   base: ExecutionContext;
   mention?: AgentRunRequest;
   role: ExecutionContext["role"];
@@ -881,7 +903,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return { task: id, state: task.state };
   }
 
-  function skillSources(context: ExecutionContext, choice: Choice, server: ReturnType<typeof serverSkillsForRun>) {
+  function skillSources(context: ExecutionContext, choice: Choice, server: ReturnType<typeof serverSkillsForRun>, read?: Map<string, ReadSkill>) {
     const pages: ContextSources = {};
     const studio = choice?.directory ?? choice?.applied ?? [];
     let listed = false;
@@ -902,7 +924,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // Check that the skill is still enabled and readable for this user.
         const current = await options.skills?.forRun(context, "", [id]);
         const skill = current?.applied.find(item => item.id === id);
-        return skill ? [{ text: skillsBlock([skill], context.actor.name) }] : [];
+        read?.delete("skill/" + id);
+        if (!skill) return [];
+        const text = skillsBlock([skill], context.actor.name);
+        if (!skill.flows?.length) read?.set("skill/" + id, { name: skill.name, instructions: skill.instructions, text });
+        return [{ text }];
       };
     }
     return pages;
@@ -1062,7 +1088,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         field: { type: "string", enum: passageFields, description: "Use formula for spreadsheet expressions. By default searches values and other visible text." },
         query: { type: "string", minLength: 1, maxLength: 2000 }, type: { enum: types }, cursor: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 10 },
       }, required: types.length === 1 ? ["query"] : ["query", "type"], additionalProperties: false } }),
-      ...(as ? { request: as.request, title: as.title } : {}),
+      ...(as ? { request: as.request, title: as.title, searchProvider: webSearch(as) ? as.connectorName?.trim().toLowerCase() : undefined } : {}),
       ...(live.flowProposal && entry.id === live.flowProposal.save ? live.flowProposal.saveTool : {}),
       async execute(call, given, signal) {
         const supplied = as ? as.request(given) : given;
@@ -1179,6 +1205,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             }
             return current;
           });
+          if (entry.id === "automation.flow.get" && live.binding) live.requiredInputs = requiredFlowInputs(result, live.binding.flow);
           if (entry.id === "automation.flow.run" && result && typeof result === "object" && "run" in result && typeof result.run === "string" && result.run) {
             (live.queuedFlows ??= new Set()).add(call);
           }
@@ -1280,8 +1307,19 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (quotes !== undefined) live.searchQuotes.set(entry.id, quotes);
           }
           if (entry.id === "automation.connection.read" && live.conversation && !live.bounded && !live.shared && !sources
-            && !live.background && !connector && requestsExactLink(live.record.prompt)) {
+            && !live.background && !connector && (live.page || requestsExactLink(live.record.prompt))) {
             live.linkEvidence ??= new Set();
+            if (live.page) {
+              const link = as && webSearch(as) ? matchingPage(live.page, material) : undefined;
+              if (link) {
+                live.linkEvidence.add(link);
+                return { text: link, isError: false, readback: link };
+              }
+              const text = (await copilotMessages(live.base))("copilot.lookup.sources");
+              if (live.pageMiss) return { text, isError: true, incompleteSource: true };
+              live.pageMiss = true;
+              return { text, isError: true };
+            }
             for (const link of evidenceLinks(material)) live.linkEvidence.add(link);
           }
           const serialized = JSON.stringify(material ?? null);
@@ -1875,7 +1913,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     if (!sources && !live.shared && !live.stopping && result.state !== "cancelled") {
       const calls = record.steps.filter(step => step.capability === "automation.flow.run");
       const failedLookup = live.skillFlows?.length && record.steps.some(step => step.capability === "automation.flow.get" && step.outcome !== "done");
-      if (calls.length || failedLookup) {
+      const missingDispatch = live.binding && immediateDispatch(record.prompt, live.binding.name) && !calls.length && result.state === "done";
+      if (calls.length || failedLookup || missingDispatch) {
         const t = await copilotMessages(live.base);
         const queued = calls.filter(step => live.queuedFlows?.has(step.call)).length;
         if (queued) {
@@ -1883,7 +1922,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         } else if (calls.some(step => step.outcome === "proposed")) {
           result.answer = t("copilot.flow.proposed");
         } else {
-          result = { state: "failed", answer: "", error: t("copilot.flow.failed") };
+          const error = missingDispatch && !failedLookup && live.requiredInputs
+            ? t("copilot.flow.inputs", { fields: live.requiredInputs }) : t("copilot.flow.failed");
+          result = { state: "failed", answer: "", error };
         }
       }
       if ((live.skillFlows?.length || calls.length) && result.answer) emit(live, { type: "text.done", message: randomUUID(), text: result.answer });
@@ -2324,9 +2365,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows,
           bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0, searchable || scopedDiscovery || linkedDiscovery,
         );
-        const tools = previewList ? availableTools.filter(tool => tool.effect === "none")
+        const page = searchable && live.conversation && !meeting && !live.shared && !live.background && !storedAttachments?.length ? pageIntent(prompt) : undefined;
+        if (page) {
+          live.page = page;
+          live.linkEvidence = new Set();
+        }
+        const tools = page ? availableTools.filter(tool => tool.searchProvider && (!page.provider || tool.searchProvider === page.provider))
+          : previewList ? availableTools.filter(tool => tool.effect === "none")
           : lookup ? availableTools.filter(tool => lookup.has(tool.capability) || tool.capability === "mail.mailbox.list") : availableTools;
-        if (includePlan && !lookup) tools.push(planTool(live));
+        if (includePlan && !lookup && !page) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         if (sources && !tools.length) throw new WorkspaceError("forbidden", sourceUnavailable);
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: sources || bounded || connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
@@ -2357,8 +2404,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext,
           provider.toolDiscovery ? "" : prompt, listPolicy ? "admin-group-mail" : undefined,
         );
+        const readSkills = new Map<string, ReadSkill>();
         const pages = provider.toolDiscovery && !discard && !sources && !bounded && !identity && !connectorMention && !fileSummary
-          ? skillSources(context, chosen, serverSkills) : undefined;
+          ? skillSources(context, chosen, serverSkills, readSkills) : undefined;
         // Prioritize the authorized guide's own references over incidental address tokens such as a .test domain.
         const runbook = pages && listPolicy && tools.some(tool => tool.capability === "workspace.skills.get")
           ? serverSkills.find(skill => skill.capabilities) : undefined;
@@ -2374,8 +2422,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         const previous = bounded || discard ? [] : live.mailReview ? mailHistory : recent;
         let history = previous;
-        const recap = !resolved && !meeting && !storedAttachments?.length && previous.length > 0 &&
-          /^(?:looking back,?\s+)?(?:please\s+)?(?:(?:summari[sz]e|recap) (?:the above|our conversation|this conversation|our discussion|the previous messages|the main (?:subject|topic) of (?:the |our )?[\w -]+ (?:entries|messages)(?: in one (?:short )?sentence)?)|(?:\u8bf7|\u5e2e\u6211)*(?:\u603b\u7ed3|\u6982\u62ec)(?:\u4e00\u4e0b)?(?:\u4e0a\u6587|\u4ee5\u4e0a|\u524d\u9762\u7684\u5bf9\u8bdd))[.!\u3002\uff01]?$/iu.test(prompt.trim());
+        const recap = !resolved && !meeting && !storedAttachments?.length && previous.length > 0 && recapRequest.test(prompt.trim());
         if (pages) {
           live.contextSources = pages;
           const selected = resolved?.selection as { sheet?: unknown; sheetId?: unknown } | undefined;
@@ -2427,7 +2474,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // unbound examples that ask the model to fill those identifiers again.
         const sheetTarget = live.lookupSheet && target?.resource.type === FILE_RESOURCE
           ? { id: target.resource.id, sheet: live.lookupSheet.name, sheetId: live.lookupSheet.id } : undefined;
-        const purpose = lookup || live.lookupSheet ? "lookup" : recap && pages?.history ? "recap" : "general";
+        const historyTopic = recap && pages?.history && !live.shared && !live.background ? repeatedTopic(previous) : undefined;
+        const purpose = lookup || page || live.lookupSheet ? "lookup" : linkedDiscovery && live.binding ? "linked" : recap && pages?.history ? "recap" : "general";
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT, purpose),
           privateChat && !sources ? await options.work?.conversation?.context(context) : "",
@@ -2446,12 +2494,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           reviewedAddress ? "The initial mail_external_get in this turn is the fresh read. Check it before acting. Do not repeat a successful read until after saving. A reviewConflict requires a new confirmation." : "",
           discard ? "Acknowledge withdrawal of the unsaved group mail proposal in one sentence. No settings changed and no mail was sent." : "",
           listPolicy && !runbook ? "Changing group email delivery or send-as permissions requires a workspace administrator. A group owner or manager role alone is insufficient." : "",
+          page ? "Search the web using the publisher and quoted subject. The application verifies the page title and URL. Only send public search terms. On a miss, refine the query once. Never substitute a related page." :
           live.linkEvidence ? "For an exact URL, compare multiple search results. Prefer the dedicated page over a general index. Return only a URL present in the results." : "",
           pages && !profile.items.language.value && !input.language && /\p{Script=Han}{2}/u.test(prompt) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prompt)
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",
           pages ? "" : serverSkillsBlock(serverSkills, discover),
           lookup ? "Select the sources and query in a single tool call without any accompanying text. The application displays the verified results." : "",
-          purpose === "lookup" ? "" : linkedDiscovery ? "The person selected a Studio skill with a linked flow. Read the skills directory, then read the matching linkedFlow entry by its exact source for the flow ID and revision. Inspect the linked flow for its input fields. For a requested dispatch use the linked flow with the supplied values. Never substitute another operation. Ask for missing inputs." :
+          purpose === "lookup" ? "" : purpose === "linked" ? "The selected skill's flow and revision are already bound. Inspect its fields. For a requested dispatch issue the tool call once with the supplied values. The application handles approval and renders the receipt. Ask for missing inputs. Never substitute another operation." : linkedDiscovery ? "The person selected a Studio skill with a linked flow. Read the skills directory, then read the matching linkedFlow entry by its exact source for the flow ID and revision. Inspect the linked flow for its input fields. For a requested dispatch use the linked flow with the supplied values. Never substitute another operation. Ask for missing inputs." :
           discover ? `Answer self-contained questions directly. Skip preambles before calls. Ask for missing details in one short question. The open app is background context only. Use tools only when the request needs workspace data or actions. If the required tool is missing, call ${FIND_TOOLS} with its exact name or English keywords to load matching tools for the next step.` : "",
           interactive && purpose === "general" ? answerFormat(storedAttachments, loadedImages?.inlineIds) : "",
         ].filter(Boolean).join("\n\n");
@@ -2540,7 +2589,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               question: prompt, policy: profile.policy?.text,
               dates: timing.time?.mentions.flatMap(m => m.state === "resolved" || m.state === "clarified" ? [{ text: m.text, meaning: m.meaning }] : []),
             } }),
-          system, ...(sourceRead && { sourceRead }), ...(linkedDiscovery && live.binding && { linkedFlow: live.binding.flow }),
+          system, ...(sourceRead && { sourceRead }), ...(linkedDiscovery && live.binding && {
+            linkedFlow: { ...live.binding.flow, dispatch: immediateDispatch(prompt, live.binding.name) },
+            flowQueued: (call: string) => live.queuedFlows?.has(call) === true,
+          }),
           ...(reviewedAddress && { initialRead: { name: toolName("mail.external.get"), input: { scope: "address", id: reviewedAddress } } }),
           // A normal conversation acquires evidence only after the first successful search.
           get authorizeSources() { return answerSources(record) ? authorize : undefined; },
@@ -2559,8 +2611,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               }).join("\n\n");
             },
           }),
-          contextSources: pages, history: history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
-          prompt: recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses."
+          historyTopic, readSkill: source => readSkills.get(source), contextSources: pages, history: historyTopic ? [{ prompt: historyTopic, answer: previous[0].answer }] : history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
+          prompt: historyTopic ? prompt + "\nAll prior entries share the same statement. Quote only that statement verbatim." : recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses."
             : (setup || meeting) && provider.toolDiscovery && !search ? prompt + "\nIf details are missing, ask one short question naming the task and essential inputs only. Omit greetings, examples and defaults." : prompt,
           ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
           onModelSource: (src) => { live.modelSource = src; },

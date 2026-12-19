@@ -113,14 +113,8 @@ const resourceTools: ListedTool[] = [
 export function createMcpClient(options: McpClientOptions) {
   const timeoutMs = options.timeoutMs ?? 30_000;
 
-  /** Connects, does one thing and closes. A 401, or a 403 that asks for a sign-in, is `SignInNeeded`. */
-  async function session<T>(
-    address: string,
-    presented: Presented,
-    work: (client: InstanceType<Awaited<ReturnType<typeof sdk>>[0]["Client"]>) => Promise<T>,
-    authorize?: () => Promise<void>,
-    extraHeaders?: Record<string, string>,
-  ): Promise<T> {
+  /** Scoped to one connector operation. Never share a transport or its credentials across runs. */
+  async function open(address: string, presented: Presented, extraHeaders?: Record<string, string>) {
     const [{ Client }, { StreamableHTTPClientTransport }] = await sdk();
     let refused = 0;
     const network: Parameters<typeof guardedFetch>[0] = { rules: options.rules, ...(options.transport ? { transport: options.transport } : {}), timeoutMs, seen: (status) => { if (status === 401 || status === 403) refused = status; } };
@@ -130,23 +124,82 @@ export function createMcpClient(options: McpClientOptions) {
       fetch: guardedFetch(network), redirect: "error", ...(hasHeaders ? { requestInit: { headers: mergedHeaders } } : {}),
     } as ConstructorParameters<typeof StreamableHTTPClientTransport>[1]);
     const client = new Client({ name: "open-workspace", version: "1.0.0" }, { capabilities: {} });
-    try {
-      await client.connect(transport);
-      // Only the operation following initialization carries the person's question or resource URI.
-      if (authorize) network.authorize = authorize;
-      return await work(client);
-    } catch (error) {
-      if (refused) throw new SignInNeeded(refused === 401 ? "The service did not take the sign-in: it ended or was never given." : "The service refused the sign-in for this.", refused);
-      if (error instanceof Unreachable || (error instanceof Error && error.cause instanceof Unreachable)) throw new RetryLater(`The MCP server could not be reached: ${error.message}`, 30_000, { unavailable: true });
-      if (error instanceof WorkspaceError || error instanceof RetryLater) throw error;
-      throw new WorkspaceError("unavailable", "The MCP server failed to complete the request.", { retryable: true });
-    } finally {
-      delete network.authorize;
-      await client.close().catch(() => undefined);
+    async function request<T>(work: () => Promise<T>, authorize?: () => Promise<void>): Promise<T> {
+      try {
+        if (authorize) network.authorize = authorize;
+        return await work();
+      } catch (error) {
+        if (refused) throw new SignInNeeded(refused === 401 ? "The service did not take the sign-in: it ended or was never given." : "The service refused the sign-in for this.", refused);
+        if (error instanceof Unreachable || (error instanceof Error && error.cause instanceof Unreachable)) throw new RetryLater(`The MCP server could not be reached: ${error.message}`, 30_000, { unavailable: true });
+        if (error instanceof WorkspaceError || error instanceof RetryLater) throw error;
+        throw new WorkspaceError("unavailable", "The MCP server failed to complete the request.", { retryable: true });
+      } finally {
+        delete network.authorize;
+      }
     }
+
+    const close = () => client.close().catch(() => undefined);
+    try {
+      await request(() => client.connect(transport));
+    } catch (error) {
+      await close();
+      throw error;
+    }
+
+    async function list(): Promise<ListedTool[]> {
+      const capabilities = client.getServerCapabilities();
+      const listed = capabilities?.resources ? [...resourceTools] : [];
+      if (!capabilities?.tools) return listed;
+      let cursor: string | undefined;
+      do {
+        const page = await client.listTools(cursor ? { cursor } : undefined);
+        for (const tool of page.tools) {
+          if (tool.name === listResources || tool.name === readResource) continue;
+          listed.push({
+            name: tool.name, ...(tool.title ? { title: tool.title } : {}), ...(tool.description ? { description: tool.description } : {}),
+            input: (tool.inputSchema ?? { type: "object" }) as JsonSchema, reads: tool.annotations?.readOnlyHint === true,
+          });
+        }
+        cursor = page.nextCursor;
+      } while (cursor && listed.length < 1000);
+      return listed;
+    }
+
+    async function invoke(name: string, args: Record<string, unknown>, metadata?: Record<string, unknown>): Promise<ToolAnswer> {
+      if (name === listResources) {
+        const page = await client.listResources(typeof args.cursor === "string" ? { cursor: args.cursor } : undefined);
+        const records = outsideRecords(undefined, page.resources.map(resource => ({ ...resource, type: "resource_link" })));
+        return { data: page, records, isError: false };
+      }
+      if (name === readResource) {
+        if (typeof args.uri !== "string" || !args.uri || args.uri.length > 2048) throw new WorkspaceError("invalid_input", "Choose a resource URI from this service.");
+        const result = await client.readResource({ uri: args.uri });
+        const contents = result.contents.flatMap(resource => "text" in resource ? [{ uri: resource.uri, mimeType: resource.mimeType, text: resource.text }] : []);
+        if (!contents.length) throw new WorkspaceError("invalid_input", "This resource has no text the secretary can read.");
+        const records = outsideRecords(undefined, contents.map(resource => ({ type: "resource", resource })));
+        return { data: { contents }, records, isError: false };
+      }
+      const meta = metadata && Object.keys(metadata).length ? metadata : undefined;
+      const result = await client.callTool({ name, arguments: args, ...(meta ? { _meta: meta } : {}) }) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
+      const text = (result.content ?? []).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
+      let data: unknown = result.structuredContent;
+      if (data === undefined) {
+        try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      }
+      const records = result.isError ? [] : outsideRecords(data, result.content);
+      return { data, isError: result.isError === true, ...(records.length ? { records } : {}) };
+    }
+
+    return {
+      close,
+      tools: () => request(list),
+      call: (name: string, args: Record<string, unknown>, authorize?: () => Promise<void>, meta?: Record<string, unknown>) =>
+        request(() => invoke(name, args, meta), authorize),
+    };
   }
 
   return {
+    open,
     /** Register only a public PKCE client. Ignore credentials for managing the registration itself. */
     async registerPublicClient(address: string, redirectUri: string): Promise<string> {
       const origin = mcpProviderFor({ kind: "mcp", address })?.registrationOrigin;
@@ -174,57 +227,16 @@ export function createMcpClient(options: McpClientOptions) {
       throw new WorkspaceError("not_configured", "Automatic registration failed. Check the provider's app policy or enter your own OAuth client ID.");
     },
     /** The server's tools, every page of them, at most a thousand. */
-    tools: (address: string, presented: Presented, callOptions?: { headers?: Record<string, string> }): Promise<ListedTool[]> => session(address, presented, async (client) => {
-      const capabilities = client.getServerCapabilities();
-      const listed = capabilities?.resources ? [...resourceTools] : [];
-      if (!capabilities?.tools) return listed;
-      let cursor: string | undefined;
-      do {
-        const page = await client.listTools(cursor ? { cursor } : undefined);
-        for (const tool of page.tools) {
-          if (tool.name === listResources || tool.name === readResource) continue;
-          listed.push({
-            name: tool.name, ...(tool.title ? { title: tool.title } : {}), ...(tool.description ? { description: tool.description } : {}),
-            input: (tool.inputSchema ?? { type: "object" }) as JsonSchema, reads: tool.annotations?.readOnlyHint === true,
-          });
-        }
-        cursor = page.nextCursor;
-      } while (cursor && listed.length < 1000);
-      return listed;
-    }, undefined, callOptions?.headers),
+    async tools(address: string, presented: Presented, callOptions?: { headers?: Record<string, string> }) {
+      const session = await open(address, presented, callOptions?.headers);
+      try { return await session.tools(); } finally { await session.close(); }
+    },
 
-    /** Calls one tool and answers what it said, as data. */
-    call: (
-      address: string,
-      presented: Presented,
-      name: string,
-      args: Record<string, unknown>,
-      authorize?: () => Promise<void>,
-      callOptions?: { headers?: Record<string, string>; meta?: Record<string, unknown> },
-    ): Promise<ToolAnswer> => session(address, presented, async (client) => {
-      if (name === listResources) {
-        const page = await client.listResources(typeof args.cursor === "string" ? { cursor: args.cursor } : undefined);
-        const records = outsideRecords(undefined, page.resources.map(resource => ({ ...resource, type: "resource_link" })));
-        return { data: page, records, isError: false };
-      }
-      if (name === readResource) {
-        if (typeof args.uri !== "string" || !args.uri || args.uri.length > 2048) throw new WorkspaceError("invalid_input", "Choose a resource URI from this service.");
-        const result = await client.readResource({ uri: args.uri });
-        const contents = result.contents.flatMap(resource => "text" in resource ? [{ uri: resource.uri, mimeType: resource.mimeType, text: resource.text }] : []);
-        if (!contents.length) throw new WorkspaceError("invalid_input", "This resource has no text the secretary can read.");
-        const records = outsideRecords(undefined, contents.map(resource => ({ type: "resource", resource })));
-        return { data: { contents }, records, isError: false };
-      }
-      const meta = callOptions?.meta && Object.keys(callOptions.meta).length ? callOptions.meta : undefined;
-      const result = await client.callTool({ name, arguments: args, ...(meta ? { _meta: meta } : {}) }) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
-      const text = (result.content ?? []).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
-      let data: unknown = result.structuredContent;
-      if (data === undefined) {
-        try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-      }
-      const records = result.isError ? [] : outsideRecords(data, result.content);
-      return { data, isError: result.isError === true, ...(records.length ? { records } : {}) };
-    }, authorize, callOptions?.headers),
+    async call(address: string, presented: Presented, name: string, args: Record<string, unknown>, authorize?: () => Promise<void>,
+      callOptions?: { headers?: Record<string, string>; meta?: Record<string, unknown> }) {
+      const session = await open(address, presented, callOptions?.headers);
+      try { return await session.call(name, args, authorize, callOptions?.meta); } finally { await session.close(); }
+    },
 
     /** A fetch for the OAuth requests, over the same guarded transport. */
     fetch: (): FetchLike => guardedFetch({ rules: options.rules, ...(options.transport ? { transport: options.transport } : {}), timeoutMs }),

@@ -19,7 +19,10 @@ export function memoryTasks(): TaskRepository {
       return copy(task);
     },
     async byKey(workspace, kind, key) { const found = byKey(workspace, kind, key); return found && copy(found); },
-    async get(id) { const found = tasks.get(id); return found && copy(found); },
+    async get(id, queue) {
+      const found = tasks.get(id);
+      return found && (queue === undefined || found.queue === queue) ? copy(found) : undefined;
+    },
     async list({ workspace, actor, queue, states, before, limit }) {
       return [...tasks.values()].filter((task) => (!workspace || task.workspace === workspace) && (!actor || task.actor.id === actor)
         && (!queue || task.queue === queue) && (!states || states.includes(task.state)) && (before === undefined || task.createdAt < before))

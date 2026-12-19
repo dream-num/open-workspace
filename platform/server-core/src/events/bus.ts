@@ -594,7 +594,7 @@ export function createEvents(options: {
         for (const scope of [...groups.keys()].sort()) {
           const page = [...groups.get(scope)!.values()];
           const { event, task } = page[0];
-          const entries = page.map(({ event, task }) => ({ key: task.key, input: task.input,
+          const entries = page.map(({ event, task }) => ({ key: task.key, input: task.input, ...(task.replace !== undefined && { refresh: true }),
             trace: { requestId: event.requestid, correlationId: event.correlationid } }));
           await tasks.enqueuePage!(task.kind, entries, {
             workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: event.requestid,

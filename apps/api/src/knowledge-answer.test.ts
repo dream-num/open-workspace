@@ -4,10 +4,14 @@ import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import type { ServerModule } from "@open-workspace/server-core/module";
 import type { KnowledgeAnswer, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { openPostgres } from "@open-workspace/database/postgres/database";
 import { openDatabase } from "@open-workspace/database/sqlite/database";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { installed } from "./modules.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
@@ -40,12 +44,24 @@ async function provider(t: TestContext) {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer is built from the passages the asker may read, by the organization's model, and names them (KNO-031)", async t => {
+  let offline = false;
+  const probe: ServerModule = {
+    manifest: { id: "answerfixture", platform: 1, version: "1.0.0", testing: true, requires: [PASSAGE_SOURCES] },
+    start(_host, services) {
+      services.get(PASSAGE_SOURCES).registerQuery("answerfixture.item", {
+        module: "answerfixture", route: () => offline ? "both" : "index",
+        async search() { throw new WorkspaceError("unavailable", "Test outage.", { retryable: true }); },
+        async get() { return undefined; },
+      });
+      return {};
+    },
+  };
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const { database, config, data, person, capability, mcp, app } = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,models,knowledge,contacts",
+    WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,models,knowledge,contacts,answerfixture",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-  }).finally(() => { if (pg) t.after(() => pg.stop()); });
+  }, [...installed, probe]).finally(() => { if (pg) t.after(() => pg.stop()); });
   const ada = await person("ada", "owner"), bob = await person("bob", "member");
   await database.accounts.addAdministrator("ada@example.com", Date.now());
   await database.accounts.claimAdministrator("ada@example.com", "ada");
@@ -117,6 +133,20 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an answer
   const told = (await mcp("tools/call", { name: "knowledge_answer", arguments: { question: "Bluewhale pricing?" } }, agent)).body.result;
   assert.notEqual(told.isError, true, JSON.stringify(told));
   assert.deepEqual(JSON.parse(told.content[0].text), { found: true, answer: "40 euros per seat.", sources: bobs.sources });
+  // A transient provider failure must not turn an incomplete search into a definitive negative.
+  offline = true;
+  const beforeOutage = (await stub.asked()).length;
+  const unavailable = await capability("knowledge.answer", { question: "Zeppelinword schedule?" }, bob);
+  assert.equal(unavailable.status, 503);
+  assert.equal((await stub.asked()).length, beforeOutage);
+  await stub.says({ found: true, answer: "40 euros per seat.", used: [1] });
+  const partial = (await mcp("tools/call", { name: "knowledge_answer", arguments: { question: "Bluewhale pricing?" } }, agent)).body.result;
+  assert.notEqual(partial.isError, true, JSON.stringify(partial));
+  assert.deepEqual(JSON.parse(partial.content[0].text), {
+    found: true, answer: "40 euros per seat.", sources: bobs.sources, unavailableModules: ["answerfixture"],
+  });
+  assert.match((await stub.asked()).at(-1)!.system, /coverage is incomplete/);
+  offline = false;
   const pinned = bobs.sources.map(({ id, revision }) => ({ id, revision }));
   await stub.says({ found: true, answer: "40 euros.", used: [1] });
   const followup: KnowledgeAnswer = await call("knowledge.answer", { question: "What does it cost?", evidence: pinned }, bob);

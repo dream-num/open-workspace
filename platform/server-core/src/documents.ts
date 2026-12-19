@@ -320,6 +320,17 @@ export interface FormCoverPages extends FileCoverPages<FormCoverContent> {
   relatedFiles(workspace: string, baseId: string): Promise<string[]>;
 }
 export const FORM_COVER_PAGES = token<FormCoverPages>("forms.cover-pages", "the authorized form content for the shared cover renderer");
+/** Sites owns its draft format. The library stores an opaque, self-contained copy with no grants. */
+export interface SiteTemplateProvider {
+  /** Only static local assets needed to render a saved gallery snapshot. */
+  cover(snapshot: unknown): { files: { path: string; type: string; content: string }[] };
+  enabled(workspace: string): Promise<boolean>;
+  capture(context: ExecutionContext, id: string): Promise<unknown>;
+  prepare(context: ExecutionContext, files: { path: string; content: string }[]): Promise<unknown>;
+  create(context: ExecutionContext, snapshot: unknown, name: string, folder: string | null): Promise<WorkspaceFile>;
+}
+
+export const SITE_TEMPLATES = token<SiteTemplateProvider>("sites.templates", "source validation and draft creation for the shared gallery");
 export const SITE_COVER_PAGES = token<SiteCoverPages>("sites.cover-pages", "the authorized first page of a Site for the shared cover renderer");
 
 /** What the server needs to draw and persist a file's cover without a browser sending its content back. */

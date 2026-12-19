@@ -127,6 +127,52 @@ export function officeRepositoryContract(name: string, make: () => OfficeReposit
     assert.deepEqual(await store.listAiProvenance("other", "sheet-1"), []);
   });
 
+  test(`${name}: a built-in is removed and restored independently for each audience`, async () => {
+    const store = await make();
+    const global = { id: "growth", kind: "site", scope: "deployment" } as const;
+    const team = { ...global, scope: "department", departmentId: "engineering" } as const;
+    assert.equal(await store.setStarterHidden("default", global, true), true);
+    assert.equal(await store.setStarterHidden("other", global, true), false);
+    assert.equal(await store.setStarterHidden("default", team, true), true);
+    assert.deepEqual(await store.hiddenStarters("other"), [global]);
+    assert.equal(await store.setStarterHidden("other", team, false), false);
+    assert.equal(await store.setStarterHidden("other", global, false), true);
+    assert.deepEqual(await store.hiddenStarters("default"), [team]);
+    assert.equal(await store.setStarterHidden("default", team, false), true);
+    assert.deepEqual(await store.hiddenStarters("default"), []);
+  });
+
+  test(`${name}: deployment templates are opt-in, versioned and independent of department templates`, async () => {
+    const store = await make();
+    const common = { workspace: "default", kind: "doc", position: 1, archived: false, version: 1 } as const;
+    const publicType = { ...common, id: "t1", name: "Briefs", scope: "deployment" } as const;
+    const privateType = { ...common, id: "t2", name: "Briefs", scope: "department", departmentId: "sales" } as const;
+    await store.createTemplateType(publicType);
+    await store.createTemplateType(privateType);
+    assert.deepEqual(await store.templateTypes("other"), [publicType]);
+    const renamed = { ...publicType, version: 2, name: "Memos", position: 3 };
+    assert.equal(await store.updateTemplateType(renamed, 1), true);
+    assert.equal(await store.updateTemplateType({ ...renamed, archived: true }, 1), false);
+    assert.deepEqual(await store.templateTypes("other"), [renamed]);
+    const shared: OrgTemplateRecord = {
+      workspace: "default", id: "brief", typeId: publicType.id, kind: "doc", title: "Brief", description: "", category: "Briefs",
+      snapshot: { id: "a" }, preview: "Draft", status: "published", version: 1, createdAt: 10, createdBy: "a", updatedAt: 10, updatedBy: "a",
+    };
+    await store.createOrgTemplate(shared);
+    await store.createOrgTemplate({ ...shared, id: "private", typeId: privateType.id });
+    assert.equal(await store.orgTemplate("other", "brief"), undefined);
+    assert.equal(await store.orgTemplate("other", "private", true), undefined);
+    assert.deepEqual(await store.orgTemplate("other", "brief", true), shared);
+    const summaries = await store.orgTemplates("other", { includeDeployment: true });
+    assert.deepEqual(summaries.map(item => item.id), ["brief"]);
+    assert.equal("snapshot" in summaries[0], false);
+    const replaced = { ...shared, sourceFileId: "b", snapshot: { id: "b" }, preview: "Ready", version: 2 };
+    assert.equal(await store.updateOrgTemplate(replaced, 1), true);
+    assert.deepEqual(await store.orgTemplate("other", "brief", true), replaced);
+    assert.equal(await store.deleteOrgTemplate("default", "brief", 1), false);
+    assert.equal(await store.deleteOrgTemplate("default", "brief", 2), true);
+  });
+
   test(`${name}: organization templates are isolated, versioned, filterable by kind and deletable (BP30)`, async () => {
     const store = await make();
     const record: OrgTemplateRecord = {
@@ -144,7 +190,7 @@ export function officeRepositoryContract(name: string, make: () => OfficeReposit
     assert.equal(await store.updateOrgTemplate({ ...record, title: "Updated Memo", status: "archived", version: 2, updatedAt: 200 }, 1), true);
     assert.equal((await store.orgTemplates("default")).length, 0);
     assert.equal((await store.orgTemplates("default", { includeArchived: true })).length, 1);
-    assert.equal(await store.deleteOrgTemplate("default", "tpl-1"), true);
-    assert.equal(await store.deleteOrgTemplate("default", "tpl-1"), false);
+    assert.equal(await store.deleteOrgTemplate("default", "tpl-1", 2), true);
+    assert.equal(await store.deleteOrgTemplate("default", "tpl-1", 2), false);
   });
 }

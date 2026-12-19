@@ -106,7 +106,7 @@ export const skinClasses: readonly string[] = [
   "ph-menu-button", "ph-owner", "ph-planned-body", "ph-planned-note", "ph-policy-note",
   "ph-recent", "ph-recent-head", "ph-recent-tools", "ph-scrim", "ph-search", "ph-select", "ph-separator",
   "ph-settings", "ph-sort-label", "ph-switch", "ph-template", "ph-template-badge", "ph-template-blank", "ph-template-caption",
-  "ph-template-empty", "ph-template-preview", "ph-template-row", "ph-template-tab", "ph-template-tabs", "ph-templates", "ph-templates-head", "ph-templates-inner", "ph-thumb",
+  "ph-template-choice", "ph-template-dialog", "ph-template-empty", "ph-template-filters", "ph-template-peek", "ph-template-picture", "ph-template-preview", "ph-template-row", "ph-template-tab", "ph-template-tabs", "ph-templates", "ph-templates-head", "ph-templates-inner", "ph-thumb",
   "ph-thumb-doc", "ph-thumb-plain", "ph-thumb-sheet", "ph-thumb-slide", "ph-thumb-tabs", "ph-width", "phone-drawer",
   "phone-drawer-head", "pinned", "placed", "planned", "popover", "popover-items", "popover-positioner", "popover-trigger", "pp-avatar", "pp-avatar-departed", "pp-badge",
   "pp-detail", "pp-end", "pp-field", "pp-heading", "pp-list", "pp-mentions", "pp-name", "pp-name-row", "pp-option", "pp-popup",
@@ -127,7 +127,7 @@ export const skinClasses: readonly string[] = [
   "sign-in-pillars", "sign-in-shell", "sign-in-showcase", "sign-in-stage", "sign-in-staged", "sign-in-tagline",
   "sign-in-text", "sign-in-ways", "small",
   "source-contact", "source-directory", "source-external", "source-group", "source-label", "source-other",
-  "sr-only", "starred", "styled", "text-button", "toast", "univer-host", "univer-mount", "whole", "with-arrow", "workspace-help",
+  "sr-only", "starred", "styled", "template-cover-inset", "text-button", "toast", "univer-host", "univer-mount", "whole", "with-arrow", "workspace-help",
   "ws-ask", "ws-chip", "ws-chip-row", "ws-filters", "ws-knowledge", "ws-options", "ws-owner-filter", "ws-query",
   "ws-result-badge", "ws-result-card", "ws-result-head", "ws-result-meta", "ws-result-snippet", "ws-search-close", "ws-search-page", "ws-sources",
 ];
@@ -136,7 +136,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-active", "data-after", "data-app", "data-before", "data-checked", "data-compact", "data-disabled", "data-ending-style", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-rail-collapsed", "data-selected", "data-shell-mode", "data-size", "data-starting-style", "data-state", "data-template", "data-theme", "data-tone", "data-tool", "data-tools-only", "data-variant", "data-width"];
+export const skinAttributes: readonly string[] = ["data-active", "data-after", "data-app", "data-before", "data-checked", "data-compact", "data-disabled", "data-ending-style", "data-form-factor", "data-frame", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-rail-collapsed", "data-selected", "data-shell-mode", "data-size", "data-starting-style", "data-state", "data-template", "data-theme", "data-tone", "data-tool", "data-tools-only", "data-variant", "data-width"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

@@ -1,4 +1,6 @@
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import type { OrgTemplateSummary, TemplateCover } from "@open-workspace/core/document-management";
+import { callCapability } from "./capabilities";
 import { kindById } from "./apps";
 import { Miniature } from "./Miniature";
 import { uploadTone } from "./uploads";
@@ -279,13 +281,79 @@ function SnapshotCover({ file, children }: { file: WorkspaceFile; children: Reac
     const Icon = kind.icon;
     return <span className="file-cover-icon" aria-hidden="true" style={{ color: kind.color }}><Icon size={40}/></span>;
   }
-  const drawn = coverOf(file);
+  return coverImage(coverOf(file), cover);
+}
+
+function coverImage(drawn: ReturnType<typeof coverOf>, cover: Omit<Shown, "revision">) {
   // A slide/PPTX that is actually a tall portrait canvas/flowchart (`height > width * 1.15`) fills the card width
   // from the top instead of shrinking into a thin centered vertical strip.
   const whole = Boolean(drawn?.whole && !(drawn.unit === "slide" && cover.width > 0 && cover.height > cover.width * 1.15));
   return whole
     ? <img className="file-cover whole" src={cover.url} alt="" draggable={false} style={drawn?.ownBackground ? { background: cover.edge } : undefined}/>
     : <img className="file-cover" src={cover.url} alt="" draggable={false}/>;
+}
+
+/** Template images are authorized per version and never enter the Drive file cache. */
+export function TemplatePicture({ template, manage = false, onState }: {
+  template: OrgTemplateSummary;
+  manage?: boolean;
+  onState?: (state: TemplateCover["state"]) => void;
+}) {
+  const { kind, id, version } = template;
+  const ref = useRef<HTMLSpanElement>(null);
+  const [image, setImage] = useState<Shown>();
+  const drawn = coverOf({ kind, name: template.title });
+  const sampleEdge = !!drawn?.ownBackground;
+  useEffect(() => {
+    let active = true;
+    let url: string | undefined;
+    let timer: number | undefined;
+    let delay = 1000;
+    async function loadPicture() {
+      try {
+        const cover = await callCapability<TemplateCover>("office.template.org.cover", { id, version, managedOnly: manage });
+        if (!active) return;
+        if (cover.state === "queued") {
+          onState?.("queued");
+          timer = window.setTimeout(loadPicture, delay);
+          delay = Math.min(15000, delay * 2);
+          return;
+        }
+        if (!cover.image || cover.state !== "ready") {
+          onState?.(cover.state);
+          return;
+        }
+        const [header, data] = cover.image.split(",");
+        const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+        const type = header.startsWith("data:image/webp") ? "image/webp" : "image/png";
+        const { blob, edge, width, height } = await shrink(new Blob([bytes], { type }), cover.crop ?? null, sampleEdge);
+        if (!active) return;
+        url = URL.createObjectURL(blob);
+        setImage({ url, edge, width, height, revision: version });
+        onState?.("ready");
+      } catch {
+        if (active) onState?.("failed");
+      }
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void loadPicture();
+    }, { rootMargin: "160px" });
+    observer.observe(ref.current!);
+    return () => {
+      active = false;
+      observer.disconnect();
+      window.clearTimeout(timer);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id, version, manage, sampleEdge, onState]);
+
+  const ready = image?.revision === version;
+  return <span ref={ref} className={ready && kindById(kind)?.margins ? "template-cover-inset" : undefined}
+    style={{ display: "block", width: "100%", height: "100%", overflow: "hidden" }}>
+    {ready ? coverImage(drawn, image) : <Miniature kind={kind} preview={template.preview}/>}
+  </span>;
 }
 
 export { SavedFileCover } from "./saved-cover";

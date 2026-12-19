@@ -1,3 +1,4 @@
+import type { ReadSkill } from "./agent.ts";
 import { filenamePrefix, requestedSearches } from "./tool-discovery.ts";
 
 type Row = Record<string, unknown>;
@@ -87,11 +88,44 @@ function plainValue(value: unknown) {
     && !/\bwww\.|\.\S+\./i.test(value)) return value;
 }
 
+/** Early publication requires a complete, successful and unflagged result. */
+export function incompleteEvidence(source: Row) {
+  return !!(source.failed || source.isError || source.error || source.truncated || source.injectionFlagged || source.requiresDetailReview
+    || source.next != null || source.nextCursor || source.hasMore);
+}
+
+/** A single declarative field in a named skill can be quoted after two authorized
+ * reads. Never interpret instructions, linked flows, partial pages or ambiguous names. */
+export function skillLookup(prompt: string) {
+  const request = /^what (?:is the )?([a-z][a-z -]{0,48}) (code|id|reference) (?:is (?:specified|listed) )?in the ([a-z][a-z -]{0,48}) skill\?$/i.exec(prompt.trim());
+  if (!request || request[1].toLowerCase() !== request[3].toLowerCase()) return;
+  const [, , field, name] = request;
+  let selected: string | undefined;
+  return (source: string, items: string[], query?: string, body?: ReadSkill) => {
+    if (source === "skills") {
+      selected = undefined;
+      // An exact name filter includes all duplicates. Other filters may hide one.
+      if (query?.trim() && query.trim().toLowerCase() !== name.toLowerCase()) return;
+      try {
+        const entries = items.map(item => JSON.parse(item)).filter(item => item.name?.toLowerCase() === name.toLowerCase());
+        const entry = entries[0];
+        if (entries.length === 1 && !entry.linkedFlow && typeof entry.source === "string" && entry.source.startsWith("skill/")) selected = entry.source;
+      } catch { /* Incomplete records are not evidence. */ }
+      return;
+    }
+    if (source !== selected || items.length !== 1) return;
+    if (body && (body.text !== items[0] || body.name.toLowerCase() !== name.toLowerCase())) return;
+    const item = (body?.instructions ?? items[0]).trim();
+    const literal = /^(?:for (?:a |the )?([a-z -]+?)(?: check)?, )?(?:the )?(code|id|reference)(?: is|:) ([a-z0-9_-]{2,64})\.?$/i.exec(item);
+    if (literal && (!literal[1] || literal[1].toLowerCase() === name.toLowerCase()) && literal[2].toLowerCase() === field.toLowerCase()
+      && /\d/.test(literal[3])) return literal[3];
+  };
+}
+
 export function exactResult(prompt: string, capability: string, result: unknown, filename?: string, input?: unknown) {
   if (!result || typeof result !== "object") return;
   const source = result as Row;
-  if (source.failed || source.error || source.truncated || source.injectionFlagged || source.requiresDetailReview
-    || source.next != null || source.nextCursor || source.hasMore) return;
+  if (incompleteEvidence(source)) return;
   if ((capability === "drive.file.list" || capability === "drive.file.search") && filename && filenamePrefix(prompt) === filename) {
     const args = (input ?? {}) as Row;
     if (Object.keys(args).some(key => key !== "query") || (capability === "drive.file.search" && args.query !== filename)) return;

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ChevronDown } from "@open-workspace/client-core/ui/icons";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
 import { setupCapabilities, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
@@ -13,6 +14,7 @@ const named = (step: SetupStepView, field: "title" | "description") => translate
 
 export function SetupList() {
   const t = useT();
+  const [expanded, setExpanded] = useState(true);
   const [view, setView] = useState<SetupView | null>();
   const load = useCallback(() => void callCapability<SetupView>(setupCapabilities.get.id, {}).then(setView, () => setView(null)), []);
   useEffect(load, [load]);
@@ -23,9 +25,15 @@ export function SetupList() {
     ? t("admin.setup.waitingFor", { steps: step.waitingFor.map((id) => named(view.steps.find((entry) => entry.id === id) ?? { ...step, id, title: id }, "title")).join(", ") })
     : step.state === "later" ? t("admin.setup.later") : t("admin.setup.todo");
   return <section className="ad-setup" aria-labelledby="ad-setup-title">
-    <h2 id="ad-setup-title">{t("admin.setup.title")}</h2>
-    <p className="ad-lead">{t("admin.setup.lead", { count: left.length })}</p>
-    <ul>
+    <div className="ad-setup-header">
+      <div>
+        <h2 id="ad-setup-title">{t("admin.setup.title")}</h2>
+        <p className="ad-lead">{t("admin.setup.lead", { count: left.length })}</p>
+      </div>
+      <button type="button" className="ad-text-button" aria-labelledby="ad-setup-title" aria-expanded={expanded}
+        aria-controls="ad-setup-steps" onClick={() => setExpanded(!expanded)}><ChevronDown size={20}/></button>
+    </div>
+    <ul id="ad-setup-steps" hidden={!expanded}>
       {left.map((step) => <li key={step.id} data-state={step.state}>
         <div>
           <strong>{named(step, "title")}</strong>

@@ -390,7 +390,8 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
       // The binding is the draft's next version; the page then declares its list and form, as one more.
       setDialog(undefined);
       version.current = made;
-      void insertBinding(piece);
+      if (piece) void insertBinding(piece);
+      else void load();
     }}/>}
     {dialog === "bindings" && <BindingsPanel project={project} page={page} files={files} onAdd={() => setDialog("bind")} onClose={() => setDialog(undefined)} onChanged={() => { void load(); setReload((count) => count + 1); }}/>}
   </div>

@@ -91,38 +91,40 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(row.locator("img")).toHaveCount(0);
       const kindFilter = main.getByRole("button", { name: "Kind", exact: true });
       await expect(kindFilter).toHaveCSS("width", "100px");
-      await expect(kindFilter).toHaveCSS("height", "32px");
+      await expect(kindFilter).toHaveCSS("height", viewport.width === 390 ? "44px" : "32px");
       await expect(kindFilter).toHaveCSS("font-weight", "500");
       await kindFilter.click();
       await page.getByRole("menuitemradio", { name: "Agent", exact: true }).click();
       await expect(row).toContainText("Changed and held");
       await expect(row).toContainText(why);
       await expect(row.getByRole("button")).toHaveCount(1);
-      await row.getByRole("button", { name: "Actions" }).click();
+      const actions = row.getByRole("button", { name: "Actions" });
+      if (viewport.width === 390) await expect(actions).toHaveCSS("height", "44px");
+      await actions.click();
       const menu = page.getByRole("menu");
       const entries = menu.locator('[role="menuitem"], [role="separator"]');
       await expect(entries).toHaveText(["Change audience", "View details", "", "Turn off"]);
       await expect(entries.nth(2)).toHaveRole("separator");
       await menu.getByRole("menuitem", { name: "Turn off" }).click();
       await expect(row.getByRole("cell", { name: "Off", exact: false })).toContainText("Off");
-      await row.getByRole("button", { name: "Actions" }).click();
+      await actions.click();
       await expect(entries).toHaveText(["Change audience", "View details", "", "Turn on"]);
       await menu.getByRole("menuitem", { name: "Turn on" }).click();
       await expect(row).toContainText("Changed and held");
 
-      await row.getByRole("button", { name: "Actions" }).click();
+      await actions.click();
       await menu.getByRole("menuitem", { name: "Change audience" }).click();
       await bar.getByRole("link", { name: "Back" }).click();
       await expect(row).toBeVisible();
       for (const choice of ["Nobody", "Chosen people and groups"]) {
-        await row.getByRole("button", { name: "Actions" }).click();
+        await actions.click();
         await menu.getByRole("menuitem", { name: "Change audience" }).click();
         await main.getByRole("radio", { name: choice }).check();
         if (choice === "Chosen people and groups") await main.getByRole("checkbox", { name: "Local user" }).check();
         await main.getByRole("button", { name: "Save" }).click();
         await expect(row.getByRole("cell", { name: choice === "Nobody" ? "Nobody" : "1 people, 0 groups", exact: true })).toBeVisible();
       }
-      await row.getByRole("button", { name: "Actions" }).click();
+      await actions.click();
       await menu.getByRole("menuitem", { name: "View details" }).click();
       await expect(main.getByRole("status")).toHaveText(why);
       await expect(main.getByText("3.0", { exact: true })).toBeVisible();

@@ -1,6 +1,6 @@
-import type { LabelDefinition, OrgTemplateKind, OrgTemplateStatus } from "@open-workspace/core/document-management";
+import type { HiddenStarter, LabelDefinition, OrgTemplateKind, OrgTemplateStatus } from "@open-workspace/core/document-management";
 import type { StoredFileLabel } from "@open-workspace/drive-server/repository";
-import type { OrgTemplateEntry, OrgTemplateRecord } from "@open-workspace/office-server/repository";
+import type { LibraryTypeRecord, OrgTemplateEntry, OrgTemplateRecord } from "@open-workspace/office-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -69,9 +69,57 @@ export const documentManagementMigration: Migration = {
   postgres: tables("BIGINT"),
 };
 
+// Keep the original category on untyped records. A retired type continues to own its templates.
+const library = `
+  CREATE TABLE office_template_types (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK (scope IN ('deployment', 'organization', 'department')),
+    department_id TEXT,
+    position INTEGER NOT NULL,
+    archived INTEGER NOT NULL CHECK (archived IN (0, 1)),
+    version INTEGER NOT NULL,
+    CHECK ((scope = 'department') = (department_id IS NOT NULL))
+  );
+  CREATE INDEX office_template_types_scope ON office_template_types (workspace_id, scope, department_id);
+  ALTER TABLE office_org_templates ADD COLUMN type_id TEXT REFERENCES office_template_types (id) ON DELETE CASCADE;
+  CREATE INDEX office_templates_by_type ON office_org_templates (type_id, status);
+`;
+
+export const templateLibraryMigration: Migration = {
+  id: 868, name: "shared template types and scoped publication", sqlite: library, postgres: library,
+};
+
+const visibility = `
+  CREATE TABLE office_hidden_starters (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK (scope IN ('deployment', 'organization', 'department')),
+    department_id TEXT NOT NULL DEFAULT '',
+    CHECK ((scope = 'department') = (department_id <> '')),
+    PRIMARY KEY (workspace_id, kind, id, scope, department_id)
+  );
+  CREATE UNIQUE INDEX office_hidden_starters_deployment ON office_hidden_starters (kind, id) WHERE scope = 'deployment';
+`;
+
+export const starterVisibilityMigration: Migration = {
+  id: 869, name: "scoped visibility of built-in templates", sqlite: visibility, postgres: visibility,
+};
+
+export interface HiddenStarterRow extends Omit<HiddenStarter, "departmentId"> {
+  department_id: string;
+}
+export const hiddenStarter = ({ kind, id, scope, department_id }: HiddenStarterRow): HiddenStarter =>
+  ({ kind, id, scope, ...(department_id ? { departmentId: department_id } : {}) });
+
 export const documentManagementTables = [
+  "office_hidden_starters",
   "drive_label_definitions",
   "drive_file_labels",
+  "office_template_types",
   "office_org_templates",
 ] as const;
 
@@ -154,7 +202,32 @@ export const fileLabelFromRow = (row: FileLabelRow): StoredFileLabel => ({
   updatedBy: row.updated_by,
 });
 
+export interface LibraryTypeRow {
+  workspace_id: string;
+  id: string;
+  kind: OrgTemplateKind;
+  name: string;
+  scope: LibraryTypeRecord["scope"];
+  department_id: string | null;
+  position: number;
+  archived: number;
+  version: number;
+}
+
+export const templateTypeValues = (type: LibraryTypeRecord) => [
+  type.id, type.workspace, type.kind, type.name, type.scope, type.departmentId ?? null, type.position, Number(type.archived), type.version,
+];
+
+export const templateTypeFromRow = (row: LibraryTypeRow): LibraryTypeRecord => ({
+  id: row.id, workspace: row.workspace_id, kind: row.kind, name: row.name, scope: row.scope,
+  ...(row.department_id ? { departmentId: row.department_id } : {}),
+  position: row.position, archived: Boolean(row.archived), version: row.version,
+});
+
+export const deploymentTemplates = "type_id IN (SELECT id FROM office_template_types WHERE scope = 'deployment')";
+
 export interface OrgTemplateRow {
+  type_id: string | null;
   workspace_id: string;
   id: string;
   kind: string;
@@ -174,7 +247,7 @@ export interface OrgTemplateRow {
 
 export const orgTemplateColumns = [
   "workspace_id", "id", "kind", "title", "description", "category", "source_file_id",
-  "snapshot_json", "preview", "status", "version", "created_at", "created_by", "updated_at", "updated_by",
+  "snapshot_json", "preview", "status", "version", "created_at", "created_by", "updated_at", "updated_by", "type_id",
 ] as const;
 
 /** What a list of templates reads: everything but the content, which carries its pictures inline. */
@@ -183,7 +256,7 @@ export const orgTemplateEntryColumns = orgTemplateColumns.filter((column) => col
 export const orgTemplateValues = (record: OrgTemplateRecord) => [
   record.workspace, record.id, record.kind, record.title, record.description, record.category,
   record.sourceFileId ?? null, JSON.stringify(record.snapshot), record.preview, record.status,
-  record.version, record.createdAt, record.createdBy, record.updatedAt, record.updatedBy,
+  record.version, record.createdAt, record.createdBy, record.updatedAt, record.updatedBy, record.typeId ?? null,
 ];
 
 export const orgTemplateFromRow = (row: OrgTemplateRow): OrgTemplateRecord => ({ ...orgTemplateEntryFromRow(row), snapshot: JSON.parse(row.snapshot_json) });
@@ -192,6 +265,7 @@ export const orgTemplateEntryFromRow = (row: Omit<OrgTemplateRow, "snapshot_json
   workspace: row.workspace_id,
   id: row.id,
   kind: row.kind as OrgTemplateKind,
+  ...(row.type_id ? { typeId: row.type_id } : {}),
   title: row.title,
   description: row.description,
   category: row.category,

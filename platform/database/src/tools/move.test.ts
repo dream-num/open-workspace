@@ -110,6 +110,7 @@ import { postgresExportImports } from "../postgres/export-import.ts";
 import { emptyExportImportCounts } from "@open-workspace/core/export-import";
 import { defaultSpecialCases, defaultTimeoutConfig } from "@open-workspace/core/approvals";
 import { sqliteOffice } from "../sqlite/office.ts";
+import { postgresOffice } from "../postgres/office.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
 import { sqliteAiops } from "../sqlite/aiops.ts";
@@ -1562,9 +1563,15 @@ async function seeded() {
   await files.putFileLabel("default", {
     fileId: "sheet", labelId: "lbl-move-1", values: { tier: "internal" }, updatedAt: now, updatedBy: "u-ada",
   });
-  await sqliteOffice(database).createOrgTemplate({
+  const office = sqliteOffice(database);
+  await office.setStarterHidden("default", { id: "cashflow", kind: "sheet", scope: "organization" }, true);
+  await office.createTemplateType({
+    workspace: "default", id: "tpl-type-move-1", kind: "doc", name: "Operations",
+    scope: "organization", position: 1, archived: false, version: 1,
+  });
+  await office.createOrgTemplate({
     workspace: "default", id: "tpl-move-1", kind: "doc", title: "Company Memo", description: "Standard memo",
-    category: "Operations", sourceFileId: "sheet", snapshot: { id: "tpl-move-1", title: "Company Memo" },
+    category: "Operations", typeId: "tpl-type-move-1", sourceFileId: "sheet", snapshot: { id: "tpl-move-1", title: "Company Memo" },
     preview: "Company Memo", status: "published", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
   });
   const todos = sqliteTodos(database);
@@ -1865,8 +1872,10 @@ function expectedTables() {
     { table: "workspace_storage_user_limits", rows: 1 },
     { table: "workspace_storage_drive_limits", rows: 1 },
     { table: "workspace_storage_usage_snapshots", rows: 1 },
+    { table: "office_hidden_starters", rows: 1 },
     { table: "drive_label_definitions", rows: 1 },
     { table: "drive_file_labels", rows: 1 },
+    { table: "office_template_types", rows: 1 },
     { table: "office_org_templates", rows: 1 },
     { table: "drive_file_versions", rows: 1 },
     { table: "drive_file_locks", rows: 1 },
@@ -1978,6 +1987,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const source = openDatabase(directory, workspaceMigrations);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
+  const officeBefore = sqliteOffice(source);
+  const officeMoved = postgresOffice(target);
+  assert.deepEqual(await officeMoved.hiddenStarters("default"), await officeBefore.hiddenStarters("default"));
+  assert.deepEqual(await officeMoved.templateTypes("default"), await officeBefore.templateTypes("default"));
+  assert.deepEqual(await officeMoved.orgTemplate("default", "tpl-move-1"), await officeBefore.orgTemplate("default", "tpl-move-1"));
   const schedules = postgresPlatformSchedules(target);
   const contacts = postgresContacts(target);
   const originalContacts = sqliteContacts(source);

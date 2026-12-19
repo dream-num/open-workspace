@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -58,7 +58,7 @@ function Catalog() {
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {!entries && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
     {matches && (matches.length ? <div className="ad-developer-scroll">
-      <table className="ad-table ad-developer-catalog" aria-label={t("admin.developer.capabilities")}>
+      <table className="ad-table ad-records ad-developer-catalog" aria-label={t("admin.developer.capabilities")}>
         <thead><tr><th>{t("admin.audit.capability")}</th><th>{t("admin.developer.availability")}</th></tr></thead>
         <tbody>{matches.map((entry) => <tr key={entry.id}>
           <td><details open={opened === entry.id}>
@@ -83,6 +83,8 @@ export default function Developer({ route }: AdminPageProps) {
   const [section, detail] = route.split("/");
   const tabs = ["capabilities", "events", "apps", "subscriptions"];
   const selected = tabs.includes(section) ? section : "capabilities";
+  const activeTab = useRef<HTMLAnchorElement>(null);
+  useEffect(() => { activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [selected, principal]);
   const workspace = `${principal?.user.id ?? ""}:${principal?.workspace?.id ?? ""}`;
   return <>
     <h1>{t("admin.admin.console.developers.name")}</h1>
@@ -90,7 +92,7 @@ export default function Developer({ route }: AdminPageProps) {
       : principal?.kind === "person" && (principal.scopes.includes("admin") || administers(principal.workspace?.role))
         ? <>
           <nav className="ad-developer-nav" aria-label={t("admin.admin.console.developers.name")}>
-            {tabs.map(tab => <a key={tab} href={tab === "capabilities" ? developerAddress : `${developerAddress}/${tab}`}
+            {tabs.map(tab => <a key={tab} ref={selected === tab ? activeTab : undefined} href={tab === "capabilities" ? developerAddress : `${developerAddress}/${tab}`}
               aria-current={selected === tab ? "page" : undefined}>{t(`admin.developer.${tab}`)}</a>)}
           </nav>
           {selected === "subscriptions" && <Subscriptions key={workspace} root={`${developerAddress}/subscriptions`} id={detail}/>}

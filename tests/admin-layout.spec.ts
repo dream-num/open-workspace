@@ -8,6 +8,71 @@ async function expectToFit(panel: Locator) {
   await expect.poll(() => panel.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
 }
 
+test("filtering settings and searching the console preserve a draft until Escape cancels it", async ({ page, request }) => {
+  await startEmpty({ request });
+  await page.goto("/#/admin/files");
+  const filter = page.getByRole("searchbox", { name: "Filter settings on this page" });
+  const upload = page.getByRole("region", { name: "Largest upload", exact: true });
+  const change = upload.getByRole("button", { name: "Change", exact: true });
+  const field = upload.getByRole("spinbutton", { name: "Largest upload" });
+  const count = page.locator('.ad-setting-filter [aria-live="polite"]');
+  await filter.fill("files.maxUploadMegabytes");
+  await expect(count).toHaveText("1 setting");
+  await expect(page.locator(".ad-setting:visible")).toHaveCount(1);
+  await change.click();
+  await expect(field).toBeFocused();
+  await field.fill("25");
+  await filter.fill("no-such-setting");
+  await expect(count).toHaveText("0 settings");
+  await expect(upload).toBeHidden();
+  await page.getByRole("button", { name: "Clear filter" }).click();
+  await expect(filter).toBeFocused();
+  await expect(field).toHaveValue("25");
+  const search = page.getByRole("searchbox", { name: "Search pages and settings" });
+  await search.fill("Largest upload");
+  await expect(upload).toContainText("Drive");
+  await search.clear();
+  await expect(field).toHaveValue("25");
+  await field.press("Escape");
+  await expect(change).toBeFocused();
+  await change.click();
+  await expect(field).toHaveValue("1024");
+});
+
+test("service switches and record actions fit a compact Admin pane", async ({ page, request }) => {
+  await startEmpty({ request });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/#/admin/p/console.apps");
+  const filter = page.getByRole("searchbox", { name: "Filter services by name" });
+  await filter.fill("Calendar");
+  const service = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "Calendar", exact: true }) });
+  await expect(service.getByRole("switch")).toBeEnabled();
+  await expect(service.getByText("On for everyone")).toBeVisible();
+  await expectToFit(service);
+  await filter.fill("missing-service");
+  await expect(page.getByText("No services match.")).toBeVisible();
+  await filter.clear();
+  await expect(service).toBeVisible();
+
+  for (const [id, heading] of [
+    ["region.operations", "Operations"],
+    ["console.storage", "Storage"],
+    ["localization.packs", "Language packs"],
+    ["notifications.settings", "Notifications and attention"],
+  ]) {
+    await test.step(id, async () => {
+      await page.goto(`/#/admin/p/${id}`);
+      await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+      const tables = page.locator("main .ad-records:visible");
+      await expect(tables.first()).toBeVisible();
+      for (const table of await tables.all()) {
+        await expectToFit(table);
+        await expectToFit(table.locator(".."));
+      }
+    });
+  }
+});
+
 test("Admin forms and tables fit beside the open navigation", async ({ page, request }) => {
   await startEmpty({ request });
   const main = page.getByRole("main");
@@ -67,6 +132,19 @@ test("populated Admin pages and a rule with multiple deciders fit narrow screens
     await workIn(admin, org.id);
     await call(admin, "admin.featureSuites.set", { suiteId: "projects.governance", enabled: true });
     const main = admin.getByRole("main");
+
+    const connector = await call<{ id: string }>(admin, "automation.admin.connector.create", {
+      kind: "http", name: "Team library", address: "https://example.com", signIn: { kind: "none" }, audience: { everyone: true },
+    });
+    await admin.setViewportSize({ width: 320, height: 640 });
+    await visit(admin, "#/admin/p/automation.connectors");
+    const catalog = main.getByRole("table").filter({ has: admin.getByRole("link", { name: "Team library" }) });
+    await expectToFit(catalog);
+    await expectToFit(catalog.locator(".."));
+    await visit(admin, "#/admin/p/automation.connections");
+    await expect(admin.getByTestId(`health-card-${connector.id}`)).toBeVisible();
+    await expectToFit(admin.getByTestId("connection-health-panel"));
+    await expectToFit(main);
 
     await admin.setViewportSize({ width: 961, height: 768 });
     await call(admin, "admin.feedback.submit", { category: "usability", summary: "Toolbar spacing", description: "Check the spacing between actions.", pagePath: "#/projects" });

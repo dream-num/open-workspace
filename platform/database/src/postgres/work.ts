@@ -89,7 +89,8 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       return task.idempotencyKey === undefined ? (await one(on, task.id))!
         : byKey(on, task.workspace, task.kind, task.idempotencyKey);
     },
-    get: (on, id) => one(on, id),
+    get: async (on, id, queue) => queue === undefined ? one(on, id)
+      : (await rows(on, "SELECT * FROM tasks WHERE id = $1 AND queue = $2", [id, queue]))[0],
     byKey,
     async list(on, { workspace, actor, queue, states, before, limit }) {
       const where: string[] = [];
@@ -241,6 +242,7 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
   }, { lock: "tasks", joined: "none", joins: true,
     partOf(method, args) {
       switch (method) {
+        case "get": return args[1] as string | undefined;
         case "add": case "admission": return (args[0] as TaskRecord).queue;
         case "running": case "due": case "takeNext": case "waiting": case "addDeliveries": case "retryFailedKeys": case "completeMany": return args[0] as string;
         case "take": return args[4] as string | undefined;

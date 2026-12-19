@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { BINDING_NAME, CELL_ADDRESS, cellReference, type BindingFieldType, type BindingState, type DataBinding } from "@open-workspace/sites-contracts";
+import { BINDING_NAME, CELL_ADDRESS, cellReference, dashboards, dashboardScript, sampleColumns, sampleRows, type BindingFieldType, type BindingState, type DataBinding } from "@open-workspace/sites-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
@@ -7,7 +7,7 @@ import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { documentRoute, withReturn } from "@open-workspace/core/navigation";
 import { Table, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { createBinding, listBindings, listRanges, readHeaders, removeBinding, validateBindings, type Project, type SheetRanges } from "./api";
+import { createBinding, createDashboardSheet, listBindings, listRanges, readHeaders, removeBinding, validateBindings, type Project, type SheetRanges } from "./api";
 
 /*
  * Binding a Site to a sheet, from the editor (S2; docs/design/sites.md, section 5). The person picks a spreadsheet of
@@ -24,7 +24,7 @@ type Role = (typeof roles)[number];
 interface Column { header: string; visible: boolean; type: BindingFieldType; role: Role }
 const RANGE = "range";
 /** A block of cells as people write one: the same in every language. */
-const EXAMPLE_RANGE = "A1:C20";
+const EXAMPLE_RANGE = "A1:D20";
 
 /** A name a page can declare from what a person called the data: `Device list` is `device-list`. */
 const nameFrom = (text: string) => {
@@ -37,6 +37,12 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
   const title = useId();
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<WorkspaceFile>();
+  const dashboard = !project.linkedSheets && dashboards.find(id => project.files.some(file => file.path === dashboardScript(id)));
+  const labels = dashboard === "growth"
+    ? [t("sites.dashboard.day"), t("sites.dashboard.channel"), t("sites.dashboard.visits"), t("sites.dashboard.activations")]
+    : [t("sites.dashboard.month"), t("sites.dashboard.channel"), t("sites.dashboard.sales"), t("sites.dashboard.refunds")];
+  const [mapping, setMapping] = useState<string[]>([]);
+  const [sampleBook, setSampleBook] = useState("");
   const [book, setBook] = useState("");
   const [ranges, setRanges] = useState<SheetRanges>();
   const [target, setTarget] = useState("");
@@ -71,6 +77,14 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
     setFailure("");
     void readHeaders(book, of).then((headers) => {
       setColumns(headers.map((header) => ({ header, visible: true, type: "text", role: "visitor" })));
+      if (dashboard) {
+        // The sample workbook keeps its English headers when the interface language changes.
+        setMapping(labels.map((label, index) => {
+          if (headers.includes(label)) return label;
+          const sample = sampleColumns[dashboard][index];
+          return headers.includes(sample) ? sample : "";
+        }));
+      }
       if (!name) setName(nameFrom(called));
       if (!headers.length) setFailure(t("sites.bound.noHeaders"));
     }, fail);
@@ -85,12 +99,48 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
 
   const worksheet = ranges?.sheets.find((entry) => entry.name === sheet);
   const cellTarget = target === "cell";
-  const ready = cellTarget ? Boolean(worksheet && BINDING_NAME.test(name) && CELL_ADDRESS.test(range)) : Boolean(book && columns.length && BINDING_NAME.test(name) && (list || form) && (target === RANGE ? range.trim() : chosen)
-    && (!list || columns.some((column) => column.visible)) && (!form || columns.some((column) => column.role === "visitor" || column.role === "required")));
+  function canBind() {
+    if (cellTarget) return Boolean(worksheet && BINDING_NAME.test(name) && CELL_ADDRESS.test(range));
+    if (!book || !columns.length || !(target === RANGE ? range.trim() : chosen)) return false;
+    if (dashboard) {
+      return mapping.length === labels.length && new Set(mapping).size === labels.length
+        && mapping.every(header => header && columns.filter(column => column.header === header).length === 1);
+    }
+    return BINDING_NAME.test(name) && (list || form) && (!list || columns.some((column) => column.visible))
+      && (!form || columns.some((column) => column.role === "visitor" || column.role === "required"));
+  }
+  // Dashboard pages already render a list binding, with four fields in the selected order.
+  async function linkDashboard(source: string, headers: string[], target: object) {
+    const types: BindingFieldType[] = ["date", "text", "number", "number"];
+    const made = await createBinding({ site: project.id, baseVersion: project.version, binding: {
+      name: dashboard, source, ...target, operations: ["list"], allow: { download: false },
+      fields: headers.map((header, index) => ({ header, type: types[index], writable: false })),
+    } });
+    onBound("", made.version);
+  }
+
+  async function useSample() {
+    if (!dashboard || busy) return;
+    setBusy(true);
+    setFailure("");
+    try {
+      const rows = [sampleColumns[dashboard], ...sampleRows(dashboard)];
+      const source = sampleBook || (await createDashboardSheet(`${project.name} data`, rows)).id;
+      // If naming the range fails, retry with the same workbook.
+      setSampleBook(source);
+      // Keep one more sample period of rows in the named range for new entries.
+      await linkDashboard(source, sampleColumns[dashboard], { target: { range: `A1:D${2 * rows.length - 1}` } });
+    } catch (error) { fail(error); } finally { setBusy(false); }
+  }
+
   async function bind() {
     setBusy(true);
     setFailure("");
     try {
+      if (dashboard) {
+        await linkDashboard(book, mapping, chosen ? { sheet: chosen.sheet, target: chosen.pick } : { target: { range: range.trim(), sheet } });
+        return;
+      }
       if (cellTarget && worksheet) {
         const editable = cellMode !== "output";
         const made = await createBinding({ site: project.id, baseVersion: project.version, binding: {
@@ -123,6 +173,12 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
     <div className="ss-dialog-head"><Table size={24}/><h2 id={title}>{t("sites.bound.title")}</h2></div>
     <p className="ss-note">{t("sites.bound.readersNote")}</p>
     {failure && <p className="ss-error" role="alert">{failure}</p>}
+    {dashboard && <>
+      <p className="ss-note">{t(`sites.dashboard.${dashboard}`)}</p>
+      <button type="button" disabled={busy} className="text-button" onClick={() => void useSample()}>
+        {t(sampleBook ? "sites.dashboard.retry" : "sites.dashboard.create")}
+      </button>
+    </>}
     <label className="ss-label" htmlFor={`${title}-book`}>{t("sites.bound.spreadsheet")}</label>
     <button id={`${title}-book`} type="button" className="ss-input" onClick={() => setChoosing(true)}>{selected?.name ?? t("sites.bound.selectSpreadsheet")}</button>
     {ranges && <>
@@ -131,7 +187,7 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
         <option value="">{t("sites.bound.selectTarget")}</option>
         {offered.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
         <option value={RANGE}>{t("sites.bound.pickRange")}</option>
-        <option value="cell">{t("sites.bound.cell")}</option>
+        {!dashboard && <option value="cell">{t("sites.bound.cell")}</option>}
       </SelectControl>
     </>}
     {ranges && (target === RANGE || cellTarget) && <div className="ss-bind-range">
@@ -149,7 +205,16 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
       </> : <><button type="button" className="text-button" disabled={!range.trim()} onClick={() => readColumns({ sheetName: sheet, range: range.trim() }, sheet)}>{t("sites.bound.readColumns")}</button>
       <small className="ss-note">{t("sites.bound.rangeHint")}</small></>}
     </div>}
-    {columns.length > 0 && <>
+    {dashboard && columns.length > 0 && labels.map((label, index) =>
+      <label key={label} className="ss-label">{label}
+        <SelectControl className="ss-input" value={mapping[index] ?? ""} onChange={event => {
+          setMapping(mapping.map((header, position) => position === index ? event.target.value : header));
+        }}>
+          <option value="">{t("sites.dashboard.column")}</option>
+          {columns.map(column => <option key={column.header} value={column.header}>{column.header}</option>)}
+        </SelectControl>
+      </label>)}
+    {!dashboard && columns.length > 0 && <>
       <label className="ss-label" htmlFor={`${title}-name`}>{t("sites.bound.name")}</label>
       <input id={`${title}-name`} className="ss-input" value={name} aria-invalid={!BINDING_NAME.test(name)} onChange={(event) => setName(event.target.value.toLowerCase())}/>
       <small className="ss-note">{t("sites.bound.nameHint")}</small>
@@ -172,7 +237,7 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
     </>}
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
-      <button type="button" className="primary" disabled={!ready || busy} onClick={() => void bind()}>{t("sites.bound.bind")}</button>
+      <button type="button" className="primary" disabled={!canBind() || busy} onClick={() => void bind()}>{t("sites.bound.bind")}</button>
     </div>
   </Modal>;
 }

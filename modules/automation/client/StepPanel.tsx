@@ -889,7 +889,7 @@ function ActionFields({ action, properties, required, input, variables, problem,
         </details>
       </div>;
     }
-    if (action === "office.template.org.use" && key === "id" && !isExpression(input.id)) {
+    if ((action === "office.template.org.use" || action === "office.template.org.cover") && key === "id" && !isExpression(input.id)) {
       return <TemplateField key={key} value={input.id} variables={variables} change={id => change(withFields(input, { id }))}/>;
     }
     if (target) {

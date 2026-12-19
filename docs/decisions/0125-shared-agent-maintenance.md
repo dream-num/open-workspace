@@ -4,7 +4,7 @@
 
 A public-facing assistant runs as a service of one organization. A department is an optional owning unit inside that organization. Each service has one responsible member. An active internal member may maintain a particular profile from another department by an explicit editor grant. Organization and department administrators manage services within their current administrative assignments. These are assignments on the existing resource and privilege services. The personal agent remains bound to its person.
 
-The alternative of giving every maintainer a department administration role would expose unrelated people and services. An independent list of maintainers would duplicate access decisions and make exits hard to audit. Identity registers a shared-agent resource with Authorization, a duty provider with Memberships and a transfer provider with Handovers. Authorization owns direct grants and their events. The profile and the responsible person use the service account's existing version. Migration 869 leaves existing accounts at the organization root on both databases.
+The alternative of giving every maintainer a department administration role would expose unrelated people and services. An independent list of maintainers would duplicate access decisions and make exits hard to audit. Identity registers a shared-agent resource with Authorization, a duty provider with Memberships and a transfer provider with Handovers. Authorization owns direct grants and their events. The profile and the responsible person use the service account's existing version. Migration 871 leaves existing accounts at the organization root on both databases.
 
 ## Consequences
 

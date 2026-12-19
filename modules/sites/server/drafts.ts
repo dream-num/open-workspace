@@ -1,3 +1,4 @@
+import { isStarterPhoto } from "./starter-art.ts";
 import { mediaType, type SiteAssets } from "./assets.ts";
 import type { RetainedFile } from "./repository.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -211,7 +212,7 @@ export function drafts({ repository, events, assets, aiDisclosure, beforeWrite, 
         incoming.push(media);
       } else {
         const type = siteFileType(input.path);
-        if (mediaType(type)) throw new WorkspaceError("invalid_input", "Upload media to Drive and send its file ID.");
+        if (mediaType(type) && !isStarterPhoto(input)) throw new WorkspaceError("invalid_input", "Upload media to Drive and send its file ID.");
         const bytes = decoded(input);
         incoming.push({ file: { path: input.path, size: bytes.length, type, hash: hashOf(bytes) }, bytes });
       }

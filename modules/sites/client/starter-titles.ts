@@ -1,0 +1,23 @@
+/** The gallery and the language catalog both use the same English edition. */
+export const siteStarters = [
+  { id: "growth", name: "Audience growth", subtitle: "Dashboard" },
+  { id: "revenue", name: "Revenue report", subtitle: "Dashboard" },
+  { id: "studio", name: "Architecture studio", subtitle: "Business" },
+  { id: "folio", name: "Photography portfolio", subtitle: "Personal" },
+  { id: "hub", name: "Company home", subtitle: "Work" },
+  { id: "services", name: "Employee services", subtitle: "Intranet" },
+  { id: "negative", name: "Photo journal", subtitle: "Personal" },
+  { id: "lightbox", name: "Artist gallery", subtitle: "Personal" },
+  { id: "type", name: "Design résumé", subtitle: "Personal" },
+  { id: "cinema", name: "Film production", subtitle: "Business" },
+  { id: "projects", name: "Project index", subtitle: "Business" },
+  { id: "advisor", name: "Independent consultant", subtitle: "Personal" },
+  { id: "tower", name: "Real estate", subtitle: "Business" },
+  { id: "mood", name: "Creative team", subtitle: "Business" },
+  { id: "crimson", name: "Brand studio", subtitle: "Business" },
+  { id: "puppet", name: "Animation studio", subtitle: "Business" },
+  { id: "valley", name: "Climate product", subtitle: "Product" },
+  { id: "blueprint", name: "Developer tools", subtitle: "Product" },
+  { id: "citrus", name: "Team workspace", subtitle: "Product" },
+  { id: "launch", name: "Product launch", subtitle: "Product" },
+];

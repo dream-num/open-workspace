@@ -1,5 +1,6 @@
-import type { OrgTemplateKind, OrgTemplateSummary } from "@open-workspace/core/document-management";
+import type { HiddenStarter, LibraryType, OrgTemplateKind, OrgTemplateSummary } from "@open-workspace/core/document-management";
 import type { CsvImportRecord, ExportContext, SettingsOrigin } from "@open-workspace/core/office-locale";
+import type { OrgStyleTemplateCandidate } from "@open-workspace/server-core/learning";
 import { token } from "@open-workspace/server-core/module";
 import type { ReviewRepository } from "../review/records.ts";
 
@@ -76,6 +77,11 @@ export interface AiCellProvenanceRecord {
   createdBy: string;
 }
 
+/** The owning workspace is retained even for an entry shared across the deployment. */
+export interface LibraryTypeRecord extends LibraryType {
+  workspace: string;
+}
+
 /** Record of an organization template stored in the template gallery (BP30; DOCM-004). */
 export interface OrgTemplateRecord extends OrgTemplateSummary {
   workspace: string;
@@ -107,14 +113,36 @@ export interface OfficeRepository extends ReviewRepository {
   saveAiProvenance(record: AiCellProvenanceRecord): Promise<AiCellProvenanceRecord>;
   /** Lists recent AI cell provenance records for a file, newest first. */
   listAiProvenance(workspace: string, file: string, limit?: number): Promise<AiCellProvenanceRecord[]>;
+  /** Visibility overrides are separate from uploaded content. */
+  hiddenStarters(workspace: string): Promise<HiddenStarter[]>;
+  setStarterHidden(workspace: string, starter: HiddenStarter, hidden: boolean): Promise<boolean>;
+  /** Types owned by this workspace and the types shared deployment-wide. */
+  templateTypes(workspace: string): Promise<LibraryTypeRecord[]>;
+  createTemplateType(record: LibraryTypeRecord): Promise<void>;
+  updateTemplateType(record: LibraryTypeRecord, expectedVersion: number): Promise<boolean>;
   /** Organization template gallery records (BP30; DOCM-004). */
-  orgTemplates(workspace: string, filter?: { kind?: OrgTemplateKind; includeArchived?: boolean }): Promise<OrgTemplateEntry[]>;
+  orgTemplates(workspace: string, filter?: { id?: string; kind?: OrgTemplateKind; includeArchived?: boolean; includeDeployment?: boolean }): Promise<OrgTemplateEntry[]>;
   /** One template with its content. */
-  orgTemplate(workspace: string, id: string): Promise<OrgTemplateRecord | undefined>;
+  orgTemplate(workspace: string, id: string, includeDeployment?: boolean): Promise<OrgTemplateRecord | undefined>;
   createOrgTemplate(record: OrgTemplateRecord): Promise<void>;
   updateOrgTemplate(record: OrgTemplateRecord, expectedVersion: number): Promise<boolean>;
-  deleteOrgTemplate(workspace: string, id: string): Promise<boolean>;
+  deleteOrgTemplate(workspace: string, id: string, expectedVersion: number): Promise<boolean>;
   atomically<T>(change: (store: OfficeRepository) => Promise<T>): Promise<T>;
 }
 
 export const OFFICE_REPOSITORY = token<OfficeRepository>("office.repository", "where a document's locale and the context of its exports are kept");
+
+/** Learning can use only templates published by and for the whole organization. */
+export async function organizationStyleTemplates(office: OfficeRepository, workspace: string): Promise<OrgStyleTemplateCandidate[]> {
+  const [entries, types] = await Promise.all([office.orgTemplates(workspace), office.templateTypes(workspace)]);
+  const available = new Map(types.filter(type => type.workspace === workspace && type.scope === "organization" && !type.archived)
+    .map(type => [type.id, type]));
+  const result: OrgStyleTemplateCandidate[] = [];
+  for (const entry of entries) {
+    const type = entry.typeId ? available.get(entry.typeId) : undefined;
+    if (entry.typeId && type?.kind !== entry.kind) continue;
+    const { id, title, description, kind, preview, sourceFileId, updatedAt } = entry;
+    result.push({ id, title, description, kind, preview, ...(sourceFileId ? { sourceFileId } : {}), updatedAt, category: type?.name ?? entry.category });
+  }
+  return result;
+}

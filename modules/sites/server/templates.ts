@@ -1,14 +1,14 @@
-import type { SiteFileInput, SiteNavigationItem } from "@open-workspace/sites-contracts";
+import { isShowcase, showcaseHome, showcases } from "./showcase.ts";
+import englishShowcase from "./showcase-words.ts";
+import words from "./starter-words.ts";
+import { dashboardHome } from "./dashboard-starter.ts";
+import { portfolioHome, studioHome, teamHome } from "./home-starters.ts";
+import { dashboards, type SiteFileInput, type SiteNavigationItem } from "@open-workspace/sites-contracts";
 import english from "./template-words.ts";
 import chinese from "./template-words.zh-CN.ts";
 
-/*
- * What a new Site starts from: a blank site, or one of the templates Google Sites' start page offers, by its names.
- * Each is a few static files that read the Site's theme from the CSS custom properties the bridge sets, so that
- * changing the theme in the editor changes them without rewriting the HTML.
- */
-
-export const templateIds = ["blank", "event", "club", "project", "team", "help-center"] as const;
+const simpleIds = ["blank", "event", "club", "project", "team", "help-center"] as const;
+export const templateIds = [...simpleIds, ...dashboards, "studio", "folio", "hub", ...showcases] as const;
 export type TemplateId = (typeof templateIds)[number];
 
 const style = `:root { --ow-site-primary: #1a73e8; --ow-site-surface: #ffffff; --ow-site-text: #202124; --ow-site-font: "Google Sans", Roboto, Arial, sans-serif; }
@@ -49,7 +49,7 @@ ${body}
 
 interface Template { pages: { path: string; title: string; body: string }[] }
 
-function templates(w: typeof english): Record<TemplateId, Template> {
+function templates(w: typeof english): Record<(typeof simpleIds)[number], Template> {
   return {
     blank: { pages: [{ path: "index.html", title: w.home, body: `<header class="banner"><h1>${w.pageTitle}</h1></header>\n<main>\n<section><p>${w.start}</p></section>\n</main>` }] },
     event: { pages: [
@@ -81,6 +81,22 @@ const chineseTemplates = templates(chinese);
 /** The files and the navigation a Site starts with from a template. */
 export function templateFiles(id: TemplateId, name: string, locale?: string): { files: SiteFileInput[]; navigation: SiteNavigationItem[] } {
   const isChinese = locale === "zh-CN";
+  const singlePage = ({ body, css, assets }: { body: string; css: string; assets: SiteFileInput[] }) => ({
+    files: [
+      { path: "index.html", content: pageOf(name, body, "en") },
+      { path: "style.css", content: css },
+      ...assets,
+    ],
+    navigation: [],
+  });
+  switch (id) {
+    case "studio": return singlePage(studioHome(words.studio));
+    case "folio": return singlePage(portfolioHome(words.folio));
+    case "hub": return singlePage(teamHome(words.hub));
+    case "growth":
+    case "revenue": return singlePage(dashboardHome(id, words.dashboard));
+  }
+  if (isShowcase(id)) return singlePage(showcaseHome(id, englishShowcase));
   const { pages } = (isChinese ? chineseTemplates : englishTemplates)[id];
   const navigation = pages.length > 1 ? pages.map((entry) => ({ label: entry.title, target: { page: entry.path } })) : [];
   const files = pages.map((entry) => ({ path: entry.path, content: pageOf(entry.path === "index.html" ? name : `${entry.title} - ${name}`, entry.body, isChinese ? "zh-CN" : "en") }));

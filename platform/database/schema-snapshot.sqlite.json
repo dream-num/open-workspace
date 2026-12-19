@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 870,
-  "migrationCount": 368,
+  "lastMigrationId": 872,
+  "migrationCount": 370,
   "migrations": {
     "1": {
       "name": "files",
@@ -1464,19 +1464,27 @@
       "sha256": "17db4fd369edb9244b9f91d9aeed145c3d04ad8ba6e95d06247f07a63527d11a"
     },
     "868": {
+      "name": "shared template types and scoped publication",
+      "sha256": "6760241281b3737868128b33003bfe9dd4d396655c300a4b4d468acf7be65911"
+    },
+    "869": {
+      "name": "scoped visibility of built-in templates",
+      "sha256": "1a894ed218f9a396ae65ccd1e2e0a193a5bfb7fbff2ddba8cc7efd21959d7690"
+    },
+    "870": {
       "name": "chat: separate room ownership from creation",
       "sha256": "a62016067402eb65d7d6fd51c6cb4c5e0db331ba6d0a33be8897b23e969541eb"
     },
-    "869": {
+    "871": {
       "name": "department ownership of service accounts",
       "sha256": "b0fe411e03da5b4a931c9ecc4485e38f5642eceae18af44105cb870c2a28d8c4"
     },
-    "870": {
+    "872": {
       "name": "organization business heads independent of administrative access",
       "sha256": "1a3830b1c969843cab99269b670cdfcacf6091fa757609e0803237087083b2f4"
     }
   },
-  "migrationsHash": "e5001f37cbcf78d0ec8e3c14854e5d4d9cfc99f3f5c0b3a053816f938acfc4d5",
+  "migrationsHash": "176721f068331cf06c4613832457c5ebd26c7d9b5a17e48a76594baa504cd015",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -41881,6 +41889,72 @@
       ],
       "uniqueConstraints": []
     },
+    "office_hidden_starters": {
+      "columns": {
+        "department_id": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 5,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "TEXT"
+        },
+        "kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "scope": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 4,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "office_hidden_starters_deployment": {
+          "definition": "CREATE UNIQUE INDEX office_hidden_starters_deployment ON office_hidden_starters (kind, id) WHERE scope = 'deployment'",
+          "unique": true
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "kind",
+        "id",
+        "scope",
+        "department_id"
+      ],
+      "uniqueConstraints": []
+    },
     "office_org_templates": {
       "columns": {
         "category": {
@@ -41960,6 +42034,13 @@
           "primaryKey": 0,
           "type": "TEXT"
         },
+        "type_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
         "updated_at": {
           "default": null,
           "generated": false,
@@ -41992,6 +42073,17 @@
       "foreignKeys": [
         {
           "from": [
+            "type_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "office_template_types",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
             "workspace_id"
           ],
           "onDelete": "CASCADE",
@@ -42005,6 +42097,10 @@
       "indexes": {
         "office_org_templates_kind": {
           "definition": "CREATE INDEX office_org_templates_kind ON office_org_templates (workspace_id, kind, status)",
+          "unique": false
+        },
+        "office_templates_by_type": {
+          "definition": "CREATE INDEX office_templates_by_type ON office_org_templates (type_id, status)",
           "unique": false
         }
       },
@@ -42108,6 +42204,96 @@
       },
       "primaryKey": [
         "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "office_template_types": {
+      "columns": {
+        "archived": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "department_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 1,
+          "type": "TEXT"
+        },
+        "kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "position": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "scope": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "version": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "office_template_types_scope": {
+          "definition": "CREATE INDEX office_template_types_scope ON office_template_types (workspace_id, scope, department_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
         "id"
       ],
       "uniqueConstraints": []

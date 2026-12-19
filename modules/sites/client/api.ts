@@ -52,6 +52,8 @@ export const openPublicFrame = (input: { site?: string; domain?: string; page?: 
 export const publicFrameInfo = (site: string, ticket: string) => readFrame<SiteInfo>("public-frame-info", { site, ticket });
 
 /* Bound to sheets (S2): the draft's bindings as its editors see them, and what a spreadsheet offers to bind to. */
+export const createDashboardSheet = (name: string, rows: (string | number)[][]) =>
+  callCapability<{ id: string }>("office.document.create", { kind: "sheet", name, rows });
 export const listBindings = (site: string) => callCapability<{ version: number; bindings: DataBinding[] }>("sites.binding.list", { site });
 export const validateBindings = (site: string, version?: number) =>
   callCapability<{ version: number; bindings: BindingState[] }>("sites.binding.validate", { site, ...(version ? { version } : {}) });

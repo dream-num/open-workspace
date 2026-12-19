@@ -44,14 +44,14 @@ function Overview() {
     {!list && !error && <p className="ad-message" role="status">{t("localization.packs.loading")}</p>}
     {list && <>
       <p className="ad-message">{t(list.mode === "managed" ? "localization.packs.mode.managed" : "localization.packs.mode.bundled")}</p>
-      <div className="ad-scroll"><table className="ad-table lp-table" aria-label={t("localization.packs.languages")}>
+      <div className="ad-scroll"><table className="ad-table ad-records lp-table" aria-label={t("localization.packs.languages")}>
         <thead><tr><th>{t("localization.packs.language")}</th><th>{t("localization.packs.release")}</th><th>{t("localization.packs.organizationPack")}</th><th/></tr></thead>
         <tbody>{list.languages.map((language) => {
           const usable = language.bundled === "complete" || list.mode === "managed" || language.pack;
           return <tr key={language.locale}>
-            <td><span lang={language.locale}>{localeNames[language.locale] ?? language.locale}</span> <code className="ad-code">{language.locale}</code></td>
-            <td><span className={`ad-status lp-${language.bundled}`}>{t(stateLabel(language.bundled))}</span></td>
-            <td>{language.pack ? t("localization.packs.version", { version: language.pack.version, entries: language.pack.entries, reviewed: language.pack.reviewed }) : t("localization.packs.none")}</td>
+            <td className="ad-record-title"><span lang={language.locale}>{localeNames[language.locale] ?? language.locale}</span> <code className="ad-code">{language.locale}</code></td>
+            <td className="ad-record-status"><span className={`ad-status lp-${language.bundled}`}>{t(stateLabel(language.bundled))}</span></td>
+            <td data-label={t("localization.packs.organizationPack")}>{language.pack ? t("localization.packs.version", { version: language.pack.version, entries: language.pack.entries, reviewed: language.pack.reviewed }) : t("localization.packs.none")}</td>
             <td className="ad-row-actions">{usable
               ? <a className="ad-button" href={`${PAGE}/${encodeURIComponent(language.locale)}`} aria-label={t("localization.packs.open", { language: localeNames[language.locale] ?? language.locale })}>{t("localization.packs.manage")}</a>
               : <span className="ad-hint">{t("localization.packs.needsManaged")}</span>}</td>
@@ -202,12 +202,12 @@ function Language({ locale }: { locale: string }) {
             <button type="button" className="ad-button" onClick={download} disabled={!english}>{t("localization.packs.download")}</button>
           </div>
         </div>
-        {Object.keys(entries).length > 0 && <div className="ad-scroll"><table className="ad-table" aria-label={t("localization.packs.texts")}>
+        {Object.keys(entries).length > 0 && <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("localization.packs.texts")}>
           <thead><tr><th>{t("localization.packs.messageId")}</th><th>{t("localization.packs.sourceColumn")}</th><th>{t("localization.packs.text")}</th><th/></tr></thead>
           <tbody>{Object.entries(entries).slice(0, 200).map(([message, entry]) => <tr key={message}>
-            <td><code className="ad-code">{message}</code></td>
-            <td>{entry.source}{english && english.get(message) !== entry.source && <span className="ad-pending"> {t("localization.packs.outdated")}</span>}</td>
-            <td lang={locale}>{entry.text}{!entry.reviewed && <span className="ad-hint"> {t("localization.packs.draft")}</span>}</td>
+            <td className="ad-record-title"><code className="ad-code">{message}</code></td>
+            <td data-label={t("localization.packs.sourceColumn")}>{entry.source}{english && english.get(message) !== entry.source && <span className="ad-pending"> {t("localization.packs.outdated")}</span>}</td>
+            <td data-label={t("localization.packs.text")} lang={locale}>{entry.text}{!entry.reviewed && <span className="ad-hint"> {t("localization.packs.draft")}</span>}</td>
             <td className="ad-row-actions"><button type="button" className="ad-link" onClick={() => remove(message)} aria-label={t("localization.packs.removeText", { id: message })}>{t("localization.packs.remove")}</button></td>
           </tr>)}</tbody>
         </table></div>}
@@ -230,13 +230,13 @@ function Language({ locale }: { locale: string }) {
 
     {view && <section className="ad-section" aria-labelledby="lp-history">
       <h2 id="lp-history">{t("localization.packs.history")}</h2>
-      <table className="ad-table" aria-labelledby="lp-history">
+      <table className="ad-table ad-records" aria-labelledby="lp-history">
         <thead><tr><th>{t("localization.packs.versionColumn")}</th><th>{t("localization.packs.publishedBy")}</th><th>{t("localization.packs.publishedAt")}</th><th>{t("localization.packs.textsColumn")}</th><th/></tr></thead>
         <tbody>{view.history.map((version) => <tr key={version.version}>
-          <td>{version.version}{version.restores ? ` · ${t("localization.packs.restores", { version: version.restores })}` : ""}</td>
-          <td>{version.publishedBy}</td>
-          <td>{formatWhen(Date.parse(version.publishedAt), shown)}</td>
-          <td>{t("localization.packs.entryCounts", { entries: version.entries, reviewed: version.reviewed })}</td>
+          <td className="ad-record-title">{version.version}{version.restores ? ` · ${t("localization.packs.restores", { version: version.restores })}` : ""}</td>
+          <td data-label={t("localization.packs.publishedBy")}>{version.publishedBy}</td>
+          <td data-label={t("localization.packs.publishedAt")}>{formatWhen(Date.parse(version.publishedAt), shown)}</td>
+          <td data-label={t("localization.packs.textsColumn")}>{t("localization.packs.entryCounts", { entries: version.entries, reviewed: version.reviewed })}</td>
           <td className="ad-row-actions">{version.version !== view.current.version && <button type="button" className="ad-button" disabled={busy}
             onClick={() => void restore(version.version)} aria-label={t("localization.packs.restoreVersion", { version: version.version })}>{t("localization.packs.restore")}</button>}</td>
         </tr>)}</tbody>

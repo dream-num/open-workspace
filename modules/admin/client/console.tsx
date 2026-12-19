@@ -3,6 +3,8 @@ import { routes } from "@open-workspace/core/api";
 import { sessionEnded } from "@open-workspace/client-core/account";
 import type { AdminPage, AdminSection } from "@open-workspace/client-core/admin";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { Search } from "@open-workspace/client-core/ui/icons";
+import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { errorText } from "@open-workspace/client-core/shell";
 
 /*
@@ -105,6 +107,7 @@ export function Overview() {
   const t = useT();
   const locale = useLocale();
   const serviceName = (module: Listed) => module.translations?.[locale] ?? module.name ?? module.id;
+  const [filter, setFilter] = useState("");
   const [modules, setModules] = useState<Listed[]>();
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState<string>();
@@ -133,25 +136,33 @@ export function Overview() {
       setBusy(undefined);
     }
   }
+  const words = filter.trim().toLocaleLowerCase(locale);
+  const matches = modules?.filter(module => serviceName(module).toLocaleLowerCase(locale).includes(words));
   const order = { running: 0, not_loaded: 1, planned: 2 };
   return <>
     <h1>{entryName({ ...overview, messages: "admin" })}</h1>
     <p className="ad-lead">{t("admin.overview.lead")}</p>
     {failure && <p className="ad-message" role="alert">{failure}</p>}
     {!failure && !modules && <p className="ad-message" role="status">{t("admin.loading")}</p>}
-    {modules && <div className="ad-scroll"><table className="ad-table ad-overview-table">
+    {modules && <div className="ad-filter-input">
+      <Search size={20}/>
+      <TextField type="search" aria-label={t("admin.overview.filter")} placeholder={t("admin.overview.filter")}
+        value={filter} onChange={event => setFilter(event.target.value)}/>
+    </div>}
+    {matches?.length === 0 && <p className="ad-message" role="status">{t("admin.overview.empty")}</p>}
+    {matches && matches.length > 0 && <div className="ad-scroll"><table className="ad-table ad-records ad-overview-table">
       <thead><tr><th>{t("admin.overview.service")}</th><th>{t("admin.overview.status")}</th><th>{t("admin.overview.organization")}</th><th>{t("admin.overview.version")}</th></tr></thead>
       <tbody>
-        {[...modules].sort((left, right) => order[left.state] - order[right.state] || serviceName(left).localeCompare(serviceName(right), locale)).map((module) =>
+        {matches.sort((left, right) => order[left.state] - order[right.state] || serviceName(left).localeCompare(serviceName(right), locale)).map((module) =>
           <tr key={module.id} className={module.state === "planned" ? "planned" : undefined}>
-            <td>{serviceName(module)}</td>
-            <td><span className={`ad-status ${module.state}`}>{t(`admin.status.${module.state}`)}</span></td>
+            <td className="ad-record-title">{serviceName(module)}</td>
+            <td className="ad-record-status"><span className={`ad-status ${module.state}`}>{t(`admin.status.${module.state}`)}</span></td>
             <td>{module.state === "running" && <label className="ad-switch" title={module.essential ? t("admin.overview.essential") : undefined}>
               <input type="checkbox" role="switch" aria-label={t("admin.overview.turn", { service: serviceName(module) })}
                 checked={module.on !== false} disabled={module.essential || busy !== undefined} onChange={(event) => void turn(module, event.target.checked)}/>
               <span>{module.on === false ? t("admin.overview.offForEveryone") : t("admin.overview.onForEveryone")}</span>
             </label>}</td>
-            <td>{module.state === "planned" ? "" : module.version}</td>
+            <td data-label={t("admin.overview.version")}>{module.state === "planned" ? "" : module.version}</td>
           </tr>)}
       </tbody>
     </table></div>}

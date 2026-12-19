@@ -1,5 +1,17 @@
 // Sites's messages in English, their source (ICU MessageFormat).
 export default {
+  "sites.dashboard.create": "Create and link a sample sheet",
+  "sites.dashboard.retry": "Retry linking the created sheet",
+  "sites.dashboard.growth": "Choose a day (YYYY-MM-DD), channel, visits and activations. Use nonnegative numbers. The dashboard totals rows by day.",
+  "sites.dashboard.revenue": "Choose a month (YYYY-MM), channel, sales and refunds. Use nonnegative amounts in USD. Monthly net revenue is sales less refunds.",
+  "sites.dashboard.day": "Day",
+  "sites.dashboard.month": "Month",
+  "sites.dashboard.channel": "Channel",
+  "sites.dashboard.visits": "Visits",
+  "sites.dashboard.activations": "Activations",
+  "sites.dashboard.sales": "Sales",
+  "sites.dashboard.refunds": "Refunds",
+  "sites.dashboard.column": "Select a column",
   "sites.buildWithAi": "Build with AI",
   "sites.buildPrompt": "Help me build a website. Ask about my audience, goals and pages first, then create a draft for me to preview before publishing.",
   "sites.accept": "Accept",

@@ -87,7 +87,8 @@ export interface TaskRepository {
   addDeliveries?(queue: string, records: readonly TaskRecord[]): Promise<{ total: number; largest: number; inserted: number } | undefined>;
   /** Requeue only failed keys while holding the same queue and admission locks as the page insert. */
   retryFailedKeys?(queue: string, workspace: string, kind: string, keys: string[], at: number): Promise<number>;
-  get(id: string): Promise<TaskRecord | undefined>;
+  /** A lookup inside a queue transaction must only reach that queue. */
+  get(id: string, queue?: string): Promise<TaskRecord | undefined>;
   byKey(workspace: string, kind: string, key: string): Promise<TaskRecord | undefined>;
   /** Newest first. */
   list(filter: TaskFilter): Promise<TaskRecord[]>;

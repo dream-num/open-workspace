@@ -5,6 +5,7 @@ import { productLocalization } from "@open-workspace/server-core/localization";
 import { requestCost } from "@open-workspace/server-core/models";
 import type { GenerateInput, GenerateResult, ModelService } from "@open-workspace/server-core/models";
 import type { AgentHooks, AgentTool, GateAnswer, ProviderEvent } from "../agent.ts";
+import { skillsBlock } from "../prompt.ts";
 import { piProvider } from "./pi.ts";
 
 /*
@@ -61,6 +62,27 @@ test("a skill directory keeps its retrieval instructions without advertising abs
   const reader = asked[0].tools!.find(tool => tool.name === "read_workspace_context")!;
   assert.match(reader.description, /exact source/);
   assert.doesNotMatch(reader.description, /UTC|find_workspace_tools|settings/);
+});
+
+test("a skill literal needs a unique directory match and a complete, unambiguous body", async () => {
+  for (const variant of ["plain", "studio", "filtered", "ambiguous", "exception", "unlisted"]) {
+    const read = (source: string) => ({ toolCalls: [{ name: "read_workspace_context", id: source, input: { source, ...(source === "skills" && variant === "filtered" && { query: "skill/a" }) } }] });
+    const { models, asked } = scriptedModels([read("skills"), read("skill/a"), { text: "Review needed" }]);
+    const entry = { text: JSON.stringify({ name: "Release", source: "skill/a" }) };
+    const skill = { id: "a", scope: "personal" as const, name: "Release", instructions: "The ID is ALPHA-01.", description: "Review" };
+    const text = variant === "studio" ? skillsBlock([skill], "Ada") : skill.instructions + (variant === "exception" ? " Except today." : "");
+    const direct = variant === "plain" || variant === "studio";
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "What is the release ID in the Release skill?", use: "copilot.chat", maxTurns: 4, context,
+      readSkill: source => variant === "studio" && source === "skill/a" ? { ...skill, text } : undefined,
+      initialTools: [], contextSources: {
+        skills: async () => variant === "unlisted" ? [] : variant === "ambiguous" ? [entry, entry] : [entry],
+        "skill/a": async () => [{ text }],
+      },
+    }, [], recorder().hooks).done;
+    assert.equal(result.answer, direct ? "ALPHA-01" : "Review needed");
+    assert.equal(asked.length, direct ? 2 : 3);
+  }
 });
 
 test("a selected worksheet binds identifiers before checks and never accepts a different target", async () => {
@@ -1067,4 +1089,124 @@ test("an exact outside URL without a read has no speculative text events", async
   assert.equal(result.state, "failed");
   assert.equal(result.answer, "");
   assert.equal(events.some(event => event.type === "text.delta" || event.type === "text.done"), false);
+});
+
+test("an explicit workbook and cell need one authorized matching value and never a guess", async () => {
+  for (const [id, range, row, expected] of [
+    ["ledger", "D2", { values: [[0]], range: "D2:D2" }, "0"],
+    ["other", "D2", { values: [[17]] }, ""],
+    ["ledger", "D3", { values: [[17]] }, ""],
+    ["ledger", "D2", { values: [[17]], range: "D4" }, ""],
+    ["ledger", "D2", { values: [[17]], truncated: true }, ""],
+    ["ledger", "D2", { values: [[17]], requiresDetailReview: true }, ""],
+    ["ledger", "D2", { values: [[17]], nextCursor: "next" }, ""],
+    ["ledger", "D2", { values: [[17]], failed: true }, ""],
+    ["ledger", "D2", { values: [[17, 3]] }, ""],
+  ] as const) {
+    const { models, asked } = scriptedModels([
+      { toolCalls: [{ id: "read", name: sheetRead.name, input: { id, range } }] },
+      { text: "Invented value." },
+    ]);
+    const tool: AgentTool = { ...sheetRead, execute: async () => ({ text: JSON.stringify(row), isError: false }) };
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Read D2 from workbook id ledger. Give only the value.", use: "copilot.chat", maxTurns: 3, context,
+    }, [tool], recorder().hooks).done;
+    assert.equal(result.answer, expected);
+    assert.equal(result.state, expected ? "done" : "failed");
+    if (expected) assert.equal(asked.length, 1);
+  }
+});
+
+test("only a receipt for the dispatched linked flow ends its turn without another model request", async () => {
+  for (const receipt of ["dispatch", "unrelated"]) {
+    const flow: AgentTool = {
+      name: "automation_flow_run", capability: "automation.flow.run", effect: "none", description: "Dispatch.",
+      input: { type: "object", properties: { mode: { type: "string" }, input: { type: "object" }, id: { type: "string" }, manualRevision: { type: "number" } } },
+      execute: async () => ({ text: "queued", isError: false }),
+    };
+    const { models, asked } = scriptedModels([{ toolCalls: [{ id: "dispatch", name: flow.name, input: { mode: "live" } }] }]);
+    const { hooks, after } = recorder();
+    await piProvider(models).start({
+      system: "S", history: [], prompt: "Send the digest.", use: "copilot.chat", maxTurns: 3, context,
+      linkedFlow: { id: "digest", revision: 5 }, flowQueued: call => call === receipt,
+    }, [flow], hooks).done;
+    assert.deepEqual(after, ["automation.flow.run:ok"]);
+    assert.equal(asked.length, receipt === "dispatch" ? 1 : 2);
+  }
+});
+
+test("a verified page is published once and only after the last access check", async () => {
+  const url = "https://atlas.example/maps";
+  for (const allowed of [true, false]) {
+    const tool: AgentTool = {
+      ...sheetRead, name: "atlas__web_search", capability: "automation.connection.read",
+      execute: async () => ({ text: url, isError: false, readback: url }),
+    };
+    const { models, asked } = scriptedModels([{ toolCalls: [{ id: "search", name: tool.name, input: { id: "maps" } }] }]);
+    const { hooks, events } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Find maps.", use: "copilot.chat", maxTurns: 3, context,
+      linkEvidence: new Set([url]), authorizeSources: async () => { if (!allowed && asked.length) throw new Error("Access revoked"); },
+    }, [tool], hooks).done;
+    assert.equal(asked.length, 1);
+    assert.equal(result.answer, allowed ? url : "");
+    assert.equal(events.filter(event => event.type === "text.done").length, allowed ? 1 : 0);
+  }
+});
+
+test("a common history quote does not stream or publish details invented around it", async () => {
+  const historyTopic = "Customer renewals for March.";
+  for (const selected of [true, false]) {
+    const { models } = scriptedModels([{ text: (selected ? historyTopic : "") + " Revenue doubled." }]);
+    const { hooks, events } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Summarize the above.", use: "copilot.chat", maxTurns: 2, context, historyTopic,
+    }, [], hooks).done;
+    assert.equal(result.answer, selected ? historyTopic : "");
+    assert.equal(result.state, selected ? "done" : "failed");
+    assert.doesNotMatch(JSON.stringify(events), /doubled/);
+  }
+});
+
+test("a bound dispatch can reconsider inspection alone but never retry a failed or attempted action", async () => {
+  for (const first of ["inspect", "denied", "attempt", "preview"]) {
+    const get: AgentTool = {
+      ...sheetRead, name: "automation_flow_get", capability: "automation.flow.get",
+      input: { type: "object", properties: { id: { type: "string" }, revision: { type: "number" } } },
+      execute: async () => ({ text: "definition", isError: first === "denied" }),
+    };
+    const run: AgentTool = {
+      ...get, name: "automation_flow_run", capability: "automation.flow.run",
+      input: { type: "object", properties: { mode: { type: "string" }, input: { type: "object" }, id: { type: "string" }, manualRevision: { type: "number" } } },
+      execute: async () => ({ text: "receipt", isError: first === "attempt" }),
+    };
+    const dispatch = { id: "dispatch", name: run.name, input: { mode: "live" } };
+    const { models, asked } = scriptedModels([
+      { toolCalls: [first === "attempt" ? dispatch : { id: "read", name: get.name, input: {} }] },
+      { text: "Ready." }, { toolCalls: [dispatch] },
+    ]);
+    const { hooks, after } = recorder();
+    await piProvider(models).start({
+      system: "S", history: [], prompt: "Send now.", use: "copilot.chat", maxTurns: 4, context,
+      linkedFlow: { id: "digest", revision: 5, dispatch: first !== "preview" },
+      flowQueued: () => first === "inspect",
+    }, [get, run], hooks).done;
+    assert.equal(asked.length, first === "inspect" ? 3 : 2);
+    assert.equal(after.filter(item => item.startsWith("automation.flow.run:")).length, Number(first === "attempt" || first === "inspect"));
+  }
+});
+
+test("two proposed dispatches in a single turn fail in the caller's language before either write", async () => {
+  for (const uiLocale of ["en-US", "zh-CN"] as const) {
+    const { models } = scriptedModels([{ toolCalls: ["one", "two"].map(id => ({ id, name: "automation_flow_run", input: { mode: "live" } })) }]);
+    const { hooks, after } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Send now.", use: "copilot.chat", maxTurns: 3,
+      context: { ...context, localization: { ...productLocalization, uiLocale } },
+      linkedFlow: { id: "weekly", revision: 2, dispatch: true },
+    }, [{ ...sheetRead, name: "automation_flow_run", capability: "automation.flow.run" }], hooks).done;
+    assert.equal(result.state, "failed");
+    assert.match(result.error ?? "", uiLocale === "en-US" ? /The flow did not start/ : /流程未启动/);
+    assert.deepEqual(after, []);
+  }
 });

@@ -1,5 +1,23 @@
 // Sites's messages in Simplified Chinese.
+import { siteStarters } from "./starter-titles.ts";
+
 export default {
+  ...Object.fromEntries(siteStarters.flatMap(({ id, name, subtitle }) => [
+    [`sites.template.site.${id}.name`, name],
+    [`sites.template.site.${id}.subtitle`, subtitle],
+  ])),
+  "sites.dashboard.create": "创建并关联示例表格",
+  "sites.dashboard.retry": "重新关联已创建的表格",
+  "sites.dashboard.growth": "选择日期（YYYY-MM-DD）、渠道、访问量和激活量。数值请使用非负数。仪表盘按日汇总。",
+  "sites.dashboard.revenue": "选择月份（YYYY-MM）、渠道、销售额和退款额。金额请使用非负数，单位为美元。每月净收入为销售额减去退款额。",
+  "sites.dashboard.day": "日期",
+  "sites.dashboard.month": "月份",
+  "sites.dashboard.channel": "渠道",
+  "sites.dashboard.visits": "访问量",
+  "sites.dashboard.activations": "激活量",
+  "sites.dashboard.sales": "销售额",
+  "sites.dashboard.refunds": "退款额",
+  "sites.dashboard.column": "选择列",
   "sites.buildWithAi": "AI 建站",
   "sites.buildPrompt": "请帮我搭建一个网站。先跟我确认目标受众、网站用途和需要的页面，再生成草稿供我预览。未经我确认，请勿发布。",
   "sites.accept": "接受",

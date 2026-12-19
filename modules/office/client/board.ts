@@ -241,8 +241,11 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     }
     const loaded = together && await together.loadUnit(univer, "board", file.id, !options.view) ? api.getBoard(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this whiteboard.");
-    const initial = data ? rebindSnapshotUnitId(data as Data, file.id) : getBoardsEmptySnapshot(file.id, file.name);
-    const board = loaded || api.createBoard({ ...initial, id: file.id, name: file.name });
+    const initial = getBoardsEmptySnapshot(file.id, file.name);
+    if (!together && !data && file.templateId) {
+      await (await import("./board-starters")).populateBoard(initial, file.templateId);
+    }
+    const board = loaded || api.createBoard({ ...(data ? rebindSnapshotUnitId(data as Data, file.id) : initial), id: file.id, name: file.name });
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),

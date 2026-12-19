@@ -73,7 +73,10 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     if (together) await together.prepare(univer, univerAPI, "sheet", options, file, container);
     const loaded = together && await together.loadUnit(univer, "sheet", file.id, !options.view) ? univerAPI.getWorkbook(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this spreadsheet.");
-    const initial = data ? rebindSnapshotUnitId(data as IWorkbookData, file.id) : undefined;
+    const template = !together && !data ? localTemplate(file.templateId, locale) : undefined;
+    const starter = template?.kind === "sheet" && !template.rows
+      ? (await import("./sheet-starters")).sheetStarter(template.id) : undefined;
+    const initial = data ? rebindSnapshotUnitId(data as IWorkbookData, file.id) : starter?.initial;
     const workbook = loaded || univerAPI.createWorkbook({ ...initial, id: file.id, name: file.name });
     const model = univer.__getInjector().get(IUniverInstanceService).getUnit<WorkbookModel>(file.id);
     // Register =AI(prompt, [range]) so formulas parse without #NAME? and direct the person to evaluate via the Sheets assistant (BP28; SAI-001).
@@ -99,10 +102,14 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     const first = loaded?.getSheets().find((each) => !each.isSheetHidden());
     if (first) loaded!.setActiveSheet(first);
     const sheet = workbook.getActiveSheet();
-    const template = localTemplate(file.templateId, locale);
+    if (starter) {
+      // A chart built before the first formula pass can omit a calculated series.
+      await univerAPI.getFormula().onCalculationResultApplied();
+      await starter.draw(sheet, univerAPI.Enum.ChartTypeString);
+    }
     const rows = template?.rows;
     // A template fills a new file once. A collaborated one starts with it on the server (Editor.tsx).
-    if (!together && !data && template && rows?.length) {
+    if (template && rows?.length) {
       sheet.getRange(0, 0, rows.length, rows[0].length).setValues(rows);
       sheet.getRange(0, 0, 1, rows[0].length).setBackground(templateStyles[template.style].accent).setFontColor("#ffffff").setFontWeight("bold");
       for (let column = 0; column < rows[0].length; column++) sheet.setColumnWidth(column, 134);

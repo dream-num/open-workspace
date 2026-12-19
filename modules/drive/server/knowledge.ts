@@ -64,7 +64,7 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
     },
     directOriginal(event) {
       const { id } = event.data as { id?: string };
-      if (event.type === "files.file.saved" && id) return fileRef(event.workspace, id);
+      if (id && (event.type === "files.file.saved" || sources.projectionEvents?.().includes(event.type))) return fileRef(event.workspace, id);
     },
     async affected(event) {
       const { workspace } = event;

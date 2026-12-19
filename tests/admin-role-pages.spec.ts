@@ -50,11 +50,18 @@ test("a member given an admin role finds the pages the role reaches, and no othe
       has: ["identity.authentication", "identity.sso", "console.alerts", "console.audit", "console.roles", "security.apps"],
       not: ["organization.users", "chat.settings", "console.brand"],
     },
-    services: { has: ["console.apps", "chat.settings", "mail.settings", "models.ai", "console.brand"], not: ["organization.users", "console.roles", "identity.authentication"] },
+    services: { has: ["console.apps", "chat.settings", "mail.settings", "models.ai", "copilot.agents", "console.brand"], not: ["organization.users", "console.roles", "identity.authentication"] },
     audit_reader: { has: ["console.audit", "console.reports", "console.access"], not: ["organization.users", "console.roles", "chat.settings"] },
   };
 
+  // The Workspace Agent page is only offered when the organization has a model.
+  const connection = await call<{ id: string }>(hedy, "models.connection.create", {
+    preset: "self-hosted", name: "Role pages stand-in", address: "http://127.0.0.1:1/v1", models: ["stub-chat"], private: true,
+  });
   try {
+    await visit(hedy, "#/admin/p/copilot.agents");
+    await expect(hedy.getByRole("heading", { name: "Organization agents" })).toBeVisible();
+
     for (const [role, { has, not }] of Object.entries(expected)) {
       const holder = await memberWithRole(browser, hedy, role);
       const { page } = holder;
@@ -69,6 +76,9 @@ test("a member given an admin role finds the pages the role reaches, and no othe
         await expect(page.locator(".ad-main h1").first()).toBeVisible();
         await page.waitForTimeout(400);
         await expect(page.locator(".ad-main [role=alert]")).toHaveCount(0);
+        if (role === "services" && href === "#/admin/p/copilot.agents") {
+          await expect(page.getByRole("heading", { name: "Organization agents" })).toHaveCount(0);
+        }
       });
 
       await visit(page, `#/admin/p/${not[0]}`);
@@ -122,6 +132,7 @@ test("a member given an admin role finds the pages the role reaches, and no othe
       await holder.context.close();
     }
   } finally {
+    await call(hedy, "models.connection.remove", { id: connection.id });
     await closeAccounts(pages);
   }
 });

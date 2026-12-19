@@ -374,7 +374,7 @@ export const officeBrandingEvents = {
 
 /* ---- DOCM-004: Organization template gallery ---- */
 
-export const ORG_TEMPLATE_KINDS = ["doc", "smartdoc", "sheet", "slide"] as const;
+export const ORG_TEMPLATE_KINDS = ["doc", "smartdoc", "sheet", "slide", "base", "board", "pdf", "site"] as const;
 export type OrgTemplateKind = (typeof ORG_TEMPLATE_KINDS)[number];
 
 export const isOrgTemplateKind = (value: string): value is OrgTemplateKind =>
@@ -382,12 +382,49 @@ export const isOrgTemplateKind = (value: string): value is OrgTemplateKind =>
 
 export type OrgTemplateStatus = "published" | "archived";
 
+export const TEMPLATE_SCOPES = ["deployment", "organization", "department"] as const;
+export type TemplateScope = (typeof TEMPLATE_SCOPES)[number];
+
+/** The owner and editor are fixed. Renaming a type leaves the ids of all its templates intact. */
+export interface LibraryType {
+  id: string;
+  kind: OrgTemplateKind;
+  name: string;
+  scope: TemplateScope;
+  departmentId?: string;
+  position: number;
+  archived: boolean;
+  version: number;
+}
+
+/** The management page only sees targets where the caller can maintain templates. */
+export interface LibraryManagement {
+  deployment: boolean;
+  organization: boolean;
+  departments: { id: string; name: string }[];
+  types: LibraryType[];
+}
+
+/** Removing a built-in only hides its gallery entry for this audience. */
+export type HiddenStarter = Pick<LibraryType, "kind" | "id" | "scope" | "departmentId">;
+
+export interface TemplateCover {
+  state: "queued" | "ready" | "unavailable" | "failed";
+  image?: string;
+  crop?: string;
+}
+
 export interface OrgTemplateSummary {
   id: string;
   kind: OrgTemplateKind;
   title: string;
   description: string;
   category: string;
+  /** Existing organization entries retain their free-form category. Typed entries resolve the current name. */
+  typeId?: string;
+  scope?: TemplateScope;
+  departmentId?: string;
+  departmentName?: string;
   sourceFileId?: string;
   preview: string;
   status: OrgTemplateStatus;
@@ -399,6 +436,40 @@ export interface OrgTemplateSummary {
 }
 
 export const officeTemplateEvents = {
+  visibility: {
+    type: "office.template.visibility.changed",
+    version: 1,
+    resource: "office.template",
+    description: "An administrator removed or restored a built-in gallery entry for an audience.",
+    data: {
+      type: "object", required: ["id", "kind", "scope", "hidden"],
+      properties: {
+        id: { type: "string", description: "The starter id." },
+        kind: { enum: [...ORG_TEMPLATE_KINDS], description: "The starter editor." },
+        scope: { enum: [...TEMPLATE_SCOPES], description: "The affected audience." },
+        departmentId: { type: "string", description: "The affected department, when applicable." },
+        hidden: { type: "boolean", description: "Whether the entry is removed for this audience." },
+      },
+    },
+  },
+  typeChanged: {
+    type: "office.template.type.changed",
+    version: 1,
+    resource: "office.template",
+    description: "A template type was created, renamed, reordered, retired or restored.",
+    data: {
+      type: "object",
+      required: ["id", "scope", "kind", "action", "version"],
+      properties: {
+        id: { type: "string", description: "The template type id." },
+        scope: { enum: [...TEMPLATE_SCOPES], description: "The publication scope." },
+        departmentId: { type: "string", description: "The target department when scoped to one." },
+        kind: { enum: [...ORG_TEMPLATE_KINDS], description: "The editor of entries of this type." },
+        action: { enum: ["created", "updated", "retired", "restored"], description: "What happened to the template type." },
+        version: { type: "integer", description: "The template type version." },
+      },
+    },
+  },
   changed: {
     type: "office.template.org.changed",
     version: 1,

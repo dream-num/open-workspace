@@ -245,17 +245,17 @@ function ConnectorList({ returning }: { returning: string | null }) {
 
     <h2 id="cn-waiting">{t("flows.connectors.waitingTitle")}</h2>
     {!waiting.length ? <p className="ad-message">{t("flows.connectors.noneWaiting")}</p>
-      : <table className="ad-table fl-conn-table" aria-labelledby="cn-waiting">
+      : <table className="ad-table fl-conn-table ad-records" aria-labelledby="cn-waiting">
         <thead><tr><th>{t("flows.connectors.connector")}</th><th>{t("flows.connectors.tool")}</th><th>{t("flows.connectors.why")}</th><th>{t("flows.connectors.saysNow")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th></tr></thead>
         <tbody>{waiting.map(({ connector, operation }) => {
           const ackKey = `${connector.id}:${operation.name}:${operation.seenAt}`;
           const flagged = Boolean(operation.injectionScan?.flagged);
           const isAcked = Boolean(acknowledged[ackKey]);
           return <tr key={`${connector.id}:${operation.name}`}>
-            <td>{connector.name}</td>
-            <td><code className="ad-code">{operation.name}</code><span className="fl-conn-sub">{t(operation.reads ? "flows.connectors.reads" : "flows.connectors.writes")}</span></td>
-            <td>{t(operation.state === "new" ? "flows.connectors.added" : "flows.connectors.changed")}</td>
-            <td>
+            <td className="ad-record-title">{connector.name}</td>
+            <td data-label={t("flows.connectors.tool")}><code className="ad-code">{operation.name}</code><span className="fl-conn-sub">{t(operation.reads ? "flows.connectors.reads" : "flows.connectors.writes")}</span></td>
+            <td data-label={t("flows.connectors.why")}>{t(operation.state === "new" ? "flows.connectors.added" : "flows.connectors.changed")}</td>
+            <td data-label={t("flows.connectors.saysNow")}>
               <ToolReviewDetails
                 operation={operation}
                 acknowledged={isAcked}
@@ -270,13 +270,13 @@ function ConnectorList({ returning }: { returning: string | null }) {
 
     <h2 id="cn-added">{t("flows.connectors.addedTitle")}</h2>
     {!added.length ? <p className="ad-message">{t("flows.connectors.noneAdded")}</p>
-      : <table className="ad-table fl-conn-table" aria-labelledby="cn-added">
+      : <table className="ad-table fl-conn-table ad-records" aria-labelledby="cn-added">
         <thead><tr><th>{t("flows.mine.name")}</th><th>{t("flows.admin.owner")}</th><th>{t("flows.connections.operations")}</th><th>{t("flows.admin.status")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th></tr></thead>
         <tbody>{added.map((connector) => <tr key={connector.id} className={connector.enabled ? undefined : "fl-conn-off"}>
-          <td><strong>{connector.name}</strong><span className="fl-conn-sub">{connector.address}</span></td>
-          <td>{connector.addedBy?.name}</td>
-          <td>{connector.operations.filter((operation) => operation.state === "allowed").map((operation) => <code key={operation.name} className="ad-code fl-conn-operation">{operation.name}</code>)}</td>
-          <td>{connector.enabled ? t("flows.connections.working") : t("flows.editor.off")}</td>
+          <td className="ad-record-title"><strong>{connector.name}</strong><span className="fl-conn-sub">{connector.address}</span></td>
+          <td data-label={t("flows.admin.owner")}>{connector.addedBy?.name}</td>
+          <td data-label={t("flows.connections.operations")}>{connector.operations.filter((operation) => operation.state === "allowed").map((operation) => <code key={operation.name} className="ad-code fl-conn-operation">{operation.name}</code>)}</td>
+          <td data-label={t("flows.admin.status")}>{connector.enabled ? t("flows.connections.working") : t("flows.editor.off")}</td>
           <td className="fl-conn-actions"><button type="button" className="ad-button fl-conn-icon-button" aria-label={t(connector.enabled ? "flows.connectors.turnOffNamed" : "flows.connectors.turnOnNamed", { name: connector.name })}
             onClick={() => void turn(connector, !connector.enabled)}>{t(connector.enabled ? "flows.connectors.turnOff" : "flows.connectors.turnOn")}</button></td>
         </tr>)}</tbody>
@@ -337,7 +337,7 @@ function ConnectorList({ returning }: { returning: string | null }) {
         <p className="ad-lead">{t("flows.connectors.usageLead", { month: usage.value.month, min: String(usage.value.minimumGroupSize) })}</p>
         {!usage.value.connections.length
           ? <p className="ad-message">{t("flows.connectors.usageNone")}</p>
-          : <table className="ad-table fl-conn-table" aria-labelledby="cn-usage">
+          : <table className="ad-table fl-conn-table ad-records" aria-labelledby="cn-usage">
             <thead>
               <tr>
                 <th>{t("flows.connectors.connector")}</th>
@@ -349,10 +349,10 @@ function ConnectorList({ returning }: { returning: string | null }) {
             <tbody>
               {usage.value.connections.map((entry) => (
                 <tr key={entry.connectionId}>
-                  <td><strong>{entry.connectionName}</strong></td>
-                  <td>{entry.totalSuppressed || entry.totalCalls === undefined ? t("flows.connectors.suppressed") : entry.totalCalls}</td>
-                  <td>{entry.monthlyCallLimit ?? t("flows.connectors.noCap")}</td>
-                  <td>
+                  <td className="ad-record-title"><strong>{entry.connectionName}</strong></td>
+                  <td data-label={t("flows.connectors.usageTotal")}>{entry.totalSuppressed || entry.totalCalls === undefined ? t("flows.connectors.suppressed") : entry.totalCalls}</td>
+                  <td data-label={t("flows.connectors.usageCap")}>{entry.monthlyCallLimit ?? t("flows.connectors.noCap")}</td>
+                  <td data-label={t("flows.connectors.usageByDept")}>
                     {!entry.departments.length
                       ? t("flows.connectors.usageZero")
                       : entry.departments.map((dept) => (
@@ -608,10 +608,10 @@ function ConnectionsDialog({ connector, onClose }: { connector: ConnectorView; o
     {problem && <p className="error" role="alert">{problem}</p>}
     <p>{t("flows.connectors.audienceNote")}</p>
     {listed.error ? <p role="alert">{errorText(listed.error)}</p> : !listed.value ? <p role="status">{t("flows.loading")}</p> : !listed.value.length ? <p>{t("flows.connectors.nobodyConnected")}</p>
-      : <table className="ad-table fl-conn-table" aria-label={t("flows.connectors.peopleTitle", { name: connector.name })}>
+      : <table className="ad-table fl-conn-table ad-records" aria-label={t("flows.connectors.peopleTitle", { name: connector.name })}>
         <tbody>{listed.value.map((connection) => <tr key={connection.id}>
-          <td>{connection.kind === "personal" ? connection.person?.name : organizationName(connection)}<span className="fl-conn-sub">{connection.kind === "personal" ? t("flows.connectors.personal") : t("flows.connectors.organization")}{connection.account ? ` · ${connection.account}` : ""}</span></td>
-          <td>{t(`flows.connectors.state.${connection.state}`)}
+          <td className="ad-record-title">{connection.kind === "personal" ? connection.person?.name : organizationName(connection)}<span className="fl-conn-sub">{connection.kind === "personal" ? t("flows.connectors.personal") : t("flows.connectors.organization")}{connection.account ? ` · ${connection.account}` : ""}</span></td>
+          <td data-label={t("flows.connectors.state")}>{t(`flows.connectors.state.${connection.state}`)}
             {connection.reason && <span className="fl-conn-sub">{connection.reason}</span>}
             {connection.users && <span className="fl-conn-sub">{connection.users.everyone ? t("flows.connections.everyone")
               : t("flows.connectors.accessCounts", { people: String(connection.users.people.length), groups: String(connection.users.groups.length), flows: String(connection.users.flows.length) })}</span>}

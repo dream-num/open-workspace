@@ -24,6 +24,7 @@ test("Office and cross-app targets match their input contracts, with translated 
   }
   assert.equal(driveTarget("office.doc.read", "id"), "document");
   assert.equal(driveTarget("office.tool.result", "id"), undefined);
+  assert.equal(driveTarget("office.template.org.cover", "id"), undefined);
   assert.equal(driveTarget("office.template.org.use", "id"), undefined);
   assert.equal(driveTarget("drive.approval.decide", "id"), undefined);
   assert.equal(driveTarget("mail.message.search", "folder"), undefined);

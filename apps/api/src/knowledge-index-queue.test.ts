@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { fileRef } from "@open-workspace/core/files";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -68,6 +70,58 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": live inde
   assert.ok(metrics.includes(`workspace_module_measure{module="knowledge",measure="index_jobs"} ${completed.length}\n`));
   assert.ok(metrics.includes(`workspace_module_measure{module="knowledge",measure="index_queue_ms"} ${queued}\n`));
   assert.match(metrics, /workspace_module_measure\{module="knowledge",measure="search_calls"\} 1\b/);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a retryable outage outlasting the index budget recovers from the current source", async t => {
+  let tasks!: Tasks, clock = Date.now(), unavailable = true;
+  const type = "indexfixture.document";
+  const probe: ServerModule = {
+    manifest: { id: "indexfixture", version: "1.0.0", platform: 1, testing: true, requires: [TASKS, PASSAGE_SOURCES] },
+    start(_host, services) {
+      tasks = services.get(TASKS);
+      services.get(PASSAGE_SOURCES).register(type, {
+        module: "indexfixture", events: [], existing: async () => ({ resources: [] }), affected: async () => [],
+        async read(resource) {
+          if (resource.id === "permanent") throw new WorkspaceError("forbidden", "Access was withdrawn.");
+          if (unavailable) throw new WorkspaceError("unavailable", "Waiting for upgraded readers.", { retryable: true, retryAfter: 30 });
+          return { resource, revision: "2", updatedAt: clock, places: [],
+            passages: [{ key: "body", anchor: { kind: "file" }, language: "en", text: "Recoveredword" }] };
+        },
+        readableRevisions: async (_context, resources) => resources.map(() => "2"),
+      });
+      return {};
+    },
+  };
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const site = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,knowledge,indexfixture",
+    WORKSPACE_WORKER: "off", ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) },
+  [...installed, probe], { taskClock: () => clock }).catch(async error => { await pg?.stop(); throw error; });
+  if (pg) t.after(pg.stop);
+  const reader = await site.person("ada", "member");
+  await site.server.app.ready();
+  const enqueue = (id: string) => tasks.enqueue("knowledge.resource.index", { workspace: "default", type, id },
+    { workspace: "default", actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: id },
+    { idempotencyKey: id, priority: "interactive" });
+  const job = await enqueue("recover");
+  for (let i = 1; i <= 6; i++) {
+    await tasks.tick();
+    await tasks.idle();
+    const waiting = await tasks.get(job.id);
+    assert.equal(waiting?.state, "waiting");
+    assert.equal(waiting?.runAfter, clock + 30_000);
+    clock += 30_000;
+  }
+  unavailable = false;
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal((await tasks.get(job.id))?.state, "done");
+  const result = await site.capability("knowledge.search", { query: "Recoveredword", type, ranking: "keyword" }, reader);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.passages[0]?.resource.id, "recover");
+  const denied = await enqueue("permanent");
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal((await tasks.get(denied.id))?.state, "failed");
 });
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an upgrade withdraws legacy passages and rebuilds an unchanged sheet once", async t => {

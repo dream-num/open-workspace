@@ -861,6 +861,8 @@ export interface KnowledgeAnswer {
   answer?: string;
   /** The passages the answer was built from, each at its source. */
   sources: KnowledgePassage[];
+  /** Installed products that could not be searched for this answer. Retry to include them. */
+  unavailableModules?: string[];
   /** True when currently readable sources assert conflicting values for a relevant fact over overlapping valid time. */
   inConflict?: boolean;
   /** Readable conflicting facts with their respective sources when `inConflict` is true. */
@@ -1096,6 +1098,7 @@ export const knowledgeGraphCapabilities = {
       limit: { type: "integer", minimum: 1, maximum: 20, description: "The most passages handed to the model. Default 8." } }, ["question"]),
     output: object({
       found: { type: "boolean" }, answer: { type: "string" }, sources: { type: "array", items: knowledgePassageSchema },
+      unavailableModules: { type: "array", items: nonempty },
       inConflict: { type: "boolean" }, conflictingFacts: { type: "array", items: bitemporalFactSchema },
       missingHistoricalVersions: { type: "array", items: missingHistoricalVersionSchema },
       asOf: offset, knownAt: offset,

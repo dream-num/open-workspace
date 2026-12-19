@@ -1,4 +1,5 @@
 import type { DocumentLocaleRecord, OfficeRepository } from "@open-workspace/office-server/repository";
+import { deploymentTemplates, hiddenStarter, type HiddenStarterRow, templateTypeFromRow, templateTypeValues, type LibraryTypeRow } from "../schema/document-management.ts";
 import { orgTemplateColumns, orgTemplateEntryColumns, orgTemplateEntryFromRow, orgTemplateFromRow, orgTemplateValues, type OrgTemplateRow } from "../schema/document-management.ts";
 import {
   aiProvenanceRow, aiProvenanceValues, exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
@@ -35,11 +36,18 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING`);
   const provenanceById = sql("SELECT * FROM office_ai_provenance WHERE workspace_id = ? AND id = ?");
   const listProvenance = sql("SELECT * FROM office_ai_provenance WHERE workspace_id = ? AND file_id = ? ORDER BY created_at DESC, id DESC LIMIT ?");
-  const orgTemplateById = sql("SELECT * FROM office_org_templates WHERE workspace_id = ? AND id = ?");
-  const createOrgTemplate = sql(`INSERT INTO office_org_templates (${orgTemplateColumns.join(", ")}) VALUES (${orgTemplateColumns.map(() => "?").join(", ")})`);
-  const updateOrgTemplate = sql(`UPDATE office_org_templates SET title = ?, description = ?, category = ?, status = ?, version = ?, updated_at = ?, updated_by = ?
+  const templateTypes = sql("SELECT * FROM office_template_types WHERE workspace_id = ? OR scope = 'deployment'");
+  const createType = sql(`INSERT INTO office_template_types (id, workspace_id, kind, name, scope, department_id, position, archived, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const updateType = sql(`UPDATE office_template_types SET name = ?, position = ?, archived = ?, version = ?
     WHERE workspace_id = ? AND id = ? AND version = ?`);
-  const deleteOrgTemplate = sql("DELETE FROM office_org_templates WHERE workspace_id = ? AND id = ?");
+  const orgTemplateById = sql("SELECT * FROM office_org_templates WHERE workspace_id = ? AND id = ?");
+  const sharedById = sql(`SELECT * FROM office_org_templates WHERE (workspace_id = ? OR ${deploymentTemplates}) AND id = ?`);
+  const createOrgTemplate = sql(`INSERT INTO office_org_templates (${orgTemplateColumns.join(", ")}) VALUES (${orgTemplateColumns.map(() => "?").join(", ")})`);
+  const updateOrgTemplate = sql(`UPDATE office_org_templates SET title = ?, description = ?, category = ?, status = ?, version = ?, updated_at = ?, updated_by = ?,
+    source_file_id = ?, snapshot_json = ?, preview = ?
+    WHERE workspace_id = ? AND id = ? AND version = ?`);
+  const deleteOrgTemplate = sql("DELETE FROM office_org_templates WHERE workspace_id = ? AND id = ? AND version = ?");
   const read = (workspace: string, file: string) => { const row = locale.get(workspace, file) as LocaleRow | undefined; return row && localeRow(row); };
   const readExport = (workspace: string, id: string) => { const row = exported.get(workspace, id) as ExportRow | undefined; return row && exportRow(row); };
   const readSpoken = (workspace: string, id: string) => { const row = spokenById.get(workspace, id) as SpokenDocumentRow | undefined; return row && spokenDocumentRow(row); };
@@ -84,19 +92,37 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     spokenDocument: readSpoken,
     saveAiProvenance: (record) => { saveProvenance.run(...aiProvenanceValues(record)); return readProvenance(record.workspace, record.id)!; },
     listAiProvenance: (workspace, file, limit = 50) => (listProvenance.all(workspace, file, limit) as AiProvenanceRow[]).map(aiProvenanceRow),
+    hiddenStarters: (workspace) => (sql("SELECT * FROM office_hidden_starters WHERE workspace_id = ? OR scope = 'deployment'")
+      .all(workspace) as HiddenStarterRow[]).map(hiddenStarter),
+    setStarterHidden: (workspace, starter, hidden) => {
+      const { kind, id, scope, departmentId = "" } = starter;
+      const statement = hidden
+        ? "INSERT INTO office_hidden_starters (workspace_id, kind, id, scope, department_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+        : "DELETE FROM office_hidden_starters WHERE (workspace_id = ? OR scope = 'deployment') AND kind = ? AND id = ? AND scope = ? AND department_id = ?";
+      return sql(statement).run(workspace, kind, id, scope, departmentId).changes > 0;
+    },
+    templateTypes: (workspace) => (templateTypes.all(workspace) as LibraryTypeRow[]).map(templateTypeFromRow),
+    createTemplateType: (record) => void createType.run(...templateTypeValues(record)),
+    updateTemplateType: (record, expected) => updateType.run(
+      record.name, record.position, Number(record.archived), record.version, record.workspace, record.id, expected,
+    ).changes > 0,
     orgTemplates: (workspace, filter = {}) => {
-      const clauses = ["workspace_id = ?"];
+      const clauses = [filter.includeDeployment ? `(workspace_id = ? OR ${deploymentTemplates})` : "workspace_id = ?"];
       const params: unknown[] = [workspace];
+      if (filter.id) { clauses.push("id = ?"); params.push(filter.id); }
       if (filter.kind) { clauses.push("kind = ?"); params.push(filter.kind); }
       if (!filter.includeArchived) clauses.push("status = 'published'");
       return (sql(`SELECT ${orgTemplateEntryColumns.join(", ")} FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id ASC`).all(...params) as OrgTemplateRow[]).map(orgTemplateEntryFromRow);
     },
-    orgTemplate: (workspace, id) => { const row = orgTemplateById.get(workspace, id) as OrgTemplateRow | undefined; return row && orgTemplateFromRow(row); },
+    orgTemplate: (workspace, id, includeDeployment) => {
+      const row = (includeDeployment ? sharedById : orgTemplateById).get(workspace, id) as OrgTemplateRow | undefined;
+      return row && orgTemplateFromRow(row);
+    },
     createOrgTemplate: (record) => void createOrgTemplate.run(...orgTemplateValues(record)),
     updateOrgTemplate: (record, expected) => updateOrgTemplate.run(
       record.title, record.description, record.category, record.status, record.version, record.updatedAt, record.updatedBy,
-      record.workspace, record.id, expected,
+      record.sourceFileId ?? null, JSON.stringify(record.snapshot), record.preview, record.workspace, record.id, expected,
     ).changes > 0,
-    deleteOrgTemplate: (workspace, id) => deleteOrgTemplate.run(workspace, id).changes > 0,
+    deleteOrgTemplate: (workspace, id, expected) => deleteOrgTemplate.run(workspace, id, expected).changes > 0,
   });
 }

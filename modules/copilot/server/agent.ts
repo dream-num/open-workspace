@@ -29,6 +29,8 @@ export interface AgentTool {
   request?(input: unknown): unknown;
   /** How a proposal or a question names the call, where the capability's own description would not say which. */
   title?: string;
+  /** An approved outside search operation, distinct from fetch and extraction. */
+  searchProvider?: string;
   /** Runs the capability as the run's person; the text is what the model reads of the answer. */
   execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean; readback?: string; pending?: { source: string; offset: number }; incompleteSource?: true }>;
 }
@@ -50,12 +52,16 @@ export type ProviderEvent =
   | { type: "tool.started"; call: string; tool: AgentTool; input: unknown }
   | { type: "tool.ended"; call: string; tool: AgentTool; isError: boolean; text: string };
 
+export interface ReadSkill { name: string; instructions: string; text: string }
+
 export interface AgentTask {
   /** The instructions: policy, profile, rules, and what is open. */
   system: string;
   /** The conversation so far, as text. */
   history: { prompt: string; answer: string }[];
   prompt: string;
+  /** A single source sentence shared by the entire series of records. */
+  historyTopic?: string;
   /** A self-contained chat request eligible for a final, tool-free factual edit. */
   answerReview?: { question: string; policy?: string; dates?: { text: string; meaning: string }[] };
   /** Saved Drive files by ID. A null name marks an existing reference, never a new deliverable. */
@@ -65,6 +71,8 @@ export interface AgentTask {
   /** Refresh an explicitly named, previously reviewed target through the normal tool gates. */
   initialRead?: { name: string; input: Record<string, unknown> };
   contextSources?: ContextSources;
+  /** Populated only by a successful Studio read. Never parse the skill prompt wrapper for data. */
+  readSkill?(source: string): ReadSkill | undefined;
   /** Optional inline raster images attached to this turn for vision-capable chat models. */
   images?: { type: "image"; data: string; mimeType: string }[];
   /** The use of a model the run asks for. */
@@ -80,7 +88,9 @@ export interface AgentTask {
   /** A plain multi-source lookup can publish quotes once every requested search succeeded. */
   searchReadback?(): string | undefined;
   /** Only a uniquely linked, explicitly selected Studio skill can supply these identifiers. */
-  linkedFlow?: { id: string; revision: number };
+  linkedFlow?: { id: string; revision: number; dispatch?: boolean };
+  /** The run owns the authoritative queue receipt and its localized response. */
+  flowQueued?(call: string): boolean;
   /** An explicit app shortcut needs this authorized read before publishing an answer. */
   sourceRead?: {
     name: string;

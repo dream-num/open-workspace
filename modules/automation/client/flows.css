@@ -379,6 +379,9 @@
 .fl-conn-group { margin: 0 0 16px; padding: 12px 16px 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); min-width: 0; }
 .fl-conn-group legend { padding: 0 4px; color: var(--ow-color-on-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .fl-conn-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; max-height: 160px; overflow-y: auto; }
+@container admin-content (max-width: 760px) {
+  .ad-shell .ad-main .ad-records.fl-conn-table tbody td.fl-conn-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; white-space: normal; }
+}
 :root[data-form-factor="mobile"] .fl-conn-table { display: block; overflow-x: auto; }
 :root[data-form-factor="mobile"] .fl-conn-heading { flex-wrap: wrap; }
 /* A run that waits for an approval or a callback says what for, in its header, in Activity and on the step. */
@@ -596,9 +599,9 @@
 .fl-extref-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .fl-extref-refresh { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--ow-color-outline-variant); }
 .fl-health-panel { margin-top: 32px; display: flex; flex-direction: column; gap: 16px; }
-.fl-health-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
-.fl-health-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-lowest); }
-.fl-health-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.fl-health-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 16px; }
+.fl-health-card { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-lowest); }
+.fl-health-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .fl-health-card-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .fl-health-card-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 13px; }
 .fl-health-metric-label { display: block; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.03em; color: var(--ow-color-on-surface-variant); margin-bottom: 2px; }

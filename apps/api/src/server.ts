@@ -87,7 +87,7 @@ import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repos
 import { MEETING_SUMMARIES } from "@open-workspace/minutes-server/repository";
 import { TRANSCRIPTS } from "@open-workspace/transcription-server/repository";
 import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
-import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
+import { OFFICE_REPOSITORY, organizationStyleTemplates } from "@open-workspace/office-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
 import { accountModules, createAccountProvisioning, localAgents } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
@@ -799,13 +799,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
           return { labelId: entry.labelId, ...(def ? { name: def.name } : {}), restricted };
         });
       },
-      async listOrgTemplates(workspace) {
-        const list = await database.office.orgTemplates(workspace);
-        return list.map((tpl) => ({
-          id: tpl.id, title: tpl.title, description: tpl.description, category: tpl.category,
-          kind: tpl.kind, preview: tpl.preview, ...(tpl.sourceFileId ? { sourceFileId: tpl.sourceFileId } : {}), updatedAt: tpl.updatedAt,
-        }));
-      },
+      listOrgTemplates: workspace => organizationStyleTemplates(database.office, workspace),
     })
     .bind(LEARNING_S3_UPLOADER, {
       async upload(input) {

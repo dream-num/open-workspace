@@ -10,6 +10,7 @@ import { UserText } from "../text";
 import { Button } from "../ui/Button";
 import { Eye } from "../ui/icons";
 import { SelectControl } from "../ui/Select";
+import { TextField } from "../ui/TextField";
 import { Dialog } from "./dialogs";
 
 interface Choice {
@@ -54,7 +55,7 @@ export function TemplateRow({ made, published, expanded, disabledReason, create,
 
   return <>
     {expanded && (published?.length ?? choices.length) > 0 && <div className="ph-template-filters">
-      <input type="search" aria-label={t("workspace.templates.search")} placeholder={t("workspace.templates.search")}
+      <TextField type="search" aria-label={t("workspace.templates.search")} placeholder={t("workspace.templates.search")}
         value={query} onChange={event => setQuery(event.target.value)}/>
       {published && <>
         <SelectControl aria-label={t("workspace.templates.audience")} value={scope}

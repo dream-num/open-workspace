@@ -127,7 +127,7 @@ export const skinClasses: readonly string[] = [
   "sign-in-pillars", "sign-in-shell", "sign-in-showcase", "sign-in-stage", "sign-in-staged", "sign-in-tagline",
   "sign-in-text", "sign-in-ways", "small",
   "source-contact", "source-directory", "source-external", "source-group", "source-label", "source-other",
-  "sr-only", "starred", "styled", "text-button", "toast", "univer-host", "univer-mount", "whole", "with-arrow", "workspace-help",
+  "sr-only", "starred", "styled", "template-cover-inset", "text-button", "toast", "univer-host", "univer-mount", "whole", "with-arrow", "workspace-help",
   "ws-ask", "ws-chip", "ws-chip-row", "ws-filters", "ws-knowledge", "ws-options", "ws-owner-filter", "ws-query",
   "ws-result-badge", "ws-result-card", "ws-result-head", "ws-result-meta", "ws-result-snippet", "ws-search-close", "ws-search-page", "ws-sources",
 ];
@@ -136,7 +136,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-active", "data-after", "data-app", "data-before", "data-checked", "data-compact", "data-disabled", "data-ending-style", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-rail-collapsed", "data-selected", "data-shell-mode", "data-size", "data-starting-style", "data-state", "data-template", "data-theme", "data-tone", "data-tool", "data-tools-only", "data-variant", "data-width"];
+export const skinAttributes: readonly string[] = ["data-active", "data-after", "data-app", "data-before", "data-checked", "data-compact", "data-disabled", "data-ending-style", "data-form-factor", "data-frame", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-rail-collapsed", "data-selected", "data-shell-mode", "data-size", "data-starting-style", "data-state", "data-template", "data-theme", "data-tone", "data-tool", "data-tools-only", "data-variant", "data-width"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

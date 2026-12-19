@@ -64,7 +64,7 @@ export function starterMark(definition: FlowDocument, t: Translate): Mark {
   return app ? { app } : { icon: Bell, label: event ? eventName(event, t) : t("flows.chart.starter") };
 }
 
-function nodeMark(node: FlowNode, t: Translate): Mark {
+export function nodeMark(node: FlowNode, t: Translate): Mark {
   switch (node.kind) {
     case "call": return callMark(node.function, (node.task as { with?: Record<string, unknown> }).with ?? {}, t);
     case "branch": return { icon: GitBranch, label: t("flows.step.checkIf") };

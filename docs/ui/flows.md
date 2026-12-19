@@ -172,6 +172,12 @@ In the Studio library each row has a 48×48 surface containing up to four 16 px 
 
 On narrow My flows pages (600 px and below), each record groups its 48 px composite and title on the first line with the on/off switch. The starter and any last run have labelled lines below. At 390 px each of the four marks remains 16 px. Agent starters, AI steps and Ask my agent use the same four-point artwork as the header. Registered product marks supply the other application slots, including the Decisions monogram and Sheets grid. An open library rereads the saved definition after a flow update on the live channel.
 
+### Step settings review on 2026-12-19 (FLW-012)
+
+In the 576 px settings panel the title uses the same 40 px mark as the selected card. Text, choice and variable inputs use a 48 px frame. Extract and Ask group each output name, type and removal button above its description. The type and description hints appear once under “About these fields”. A duplicate name is flagged while typing and cannot overwrite another field.
+
+The layout follows the panel width. At 480 px and below the move and remove controls have their own row. At 380 px and below each output type sits below the name. Selecting another step opens its settings at the top. The editor was checked at viewport widths of 1440, 960, 390 and 320 px, with English and Simplified Chinese panels also measured at 576, 376 and 288 px.
+
 ## Differences
 
 - Studio's editor is a vertical list of cards; Flows draws the same cards as a flowchart, with paths side by side and joining (decision 0034).

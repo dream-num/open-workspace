@@ -35,9 +35,9 @@ import { NewFlowConnection } from "./AdminConnections";
 import { ChatSendAction } from "./ChatSendAction";
 import { IncomingWebhookPanel } from "./IncomingWebhookPanel";
 import { SkillChoice } from "./SkillChoice";
-import { actionDescription, actionHint, displayProperties, eventName, inputChoices, inputOption, inputText, type InputSchema as Schema } from "./labels";
+import { actionDescription, actionHint, displayProperties, eventName, inputChoices, inputLabel, inputOption, inputText, type InputSchema as Schema } from "./labels";
 import { CapabilityPicker } from "./CapabilityPicker";
-import { moduleLabel } from "./FlowMarks";
+import { MarkIcon, moduleLabel, nodeMark, starterMark } from "./FlowMarks";
 import { DriveField } from "./DriveField";
 import { driveAttachments, driveLabel, driveTarget } from "./drive-fields";
 import { SheetFields } from "./SheetFields";
@@ -55,12 +55,12 @@ import { durationText, isTimed, scheduleLine, stepName, STARTER } from "./Chart"
 type T = (id: string, params?: Record<string, string>) => string;
 
 /** Text with chips in it. A value that is a computation is shown as the expression it is. */
-function PiecesInput({ value, onChange, variables, label, schema }: { value: unknown; onChange(value: unknown): void; variables: Variable[]; label: string; schema?: Schema }) {
+function PiecesInput({ value, onChange, variables, label, schema, id }: { id?: string; value: unknown; onChange(value: unknown): void; variables: Variable[]; label: string; schema?: Schema }) {
   const t = useT();
   const pieces = value === undefined ? [] : piecesOf(value);
   if (!pieces) {
     return <div className="fl-field-expression">
-      <input aria-label={label} value={typeof value === "string" ? value : JSON.stringify(value)} onChange={(event) => onChange(event.target.value)}/>
+      <input id={id} aria-label={label} value={typeof value === "string" ? value : JSON.stringify(value)} onChange={(event) => onChange(event.target.value)}/>
       <button type="button" className="fl-text-button" onClick={() => onChange("")}>{t("flows.panel.clear")}</button>
     </div>;
   }
@@ -68,10 +68,10 @@ function PiecesInput({ value, onChange, variables, label, schema }: { value: unk
   const shown: Piece[] = pieces.length && typeof pieces[pieces.length - 1] === "string" ? pieces : [...pieces, ""];
   return <div className="fl-pieces">
     {shown.map((piece, index) => typeof piece === "string"
-      ? <input key={index} aria-label={index === 0 ? label : t("flows.panel.moreText", { name: label })} value={piece} size={Math.max(4, piece.length)}
+      ? <input key={index} id={index === 0 ? id : undefined} aria-label={index === 0 ? label : t("flows.panel.moreText", { name: label })} value={piece} size={Math.max(4, piece.length)}
         onChange={(event) => set(shown.map((each, at) => at === index ? event.target.value : each).filter((each, at, all) => each !== "" || at === all.length - 1 || typeof all[at + 1] !== "string"))}/>
       : <Chip key={index} reference={piece} onRemove={() => set(shown.filter((_each, at) => at !== index))}/>)}
-    <VariablePicker variables={variables} schema={schema} onPick={(reference) => set([...shown.filter((each) => each !== ""), reference, ""])}/>
+    <VariablePicker optional variables={variables} schema={schema} onPick={(reference) => set([...shown.filter((each) => each !== ""), reference, ""])}/>
   </div>;
 }
 
@@ -117,7 +117,7 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
   const t = useT();
   const id = useId();
   const path = parent && `${parent}.${key}`;
-  const name = parent === officeJobCapabilities.result.id && key === "id" ? t("flows.drive.task") : inputText(path, "label", key);
+  const name = parent === officeJobCapabilities.result.id && key === "id" ? t("flows.drive.task") : inputLabel(path, key);
   const types = typesOf(schema);
   const choices = inputChoices(schema);
   const item = schema.items as Schema | undefined;
@@ -127,6 +127,7 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
   const variants = (schema.anyOf ?? schema.oneOf) as Schema[] | undefined;
   const description = schema.description ?? variants?.find(variant => variant.description)?.description;
   const chip = isExpression(value) ? (() => { try { return pathOf(parse(expressionBody(value))); } catch { return undefined; } })() : undefined;
+  const picker = <VariablePicker optional variables={variables} schema={schema} onPick={reference => onChange(valueOf([reference]))}/>;
   let control: ReactNode;
   if (choices && !chip) {
     control = <SelectControl id={id} value={value === undefined ? "" : String(value)} onChange={(event) => onChange(event.target.value === "" ? undefined : choices.find(option => String(option) === event.target.value))}>
@@ -134,7 +135,7 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
       {choices.map(option => <option key={String(option)} value={String(option)}>{inputOption(path, option, t)}</option>)}
     </SelectControl>;
   } else if (itemChoices && !chip && (value === undefined || Array.isArray(value)) && selected.every(entry => itemChoices.includes(entry))) {
-    control = <div className="fl-multi-choice" role="group" aria-label={name}>
+    control = <><div className="fl-multi-choice" role="group" aria-label={name}>
       {itemChoices.map(option => <label key={String(option)} className="fl-check">
         <input type="checkbox" checked={selected.includes(option)} onChange={event => {
           const next = event.target.checked ? [...selected, option] : selected.filter(entry => entry !== option);
@@ -142,15 +143,15 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
         }}/>
         {inputOption(path, option, t)}
       </label>)}
-    </div>;
+    </div>{picker}</>;
   } else if ((types.includes("number") || types.includes("integer")) && !types.includes("string")) {
     control = chip ? <Chip reference={chip} onRemove={() => onChange(undefined)}/>
-      : <input id={id} type="number" value={typeof value === "number" ? value : ""} onChange={(event) => onChange(event.target.value === "" ? undefined : Number(event.target.value))}/>;
+      : <div className="fl-inline-value"><input id={id} type="number" value={typeof value === "number" ? value : ""} onChange={(event) => onChange(event.target.value === "" ? undefined : Number(event.target.value))}/>{picker}</div>;
   } else if (types.includes("boolean") && !types.includes("string")) {
     control = chip ? <Chip reference={chip} onRemove={() => onChange(undefined)}/>
-      : <SelectControl id={id} value={value === undefined ? "" : String(value)} onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value === "true")}>
+      : <div className="fl-inline-value"><SelectControl id={id} value={value === undefined ? "" : String(value)} onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value === "true")}>
         <option value="">{t("flows.panel.choose")}</option><option value="true">{t("flows.panel.yes")}</option><option value="false">{t("flows.panel.no")}</option>
-      </SelectControl>;
+      </SelectControl>{picker}</div>;
   } else if (types.includes("object") && !chip) {
     control = <ObjectField name={name} parent={path} schema={schema} value={(value ?? {}) as Record<string, unknown>} onChange={onChange} variables={variables}/>;
   } else if (types.includes("array") && !chip && ((schema.items as Schema | undefined)?.type === "string" || !schema.items)) {
@@ -160,15 +161,16 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
         <PiecesInput label={`${name} ${index + 1}`} value={item} variables={variables} onChange={(next) => onChange(items.map((each, at) => at === index ? next ?? "" : each))}/>
         <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeItem")} onClick={() => onChange(items.filter((_each, at) => at !== index))}><X size={20}/></button>
       </div>)}
-      <button type="button" className="fl-text-button" onClick={() => onChange([...items, ""])}><Plus size={16}/>{t("flows.panel.addItem")}</button>
+      <div className="fl-list-actions">
+        <button type="button" className="fl-text-button" onClick={() => onChange([...items, ""])}><Plus size={16}/>{t("flows.panel.addItem")}</button>
+        {picker}
+      </div>
     </div>;
   } else if (types.includes("array") && !chip) {
-    control = <textarea id={id} rows={3} value={value === undefined ? "" : JSON.stringify(value)} onChange={(event) => { try { onChange(JSON.parse(event.target.value)); } catch { /* kept until it reads */ } }}/>;
+    control = <><textarea id={id} rows={3} value={value === undefined ? "" : JSON.stringify(value)} onChange={(event) => { try { onChange(JSON.parse(event.target.value)); } catch { /* kept until it reads */ } }}/>{picker}</>;
   } else {
-    control = <PiecesInput label={name} value={value} variables={variables} schema={schema} onChange={onChange}/>;
+    control = <PiecesInput id={id} label={name} value={value} variables={variables} schema={schema} onChange={onChange}/>;
   }
-  const picker = !types.includes("string") && !types.includes("object") && !chip && !choices
-    ? <VariablePicker variables={variables} schema={schema} onPick={(reference) => onChange(`\${ ${writePath(reference)} }`)}/> : null;
   return <div className={`fl-field ${problem ? "invalid" : ""}`}>
     <label htmlFor={id}>{name}{required ? " *" : ""}</label>
     {typeof description === "string" && <p className="fl-field-hint">{inputText(path, "hint", description)}</p>}
@@ -176,7 +178,6 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
     {typeof cell?.description === "string" && <p className="fl-field-hint">{inputText(path && `${path}.item`, "itemHint", cell.description)}</p>}
     {path && (item || variants) && <JsonFields path={path} schema={schema}/>}
     {control}
-    {picker}
     {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
   </div>;
 }
@@ -373,30 +374,74 @@ function JsonField({ name, hint, value, onChange }: { name: string; hint?: strin
   </div>;
 }
 
+/** A name can pass through another field's name while typing. Never commit a duplicate key. */
+function FieldName({ id, label, name, taken, rename }: {
+  id?: string; label?: string; name: string; taken(name: string): boolean; rename(name: string): void;
+}) {
+  const t = useT();
+  const [duplicate, setDuplicate] = useState<string>();
+  return <>
+    <input id={id} aria-label={label} value={duplicate ?? name} aria-invalid={duplicate !== undefined}
+      onBlur={() => setDuplicate(undefined)} onChange={event => {
+        const next = event.target.value;
+        if (next !== name && taken(next)) {
+          setDuplicate(next);
+          return;
+        }
+        setDuplicate(undefined);
+        if (next !== name) rename(next);
+      }}/>
+    {duplicate !== undefined && <p role="alert" className="fl-field-problem">{t("flows.panel.duplicateName")}</p>}
+  </>;
+}
+
 /** An object's fields: named ones by their schemas, others as rows of a name and a value. */
-function ObjectField({ name, parent, schema, value, onChange, variables }: { name: string; parent?: string; schema: Schema; value: Record<string, unknown>; onChange(value: unknown): void; variables: Variable[] }) {
+function ObjectField({ name, parent, schema, value, onChange, variables, entry }: { entry?: { name: ReactNode; remove: ReactNode }; name: string; parent?: string; schema: Schema; value: Record<string, unknown>; onChange(value: unknown): void; variables: Variable[] }) {
   const t = useT();
   const properties = (schema.properties ?? {}) as Record<string, Schema>;
   const extra = schema.additionalProperties === false ? undefined : (typeof schema.additionalProperties === "object" ? schema.additionalProperties as Schema : {});
-  const set = (key: string, next: unknown) => { const copy = { ...value }; if (next === undefined) delete copy[key]; else copy[key] = next; onChange(copy); };
-  const free = Object.keys(value).filter((key) => !(key in properties));
-  return <fieldset className="fl-object">
+  const set = (key: string, next: unknown) => {
+    const copy = { ...value, [key]: next };
+    if (next === undefined) delete copy[key];
+    onChange(copy);
+  };
+  const free = Object.keys(value).filter(key => !Object.hasOwn(properties, key));
+  const taken = (key: string) => Object.hasOwn(value, key) || Object.hasOwn(properties, key);
+  const id = useId();
+  const members = extra?.properties as Record<string, Schema> | undefined;
+  return <fieldset className={entry ? "fl-object fl-record" : "fl-object"}>
     <legend className="sr-only">{name}</legend>
-    {Object.entries(properties).map(([key, inner]) => <Field key={key} name={key} parent={parent} schema={inner} value={value[key]} variables={variables} onChange={(next) => set(key, next)}
+    {entry?.name}
+    {Object.entries(properties).map(([key, inner]) => <Field key={key} name={key} parent={parent} schema={entry ? { ...inner, description: undefined } : inner} value={value[key]} variables={variables} onChange={(next) => set(key, next)}
       required={((schema.required ?? []) as string[]).includes(key)}/>)}
-    {extra && free.map((key) => <div key={key} className="fl-pair">
-      <input aria-label={t("flows.panel.fieldName", { name })} value={key} onChange={(event) => {
-        const renamed = Object.fromEntries(Object.entries(value).map(([each, item]) => [each === key ? event.target.value : each, item]));
-        onChange(renamed);
-      }}/>
-      {extra.properties
-        ? <ObjectField name={key} parent={parent && `${parent}.entry`} schema={extra} value={(value[key] ?? {}) as Record<string, unknown>} variables={variables} onChange={(next) => set(key, next)}/>
-        : <PiecesInput label={t("flows.panel.fieldValue", { name: key })} value={value[key]} variables={variables} onChange={(next) => set(key, next ?? "")}/>}
-      <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeField", { name: key })} onClick={() => set(key, undefined)}><X size={20}/></button>
-    </div>)}
+    {entry?.remove}
+    {members && Object.values(members).some(member => typeof member.description === "string") && <details className="fl-field-hint">
+      <summary>{t("flows.panel.fieldHelp")}</summary>
+      {Object.entries(members).map(([field, member]) => {
+        const path = parent && `${parent}.entry.${field}`;
+        return typeof member.description === "string" && <p key={field}>
+          <strong>{inputLabel(path, field)}</strong> {inputText(path, "hint", member.description)}
+        </p>;
+      })}
+    </details>}
+    {extra && free.map((key, index) => {
+      // The key is editable. Keep the input mounted while the user types a new name.
+      const fieldId = `${id}-${index}`;
+      const input = <FieldName id={fieldId} label={extra.properties ? undefined : t("flows.panel.fieldName", { name })}
+        name={key} taken={taken} rename={next => onChange(Object.fromEntries(Object.entries(value).map(([each, item]) => [each === key ? next : each, item])))}/>;
+      const remove = <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeField", { name: key })} onClick={() => set(key, undefined)}><X size={20}/></button>;
+      if (extra.properties) return <ObjectField key={index} name={key} parent={parent && `${parent}.entry`} schema={extra}
+        value={(value[key] ?? {}) as Record<string, unknown>} variables={variables} onChange={next => set(key, next)}
+        entry={{ name: <div className="fl-pair fl-field"><label htmlFor={fieldId}>{t("flows.panel.valueName")}</label>{input}</div>, remove }}/>;
+      return <div key={index} className="fl-pair fl-mapping">
+        {input}
+        <PiecesInput label={t("flows.panel.fieldValue", { name: key })} value={value[key]} variables={variables} onChange={next => set(key, next ?? "")}/>
+        {remove}
+      </div>;
+    })}
     {extra && <button type="button" className="fl-text-button" onClick={() => {
       let index = free.length + 1;
-      while (`field${index}` in value) index += 1;
+      while (taken(`field${index}`)) index += 1;
       set(`field${index}`, extra.properties ? { type: "string" } : "");
     }}><Plus size={16}/>{t("flows.panel.addField")}</button>}
   </fieldset>;
@@ -452,11 +497,16 @@ function ConditionEditor({ when, variables, onChange, label }: { when: string; v
     </div>;
   }
   const set = (change: Partial<Condition>) => onChange(writeCondition({ ...condition, ...change }));
-  return <div className="fl-condition" role="group" aria-label={label}>
+  return <div className="fl-field" role="group" aria-label={label}>
+    <span>{t("flows.panel.variable")}</span>
     {condition.left ? <Chip reference={condition.left} onRemove={() => set({ left: undefined })}/>
       : <VariablePicker variables={variables} onPick={(reference) => set({ left: reference })}/>}
-    <OperatorChoice value={condition.operator} onChange={(operator) => set({ operator })}/>
-    {condition.operator !== "empty" && <input aria-label={t("flows.panel.compareWith")} value={condition.right} onChange={(event) => set({ right: event.target.value })}/>}
+    <fieldset className="fl-condition" disabled={!condition.left}>
+      <label className="fl-field">{t("flows.panel.operator")}<OperatorChoice value={condition.operator} onChange={operator => set({ operator })}/></label>
+      {condition.operator !== "empty" && <label className="fl-field">{t("flows.panel.compareWith")}
+        <input value={condition.right} onChange={event => set({ right: event.target.value })}/>
+      </label>}
+    </fieldset>
   </div>;
 }
 
@@ -479,7 +529,7 @@ function FilterFields({ filter, variables, onChange, editable }: { filter: ListF
   const change = (field: string, operator: Operator, right: string) => onChange({
     ...filter, when: writeCondition({ left: { variable: "item", path: field ? [field] : [] }, operator, right }, true, (field ? fields[field] : item)?.type === "string"),
   });
-  return <fieldset className="fl-panel-form" disabled={!editable}>
+  return <fieldset disabled={!editable}>
     <div className="fl-field"><label>{t("flows.panel.filterList")}</label>
       {reference ? <Chip reference={reference} onRemove={() => onChange({ ...filter, list: "${ [] }" })}/>
         : <VariablePicker variables={variables.filter((entry) => entry.schema.type === "array" || !entry.schema.type)} onPick={(ref) => onChange({ ...filter, list: `\${ ${writePath(ref)} }` })}/>}
@@ -487,7 +537,7 @@ function FilterFields({ filter, variables, onChange, editable }: { filter: ListF
     {condition && (!condition.left || (condition.left.variable === "item" && condition.left.path.length <= 1)) ? <>
       <label className="fl-field">{t("flows.panel.filterField")}<input list={id} placeholder={t("flows.panel.wholeItem")} value={field} onChange={(event) => change(event.target.value, condition.operator, condition.right)}/></label>
       <datalist id={id}>{Object.keys(fields).map((key) => <option key={key} value={key}/>)}</datalist>
-      <OperatorChoice value={condition.operator} onChange={(operator) => change(field, operator, condition.right)}/>
+      <label className="fl-field">{t("flows.panel.operator")}<OperatorChoice value={condition.operator} onChange={(operator) => change(field, operator, condition.right)}/></label>
       {condition.operator !== "empty" && <label className="fl-field">{t("flows.panel.compareWith")}<input value={condition.right} onChange={(event) => change(field, condition.operator, event.target.value)}/></label>}
     </> : <PiecesInput label={t("flows.panel.filterField")} value={filter.when} variables={variables} onChange={(when) => {
       if (isExpression(when)) onChange({ ...filter, when });
@@ -930,6 +980,12 @@ export function StepPanel(props: PanelProps) {
     <button type="button" className="fl-icon-button" aria-label={t("flows.panel.remove")} title={t("flows.panel.remove")} onClick={() => props.onRemove(node.pointer)}><Trash2 size={20}/></button>
   </div>;
 
+  const mark = nodeMark(node, t);
+  const heading = (title: string) => <div className="fl-panel-head">
+    <h2><span className="fl-card-icon" aria-hidden><MarkIcon mark={mark} size={24}/></span>{title}</h2>
+    {actions}
+  </div>;
+
   if (node.kind === "call") {
     const fn = functions.get(node.function);
     const input = ((node.task as { with?: Record<string, unknown> }).with ?? {});
@@ -954,7 +1010,7 @@ export function StepPanel(props: PanelProps) {
     const hint = fn ? actionHint(fn, t, description) : t("flows.panel.missingFunction", { name: stepName(node.function, t) });
     const change = (next: Record<string, unknown>) => replace({ ...node.task, with: next } as FlowTask);
     return <div className="fl-panel-form">
-      <div className="fl-panel-head"><h2>{stepName(node.function, t)}</h2>{actions}</div>
+      {heading(stepName(node.function, t))}
       <p className="fl-panel-lead">{hint}</p>
       {description && description !== hint ? <details className="fl-field-hint">
         <summary>{t("flows.panel.actionDetails")}</summary>
@@ -994,7 +1050,7 @@ export function StepPanel(props: PanelProps) {
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.output; else next.output = value; change(next); }}/>}
         {skilled && <SkillChoice value={input.skills} problem={problemAt(`${node.pointer}/with/skills`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.skills; else next.skills = value; change(next); }}/>}
-        {outside && properties.schema && <JsonField name={inputText(`${capId}.schema`, "label", "schema")}
+        {outside && properties.schema && <JsonField name={inputLabel(`${capId}.schema`, "schema")}
           hint={typeof properties.schema.description === "string" ? inputText(`${capId}.schema`, "hint", properties.schema.description) : undefined} value={input.schema}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next.schema; else next.schema = value; change(next); }}/>}
       </fieldset>
@@ -1002,7 +1058,7 @@ export function StepPanel(props: PanelProps) {
   }
   if (node.kind === "branch") {
     return <div className="fl-panel-form">
-      <div className="fl-panel-head"><h2>{t("flows.step.checkIf")}</h2>{actions}</div>
+      {heading(t("flows.step.checkIf"))}
       <p className="fl-panel-lead">{t("flows.panel.checkIfLead")}</p>
       <fieldset disabled={!editable}>
         <legend className="sr-only">{t("flows.panel.paths")}</legend>
@@ -1030,7 +1086,7 @@ export function StepPanel(props: PanelProps) {
     const listVariables = variables.filter((variable) => typesOf(variable.schema).includes("array"));
     const over = (() => { try { return isExpression(node.task.for.in) ? pathOf(parse(expressionBody(node.task.for.in))) : undefined; } catch { return undefined; } })();
     return <div className="fl-panel-form">
-      <div className="fl-panel-head"><h2>{t("flows.step.forEach")}</h2>{actions}</div>
+      {heading(t("flows.step.forEach"))}
       <p className="fl-panel-lead">{t("flows.panel.loopLead")}</p>
       <div className="fl-field"><label>{t("flows.panel.loopOver")}</label>
         {over ? <Chip reference={over} onRemove={editable ? () => replace({ ...node.task, for: { ...node.task.for, in: "${ [] }" } } as FlowTask) : undefined}/>
@@ -1042,11 +1098,11 @@ export function StepPanel(props: PanelProps) {
   if (node.kind === "set") {
     const filter = listFilterOf(node.task);
     if (filter) return <div className="fl-panel-form">
-      <div className="fl-panel-head"><h2>{t("flows.step.filter")}</h2>{actions}</div>
+      {heading(t("flows.step.filter"))}
       <FilterFields filter={filter} editable={editable} variables={variables} onChange={(value) => replace(withListFilter(node.task, value))}/>
     </div>;
     return <div className="fl-panel-form">
-      <div className="fl-panel-head"><h2>{t("flows.step.set")}</h2>{actions}</div>
+      {heading(t("flows.step.set"))}
       <ObjectField name={node.name} schema={{ type: "object", additionalProperties: {} }} value={(node.task as { set: Record<string, unknown> }).set} variables={variables}
         onChange={(value) => replace({ ...node.task, set: value } as FlowTask)}/>
     </div>;
@@ -1054,7 +1110,7 @@ export function StepPanel(props: PanelProps) {
   if (node.kind === "wait") {
     const problem = problemAt(`${node.pointer}/wait`);
     return <div className="fl-panel-form">
-      <div className="fl-panel-head"><h2>{t("flows.step.wait")}</h2>{actions}</div>
+      {heading(t("flows.step.wait"))}
       <p className="fl-panel-lead">{t("flows.panel.waitLead")}</p>
       <DurationField label={t("flows.panel.waitFor")} value={node.task.wait} disabled={!editable} onChange={(wait) => replace({ ...node.task, wait } as FlowTask)}/>
       {problem && <p className="fl-field-problem" role="note">{problem.message}</p>}
@@ -1065,7 +1121,7 @@ export function StepPanel(props: PanelProps) {
     const problem = problemAt(`${node.pointer}/listen`) ?? problemAt(`${node.pointer}/timeout`);
     const timeout = node.task.timeout?.after;
     return <div className="fl-panel-form">
-      <div className="fl-panel-head"><h2>{t("flows.step.listen")}</h2>{actions}</div>
+      {heading(t("flows.step.listen"))}
       <p className="fl-panel-lead">{t("flows.panel.listenLead")}</p>
       <div className="fl-field"><label htmlFor={`${node.pointer}-event`}>{t("flows.panel.listenEvent")}</label>
         <SelectControl id={`${node.pointer}-event`} disabled={!editable} value={String(filter.type ?? "")}
@@ -1081,12 +1137,12 @@ export function StepPanel(props: PanelProps) {
   }
   if (node.kind === "try") {
     return <div className="fl-panel-form">
-      <div className="fl-panel-head"><h2>{t("flows.step.try")}</h2>{actions}</div>
+      {heading(t("flows.step.try"))}
       <p className="fl-panel-lead">{t("flows.panel.tryLead")}</p>
       {problemAt(node.pointer) && <p className="fl-field-problem" role="note">{problemAt(node.pointer)!.message}</p>}
     </div>;
   }
-  return <div className="fl-panel-form"><div className="fl-panel-head"><h2>{node.name}</h2>{actions}</div></div>;
+  return <div className="fl-panel-form">{heading(node.name)}</div>;
 }
 
 const UNITS = { minutes: 60_000, hours: 3_600_000, days: 0 } as const;
@@ -1140,7 +1196,7 @@ function AgentStarter({ definition, starters, onChange }: { definition: FlowDocu
     </div>
     <fieldset className="fl-object">
       <legend>{t("flows.agentStarter.watches")}</legend>
-      {filters.map((filter, index) => <div key={index} className="fl-pair">
+      {filters.map((filter, index) => <div key={index} className="fl-pair fl-watch">
         <SelectControl aria-label={t("flows.agentStarter.event")} value={String(filter.type ?? "")} onChange={(event) => setFilters(filters.map((each, at) => at === index ? { type: event.target.value } : each))}>
           <option value="">{t("flows.agentStarter.chooseEvent")}</option>
           {modules.map((module) => <optgroup key={module} label={moduleLabel(module)}>
@@ -1524,6 +1580,7 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
   const fields = Object.entries((input?.properties ?? {}) as Record<string, Schema>);
   const required = (input?.required ?? []) as string[];
   const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith("/document/metadata/schedule") || finding.pointer?.startsWith(`/document/metadata/${AGENT_STARTER_KEY}`) || finding.pointer?.startsWith(`/document/metadata/${INCOMING_WEBHOOK_STARTER_KEY}`) || finding.pointer === "/input" || finding.pointer?.startsWith("/input/") || finding.pointer?.startsWith("/document/metadata/chatMessage") || finding.pointer?.startsWith("/document/metadata/ownMention"));
+  const nameTaken = (next: string) => fields.some(([key]) => key === next);
   const setInput = (properties: [string, Schema][], needed: string[]) => onChange({
     ...definition, input: { schema: { format: "json", document: { type: "object", properties: Object.fromEntries(properties), required: needed.filter((name) => properties.some(([key]) => key === name)) } } },
   });
@@ -1551,7 +1608,7 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
     onChange(next);
   };
   return <div className="fl-panel-form">
-    <div className="fl-panel-head"><h2>{t("flows.chart.starter")}</h2></div>
+    <div className="fl-panel-head"><h2><span className="fl-card-icon" aria-hidden><MarkIcon mark={starterMark(definition, t)} size={24}/></span>{t("flows.chart.starter")}</h2></div>
     <fieldset disabled={!editable}>
       <legend className="sr-only">{t("flows.chart.starter")}</legend>
       <div className="fl-field">
@@ -1608,22 +1665,27 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
             return <DriveField key={field} target={target} label={driveLabel(target, field, t)} value={data[field]} onChange={update}/>;
           }
           return <div key={field} className="fl-field">
-            <label htmlFor={`fl-filter-${field}`}>{inputText(starter.type + "." + field, "label", field)}</label>
+            <label htmlFor={`fl-filter-${field}`}>{inputLabel(starter.type + "." + field, field)}</label>
             <input id={`fl-filter-${field}`} value={data[field] === undefined ? "" : String(data[field])} placeholder={t("flows.panel.any")} onChange={event => update(event.target.value)}/>
           </div>;
         })}
       </div>}
       {!type && <div className="fl-object">
         <p className="fl-field-hint">{t("flows.panel.valuesLead")}</p>
-        {fields.map(([name, schema], index) => <div key={index} className="fl-pair">
-          <input aria-label={t("flows.panel.valueName")} value={name} onChange={(event) => setInput(fields.map(([key, value], at) => [at === index ? event.target.value : key, value]), required.map((each) => each === name ? event.target.value : each))}/>
+        {fields.map(([name, schema], index) => <div key={index} className="fl-pair fl-manual-input">
+          <FieldName label={t("flows.panel.valueName")} name={name} taken={nameTaken}
+            rename={next => setInput(fields.map(([key, value], at) => [at === index ? next : key, value]), required.map(each => each === name ? next : each))}/>
           <SelectControl aria-label={t("flows.panel.valueType")} value={typesOf(schema)[0] ?? "string"} onChange={(event) => setInput(fields.map(([key, value], at) => [key, at === index ? { ...value, type: event.target.value } : value]), required)}>
             {FIELD_TYPES.map((kind) => <option key={kind} value={kind}>{t(`flows.type.${kind}`)}</option>)}
           </SelectControl>
           <label className="fl-check"><input type="checkbox" checked={required.includes(name)} onChange={(event) => setInput(fields, event.target.checked ? [...required, name] : required.filter((each) => each !== name))}/>{t("flows.panel.required")}</label>
           <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeField", { name })} onClick={() => setInput(fields.filter((_each, at) => at !== index), required)}><X size={20}/></button>
         </div>)}
-        <button type="button" className="fl-text-button" onClick={() => setInput([...fields, [`value${fields.length + 1}`, { type: "string" }]], required)}><Plus size={16}/>{t("flows.panel.addValue")}</button>
+        <button type="button" className="fl-text-button" onClick={() => {
+          let index = fields.length + 1;
+          while (nameTaken(`value${index}`)) index += 1;
+          setInput([...fields, [`value${index}`, { type: "string" }]], required);
+        }}><Plus size={16}/>{t("flows.panel.addValue")}</button>
       </div>}
       {!type && <AgentOffer definition={definition} onChange={onChange}/>}
     </fieldset>

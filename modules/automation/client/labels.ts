@@ -53,6 +53,14 @@ export function inputText(path: string | undefined, part: string, source: string
   return scoped;
 }
 
+/** Give fallback keys word breaks in form labels. Preserve translated names and external schemas. */
+export function inputLabel(path: string | undefined, key: string) {
+  const name = inputText(path, "label", key);
+  if (!path || name !== key) return name;
+  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
+  return words.replace(/\bids?\b/gi, word => word.length === 2 ? "ID" : "IDs").replace(/^[a-z]/, first => first.toUpperCase());
+}
+
 export type InputSchema = Record<string, unknown>;
 
 /** A nullable choice still has distinct meanings for omitted, null and a concrete value. */
@@ -85,6 +93,9 @@ export function displayProperties(schema?: InputSchema): Record<string, InputSch
 
 export function inputOption(path: string | undefined, option: unknown, t: Translate) {
   if (option === null) return t("flows.panel.resetValue");
+  if (path === "automation.ai.ask.fields.entry.type" || path === "automation.ai.extract.fields.entry.type") {
+    if (option === "string" || option === "number" || option === "boolean" || option === "date") return t(`flows.type.${option}`);
+  }
   return inputText(path, `option.${option}`, String(option));
 }
 

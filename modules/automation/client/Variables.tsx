@@ -59,10 +59,10 @@ function VariableChoices({ variables, onPick }: { variables: Variable[]; onPick(
   </div>;
 }
 
-export function VariablePicker({ variables, schema, onPick }: { variables: Variable[]; schema?: Schema; onPick(reference: Reference): void }) {
+export function VariablePicker({ variables, schema, onPick, optional }: { optional?: boolean; variables: Variable[]; schema?: Schema; onPick(reference: Reference): void }) {
   const t = useT();
   const offered = variables.filter((variable) => fits(variable, schema));
-  if (!offered.length) return <button type="button" className="fl-variable-trigger" disabled>{t("flows.panel.noVariables")}</button>;
+  if (!offered.length) return optional ? null : <button type="button" className="fl-variable-trigger" disabled>{t("flows.panel.noVariables")}</button>;
   return <Popover label={t("flows.panel.insertVariable")} className="fl-variable-menu" align="start"
     icon={<><Plus size={16}/>{t("flows.panel.insertVariable")}</>}>
     <VariableChoices variables={offered} onPick={onPick}/>

@@ -224,6 +224,78 @@ test.describe("Flows in a workspace of one's own", () => {
     }
   });
 
+  test("Studio keeps field definitions together and step actions reachable at narrow widths (FLW-012)", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("triage", "Export triage"),
+      do: [
+        { extract: { call: "automation.ai.extract:1@default", with: { text: "Export failed", fields: {
+          version: { type: "string", description: "App version" }, platform: { type: "string" },
+        } }, export: exported("extract") } },
+        { classify: { call: "automation.ai.classify:1@default", with: { text: "Export failed", categories: ["Export", "Login"] } } },
+        { review: { call: "automation.announcement.review:1@default", with: {} } },
+      ],
+    } });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    const panel = page.getByRole("complementary", { name: "Step" });
+    const pick = (pointer: string) => page.locator(`[data-pointer="${pointer}"]`).click();
+    await pick("/do/0/extract");
+    const first = panel.locator(".fl-record").first();
+    await expect(first).toHaveAccessibleName("version");
+    const name = first.getByRole("textbox", { name: "Name", exact: true });
+    const type = first.getByRole("combobox", { name: "Type" });
+    const description = first.getByRole("textbox", { name: "Description" });
+    await expect(type).toHaveValue("string");
+    expect((await name.boundingBox())!.y).toEqual((await type.boundingBox())!.y);
+    expect((await description.locator("..").boundingBox())!.width).toBeGreaterThan((await name.boundingBox())!.width);
+    await name.selectText();
+    await page.keyboard.type("platform");
+    await expect(first.getByRole("alert")).toContainText("This name is already in use.");
+    expect((await name.boundingBox())!.y).toEqual((await type.boundingBox())!.y);
+    await page.keyboard.type("Code");
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    await expect(first).toHaveAccessibleName("platformCode");
+    await expect(name).toBeFocused();
+    await type.selectOption({ label: "Number" });
+    await panel.getByRole("button", { name: "Add a field" }).click();
+    await panel.getByRole("button", { name: "Remove platform", exact: true }).click();
+    await expect.poll(async () => (await capability<Flow>(request, "automation.flow.get", { id: flow.id })).definition.do[0])
+      .toEqual({ extract: { call: "automation.ai.extract:1@default", with: { text: "Export failed", fields: {
+        platformCode: { type: "number", description: "App version" }, field3: { type: "string" },
+      } }, export: exported("extract") } });
+
+    for (const width of [960, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const pointer of ["/do/1/classify", "/do/2/review", "/do/0/extract"]) {
+        await pick(pointer);
+        await expect(panel).toHaveJSProperty("scrollTop", 0);
+        expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+        await expect(panel.getByRole("button", { name: "Remove step" })).toBeInViewport({ ratio: 1 });
+        await panel.evaluate(element => { element.scrollTop = element.scrollHeight; });
+      }
+    }
+  });
+
+  test("Check if enables comparison fields after a variable is chosen and saves the comparison", async ({ page, request }) => {
+    const definition = invoices("table");
+    definition.do = [definition.do[0], checkIf("condition", "${ true }", [])];
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    await page.locator('[data-pointer="/do/1/condition"]').click();
+    const panel = page.getByRole("complementary", { name: "Step" });
+    const operator = panel.getByRole("combobox", { name: "Comparison" });
+    const value = panel.getByRole("textbox", { name: "Value" });
+    await expect(operator).toBeDisabled();
+    await expect(value).toBeDisabled();
+    await panel.getByRole("button", { name: "Insert a variable" }).click();
+    const picker = page.getByRole("dialog", { name: "Insert a variable" });
+    await picker.getByRole("searchbox").fill("subject");
+    await picker.getByRole("button", { name: "read › subject", exact: true }).click();
+    await operator.selectOption({ label: "contains" });
+    await value.fill("invoice");
+    await expect.poll(async () => (await capability<Flow>(request, "automation.flow.get", { id: flow.id })).definition.do[1])
+      .toEqual(checkIf("condition", '${ ($context.read.subject | tostring | contains("invoice")) }', []));
+  });
+
   test("Studio translates nested alternatives in a JSON field guide and the card summary", async ({ page, request }) => {
     const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
       document: head("recipient-guide", "转发预览"),
@@ -716,8 +788,8 @@ test.describe("Flows in a workspace of one's own", () => {
       await page.goto(`/#/flows/f/${flow.id}`);
       await page.locator('[data-pointer="/do/1/notify"]').click();
       const panel = page.getByRole("complementary", { name: "Step" });
-      const field = panel.locator(".fl-field").filter({ has: page.getByRole("textbox", { name: "text", exact: true }) });
-      const text = field.getByRole("textbox", { name: "text", exact: true });
+      const field = panel.locator(".fl-field").filter({ has: page.getByRole("textbox", { name: "Text", exact: true }) });
+      const text = field.getByRole("textbox", { name: "Text", exact: true });
       await text.focus();
       await expect(text).toHaveCSS("box-shadow", "none");
       await expect(text.locator("..")).toHaveCSS("outline-style", "solid");

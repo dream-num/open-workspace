@@ -64,9 +64,12 @@ export function ChatSendAction({ file, from, input, onChange, textControl, membe
     } finally { if (turn === generation.current) setBusy(false); }
   }
   return <>
-    <RecipientPicker purpose="flow" shared={!personal} from={from} label={t("flows.chatMessage.recipients")} chosen={chosen}
-      onPick={r => add(r.kind === "me" ? { kind: "me", ...(r.id && { target: r.id }) } : { kind: r.kind, id: r.id! }, r.name)}
-      onRemove={r => setRefs(refs.filter(ref => ref.kind !== r.kind || idOf(ref) !== r.id))}/>
+    <fieldset className="fl-recipients">
+      <legend>{t("flows.chatMessage.recipients")}</legend>
+      <RecipientPicker purpose="flow" shared={!personal} from={from} label={t("flows.chatMessage.recipients")} chosen={chosen}
+        onPick={r => add(r.kind === "me" ? { kind: "me", ...(r.id && { target: r.id }) } : { kind: r.kind, id: r.id! }, r.name)}
+        onRemove={r => setRefs(refs.filter(ref => ref.kind !== r.kind || idOf(ref) !== r.id))}/>
+    </fieldset>
     <div className="fl-field"><span>{t("flows.chatMessage.memberField")}</span>{memberControl(field => add({ kind: "member", id: valueOf([field]) }))}</div>
     <div className="fl-field"><span>{t("flows.chatMessage.text")}</span>{textControl(text, setText)}</div>
     {hasVariables && <label className="fl-field">{t("flows.chatMessage.example")}<textarea value={example} rows={5} onChange={e => setExample(e.target.value)}/></label>}

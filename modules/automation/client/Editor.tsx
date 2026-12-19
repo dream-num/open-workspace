@@ -370,7 +370,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
             {flow.enabled ? t("flows.editor.turnOff") : t("flows.editor.turnOn")}</button>
         </div>
       </div>
-      <aside className="fl-side" aria-label={t(adding ? "flows.add.title" : side === "activity" ? "flows.nav.activity" : `flows.editor.side.${side}`)}>
+      <aside key={adding ? "add" : side === "step" ? selected : side} className="fl-side" aria-label={t(adding ? "flows.add.title" : side === "activity" ? "flows.nav.activity" : `flows.editor.side.${side}`)}>
         {adding ? <AddStep key={adding.sequence + adding.index} definition={definition} slot={adding} functions={functions} starters={starters}
           onClose={closePicker} onChoose={choose}/> : <>
           {side === "step" && <StepPanel file={id} definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable} activeSchedule={flow.enabled ? flow.schedule : undefined}

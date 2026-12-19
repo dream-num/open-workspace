@@ -160,17 +160,19 @@
 /* The panel of the selected card */
 .fl-panel-form { display: flex; flex-direction: column; gap: 8px; padding: 16px; }
 .fl-panel-form fieldset { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; border: 0; }
-.fl-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fl-panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .fl-panel-head h2 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .fl-panel-form h3 { margin: 8px 0 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
-.fl-panel-actions { display: flex; gap: 2px; }
+.fl-panel-actions { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.fl-panel-actions select { min-width: 0; border-radius: var(--ow-radius-8); }
+.fl-panel-actions .fl-icon-button { flex: none; }
 .fl-panel-form details.fl-field-hint > summary { cursor: pointer; color: var(--ow-color-primary); }
 .fl-panel-form details.fl-field-hint > p { margin: 4px 0; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .fl-panel-form details.fl-field-hint > code { overflow-wrap: anywhere; }
-.fl-panel-lead { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); }
+.fl-panel-lead { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .fl-panel-note { margin: 0; padding: 8px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); font-size: var(--ow-font-size-12); }
 .fl-field { display: flex; flex-direction: column; min-width: 0; gap: var(--ow-control-gap-label); }
-.fl-field label { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fl-field label, label.fl-field, .fl-field > span:not(.fl-chip), .fl-panel-form legend { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .fl-drive-label { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .fl-drive-actions, .fl-drive-link, .fl-drive-picked { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fl-drive-actions { flex-wrap: wrap; }
@@ -185,24 +187,29 @@
 .fl-drive-field svg, .fl-drive-picked > button { flex: none; }
 .fl-address { display: grid; min-width: 0; gap: var(--ow-control-gap-label); }
 .fl-address > * { min-width: 0; max-width: 100%; }
-.fl-field input:where(:not([type="checkbox"], [type="radio"])), .fl-field select, .fl-field textarea, .fl-pair input:where(:not([type="checkbox"], [type="radio"])), .fl-pair select, .fl-condition input:where(:not([type="checkbox"], [type="radio"])), .fl-condition select, .fl-test-input input:where(:not([type="checkbox"], [type="radio"])) {
+.fl-field input:where(:not([type="checkbox"], [type="radio"])), .fl-field select, .fl-field textarea, .fl-pair input:where(:not([type="checkbox"], [type="radio"])), .fl-pair select, .fl-test-input input:where(:not([type="checkbox"], [type="radio"])) {
   height: var(--ow-control-height-default); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
-.fl-field select, .fl-pair select, .fl-condition select { padding-inline-end: 36px; }
+.fl-field select, .fl-pair select { padding-inline-end: 36px; }
 @supports (appearance: base-select) {
-  .fl-field select, .fl-pair select, .fl-condition select { padding-inline-end: 10px; }
+  .fl-field select, .fl-pair select { padding-inline-end: 10px; }
 }
 .fl-field textarea { height: auto; padding: 8px 12px; }
-.fl-field.invalid input, .fl-field.invalid .fl-pieces { border-color: var(--ow-color-error); }
+.fl-field.invalid :is(input, .fl-pieces, select, textarea) { border-color: var(--ow-color-error); }
 .fl-field-problem { margin: 0; color: var(--ow-color-error); font-size: var(--ow-font-size-12); }
-.fl-pieces { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
-.fl-field .fl-pieces input, .fl-pieces input { flex: 1; min-width: 40px; height: var(--ow-control-height-28); padding: 0 4px; border: 0; }
+.fl-pieces { display: flex; flex-wrap: wrap; align-items: center; box-sizing: border-box; min-width: 0; min-height: var(--ow-control-height-48); gap: 6px; padding: 7px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); }
+.fl-field .fl-pieces input, .fl-pieces input { flex: 1; min-width: 40px; height: var(--ow-control-height-32); padding: 0 4px; border: 0; }
+.fl-pieces .fl-variable-menu { margin-inline-start: auto; }
 .fl-pieces:has(> input:focus) { outline: 2px solid var(--ow-color-primary); }
 .fl-pieces > input:focus { outline: 0; box-shadow: none; }
 /* The Studio variable selector stays reachable while the step panel scrolls. */
-.fl-variable-menu, .fl-variable-trigger { align-self: flex-start; }
+.fl-variable-menu, .fl-variable-trigger { align-self: flex-start; max-width: 100%; }
+.fl-inline-value, .fl-list-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fl-inline-value > :is(input, select) { flex: 1 1 120px; min-width: 0; min-height: var(--ow-control-height-48); }
+.fl-inline-value .fl-variable-menu, .fl-pieces .fl-variable-menu { align-self: center; }
 .fl-variable-menu > .popover-trigger, .fl-variable-trigger, .fl-editor .fl-chip { box-sizing: border-box; gap: 4px; min-height: var(--ow-control-height-32); padding: 0 10px; border: 0; border-radius: var(--ow-radius-12); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .fl-editor .fl-chip { max-width: 100%; height: auto; overflow-wrap: anywhere; white-space: normal; }
 .fl-editor .fl-chip button { flex: none; }
+.fl-field > .fl-chip { align-self: flex-start; }
 .fl-variable-trigger:disabled { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
 .fl-variable-menu .popover-items { box-sizing: border-box; width: min(320px, calc(100vw - 16px)); min-width: 0; max-height: min(320px, var(--available-height)); overflow-y: auto; padding: 12px 24px; border-radius: var(--ow-radius-12); background: var(--ow-color-page); }
 .fl-field .fl-variable-choices input[type="search"], .fl-variable-choices input[type="search"] { box-sizing: border-box; width: 100%; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-pill); background: var(--ow-color-surface); }
@@ -212,23 +219,32 @@
 .fl-chip { display: inline-flex; align-items: center; gap: 2px; height: var(--ow-control-height-24); padding: 0 4px 0 10px; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); white-space: nowrap; }
 .fl-chip button { display: inline-flex; padding: 2px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: inherit; cursor: pointer; }
 .fl-object { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 8px; border: 1px solid var(--ow-color-divider-subtle); border-radius: var(--ow-radius-8); }
-.fl-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.fl-pair > input:first-child { width: 120px; }
-.fl-pair .fl-pieces, .fl-pair .fl-object { flex: 1; }
-.fl-list { display: flex; flex-direction: column; gap: 6px; }
-.fl-list-row { display: flex; align-items: center; gap: 6px; }
+.fl-pair:not(.fl-field) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px; }
+.fl-pair > :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; min-height: var(--ow-control-height-48); }
+.fl-pair:not(.fl-field) > .fl-field-problem { grid-column: 1 / -1; grid-row: 2; }
+.fl-pair.fl-mapping { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
+.fl-pair.fl-watch { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto; }
+.fl-pair.fl-manual-input { grid-template-columns: minmax(0, 1fr) minmax(0, 30%) auto auto; }
+.fl-schedule-form .fl-pair > :only-child { grid-column: 1 / -1; }
+.fl-schedule-preview span.fl-field-hint { display: inline; }
+.fl-list { display: flex; flex-direction: column; gap: 8px; }
+.fl-list-row { display: flex; align-items: center; gap: 8px; }
+.fl-list-row > .fl-icon-button { flex: none; }
 .fl-list-row .fl-pieces { flex: 1; }
 .fl-multi-choice { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .fl-multi-choice .fl-check { min-height: var(--ow-control-height-32); cursor: pointer; }
 .fl-json-fields dl { margin: 4px 0; overflow-wrap: anywhere; }
 .fl-json-fields dt { margin-block-start: 8px; color: var(--ow-color-on-surface); }
 .fl-json-fields dd { margin: 2px 0; }
-.fl-condition { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fl-panel-form fieldset.fl-condition { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 8px; margin-block-start: 8px; }
+.fl-condition > :only-child { grid-column: 1 / -1; }
+.fl-panel-form .fl-recipients legend { padding: 0; margin-block-end: var(--ow-control-gap-label); }
+.fl-recipients .rp-box { min-height: var(--ow-control-height-48); }
 .fl-path-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-divider-subtle); border-radius: var(--ow-radius-8); }
 .fl-check, .fl-radio { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ow-font-size-14); }
 .fl-radio { display: flex; padding: 4px 0; }
 .fl-field-expression { display: flex; gap: 6px; }
-.fl-field-expression input { flex: 1; font-family: var(--ow-font-family-mono); }
+.fl-field-expression input { flex: 1; min-width: 0; font-family: var(--ow-font-family-mono); }
 .fl-findings { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .fl-findings li { padding: 8px 12px; border-inline-start: 4px solid var(--ow-color-on-surface-muted); border-radius: var(--ow-radius-4); background: var(--ow-color-surface-tonal); font-size: var(--ow-font-size-14); }
 .fl-findings li.error { border-inline-start-color: var(--ow-color-error); }
@@ -290,10 +306,37 @@
 .fl-editor .fl-editor-body { gap: 8px; padding: 8px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-container); }
 .fl-editor .fl-canvas { container-type: inline-size; background: transparent; }
 .fl-editor .fl-zoomed { width: max-content; min-width: 100%; box-sizing: border-box; padding-inline: 16px; }
-.fl-editor .fl-side { width: min(42%, 576px); min-width: 0; background: var(--ow-color-surface); }
-.fl-editor .fl-panel-form { padding: 24px; }
+.fl-editor .fl-side { container-type: inline-size; width: min(42%, 576px); min-width: 0; background: var(--ow-color-surface); }
+.fl-editor .fl-panel-form { padding: 24px; overflow-wrap: anywhere; }
 .fl-editor .fl-panel-form fieldset { min-width: 0; }
-.fl-editor .fl-panel-head h2 { font: var(--ow-font-weight-medium) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
+.fl-editor .fl-panel-head h2 { display: flex; flex: 1 1 220px; min-width: 0; align-items: center; gap: 12px; font: var(--ow-font-weight-medium) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
+.fl-editor .fl-panel-form > fieldset { gap: 16px; margin-block-start: 8px; }
+.fl-editor .fl-panel-form .fl-text-button { min-height: var(--ow-control-height-32); }
+.fl-editor .fl-panel-form :is(fieldset, .fl-field, .fl-path-form) > .fl-text-button { align-self: flex-start; }
+.fl-editor .fl-panel-form .fl-field-hint { margin-block: 0; }
+.fl-editor .fl-panel-form details.fl-field-hint > summary { padding-block: 4px; }
+.fl-editor .fl-panel-form .fl-field > fieldset.fl-object:has(> .fl-field) { padding-inline-start: 12px; border-inline-start: 2px solid var(--ow-color-outline-variant); }
+/* Each output field keeps its name, type and remove action together above the description. */
+.fl-editor .fl-panel-form fieldset.fl-record { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 34%) auto; align-items: start; gap: 12px 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container-low); }
+.fl-record > .fl-icon-button { grid-column: 3; grid-row: 1; margin-block-start: calc(var(--ow-font-line-20) + var(--ow-control-gap-label) + 4px); }
+.fl-record > .fl-field:not(.fl-pair) ~ .fl-field { grid-column: 1 / -1; }
+@container (max-width: 480px) {
+  .fl-editor .fl-panel-form { padding: 16px; }
+  .fl-panel-actions { width: 100%; }
+  .fl-panel-actions select { flex: 1; }
+  .fl-pair:is(.fl-watch, .fl-mapping, .fl-manual-input) { grid-template-columns: minmax(0, 1fr) auto; }
+  .fl-pair:is(.fl-watch, .fl-mapping, .fl-manual-input) > .fl-icon-button { grid-column: 2; grid-row: 1; }
+  .fl-pair.fl-watch > :nth-child(2), .fl-pair.fl-mapping > .fl-pieces { grid-column: 1 / -1; }
+  .fl-pair.fl-manual-input > .fl-check { grid-column: 1 / -1; }
+  .fl-pair.fl-manual-input > select { grid-column: 1 / -1; }
+  .fl-panel-form fieldset.fl-condition, .fl-panel-form .fl-wh-two-col { grid-template-columns: minmax(0, 1fr); }
+  .fl-wh-copy-row { flex-direction: column; }
+}
+@container (max-width: 380px) {
+  .fl-editor .fl-panel-form fieldset.fl-record { grid-template-columns: minmax(0, 1fr) auto; }
+  .fl-record > .fl-icon-button { grid-column: 2; }
+  .fl-record > .fl-field:not(.fl-pair) { grid-column: 1 / -1; }
+}
 .fl-editor .fl-field > :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea, .fl-pieces) { min-width: 0; max-width: 100%; min-height: var(--ow-control-height-48); box-sizing: border-box; }
 .fl-editor .fl-field.invalid > :is(input, select, textarea, .fl-pieces) { border-color: var(--ow-color-error); }
 .fl-editor .fl-card { width: min(600px, calc(100cqi - 40px)); min-height: var(--ow-control-height-64); box-sizing: border-box; border: 0; background: var(--ow-color-surface); }
@@ -395,7 +438,10 @@
 .fl-judgment { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .fl-judgment-head { color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 
-.fl-chat-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fl-chat-preview { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container-low); }
+.fl-chat-preview .fl-field + .fl-field { padding-block-start: 12px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+.fl-chat-preview p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fl-chat-preview .fl-button { align-self: flex-start; }
 
 /* Zoned schedule trigger form and Open Workflow import/export dialogs (BP36). */
 .fl-discover-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

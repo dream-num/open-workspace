@@ -318,7 +318,7 @@ test("FAT-15: the picker offers the AI steps by name, and not the one whose feat
   // The step's form is made from what it takes: the author's question, and the material the model reads as data.
   const panel = page.getByRole("complementary", { name: "Step" });
   await expect(panel.getByRole("heading", { name: "Decide" })).toBeVisible();
-  await panel.getByRole("textbox", { name: "question", exact: true }).fill("Is this mail a complaint?");
+  await panel.getByRole("textbox", { name: "Question", exact: true }).fill("Is this mail a complaint?");
   await expect(card(page, "/do/0/aiDecide")).toContainText("Decide");
   await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
 

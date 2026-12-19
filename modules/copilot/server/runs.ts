@@ -1,6 +1,6 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
 import { recapRequest, repeatedTopic } from "./recap.ts";
-import { matchingPage, pageIntent } from "./search-pages.ts";
+import { resolvePage, pageIntent } from "./search-pages.ts";
 import { evidenceLinks, exactResult, lookupSources, requestsExactLink, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
 import { CONVERSATION_TOOLS, filenamePrefix, filenameQuery, FIND_TOOLS, groupMailPolicy, groupMailPreview, matchingReads, matchingTools, requestedSearches, requiresAdminAudit } from "./tool-discovery.ts";
@@ -1308,18 +1308,18 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           if (entry.id === "automation.connection.read" && live.conversation && !live.bounded && !live.shared && !sources
             && !live.background && !connector && (live.page || requestsExactLink(live.record.prompt))) {
-            live.linkEvidence ??= new Set();
             if (live.page) {
-              const link = as && webSearch(as) ? matchingPage(live.page, material) : undefined;
-              if (link) {
-                live.linkEvidence.add(link);
-                return { text: link, isError: false, readback: link };
+              const { answer, retry } = as && webSearch(as) ? resolvePage(live.page, material) : {};
+              if (answer) {
+                live.linkEvidence?.add(answer);
+                return { text: answer, isError: false, readback: answer };
               }
               const text = (await copilotMessages(live.base))("copilot.lookup.sources");
               if (live.pageMiss) return { text, isError: true, incompleteSource: true };
               live.pageMiss = true;
-              return { text, isError: true };
+              return { text: retry ? JSON.stringify({ error: text, suggestedSearch: retry }) : text, isError: true };
             }
+            live.linkEvidence ??= new Set();
             for (const link of evidenceLinks(material)) live.linkEvidence.add(link);
           }
           const serialized = JSON.stringify(material ?? null);
@@ -2368,7 +2368,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const page = searchable && live.conversation && !meeting && !live.shared && !live.background && !storedAttachments?.length ? pageIntent(prompt) : undefined;
         if (page) {
           live.page = page;
-          live.linkEvidence = new Set();
+          if (!page.month) live.linkEvidence = new Set();
         }
         const tools = page ? availableTools.filter(tool => tool.searchProvider && (!page.provider || tool.searchProvider === page.provider))
           : previewList ? availableTools.filter(tool => tool.effect === "none")
@@ -2404,9 +2404,17 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext,
           provider.toolDiscovery ? "" : prompt, listPolicy ? "admin-group-mail" : undefined,
         );
+        // forRun already resolved the explicit name against the authorized directory.
+        // Keep a single short, requested skill together with its bound flow. Other
+        // skills still need discovery, and both flow operations recheck the binding.
+        const dispatch = linkedDiscovery && live.binding && immediateDispatch(prompt, live.binding.name);
+        const dispatchBlock = dispatch && chosen?.applied.length === 1 && chosen.applied[0].id === live.binding?.skill
+          && chosen.directory?.filter(item => item.name.toLowerCase() === live.binding?.name.toLowerCase()).length === 1
+          ? skillsBlock(chosen.applied, context.actor.name) : "";
+        const inlineSkill = dispatchBlock && textCost(dispatchBlock) <= pageBudget ? dispatchBlock : "";
         const readSkills = new Map<string, ReadSkill>();
         const pages = provider.toolDiscovery && !discard && !sources && !bounded && !identity && !connectorMention && !fileSummary
-          ? skillSources(context, chosen, serverSkills, readSkills) : undefined;
+          ? skillSources(context, inlineSkill ? undefined : chosen, serverSkills, readSkills) : undefined;
         // Prioritize the authorized guide's own references over incidental address tokens such as a .test domain.
         const runbook = pages && listPolicy && tools.some(tool => tool.capability === "workspace.skills.get")
           ? serverSkills.find(skill => skill.capabilities) : undefined;
@@ -2489,12 +2497,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           fileSummary ? "Summarize only the supplied file. For archives identify the members read and disclose members without text. If truncated, state that the summary covers only the available excerpt. For a spreadsheet or database, name the worksheet or table actually read." : "",
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
           pages?.history ? "There are " + previous.length + " earlier turns in the history source. Inline messages and individual pages may be excerpts." : "",
+          inlineSkill,
           purpose === "lookup" && !chosen?.used.length && !runbook ? "" : pages ? pageGuide(pages, chosen, runbook?.name, !previewList && live.mailReview?.hasPrevious)
             : skillsBlock(chosen?.applied ?? [], context.actor.name),
           reviewedAddress ? "The initial mail_external_get in this turn is the fresh read. Check it before acting. Do not repeat a successful read until after saving. A reviewConflict requires a new confirmation." : "",
           discard ? "Acknowledge withdrawal of the unsaved group mail proposal in one sentence. No settings changed and no mail was sent." : "",
           listPolicy && !runbook ? "Changing group email delivery or send-as permissions requires a workspace administrator. A group owner or manager role alone is insufficient." : "",
-          page ? "Search the web using the publisher and quoted subject. The application verifies the page title and URL. Only send public search terms. On a miss, refine the query once. Never substitute a related page." :
+          page?.month ? "Search the named publisher for the numbered document and its publication date. Use the full title and document number. On a miss refine the query once. Only a verified publication header can supply the answer." :
+          page ? "Search the web using the publisher and quoted subject. The application verifies the page title and URL. Only send public search terms. On a miss, refine the query once using suggestedSearch when present. Never substitute a related page." :
           live.linkEvidence ? "For an exact URL, compare multiple search results. Prefer the dedicated page over a general index. Return only a URL present in the results." : "",
           pages && !profile.items.language.value && !input.language && /\p{Script=Han}{2}/u.test(prompt) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prompt)
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",
@@ -2590,7 +2600,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               dates: timing.time?.mentions.flatMap(m => m.state === "resolved" || m.state === "clarified" ? [{ text: m.text, meaning: m.meaning }] : []),
             } }),
           system, ...(sourceRead && { sourceRead }), ...(linkedDiscovery && live.binding && {
-            linkedFlow: { ...live.binding.flow, dispatch: immediateDispatch(prompt, live.binding.name) },
+            linkedFlow: { ...live.binding.flow, dispatch: !!dispatch },
             flowQueued: (call: string) => live.queuedFlows?.has(call) === true,
           }),
           ...(reviewedAddress && { initialRead: { name: toolName("mail.external.get"), input: { scope: "address", id: reviewedAddress } } }),
@@ -2598,7 +2608,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           get authorizeSources() { return answerSources(record) ? authorize : undefined; },
           get linkEvidence() { return live.linkEvidence; },
           ...(sheetTarget && { selectedSheet: sheetTarget }),
-          officeFiles: live.officeFiles, initialTools: recap && pages?.history ? [] : initialTools, requireReadback: !!live.lookupSheet,
+          officeFiles: live.officeFiles, initialTools: recap && pages?.history ? [] : initialTools, requireReadback: page?.month ? "publication" : !!live.lookupSheet,
           ...(search && live.searchQuotes && {
             searchReadback: () => {
               const results = live.searchQuotes!;

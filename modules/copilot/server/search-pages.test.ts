@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchingPage, pageIntent } from "./search-pages.ts";
+import { pageIntent, resolvePage } from "./search-pages.ts";
+
+const matchingPage = (intent: NonNullable<ReturnType<typeof pageIntent>>, data: unknown) => resolvePage(intent, data).answer;
 
 const intent = pageIntent("Find the official Atlas page about transit maps in Exa search results. Return only its exact URL.")!;
 const page = { title: "Transit maps", url: "https://www.atlas.example/help/transit-maps" };
@@ -32,6 +34,32 @@ test("numbered publications prefer an exact version and recognize a matching ser
   assert.equal(match([{ ...official, url: dotted }]), dotted);
   assert.equal(match([{ ...official, url: url + "?campaign=123" }]), undefined);
   assert.equal(match([{ ...official, title: "Atlas https://other.example " + title }]), undefined);
+});
+
+test("a dirty publication link supplies only a bounded search term for a fresh authorized lookup", () => {
+  const query = pageIntent("Look up the official docs.example page for Paper 8 via Index. Return only its URL.")!;
+  const record = { title: "Paper 8", url: "https://docs.example/private/paper-0008?track=private" };
+  const search = (result: typeof record) => resolvePage(query, { outsideOrg: true, data: [result] });
+  assert.deepEqual(search(record), { retry: "site:docs.example/paper-0008/ paper 8" });
+  assert.deepEqual(search({ ...record, title: "Paper 9" }), {});
+  assert.deepEqual(search({ ...record, url: "https://other.example/paper-0008?tracking" }), {});
+});
+
+test("publication dates require the numbered document, publisher and an unambiguous header", () => {
+  const query = pageIntent("Search Index for RFC 1234 Air Travel on docs.example. What month and year was it published? Return only the English month and year.")!;
+  const doc = { title: "RFC 1234: Air Travel | Site", url: "https://docs.example/info/rfc1234", excerpts: ["# RFC 1234: Air Travel\n- May 1999.\nAbstract\nJune 2021"] };
+  const find = (...results: unknown[]) => resolvePage(query, { outsideOrg: true, data: { results } }).answer;
+  assert.equal(find(doc), "May 1999");
+  assert.equal(find({ ...doc, excerpts: ["RFC 4321\nPublished: March 2010"] }), undefined);
+  assert.equal(find({ ...doc, excerpts: ["RFC 1234\n\n* Air travel\n\n* May 1999."] }), "May 1999");
+  assert.equal(find({ ...doc, excerpts: ["| RFC: | 1234 |\n| Published: | May 1999 |"] }), "May 1999");
+  assert.equal(find({ ...doc, url: "https://docs.example/info/std23" }), undefined);
+  assert.equal(find({ ...doc, title: "Index of standards" }), undefined);
+  assert.equal(find({ ...doc, url: "https://docs.example/info/rfc1235" }), undefined);
+  assert.equal(find({ ...doc, excerpts: ["References\nPublished: May 1999"] }), undefined);
+  assert.equal(find({ ...doc, excerpts: ["Date updated\nMay 1999"] }), undefined);
+  assert.equal(find(doc, { ...doc, excerpts: ["RFC 1234\nPublished: May 2000"] }), undefined);
+  assert.equal(find({ ...doc, injectionFlagged: true }), undefined);
 });
 
 test("related pages, snippets, conflicting headings, ambiguous publishers and failures cannot resolve the request", () => {

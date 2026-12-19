@@ -780,7 +780,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         }
         if (task.searchReadback && !publishedRead) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
         if ((cell || task.requireReadback) && !publishedRead) {
-          return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.cells") };
+          return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))(task.requireReadback === "publication" ? "copilot.lookup.sources" : "copilot.lookup.cells") };
         }
         if (task.authorizeSources && !publishedRead) {
           // Text written while choosing tools may predate every read. Only the final answer can cite their results.

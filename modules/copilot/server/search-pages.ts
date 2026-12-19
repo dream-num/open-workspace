@@ -1,7 +1,12 @@
 import { incompleteEvidence } from "./search-evidence.ts";
 
 /** An exact page lookup needs a publisher and a subject from the user, independent of the model's query. */
-export function pageIntent(prompt: string) {
+export function pageIntent(prompt: string): { publisher: string; title: string; provider?: string; month?: boolean } | undefined {
+  const dated = /^(?:search|use) ([\w-]+) for ([a-z]{2,12} \d{1,8} [^\n?!]{1,180}) on ((?:[a-z0-9-]+\.)+[a-z]{2,})\. (?:what month and year|when) was it published\? (?:return|give) only (?:the )?(?:full )?(?:english )?month and year\.?$/i.exec(prompt.trim());
+  if (dated) {
+    const [, provider, subject, publisher] = dated;
+    return { publisher: publisher.toLowerCase().replace(/^www\./, ""), title: words(subject), provider: provider.toLowerCase(), month: true };
+  }
   const request = /^(?:please\s+)?(?:find|search for|look up|fetch) (?:the )?official ([a-z0-9.-]+) (?:web)?page (?:about|for|on) (.+?)(?: (?:in ([\w-]+) search results|(?:using|via) ([\w-]+)))?[.!]?\s+(?:return|give|reply with) only (?:its |the )?(?:exact )?url[.!]?$/iu.exec(prompt.trim())
     ?? /^(?:\u8bf7)?(?:\u67e5\u627e|\u641c\u7d22|\u627e\u5230)\s*([a-z0-9.-]+)\s*\u5b98\u65b9(?:\u5173\u4e8e)?(.+?)\u7684?\u9875\u9762[\uff0c\u3002, ]+\u53ea\u8fd4\u56de(?:\u51c6\u786e)?(?:URL|\u94fe\u63a5|\u7f51\u5740)[\u3002.]?$/iu.exec(prompt.trim());
   if (!request) return;
@@ -65,13 +70,42 @@ function conflictingHeadings(text: string, title: string, subject: string, acron
   });
 }
 
-/** A single dedicated result wins. Never construct, shorten or follow an untrusted URL. */
-export function matchingPage(intent: NonNullable<ReturnType<typeof pageIntent>>, source: unknown) {
+// Only a month in the publication header is evidence. References, index pages
+// and search-engine crawl dates are not publication metadata.
+function headerMonths(page: Page, title: string) {
+  if (!Array.isArray(page.excerpts)) return [];
+  return page.excerpts.flatMap(excerpt => {
+    if (typeof excerpt !== "string") return [];
+    const prefix = excerpt.length > 1600 ? excerpt.slice(0, 1600).replace(/[^\n]*$/, "") : excerpt;
+    const header = prefix.split(/\b(?:Abstract|Contents|Introduction|References)\b/i)[0];
+    const dates: string[] = [];
+    const lines = header.replace(/\[([^\]\n]+)\]\([^\n)]*\)/g, "$1").split(/\r?\n/).filter(line => line.trim());
+    let heading = -1;
+    const [series, number] = title.split(" ");
+    const identifier = series + " " + number;
+    for (const [i, line] of lines.entries()) {
+      const normalized = words(line.replace(/\bSTD\s+\d+\s*:/i, ""));
+      // Ignore inconsistent identifiers, even on a result with an otherwise correct title.
+      if (normalized.startsWith(series + " ") && /^\d+$/.test(normalized.split(" ")[1]) && normalized.split(" ")[1] !== number) return [];
+      if (normalized === title || normalized === identifier || normalized === "title " + title) heading = i;
+      const field = /^\s*\|?\s*Published:\s*\|?\s*(.*?)\s*\|?\s*$/i.exec(line);
+      if (heading < 0 || (!field && i - heading > 3)) continue;
+      const date = /^[-*#\s]*((?:January|February|March|April|May|June|July|August|September|October|November|December) [12]\d{3})\.?\s*$/.exec(field?.[1] ?? line);
+      if (date) dates.push(date[1]);
+    }
+    return dates;
+  });
+}
+
+/** Only publish evidence from a dedicated result. A search hint can never become a link. */
+export function resolvePage(intent: NonNullable<ReturnType<typeof pageIntent>>, source: unknown): { answer?: string; retry?: string } {
   const row = source as Row;
-  if (!row?.outsideOrg || incompleteEvidence(row)) return;
+  if (!row?.outsideOrg || incompleteEvidence(row)) return {};
   const hosts = new Set<string>();
   const matches = new Set<string>();
   const specific = new Set<string>();
+  const months = new Set<string>();
+  const slugs = new Set<string>();
   for (const page of pages(row.data)) {
     const url = URL.parse(page.url);
     if (!url || !page.url.startsWith("https://") || page.url.length > 2048 || url.protocol !== "https:" || url.username || url.password || url.port || /[\s\\<>]/.test(page.url)) continue;
@@ -82,10 +116,24 @@ export function matchingPage(intent: NonNullable<ReturnType<typeof pageIntent>>,
     const prefix = /^[a-z0-9-]+ (https:\/\/[^\s/]+)\/? (.+)$/i.exec(page.title);
     const title = words(prefix && prefix[1] === url.origin ? prefix[2] : page.title);
     const publisher = words(intent.publisher);
-    if (title !== intent.title && title !== publisher + " " + intent.title && title !== intent.title + " " + publisher) continue;
+    const heading = words(page.title.split(" | ")[0]);
+    if (title !== intent.title && title !== publisher + " " + intent.title && title !== intent.title + " " + publisher
+      && !(intent.month && heading === intent.title)) continue;
     const path = url.pathname.split("/").filter(Boolean).at(-1) ?? "";
     const series = publication(intent.title, path);
-    if (series === false || (series && (url.search || url.hash))) continue;
+    if (series === false) continue;
+    if (series && (url.search || url.hash)) {
+      // Only the series and digits can be repeated in another search. Never send
+      // a result's query, fragment, directory or free text to another service.
+      if (/^[a-z]{2,12}[-_]?\d{1,10}$/i.test(path)) slugs.add(path);
+      continue;
+    }
+    if (intent.month) {
+      if (series && host === intent.publisher) {
+        for (const month of headerMonths(page, intent.title)) months.add(month);
+      }
+      continue;
+    }
     if (Array.isArray(page.excerpts) && page.excerpts.some(text =>
       typeof text === "string" && conflictingHeadings(text, title, intent.title, series))) continue;
     hosts.add(host);
@@ -93,5 +141,9 @@ export function matchingPage(intent: NonNullable<ReturnType<typeof pageIntent>>,
     if (series || words(path) === intent.title) specific.add(page.url);
   }
   const best = specific.size ? specific : matches;
-  if (hosts.size === 1 && best.size === 1) return [...best][0];
+  if (intent.month && months.size === 1) return { answer: [...months][0] };
+  if (hosts.size === 1 && best.size === 1) return { answer: [...best][0] };
+  if (slugs.size === 1 && !best.size) return { retry: "site:" + intent.publisher + "/" + [...slugs][0] + "/ " + intent.title.slice(0, 180) };
+  if (intent.month) return { retry: "site:" + intent.publisher + " " + intent.title.split(" ").slice(0, 2).join("") + " publication date" };
+  return {};
 }

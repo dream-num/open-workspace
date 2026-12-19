@@ -725,6 +725,36 @@ async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[], b
   return offered;
 }
 
+test("an explicit immediate dispatch keeps one short named skill, with directory fallback for ambiguity", async () => {
+  const skill = { id: "digest", scope: "personal" as const, name: "Send report", description: "For reports" };
+  const flow = { id: "weekly", name: "Team digest", revision: 37 };
+  const provider = scripted(async () => ({ state: "done", answer: "Inspected." }));
+  const offered: { system: string; directory: boolean }[] = [];
+  const runs = createRuns({
+    repository: memoryCopilot(), contexts, profiles, settings,
+    registry: registry([catalogTool("automation.flow.get", "automation"), catalogTool("automation.flow.run", "automation", "command")]),
+    skills: { forRun: async (_context, prompt) => ({
+      used: [{ ...skill, how: "named" }],
+      applied: [{ ...skill, instructions: "Keep the topic", flows: [flow] }],
+      directory: prompt.includes("duplicate") ? [skill, { ...skill, id: "second" }] : [skill],
+    }) },
+    provider: {
+      ...provider, toolDiscovery: true,
+      start(task, tools, hooks) {
+        offered.push({ system: task.system, directory: !!task.contextSources?.skills });
+        return provider.start(task, tools, hooks);
+      },
+    },
+  });
+  for (const prompt of ["@Send report send it now", "@Send report send it now, duplicate", "@Send report preview it"]) {
+    const started = await runs.start({ prompt }, ada);
+    for await (const _event of runs.follow(started.id, 0, ada, AbortSignal.timeout(10_000))) { /* until it ends */ }
+  }
+  assert.match(offered[0].system, /Keep the topic/);
+  assert.deepEqual(offered.map(task => task.directory), [false, true, true]);
+  runs.close();
+});
+
 test("a named linked Studio skill is already loaded and cannot be mistaken for a server runbook", async () => {
   const skill = { id: "brief", scope: "personal" as const, name: "Prepare brief" };
   const flow = { id: "weekly", name: "Team digest", revision: 37 };

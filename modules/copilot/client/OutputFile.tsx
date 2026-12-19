@@ -11,8 +11,8 @@ import { can, contentRevision, type WorkspaceFile } from "@open-workspace/client
 import { download } from "@open-workspace/client-core/shell";
 import { fileAsNow, readContent } from "@open-workspace/client-core/storage";
 import { UserText } from "@open-workspace/client-core/text";
-import { Button } from "@open-workspace/client-core/ui/Button";
-import { Download, ExternalLink, Mail, MessagesSquare, ProgressActivity } from "@open-workspace/client-core/ui/icons";
+import { IconButton } from "@open-workspace/client-core/ui/IconButton";
+import { Download, ExternalLink, Mail, ProgressActivity, Reply } from "@open-workspace/client-core/ui/icons";
 import { coverTargetFor } from "@open-workspace/core/api";
 import type { FileLabelSummary } from "@open-workspace/core/document-management";
 import { portableSnapshot } from "@open-workspace/core/files";
@@ -117,12 +117,11 @@ export function OutputFile({ id }: { id: string }) {
       {resolved.downloadable && <Preview file={file}/>}
     </a>
     {(resolved.downloadable || email || Picker) && <div className="cp-output-actions">
-      {resolved.downloadable && <Button icon={saving ? ProgressActivity : Download} size="sm" disabled={saving}
-        title={file.importName ?? (file.kind === "upload" ? file.name : file.name + ".univer.json")} onClick={() => void save()}>
-        {t(saving ? "copilot.output.downloading" : "copilot.output.download")}
-      </Button>}
-      {email && <Button icon={Mail} size="sm" onClick={() => openFileDraft("/mail", file, resolved.scope)}>{t("copilot.output.email")}</Button>}
-      {Picker && <Button icon={MessagesSquare} size="sm" onClick={() => choose(true)}>{t("copilot.output.chat")}</Button>}
+      {resolved.downloadable && <IconButton icon={saving ? ProgressActivity : Download} disabled={saving}
+        label={t(saving ? "copilot.output.downloading" : "copilot.output.download")}
+        aria-description={file.importName ?? (file.kind === "upload" ? file.name : file.name + ".univer.json")} onClick={() => void save()}/>}
+      {email && <IconButton icon={Mail} label={t("copilot.output.email")} onClick={() => openFileDraft("/mail", file, resolved.scope)}/>}
+      {Picker && <IconButton icon={Reply} className="cp-output-forward" label={t("copilot.output.chat")} onClick={() => choose(true)}/>}
     </div>}
     {failure && <div role="alert" className="cp-output-error">{failure}</div>}
     {choosing && Picker && <Suspense fallback={<ProgressActivity className="cp-spin" size={18}/>}>

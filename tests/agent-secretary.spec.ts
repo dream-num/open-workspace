@@ -299,6 +299,12 @@ test("a saved workbook opens in an unsent space or mail draft (COP-09, CHAT-041,
     if (ready) await expect(card.locator("img")).toBeVisible({ timeout: 60_000 });
     else await expect(card.locator(".ph-thumb-sheet")).toContainText("Sensor");
     await info.attach("workbook", { body: await card.screenshot(), contentType: "image/png" });
+    const actions = card.locator(".cp-output-actions");
+    await expect(actions).toHaveText("");
+    for (const name of ["Download", "Email", "Forward to chat"]) {
+      await actions.getByRole("button", { name, exact: true }).hover();
+      await expect(page.getByRole("tooltip")).toHaveText(name);
+    }
     const download = card.getByRole("button", { name: "Download", exact: true });
     await page.route("**/files/" + book.id + "/content", route => route.fulfill({ status: 503 }), { times: 1 });
     await download.click();

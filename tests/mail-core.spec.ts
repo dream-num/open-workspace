@@ -125,7 +125,7 @@ test("BP22: Admin provisions a domain mailbox, adds an alias, toggles POP/IMAP a
     const graceAddress = `grace-${stamp}@openworkspace.test`;
     const aliasAddress = `sales-${stamp}@openworkspace.test`;
 
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/domains");
     await expect(hedy.getByRole("heading", { name: "Mail", level: 1 })).toBeVisible();
 
     // Verified domains row links to company domains.
@@ -135,7 +135,9 @@ test("BP22: Admin provisions a domain mailbox, adds an alias, toggles POP/IMAP a
 
     // Provision a new domain-bound organization mailbox for Grace from Admin › Apps › Mail.
     const graceId = await sessionUserId(grace);
+    await hedy.getByRole("tab", { name: "Mailboxes", exact: true }).click();
     const peopleRow = hedy.getByRole("region", { name: "People's mailboxes" });
+    await peopleRow.getByRole("searchbox").fill("Grace");
     await peopleRow.getByRole("combobox", { name: "Person" }).selectOption(graceId);
     await peopleRow.getByLabel("Mailbox", { exact: true }).fill(graceAddress);
     await peopleRow.getByRole("checkbox", { name: "Create new organization mailbox" }).check();
@@ -159,7 +161,7 @@ test("BP22: Admin provisions a domain mailbox, adds an alias, toggles POP/IMAP a
     await hedy.getByRole("dialog", { name: "My aliases" }).getByRole("button", { name: "Close" }).click();
 
     // Admin toggles POP and IMAP access controls (disable IMAP, enable POP).
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/rules");
     const accessRow = hedy.getByRole("region", { name: "POP and IMAP access" });
     const imapBox = accessRow.getByRole("checkbox", { name: "Allow external IMAP clients" });
     const popBox = accessRow.getByRole("checkbox", { name: "Allow external POP3 clients" });
@@ -201,6 +203,7 @@ test("BP22: Admin provisions a domain mailbox, adds an alias, toggles POP/IMAP a
     expect(smtp.received.some((m) => m.to.includes("partner@external.example"))).toBe(true);
 
     // Clean up alias in Admin UI.
+    await hedy.getByRole("tab", { name: "Mailboxes", exact: true }).click();
     const removeBtn = hedy.getByRole("region", { name: "Mailbox aliases" }).getByRole("row", { name: new RegExp(aliasAddress) }).getByRole("button", { name: "Remove" });
     await removeBtn.click();
     await expect(hedy.getByRole("region", { name: "Mailbox aliases" })).not.toContainText(aliasAddress);
@@ -220,7 +223,7 @@ test("BP22: Admin configures spam/malware protection, 25 MB/50 MB attachment lim
     const stamp = Date.now();
     const legalNotice = `ACME CONFIDENTIALITY NOTICE ${stamp}`;
 
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/rules");
     const secRow = hedy.getByRole("region", { name: "Spam, malware, attachments & legal signature" });
     await expect(secRow.getByRole("spinbutton", { name: "Max outbound attachments (MB)" })).toHaveValue("25");
     await expect(secRow.getByRole("spinbutton", { name: "Max inbound attachments (MB)" })).toHaveValue("50");
@@ -298,7 +301,7 @@ test("BP22: Admin configures spam/malware protection, 25 MB/50 MB attachment lim
     await expect(hedy.getByRole("list", { name: "Messages" })).toContainText(`Spam test ${stamp}`, { timeout: 15_000 });
 
     // Clean up rules in Admin UI.
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/rules");
     const rulesTable = hedy.getByRole("region", { name: "Organization mail filtering rules" });
     for (const ruleName of [`Reject leaks ${stamp}`, `Tag vendor ${stamp}`]) {
       await rulesTable.getByRole("row", { name: new RegExp(ruleName) }).getByRole("button", { name: "Delete" }).click();

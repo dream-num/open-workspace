@@ -34,6 +34,49 @@ async function setting(page: Page, key: string, value: unknown) {
   await call(page, "admin.setting.change", value === undefined ? { key, expectedVersion } : { key, value, expectedVersion });
 }
 
+async function saveSetting(page: Page, name: string, value: string) {
+  const row = page.getByRole("region", { name, exact: true });
+  const change = row.getByRole("button", { name: "Change", exact: true });
+  await change.click();
+  await row.getByLabel(name, { exact: true }).fill(value);
+  await row.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(change).toBeVisible();
+}
+
+test("MAIL-010: saving allowed servers enables Mail setup without a reload and the iCloud preset uses both hosts", async ({ browser }) => {
+  const accounts = await prepareAccounts(browser);
+  const [admin] = accounts;
+  try {
+    await admin.setViewportSize({ width: 390, height: 844 });
+    await setting(admin, "mail.imap.servers", []);
+    await visit(admin, "#/admin/p/mail.settings/external");
+    await admin.getByRole("link", { name: /^iCloud Mail/ }).click();
+    const providers = admin.getByRole("list", { name: "Where people may connect a mailbox" });
+    const imap = providers.getByRole("listitem").filter({ hasText: "IMAP" });
+    await expect(imap).toContainText("Not offered");
+    await saveSetting(admin, "IMAP and SMTP servers allowed", "imap.mail.me.com, smtp.mail.me.com");
+    await expect(imap).toContainText("Offered");
+    await admin.getByRole("link", { name: "Connect my mailbox in Mail" }).click();
+    const dialog = admin.getByRole("dialog", { name: "Add a mailbox" });
+    await dialog.getByRole("button", { name: "Other mail (IMAP)" }).click();
+    await dialog.getByRole("button", { name: "iCloud Mail" }).click();
+    for (const [name, host, port, security] of [
+      ["Incoming mail (IMAP)", "imap.mail.me.com", "993", "tls"],
+      ["Outgoing mail (SMTP)", "smtp.mail.me.com", "587", "starttls"],
+    ]) {
+      const server = dialog.getByRole("group", { name });
+      await expect(server.getByLabel("Server")).toHaveValue(host);
+      await expect(server.getByLabel("Port")).toHaveValue(port);
+      await expect(server.getByLabel("Security")).toHaveValue(security);
+    }
+    await expect(dialog.getByLabel("Password for apps")).toBeVisible();
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    await setting(admin, "mail.imap.servers", undefined).catch(() => undefined);
+    await closeAccounts(accounts);
+  }
+});
+
 test("MAT-EXT-02: Admin toggles external mail accounts policy while Web Mail connects Gmail and Microsoft 365, switches unified and per-account inboxes, syncs, and disconnects", async ({ browser }) => {
   test.setTimeout(240_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace");
@@ -68,16 +111,19 @@ test("MAT-EXT-02: Admin toggles external mail accounts policy while Web Mail con
     await expect(unconfiguredDialog).toHaveCount(0);
 
     // 2. Configure Google & Microsoft OAuth apps, then Admin disables external mail accounts org-wide in Admin › Apps › Mail.
-    for (const prefix of ["mail.google", "mail.microsoft"]) {
-      await setting(hedy, `${prefix}.clientId`, "org-app");
-      await setting(hedy, `${prefix}.clientSecret`, "org-app-secret");
-    }
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/external");
     const connectedRegion = hedy.getByRole("region", { name: "Mailboxes people connect" });
+    const providersList = connectedRegion.getByRole("list", { name: "Where people may connect a mailbox" });
+    for (const [provider, name] of [["Google", "Gmail"], ["Microsoft", "Microsoft 365"]]) {
+      await hedy.getByRole("link", { name: new RegExp(`^${name}`) }).click();
+      await saveSetting(hedy, `${provider} application's client id`, "org-app");
+      await saveSetting(hedy, `${provider} application's client secret`, "org-app-secret");
+      await expect(providersList.getByRole("listitem").filter({ hasText: name })).toContainText("Offered");
+    }
     const allowCheckbox = connectedRegion.getByLabel("Allow external mail accounts");
     await expect(allowCheckbox).toBeChecked();
     await allowCheckbox.uncheck();
-    await expect(connectedRegion).toContainText("External mail accounts are disabled by your organization administrator.");
+    await expect(connectedRegion).toContainText("Disabled by organization policy.");
 
     // Ada reloads Mail -> Add another mailbox shows both Gmail and Microsoft 365 disabled with org-policy reason.
     await visit(ada, "#/mail");
@@ -135,11 +181,14 @@ test("MAT-EXT-02: Admin toggles external mail accounts policy while Web Mail con
     await ada.setViewportSize({ width: 1440, height: 900 });
     expect(await ada.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await ada.setViewportSize({ width: 390, height: 844 });
+    const sender = ada.getByRole("region", { name: "Message from dave@example.com" }).locator(".ml-message-who");
+    await expect(sender).toBeVisible();
+    expect(await sender.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await ada.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await ada.setViewportSize({ width: 1440, height: 900 });
 
     // Admin sees connected accounts with Last synced column and zero overflow at 390x844.
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/external");
     const table = hedy.getByRole("table", { name: "Connected mailboxes" });
     await expect(table).toContainText("ada@gmail.test");
     await expect(table).toContainText("ada@contoso.test");

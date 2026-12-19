@@ -1,6 +1,8 @@
+import { useMayOpenOrganizationPage, type AdminPageProps } from "@open-workspace/client-core/admin";
+import { MailMember } from "./MailMember";
 import { activityCalendar, displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -15,7 +17,7 @@ import { AccessPolicyAdmin, AliasesAdmin, GatewayAdmin, OrgRulesAdmin, SecurityP
 import { MailImports } from "./MailImports";
 import { MailImportWizard } from "./MailImportWizard";
 import { deliveryDetail } from "./delivery";
-import { detectMailBrand } from "./provider-brands";
+import { detectMailBrand, iCloudPreset } from "./provider-brands";
 import { MailProviderMark } from "./ProviderMark";
 
 /*
@@ -28,43 +30,44 @@ import { MailProviderMark } from "./ProviderMark";
  * mailboxes the instance holds, and makes shared mailboxes with their members' rights (MAIL-010, MAIL-024).
  */
 
-interface Member { userId: string; name: string; email?: string; state?: string }
-
-function RetainMailbox({ overview, members, onChange }: { overview: MailOverview; members: Member[]; onChange: () => void }) {
+function RetainMailbox({ overview, onChange }: { overview: MailOverview; onChange: () => void }) {
   const t = useT();
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  type Binding = NonNullable<MailOverview["bindings"]>[number];
+  const [former, setFrom] = useState<Binding>();
+  const [next, setTo] = useState<Binding>();
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const bindings = (overview.bindings ?? []).filter(row => !row.retained);
-  const active = new Set(members.filter(person => person.state === "active").map(person => person.userId));
-  const id = (row: typeof bindings[number]) => JSON.stringify([row.user, row.address]);
-  const options = (rows: typeof bindings) => rows.map(row => <option key={id(row)} value={id(row)}>{row.name} ({row.address})</option>);
-  const former = bindings.find(row => !active.has(row.user) && id(row) === from);
-  const next = bindings.find(row => active.has(row.user) && id(row) === to);
+  const id = (row: Binding) => JSON.stringify([row.user, row.address]);
+  // A handover can span two search results. Keep the selected address when the next page arrives.
+  function options(active: boolean, picked?: Binding) {
+    const rows = bindings.filter(row => !!row.active === active);
+    if (picked && !rows.some(row => id(row) === id(picked))) rows.unshift(picked);
+    return rows.map(row => <option key={id(row)} value={id(row)}>{row.name} ({row.address})</option>);
+  }
   async function retain() {
     if (!former || !next || pending) return;
     setPending(true); setNotice("");
     try {
       await callCapability("mail.admin.mailbox.retain", { former: former.user, successor: next.user, address: former.address, via: next.address });
-      setFrom(""); setTo(""); setNotice(t("mail.admin.retainedDone")); onChange();
+      setFrom(undefined); setTo(undefined); setNotice(t("mail.admin.retainedDone")); onChange();
     } catch (error) { setNotice(errorText(error)); }
     finally { setPending(false); }
   }
   return <details><summary>{t("mail.admin.retain")}</summary>
     <p className="ad-value">{t("mail.admin.retainHelp")}</p>
     <form className="ad-filters ad-audit-filters" onSubmit={event => { event.preventDefault(); void retain(); }}>
-      <label className="ad-field">{t("mail.admin.formerMailbox")}<SelectControl className="ad-input" required value={from} onChange={event => setFrom(event.target.value)}>
-        <option value="">{t("mail.admin.choosePerson")}</option>{options(bindings.filter(row => !active.has(row.user)))}</SelectControl></label>
-      <label className="ad-field">{t("mail.admin.successorMailbox")}<SelectControl className="ad-input" required value={to} onChange={event => setTo(event.target.value)}>
-        <option value="">{t("mail.admin.choosePerson")}</option>{options(bindings.filter(row => active.has(row.user)))}</SelectControl></label>
+      <label className="ad-field">{t("mail.admin.formerMailbox")}<SelectControl className="ad-input" required value={former ? id(former) : ""} onChange={event => setFrom(bindings.find(row => id(row) === event.target.value))}>
+        <option value="">{t("mail.admin.choosePerson")}</option>{options(false, former)}</SelectControl></label>
+      <label className="ad-field">{t("mail.admin.successorMailbox")}<SelectControl className="ad-input" required value={next ? id(next) : ""} onChange={event => setTo(bindings.find(row => id(row) === event.target.value))}>
+        <option value="">{t("mail.admin.choosePerson")}</option>{options(true, next)}</SelectControl></label>
       <button type="submit" className="ad-button" disabled={pending || !former || !next}>{t("mail.admin.retain")}</button>
     </form>{notice && <p role="status">{notice}</p>}
   </details>;
 }
 
 /** People's mailboxes: who has which mailbox on the instance, given and taken away here (MAIL-010). */
-function PeopleMailboxes({ overview, members, onChange }: { overview: MailOverview; members: Member[]; onChange: () => void }) {
+function PeopleMailboxes({ overview, onChange }: { overview: MailOverview; onChange: () => void }) {
   const t = useT();
   const [user, setUser] = useState("");
   const [address, setAddress] = useState("");
@@ -84,19 +87,15 @@ function PeopleMailboxes({ overview, members, onChange }: { overview: MailOvervi
     } catch (failure) { setError(errorText(failure)); }
   };
   return <>
-    {overview.bindings?.length ? <table className="ad-table" aria-label={t("mail.admin.people")}>
+    {overview.bindings?.length ? <table className="ad-table ad-records" aria-label={t("mail.admin.people")}>
       <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.mailbox")}</th><th/></tr></thead>
       <tbody>{overview.bindings.map((binding) => <tr key={`${binding.user} ${binding.address}`}>
-        <td>{binding.name}</td><td>{binding.address}{binding.retained && ` · ${t("mail.web.retained")}`}</td>
-        <td><button type="button" className="ad-link" onClick={() => void bind({ user: binding.user, address: binding.address, bound: false })}>{t("mail.admin.takeAway")}</button></td>
+        <td className="ad-record-title">{binding.name}</td><td>{binding.address}{binding.retained && ` · ${t("mail.web.retained")}`}</td>
+        <td className="ad-record-status"><button type="button" className="ad-link" onClick={() => void bind({ user: binding.user, address: binding.address, bound: false })}>{t("mail.admin.takeAway")}</button></td>
       </tr>)}</tbody>
     </table> : <div className="ad-value">{t("mail.admin.none")}</div>}
     <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void bind({ user, address, bound: true }); }}>
-      <label className="ad-field">{t("mail.admin.person")}
-        <SelectControl className="ad-input" value={user} required onChange={(event) => setUser(event.target.value)}>
-          <option value="">{t("mail.admin.choosePerson")}</option>
-          {members.map((member) => <option key={member.userId} value={member.userId}>{member.email ? `${member.name} (${member.email})` : member.name}</option>)}
-        </SelectControl></label>
+      <MailMember label={t("mail.admin.person")} value={user} onChange={setUser}/>
       <label className="ad-field">{t("mail.admin.mailbox")}
         <input className="ad-input" type="email" required value={address} list="mail-admin-addresses" onChange={(event) => setAddress(event.target.value)}/></label>
       <datalist id="mail-admin-addresses">{overview.testMailboxes.map((mailbox) => <option key={mailbox.address} value={mailbox.address}/>)}</datalist>
@@ -104,7 +103,7 @@ function PeopleMailboxes({ overview, members, onChange }: { overview: MailOvervi
       <button type="submit" className="ad-button">{t(provisionNew ? "mail.admin.createMailbox" : "mail.admin.give")}</button>
     </form>
     {notice && <p role="status">{notice}</p>}
-    <RetainMailbox overview={overview} members={members} onChange={onChange}/>
+    <RetainMailbox overview={overview} onChange={onChange}/>
     {error && <p className="ad-error" role="alert">{error}</p>}
   </>;
 }
@@ -148,46 +147,74 @@ function OrganizationSenders({ overview, onChange }: { overview: MailOverview; o
 }
 
 /** Shared mailboxes with each member's rights, apart: reading, sending as, managing (MAIL-024). */
-function SharedMailboxes({ overview, members }: { overview: MailOverview; members: Member[] }) {
+function SharedMailboxes({ overview }: { overview: MailOverview }) {
   const t = useT();
   const [shared, setShared] = useState<SharedMailbox[]>();
   const [error, setError] = useState("");
   const [address, setAddress] = useState("");
   const [name, setName] = useState("");
   const [adding, setAdding] = useState<Record<string, string>>({});
-  const load = useCallback(() => { void callCapability<{ shared: SharedMailbox[] }>("mail.shared.list").then((answer) => setShared(answer.shared), (failure) => setError(errorText(failure))); }, []);
-  useEffect(load, [load]);
+  const [offset, setOffset] = useState(0);
+  const [memberOffset, setMemberOffset] = useState(0);
+  const [selected, setSelected] = useState("");
+  const [roster, setRoster] = useState<SharedMailbox>();
+  const [revision, refresh] = useState(0);
+  const pageSize = 20;
+  useEffect(() => {
+    const controller = new AbortController();
+    void callCapability<{ shared: SharedMailbox[] }>("mail.shared.list", { summary: true, limit: pageSize + 1, offset }, { signal: controller.signal })
+      .then(answer => setShared(answer.shared), cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
+    return () => controller.abort();
+  }, [offset, revision]);
+  useEffect(() => {
+    setRoster(undefined);
+    if (!selected) return;
+    const controller = new AbortController();
+    void callCapability<{ shared: SharedMailbox[] }>("mail.shared.list", { address: selected, memberOffset, memberLimit: pageSize }, { signal: controller.signal })
+      .then(answer => { if (!controller.signal.aborted) setRoster(answer.shared[0]); }, cause => { if (!controller.signal.aborted) setError(errorText(cause)); });
+    return () => controller.abort();
+  }, [selected, memberOffset, revision]);
   const run = async (work: () => Promise<unknown>) => {
     setError("");
-    try { await work(); load(); } catch (failure) { setError(errorText(failure)); }
+    try { await work(); refresh(value => value + 1); } catch (failure) {
+      const duplicate = failure instanceof CapabilityRefusal && (failure.detail as { reason?: string } | undefined)?.reason === "ALREADY_A_MAILBOX_MEMBER";
+      setError(duplicate ? t("mail.admin.alreadyMember") : errorText(failure));
+    }
   };
-  const set = (mailbox: string, user: string, rights: { read: boolean; sendAs: boolean; manage: boolean }) =>
+  const set = (mailbox: string, user: string, rights: { read: boolean; sendAs: boolean; manage: boolean; createOnly?: boolean }) =>
     run(() => callCapability("mail.shared.member.set", { mailbox, user, ...rights }));
   const domain = overview.domains[0];
   return <>
-    {shared?.map((mailbox) => <section key={mailbox.address} className="ad-edit" aria-label={mailbox.address}>
-      <h4>{mailbox.name} &lt;{mailbox.address}&gt;</h4>
-      {mailbox.members.length ? <table className="ad-table" aria-label={t("mail.admin.membersOf", { address: mailbox.address })}>
+    <div className="ad-actions">
+      {shared?.slice(0, pageSize).map(mailbox => <button type="button" key={mailbox.address} className="ad-button"
+        aria-expanded={selected === mailbox.address} onClick={() => { setSelected(selected === mailbox.address ? "" : mailbox.address); setMemberOffset(0); }}>
+        {mailbox.name} &lt;{mailbox.address}&gt;
+      </button>)}
+      {offset > 0 && <button type="button" className="ad-link" onClick={() => { setSelected(""); setOffset(offset - pageSize); }}>{t("mail.admin.previousPage")}</button>}
+      {shared && shared.length > pageSize && <button type="button" className="ad-link" onClick={() => { setSelected(""); setOffset(offset + pageSize); }}>{t("mail.admin.nextPage")}</button>}
+    </div>
+    {roster && roster.address === selected && <section key={roster.address} className="ad-edit" aria-label={roster.address}>
+      <h4>{roster.name} &lt;{roster.address}&gt;</h4>
+      {roster.members.length ? <table className="ad-table ad-records" aria-label={t("mail.admin.membersOf", { address: roster.address })}>
         <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.read")}</th><th>{t("mail.admin.sendAs")}</th><th>{t("mail.admin.manage")}</th><th/></tr></thead>
-        <tbody>{mailbox.members.map((member) => <tr key={member.user}>
-          <td>{member.name}</td>
-          {(["read", "sendAs", "manage"] as const).map((right) => <td key={right}>
+        <tbody>{roster.members.map((member) => <tr key={member.user}>
+          <td className="ad-record-title">{member.name}</td>
+          {(["read", "sendAs", "manage"] as const).map((right) => <td key={right} data-label={t(`mail.admin.${right}`)}>
             <input type="checkbox" checked={member[right]} aria-label={t(`mail.admin.right.${right}`, { name: member.name })}
-              onChange={(event) => void set(mailbox.address, member.user, { read: member.read, sendAs: member.sendAs, manage: member.manage, [right]: event.target.checked })}/>
+              onChange={(event) => void set(roster.address, member.user, { read: member.read, sendAs: member.sendAs, manage: member.manage, [right]: event.target.checked })}/>
           </td>)}
-          <td><button type="button" className="ad-link" onClick={() => void set(mailbox.address, member.user, { read: false, sendAs: false, manage: false })}>{t("mail.admin.removeMember", { name: member.name })}</button></td>
+          <td><button type="button" className="ad-link" onClick={() => void set(roster.address, member.user, { read: false, sendAs: false, manage: false })}>{t("mail.admin.removeMember", { name: member.name })}</button></td>
         </tr>)}</tbody>
       </table> : <p className="ad-hint">{t("mail.admin.noMembers")}</p>}
-      <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void set(mailbox.address, adding[mailbox.address] ?? "", { read: true, sendAs: false, manage: false }); }}>
-        <label className="ad-field">{t("mail.admin.addMember")}
-          <SelectControl className="ad-input" required value={adding[mailbox.address] ?? ""} onChange={(event) => setAdding({ ...adding, [mailbox.address]: event.target.value })}>
-            <option value="">{t("mail.admin.choosePerson")}</option>
-            {members.filter((member) => !mailbox.members.some((entry) => entry.user === member.userId)).map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}
-          </SelectControl></label>
+      <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void set(roster.address, adding[roster.address] ?? "", { read: true, sendAs: false, manage: false, createOnly: true }); }}>
+        <MailMember label={t("mail.admin.addMember")} value={adding[roster.address] ?? ""} exclude={roster.members.map(item => item.user)}
+          onChange={id => setAdding({ ...adding, [roster.address]: id })}/>
         <button type="submit" className="ad-button">{t("mail.admin.add")}</button>
-        <button type="button" className="ad-button" onClick={() => void run(() => callCapability("mail.shared.remove", { mailbox: mailbox.address }))}>{t("mail.admin.removeShared")}</button>
+        <button type="button" className="ad-button" onClick={() => void run(() => callCapability("mail.shared.remove", { mailbox: roster.address }))}>{t("mail.admin.removeShared")}</button>
       </form>
-    </section>)}
+      {memberOffset > 0 && <button type="button" className="ad-link" onClick={() => setMemberOffset(memberOffset - pageSize)}>{t("mail.admin.previousPage")}</button>}
+      {roster.moreMembers && <button type="button" className="ad-link" onClick={() => setMemberOffset(memberOffset + pageSize)}>{t("mail.admin.nextPage")}</button>}
+    </section>}
     {shared && !shared.length && <div className="ad-value">{t("mail.admin.none")}</div>}
     <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); void run(async () => { await callCapability("mail.shared.create", { address, name }); setAddress(""); setName(""); }); }}>
       <label className="ad-field">{t("mail.admin.sharedAddress")}
@@ -280,23 +307,29 @@ function Connected({ connected, onChange }: { connected: NonNullable<MailOvervie
     <ul className="ad-source" aria-label={t("mail.admin.providers")}>
       {connected.providers.map((option) => {
         const brand = detectMailBrand({ provider: option.provider });
+        let reason = option.reason;
+        if (!option.available) {
+          if (!allowed || !selectedProviders.includes(option.provider)) reason = t("mail.admin.providerBlocked");
+          else if (option.provider === "imap" && !connected.imapServers.length) reason = t("mail.admin.providerNeedsServer");
+          else if (option.application === false) reason = t("mail.admin.providerNeedsApp");
+        }
         return <li key={option.provider}>
           <span className={`ad-status${option.available ? "" : " not_loaded"}`}>{t(option.available ? "mail.admin.offered" : "mail.admin.notOfferedYet")}</span>{" "}
           {brand && <><MailProviderMark brand={brand} size={16}/>{" "}</>}
-          {t(`mail.provider.${option.provider}`)}{option.region ? ` · ${t("mail.admin.region", { region: option.region })}` : ""}{option.reason ? `: ${option.reason}` : ""}
+          {t(`mail.provider.${option.provider}`)}{option.region ? ` · ${t("mail.admin.region", { region: option.region })}` : ""}{reason && <span> · {reason}</span>}
         </li>;
       })}
     </ul>
     <p className="ad-hint">{connected.imapServers.length ? t("mail.admin.imapServers", { servers: connected.imapServers.join(", ") }) : t("mail.admin.noImapServers")}</p>
-    {connected.accounts.length ? <table className="ad-table" aria-label={t("mail.admin.connectedMailboxes")}>
+    {connected.accounts.length ? <table className="ad-table ad-records" aria-label={t("mail.admin.connectedMailboxes")}>
       <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.mailbox")}</th><th>{t("mail.admin.provider")}</th><th>{t("mail.admin.state")}</th><th>{t("mail.admin.external.lastSynced")}</th></tr></thead>
       <tbody>{connected.accounts.map((account) => {
         const brand = detectMailBrand({ provider: account.provider, address: account.address });
         return <tr key={`${account.user} ${account.address}`}>
-          <td>{account.name}</td><td>{account.address}</td>
+          <td className="ad-record-title">{account.name}</td><td>{account.address}</td>
           <td>{brand && <><MailProviderMark brand={brand} size={16}/>{" "}</>}{t(`mail.provider.${account.provider}`)}</td>
           <td>{t(account.state === "active" ? "mail.admin.working" : "mail.web.reconnectNeeded")}</td>
-          <td>{account.sync?.lastSyncedAt ? when(account.sync.lastSyncedAt) : t("mail.web.notSyncedYet")}</td>
+          <td data-label={t("mail.admin.external.lastSynced")}>{account.sync?.lastSyncedAt ? when(account.sync.lastSyncedAt) : t("mail.web.notSyncedYet")}</td>
         </tr>;
       })}</tbody>
     </table> : <div className="ad-value">{t("mail.admin.none")}</div>}
@@ -352,12 +385,12 @@ function DeliverySearch() {
       <button type="submit" className="ad-button" disabled={searching}>{t("mail.admin.delivery.find")}</button>
     </form>
     {error && <p className="ad-error" role="alert">{error}</p>}
-    {found && (rows.length ? <table className="ad-table" aria-label={t("mail.admin.delivery.results")}>
+    {found && (rows.length ? <table className="ad-table ad-records" aria-label={t("mail.admin.delivery.results")}>
       <thead><tr><th>{t("mail.admin.delivery.sent")}</th><th>{t("mail.admin.delivery.from")}</th><th>{t("mail.admin.delivery.recipient")}</th><th>{t("mail.admin.state")}</th><th>{t("mail.admin.delivery.reason")}</th><th>{t("mail.admin.delivery.updated")}</th></tr></thead>
       <tbody>{rows.map(({ send, record }) => <tr key={`${send.send} ${record.recipient}`}>
-        <td title={send.messageId}>{when(send.sentAt)}</td><td>{send.mailbox}</td><td>{record.recipient}</td>
+        <td title={send.messageId}>{when(send.sentAt)}</td><td data-label={t("mail.admin.delivery.from")}>{send.mailbox}</td><td data-label={t("mail.admin.delivery.recipient")}>{record.recipient}</td>
         <td><span className={`ad-status${record.status === "bounced" ? " refused" : record.status === "retrying" || record.status === "queued" ? " not_loaded" : ""}`}>{t(`mail.delivery.${record.status}`)}</span></td>
-        <td>{record.reason ?? ""}</td><td title={record.queue}>{deliveryDetail(t, record, when)}</td>
+        <td data-label={t("mail.admin.delivery.reason")}>{record.reason ?? ""}</td><td title={record.queue}>{deliveryDetail(t, record, when)}</td>
       </tr>)}</tbody>
     </table> : <div className="ad-value">{t("mail.admin.delivery.nothing")}</div>)}
     {found && <p className="ad-hint">{t("mail.admin.delivery.kept", { days: found.keptDays })}</p>}
@@ -371,19 +404,34 @@ function Row({ id, title, hint, help, children }: { id: string; title: string; h
   </section>;
 }
 
-export default function AdminMail() {
+export default function AdminMail({ panel, settingsRevision }: AdminPageProps) {
+  return <MailPanel key={panel} panel={panel} settingsRevision={settingsRevision}/>;
+}
+
+function MailPanel({ panel, settingsRevision }: Pick<AdminPageProps, "panel" | "settingsRevision">) {
+  const canManageDomains = useMayOpenOrganizationPage("organization.domains");
   const t = useT();
   const [overview, setOverview] = useState<MailOverview>();
   const [error, setError] = useState("");
   const [testing, setTesting] = useState(false);
   const [tested, setTested] = useState<MailConnectionTest>();
-  const [members, setMembers] = useState<Member[]>([]);
-  useEffect(() => { void callCapability<Member[]>("organization.member.list").then(setMembers, () => setMembers([])); }, []);
-  const load = useCallback(() => {
+  const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [revision, refresh] = useState(0);
+  const load = useCallback(() => refresh(value => value + 1), []);
+  const pageSize = 20;
+  const paged = panel === "mailboxes" || panel === "external" || panel === "migration";
+  const view = paged ? panel : "summary";
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     setError("");
-    void callCapability<MailOverview>("mail.admin.overview.get").then(setOverview, (failure) => setError(errorText(failure)));
-  }, []);
-  useEffect(load, [load]);
+    const timer = setTimeout(() => {
+      void callCapability<MailOverview>("mail.admin.overview.get", { view, query: query.trim(), offset, limit: pageSize }, { signal })
+        .then(result => { if (!signal.aborted) setOverview(result); }, failure => { if (!signal.aborted) setError(errorText(failure)); });
+    }, query ? 250 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [view, query, offset, revision, settingsRevision]);
 
   async function test() {
     setTesting(true);
@@ -401,44 +449,55 @@ export default function AdminMail() {
   const state = !overview ? "" : overview.mode === "off" ? t("mail.admin.notConfigured")
     : !overview.configured ? t("mail.admin.incomplete") : overview.ready ? t(overview.mode === "test" ? "mail.admin.runningTest" : "mail.admin.connected") : t("mail.admin.notAnswering");
   return <>
-    <h1>{t("mail.admin.title")}</h1>
-    <p className="ad-lead">{t("mail.admin.lead")}</p>
     {error && <p className="ad-error" role="alert">{error}</p>}
+    {panel === "overview" && <div className="ad-setup-options">
+      <a href="#/admin/p/mail.settings/domains"><strong>{t("mail.admin.tabs.domains")}</strong><span>{t("mail.admin.setupDomain")}</span></a>
+      <a href="#/admin/p/mail.settings/external"><strong>{t("mail.admin.tabs.external")}</strong><span>{t("mail.admin.setupExternal")}</span></a>
+      <a href="#/admin/p/mail.settings/server"><strong>{t("mail.admin.tabs.server")}</strong><span>{t("mail.admin.setupServer")}</span></a>
+    </div>}
+    {panel === "domains" && <>
+      <ol className="ad-setup-steps">
+        <li>{canManageDomains ? <>{t("mail.admin.domainAdd")} <a className="ad-link" href="#/admin/p/organization.domains">{t("mail.admin.manageDomains")}</a></> : t("mail.admin.askForDomain")}</li>
+        <li>{t("mail.admin.domainVerify")}</li>
+        <li>{t("mail.admin.domainRoute")} <a className="ad-link" href="#/admin/p/mail.settings/server">{t("mail.admin.tabs.server")}</a></li>
+      </ol>
+      <p className="ad-actions"><a className="ad-button" href="#/admin/p/mail.settings/delivery">{t("mail.admin.checkDns")}</a></p>
+    </>}
     {!overview && !error && <p role="status">{t("mail.admin.loading")}</p>}
-    {overview && <div>
-      <Row id="state" title={t("mail.admin.server")} hint={t("mail.admin.serverHint")}>
-        <div className="ad-value"><span className={`ad-status${overview.ready ? "" : overview.mode === "off" ? " not_loaded" : " refused"}`}>{state}</span></div>
-        {overview.reason && overview.mode !== "off" && <p className="ad-hint">{overview.reason}</p>}
-        {!overview.selfHosted && <p className="ad-hint">{t("mail.admin.notOffered")}</p>}
-        {overview.mode !== "off" && <div className="ad-actions">
-          <button type="button" className="ad-button" disabled={testing} onClick={() => void test()}>{testing ? t("mail.admin.testing") : t("mail.admin.test")}</button>
-        </div>}
-        {tested && <ul className="ad-source" aria-label={t("mail.admin.testResults")}>
-          {tested.checks.map((check) => <li key={check.step}>
-            <span className={`ad-status${check.ok ? "" : " refused"}`}>{t(check.ok ? "mail.admin.passed" : "mail.admin.failed")}</span>{" "}
-            {t(`mail.admin.check.${check.step}`)}{check.detail ? `: ${check.detail}` : ""}
-          </li>)}
-        </ul>}
-      </Row>
-      {overview.mode === "off" && overview.selfHosted && <>
+    {overview && <>
+      {panel === "overview" && <>
+        <Row id="state" title={t("mail.admin.server")} hint={t("mail.admin.serverHint")}>
+          <div className="ad-value"><span className={`ad-status${overview.ready ? "" : overview.mode === "off" ? " not_loaded" : " refused"}`}>{state}</span></div>
+          {overview.reason && overview.mode !== "off" && <p className="ad-hint">{overview.reason}</p>}
+          {!overview.selfHosted && <p className="ad-hint">{t("mail.admin.notOffered")}</p>}
+          {overview.mode !== "off" && <div className="ad-actions">
+            <button type="button" className="ad-button" disabled={testing} onClick={() => void test()}>{testing ? t("mail.admin.testing") : t("mail.admin.test")}</button>
+          </div>}
+          {tested && <ul className="ad-source" aria-label={t("mail.admin.testResults")}>
+            {tested.checks.map((check) => <li key={check.step}>
+              <span className={`ad-status${check.ok ? "" : " refused"}`}>{t(check.ok ? "mail.admin.passed" : "mail.admin.failed")}</span>{" "}
+              {t(`mail.admin.check.${check.step}`)}{check.detail ? `: ${check.detail}` : ""}
+            </li>)}
+          </ul>}
+        </Row>
+        {overview.mode !== "off" &&
+          <Row id="address" title={t("mail.admin.address")} hint={t("mail.admin.addressHint")}>
+            <div className="ad-value">{overview.address ? <code className="ad-code">{overview.address}</code> : t("mail.admin.none")}</div>
+            {overview.mode === "test" && <p className="ad-hint">{t("mail.admin.thisMachine")}</p>}
+          </Row>}
+      </>}
+      {panel === "server" && overview.mode === "off" && overview.selfHosted && <details className="ad-section">
+        <summary>{t("mail.admin.advanced")}</summary>
+        <Row id="connect" title={t("mail.admin.connect")} hint={t("mail.admin.connectHint")}>
+          <div className="ad-value">{t("mail.admin.connectHow")}</div>
+        </Row>
         <Row id="test" title={t("mail.admin.startTest")} hint={t("mail.admin.startTestHint")}>
           <div className="ad-value"><code className="ad-code">{overview.testCommand}</code></div>
           <p className="ad-hint">{t("mail.admin.startTestThen")}</p>
           <div className="ad-actions"><button type="button" className="ad-button" onClick={load}>{t("mail.admin.checkAgain")}</button></div>
         </Row>
-        <Row id="connect" title={t("mail.admin.connect")} hint={t("mail.admin.connectHint")}>
-          <div className="ad-value">{t("mail.admin.connectHow")}</div>
-        </Row>
-        <Row id="production" title={t("mail.admin.production")} hint={t("mail.admin.productionHint")}>
-          <div className="ad-actions"><button type="button" className="ad-button" disabled aria-describedby="mail-admin-production-why">{t("mail.admin.productionGuide")}</button></div>
-          <p className="ad-hint" id="mail-admin-production-why">{t("mail.admin.productionLater")}</p>
-        </Row>
-      </>}
-      {overview.mode !== "off" && <>
-        <Row id="address" title={t("mail.admin.address")} hint={t("mail.admin.addressHint")}>
-          <div className="ad-value">{overview.address ? <code className="ad-code">{overview.address}</code> : t("mail.admin.none")}</div>
-          {overview.mode === "test" && <p className="ad-hint">{t("mail.admin.thisMachine")}</p>}
-        </Row>
+      </details>}
+      {panel === "domains" && overview.mode !== "off" &&
         <Row id="domains" title={t("mail.admin.domains")} hint={t("mail.admin.domainsHint")}>
           {overview.verifiedDomains?.length ? <ul className="ad-source" aria-label={t("mail.admin.domains")}>
             {overview.verifiedDomains.map((item) => <li key={item.domain}>
@@ -447,60 +506,86 @@ export default function AdminMail() {
             </li>)}
           </ul> : overview.domains.length ? <ul className="ad-value" aria-label={t("mail.admin.domains")}>{overview.domains.map((domain) => <li key={domain}>{domain}</li>)}</ul>
             : <div className="ad-value">{t("mail.admin.none")}</div>}
-          <p className="ad-hint">{t("mail.admin.accounts", { count: overview.accounts })} · <a href="#/admin/p/organization.domains">{t("mail.admin.manageDomains")}</a></p>
-        </Row>
-        {overview.mode === "test" && <Row id="mailboxes" title={t("mail.admin.testMailboxes")} hint={t("mail.admin.testMailboxesHint")}>
+          <p className="ad-hint">{t("mail.admin.accounts", { count: overview.accounts })}{canManageDomains && <> · <a href="#/admin/p/organization.domains">{t("mail.admin.manageDomains")}</a></>}</p>
+        </Row>}
+      {!overview.ready && (panel === "mailboxes" || panel === "migration" || panel === "rules" || panel === "domains") &&
+        <p className="ad-message">{t("mail.admin.requiresServer")} <a href="#/admin/p/mail.settings/server">{t("mail.admin.tabs.server")}</a></p>}
+      {panel === "external" && <>
+        <div className="ad-setup-options">
+          <a href="#/admin/p/mail.settings/external?provider=google"><strong>{t("mail.provider.gmail")}</strong><span>{t("mail.admin.googleGuide")}</span></a>
+          <a href="#/admin/p/mail.settings/external?provider=microsoft"><strong>{t("mail.provider.microsoft")}</strong><span>{t("mail.admin.microsoftGuide")}</span></a>
+          <a href="#/admin/p/mail.settings/external?provider=imap"><strong>{t("mail.brand.icloud")}</strong><span>{t("mail.admin.appleGuide", { imap: iCloudPreset.imap.host, smtp: iCloudPreset.smtp.host })}</span></a>
+        </div>
+        {overview.connected?.providers.some(option => option.available)
+          ? <p className="ad-actions"><a className="ad-button primary" href="#/mail?setup=1">{t("mail.admin.openAdd")}</a></p>
+          : <p className="ad-message">{t("mail.admin.needProvider")}</p>}
+      </>}
+      {paged && (panel === "external" ? Boolean(overview.connected?.accounts.length || query || offset) : overview.ready) &&
+        <div className="ad-filters ad-account-filter">
+        <input type="search" className="ad-input" maxLength={200} value={query} aria-label={t("mail.admin.findAccount")} placeholder={t("mail.admin.findAccount")}
+          onChange={event => { setQuery(event.target.value); setOffset(0); }}/>
+        {offset > 0 && <button type="button" className="ad-button" onClick={() => setOffset(offset - pageSize)}>{t("mail.admin.previousPage")}</button>}
+        {overview.moreAccounts && <button type="button" className="ad-button" onClick={() => setOffset(offset + pageSize)}>{t("mail.admin.nextPage")}</button>}
+      </div>}
+      {panel === "mailboxes" && overview.mode === "test" &&
+        <Row id="mailboxes" title={t("mail.admin.testMailboxes")} hint={t("mail.admin.testMailboxesHint")}>
           {overview.testMailboxes.length ? <ul className="ad-value" aria-label={t("mail.admin.testMailboxes")}>
             {overview.testMailboxes.map((mailbox) => <li key={mailbox.address}>{mailbox.name} &lt;{mailbox.address}&gt;</li>)}
           </ul> : <div className="ad-value">{t("mail.admin.none")}</div>}
           <div className="ad-actions"><a className="ad-button" href="#/mail">{t("mail.admin.openWebMail")}</a></div>
         </Row>}
-        {overview.ready && <>
-          <Row id="people" title={t("mail.admin.people")} hint={t("mail.admin.peopleHint")}>
-            <PeopleMailboxes overview={overview} members={members} onChange={load}/>
-          </Row>
-          <Row id="senders" title={t("mail.admin.senders")} hint={t("mail.admin.sendersHint")}>
-            <OrganizationSenders overview={overview} onChange={load}/>
-          </Row>
-          <Row id="shared" title={t("mail.admin.shared")} hint={t("mail.admin.sharedHint")}>
-            <SharedMailboxes overview={overview} members={members}/>
-          </Row>
-          <Row id="aliases" title={t("mail.admin.aliases.title")} hint={t("mail.admin.aliases.hint")}>
-            <AliasesAdmin overview={overview}/>
-          </Row>
-          <Row id="routing" title={t("mail.routing.title")} hint={t("mail.routing.hint")} help={<MailRuleExamples/>}>
-            <ExternalMailPolicy/>
-          </Row>
-          <Row id="access" title={t("mail.admin.access.title")} hint={t("mail.admin.access.hint")}>
-            <AccessPolicyAdmin/>
-          </Row>
-          <Row id="security" title={t("mail.admin.security.title")} hint={t("mail.admin.security.hint")}>
-            <SecurityPolicyAdmin/>
-          </Row>
-          <Row id="rules" title={t("mail.admin.rules.title")} hint={t("mail.admin.rules.hint")}>
-            <OrgRulesAdmin/>
-          </Row>
-          <Row id="gateway" title={t("mail.admin.gateway.title")} hint={t("mail.admin.gateway.hint")}>
-            <GatewayAdmin/>
-          </Row>
-          <Row id="bulk-import" title={t("mail.import.wizard.title")} hint={t("mail.import.wizard.hint")}>
-            <MailImportWizard overview={overview}/>
-          </Row>
-          <Row id="import" title={t("mail.import.title")} hint={t("mail.import.hint")}>
-            <MailImports overview={overview} members={members}/>
-          </Row>
-          <Row id="delivery" title={t("mail.admin.delivery.title")} hint={t("mail.admin.delivery.hint")}>
-            <DeliverySearch/>
-          </Row>
-        </>}
+      {panel === "mailboxes" && overview.ready && <>
+        <Row id="people" title={t("mail.admin.people")} hint={t("mail.admin.peopleHint")}>
+          <PeopleMailboxes overview={overview} onChange={load}/>
+        </Row>
+        <Row id="senders" title={t("mail.admin.senders")} hint={t("mail.admin.sendersHint")}>
+          <OrganizationSenders overview={overview} onChange={load}/>
+        </Row>
+        <Row id="shared" title={t("mail.admin.shared")} hint={t("mail.admin.sharedHint")}>
+          <SharedMailboxes overview={overview}/>
+        </Row>
+        <Row id="aliases" title={t("mail.admin.aliases.title")} hint={t("mail.admin.aliases.hint")}>
+          <AliasesAdmin overview={overview}/>
+        </Row>
       </>}
-      <Row id="deliverability" title={t("mail.admin.deliverability.title")} hint={t("mail.admin.deliverability.hint")}>
-        <DeliverabilityAdmin overview={overview}/>
-      </Row>
-    </div>}
-    {overview?.connected && <Row id="connected" title={t("mail.admin.connected.title")} hint={t("mail.admin.connected.hint")}>
-      <Connected connected={overview.connected} onChange={load}/>
-    </Row>}
-    <h2>{t("mail.admin.settings")}</h2>
+      {panel === "rules" && overview.ready && <>
+        <Row id="routing" title={t("mail.routing.title")} hint={t("mail.routing.hint")} help={<MailRuleExamples/>}>
+          <ExternalMailPolicy/>
+        </Row>
+        <Row id="access" title={t("mail.admin.access.title")} hint={t("mail.admin.access.hint")}>
+          <AccessPolicyAdmin/>
+        </Row>
+        <Row id="security" title={t("mail.admin.security.title")} hint={t("mail.admin.security.hint")}>
+          <SecurityPolicyAdmin/>
+        </Row>
+        <Row id="rules" title={t("mail.admin.rules.title")} hint={t("mail.admin.rules.hint")}>
+          <OrgRulesAdmin/>
+        </Row>
+        <Row id="gateway" title={t("mail.admin.gateway.title")} hint={t("mail.admin.gateway.hint")}>
+          <GatewayAdmin/>
+        </Row>
+      </>}
+      {panel === "migration" && overview.ready && <>
+        <Row id="bulk-import" title={t("mail.import.wizard.title")} hint={t("mail.import.wizard.hint")}>
+          <MailImportWizard overview={overview}/>
+        </Row>
+        <Row id="import" title={t("mail.import.title")} hint={t("mail.import.hint")}>
+          <MailImports overview={overview}/>
+        </Row>
+      </>}
+      {panel === "delivery" && overview.ready && <>
+        <Row id="delivery" title={t("mail.admin.delivery.title")} hint={t("mail.admin.delivery.hint")}>
+          <DeliverySearch/>
+        </Row>
+      </>}
+      {panel === "delivery" &&
+        <Row id="deliverability" title={t("mail.admin.deliverability.title")} hint={t("mail.admin.deliverability.hint")}>
+          <DeliverabilityAdmin overview={overview}/>
+        </Row>}
+      {panel === "external" && overview.connected &&
+        <Row id="connected" title={t("mail.admin.connected.title")} hint={t("mail.admin.connected.hint")}>
+          <Connected connected={overview.connected} onChange={load}/>
+        </Row>}
+    </>}
   </>;
 }

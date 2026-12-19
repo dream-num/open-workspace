@@ -292,6 +292,7 @@ const messagesField: JsonSchema = { type: "array", minItems: 1, maxItems: 500, i
 const sharedSchema: JsonSchema = {
   type: "object", required: ["address", "name", "provider", "members", "createdAt"],
   properties: {
+    moreMembers: { type: "boolean" },
     address: { type: "string" }, name: { type: "string" }, provider: { type: "string", enum: [...mailProviderKinds] }, createdAt: { type: "integer" },
     members: { type: "array", items: { type: "object", required: ["user", "name", "read", "sendAs", "manage"], properties: {
       user: { type: "string", description: "The member's id." }, name: { type: "string" }, read: { type: "boolean", description: "May read its mail." },
@@ -960,9 +961,13 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.shared.list",
         acts: [{ act: "read", resource: "mail.mailbox" }],
         description: "Lists the shared mailboxes the caller manages, each with its members and what each may do: read its mail, send as its address, manage its members. The organization's administrators see every one.",
-        input: empty, output: { type: "object", required: ["shared"], properties: { shared: { type: "array", items: sharedSchema } } },
+        input: { type: "object", additionalProperties: false, properties: {
+          summary: { type: "boolean" }, address: { type: "string" },
+          offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 },
+          memberOffset: { type: "integer", minimum: 0 }, memberLimit: { type: "integer", minimum: 1, maximum: 100 },
+        } }, output: { type: "object", required: ["shared"], properties: { shared: { type: "array", items: sharedSchema } } },
       },
-      run: async (_input: Input, context: ExecutionContext) => ({ shared: await mail.sharedList(context) }),
+      run: async (input: Input, context: ExecutionContext) => ({ shared: await mail.sharedList(context, input) }),
     },
     {
       definition: {
@@ -971,7 +976,11 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         description: "Sets what one person may do in a shared mailbox the caller manages: read its mail, send as its address, manage its members, each apart (MAIL-024). All three false takes them away: they no longer see it or send as it. A member reaches the mailbox through a mailbox of their own on the mail server, which the server is told of. Answers the shared mailbox with its members, and publishes mail.shared.member.changed.",
         input: {
           type: "object", additionalProperties: false, required: ["mailbox", "user", "read", "sendAs", "manage"],
-          properties: { mailbox: mailboxField, user: { type: "string", minLength: 1, maxLength: 128, description: "The person's id in the organization." }, read: { type: "boolean" }, sendAs: { type: "boolean" }, manage: { type: "boolean" } },
+          properties: {
+            mailbox: mailboxField, user: { type: "string", minLength: 1, maxLength: 128, description: "The person's id in the organization." },
+            read: { type: "boolean" }, sendAs: { type: "boolean" }, manage: { type: "boolean" },
+            createOnly: { type: "boolean", description: "Refuse to change an existing member's rights when adding a new member." },
+          },
         },
         output: sharedSchema,
       },
@@ -981,11 +990,17 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       id: "mail.admin.overview.get", kind: "query", effect: "none", idempotent: true, audited: true,
       acts: [{ act: "read", resource: "workspace.module", reaches: ["outside"] }],
       description: "For the organization's administrators: how its mail stands, as Admin › Apps › Mail shows it: the mode, whether the instance answers, its address (never its credentials), its domains and how many accounts it holds, the local test's mailboxes, and the command that sets the local test up.",
-      input: empty,
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          view: { type: "string", enum: ["summary", "mailboxes", "external", "migration"] },
+          query: { type: "string", maxLength: 200 }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 },
+        },
+      },
       output: {
         type: "object", required: ["selfHosted", "mode", "configured", "ready", "abilities", "domains", "accounts", "testMailboxes", "testCommand"],
         properties: {
-          ...statusProperties, address: { type: "string", description: "Where the workspace's server reaches the instance." },
+          ...statusProperties, moreAccounts: { type: "boolean" }, address: { type: "string", description: "Where the workspace's server reaches the instance." },
           domains: { type: "array", items: { type: "string" } }, accounts: { type: "integer", description: "How many people's accounts the instance holds." },
           testMailboxes: { type: "array", items: { type: "object", required: ["address", "name"], properties: { address: { type: "string" }, name: { type: "string" } } } },
           testCommand: { type: "string", description: "The command, run on the workspace's machine, that sets the local test up or repairs it." },
@@ -995,11 +1010,11 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
             accounts: { type: "array", items: { type: "object", properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" }, provider: { type: "string" }, state: { type: "string" } } } },
           } },
           serviceSenders: { type: "array", items: { type: "object", required: ["serviceAccount", "name", "address"], properties: { serviceAccount: { type: "string" }, name: { type: "string" }, address: { type: "string" } } } },
-          bindings: { type: "array", description: "Who has which mailbox on the instance.", items: { type: "object", required: ["user", "name", "address"], properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" }, retained: { type: "boolean" } } } },
+          bindings: { type: "array", description: "Who has which mailbox on the instance.", items: { type: "object", required: ["user", "name", "address"], properties: { user: { type: "string" }, name: { type: "string" }, address: { type: "string" }, retained: { type: "boolean" }, active: { type: "boolean" } } } },
           verifiedDomains: { type: "array", description: "Verification status of each domain held by the mail server.", items: { type: "object", required: ["domain", "verified", "onMailServer"], properties: { domain: { type: "string" }, verified: { type: "boolean" }, onMailServer: { type: "boolean" } } } },
         },
       },
-    }, (_input, context) => mail.overview(context)),
+    }, (input, context) => mail.overview(context, input)),
     administrative({
       id: "mail.admin.connection.test", kind: "command", effect: "external", idempotent: false, openWorld: true,
       acts: [{ act: "test_connection", resource: "mail.server", reaches: ["people", "outside"] }],

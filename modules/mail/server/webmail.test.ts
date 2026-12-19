@@ -273,6 +273,12 @@ test("shared mailboxes: members read and send as rights allow, sent mail stays s
   await mail.sharedMemberSet(hedy, { mailbox: SUPPORT, user: "ada", read: true, sendAs: true, manage: false });
   const both = await mail.sharedMemberSet(hedy, { mailbox: SUPPORT, user: "grace", read: true, sendAs: false, manage: false });
   assert.deepEqual(both.members.map((member) => [member.name, member.read, member.sendAs]), [["Ada", true, true], ["Grace", true, false]]);
+  const page = await mail.sharedList(hedy, { address: SUPPORT, memberOffset: 1, memberLimit: 1 });
+  assert.deepEqual(page[0].members.map(member => member.user), ["grace"]);
+  await assert.rejects(mail.sharedMemberSet(hedy, {
+    mailbox: SUPPORT, user: "ada", read: true, sendAs: false, manage: false, createOnly: true,
+  }), { code: "conflict" });
+  assert.deepEqual((await mail.sharedList(hedy))[0].members, both.members);
   // Hedy has no mailbox of her own bound, so she cannot be a member who reads.
   await assert.rejects(mail.sharedMemberSet(hedy, { mailbox: SUPPORT, user: "hedy", read: true, sendAs: false, manage: false }), { code: "precondition_failed" });
   // Grace does not manage it.

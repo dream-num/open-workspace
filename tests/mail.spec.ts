@@ -100,19 +100,18 @@ test("MAT-01: an administrator sees Mail not configured in Admin, and a member c
     await expect(hedy.getByRole("heading", { name: "Mail", level: 1 })).toBeVisible();
     const status = hedy.getByRole("region", { name: "Status" });
     await expect(status).toContainText("Not configured");
-    // The three ways on: the local test's command, an instance of the organization's own, and the guide that comes later.
+    await hedy.getByRole("tab", { name: "Mail server", exact: true }).click();
+    await hedy.getByText("Connection guide and local testing").click();
     const local = hedy.getByRole("region", { name: "Start a local test" });
     await expect(local.getByText("ows add mail --test", { exact: true })).toBeVisible();
     await expect(hedy.getByRole("region", { name: "Connect an existing mail server" })).toBeVisible();
-    const guide = hedy.getByRole("button", { name: "Open the deployment guide" });
-    await expect(guide).toBeDisabled();
-    await expect(hedy.getByText("The deployment guide and the checks of mail on the internet come with a later step (E5).")).toBeVisible();
     // Nothing to test yet; Mail's settings are drawn under the page, the secret among them without its value.
     await expect(hedy.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
     await expect(hedy.getByRole("heading", { name: "Mail server address" })).toBeVisible();
     await expect(hedy.getByRole("heading", { name: "Mail server internal secret" })).toBeVisible();
     // On a phone's width the page stays inside it.
     await hedy.setViewportSize({ width: 390, height: 844 });
+    await hedy.getByRole("tab", { name: "Setup" }).click();
     await expect(status).toBeInViewport();
     expect(await hedy.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await hedy.setViewportSize({ width: 1440, height: 900 });
@@ -172,7 +171,7 @@ test("an administrator sets the Undo Send period and a member can override it or
     await setting(admin, "mail.native.url", await startStandIn());
     await setting(admin, "mail.native.secret", SECRET);
     await call(admin, "mail.admin.binding.set", { user, address: ALICE, bound: true });
-    await visit(admin, "#/admin/p/mail.settings");
+    await visit(admin, "#/admin/p/mail.settings/rules");
     const row = admin.getByRole("region", { name: "Undo Send period", exact: true });
     await row.getByRole("button", { name: "Change", exact: true }).click();
     await row.getByRole("combobox").selectOption("20");
@@ -305,18 +304,22 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     // The administrator makes support@ in Admin › Apps › Mail, lets Ada read and send, and Grace only read.
     await visit(hedy, "#/admin/p/mail.settings");
     await expect(hedy.getByRole("region", { name: "Status" })).toContainText("Local test running");
+    await hedy.getByRole("tab", { name: "Migration" }).click();
     const imports = hedy.getByRole("region", { name: "Bring mail in" });
     await expect(imports.getByLabel("Target mailbox")).toBeVisible();
     await expect(imports.getByRole("button", { name: "Test both mailboxes" })).toBeDisabled();
+    await hedy.getByRole("tab", { name: "Mailboxes", exact: true }).click();
     const people = hedy.getByRole("table", { name: "People's mailboxes" });
     await expect(people.getByRole("row", { name: /Ada Lovelace/ })).toContainText(ALICE);
     const sharedRegion = hedy.getByRole("region", { name: "Shared mailboxes" });
     await sharedRegion.getByLabel("Address", { exact: true }).fill(SUPPORT);
     await sharedRegion.getByLabel("Name", { exact: true }).fill("Support");
     await sharedRegion.getByRole("button", { name: "Create shared mailbox" }).click();
+    await sharedRegion.getByRole("button", { name: new RegExp(SUPPORT) }).click();
     const support = sharedRegion.getByRole("region", { name: SUPPORT });
     await expect(support).toContainText("No members yet.");
     for (const [id, name] of [[adaId, "Ada Lovelace"], [graceId, "Grace Hopper"]]) {
+      await support.getByRole("searchbox").fill(name);
       await support.getByLabel("Add a member, who may read").selectOption(id);
       await support.getByRole("button", { name: "Add", exact: true }).click();
       await expect(support.getByRole("checkbox", { name: `${name} may read its mail` })).toBeChecked();
@@ -462,7 +465,8 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     await expect(ada.getByRole("heading", { name: /Help please/, level: 2 })).toBeVisible();
 
     // Grace's access is taken away: after a refresh the menu no longer lists support@, and opening it is refused.
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/mailboxes");
+    await hedy.getByRole("button", { name: new RegExp(SUPPORT) }).click();
     await hedy.getByRole("region", { name: SUPPORT }).getByRole("button", { name: "Remove Grace Hopper" }).click();
     await expect(hedy.getByRole("region", { name: SUPPORT }).getByRole("checkbox", { name: "Grace Hopper may read its mail" })).toHaveCount(0);
     await visit(grace, "#/mail");
@@ -579,7 +583,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await expect(delivery.getByRole("listitem").filter({ hasText: "nobody@openworkspace.test" })).toContainText("Bounced");
 
     // The administrator finds it in Admin › Apps › Mail by its recipient.
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/delivery");
     const search = hedy.getByRole("search", { name: "Find sent mail" });
     await search.getByLabel("Recipient", { exact: true }).fill("nobody");
     await search.getByRole("button", { name: "Search" }).click();
@@ -1053,7 +1057,7 @@ test("MAT-06, MAT-07, MAT-08: a person adds an IMAP mailbox, Gmail and Microsoft
     await control("deliver", { provider: "gmail", to: "ada@gmail.test", from: "dave@example.com", subject: "Hello in Gmail", text: "Welcome." });
 
     // The administrator sees what people may connect and the address to register at Google and Microsoft.
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/external");
     const connected = hedy.getByRole("region", { name: "Mailboxes people connect" });
     await expect(connected).toContainText("/workspace-api/mail/oauth/callback");
     await expect(connected.getByRole("list", { name: "Where people may connect a mailbox" })).toContainText("Gmail");

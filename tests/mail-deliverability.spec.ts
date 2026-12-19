@@ -74,7 +74,7 @@ test("DLV-AT-02: Admin runs live DNS deliverability checks, reviews copy-paste D
     });
 
     await admin.setViewportSize({ width: 1440, height: 900 });
-    await visit(admin, "#/admin/p/mail.settings");
+    await visit(admin, "#/admin/p/mail.settings/delivery");
     await expect(admin.getByRole("heading", { name: "Mail", level: 1 })).toBeVisible();
 
     const section = admin.getByRole("region", { name: "Deliverability & DNS" });

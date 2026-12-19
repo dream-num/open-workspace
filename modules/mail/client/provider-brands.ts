@@ -46,6 +46,13 @@ export interface MailImapPreset {
   smtp: { host: string; port: string; security: MailSecurity };
 }
 
+export const iCloudPreset: MailImapPreset = {
+  brand: "icloud",
+  labelKey: "mail.brand.icloud",
+  imap: { host: "imap.mail.me.com", port: "993", security: "tls" },
+  smtp: { host: "smtp.mail.me.com", port: "587", security: "starttls" },
+};
+
 /** One-click IMAP + SMTP presets for popular mail providers. */
 export const IMAP_PROVIDER_PRESETS: readonly MailImapPreset[] = [
   {
@@ -60,12 +67,7 @@ export const IMAP_PROVIDER_PRESETS: readonly MailImapPreset[] = [
     imap: { host: "imap.feishu.cn", port: "993", security: "tls" },
     smtp: { host: "smtp.feishu.cn", port: "465", security: "tls" },
   },
-  {
-    brand: "icloud",
-    labelKey: "mail.brand.icloud",
-    imap: { host: "imap.mail.me.com", port: "993", security: "tls" },
-    smtp: { host: "smtp.mail.me.com", port: "587", security: "starttls" },
-  },
+  iCloudPreset,
   {
     brand: "aliyun",
     labelKey: "mail.brand.aliyun",

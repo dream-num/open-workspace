@@ -369,6 +369,7 @@ export interface MailAccount {
 export interface MailSharedCandidate { address: string; name?: string; opened: boolean }
 
 export const mailPolicyFields = ["inbound", "domains", "outbound"] as const;
+export const mailExternalPolicySettingKeys = ["mail.externalAccounts.allowed", "mail.connect.providers"] as const;
 export const mailPolicySettingKeys = mailPolicyFields.map(field => "mail.external." + field);
 export const externalMailModes = ["internal", "replies", "domains", "all"] as const;
 export type ExternalMailMode = (typeof externalMailModes)[number];
@@ -759,6 +760,7 @@ export interface SharedMailbox {
   name: string;
   provider: MailProviderKind;
   members: SharedMember[];
+  moreMembers?: boolean;
   createdAt: number;
 }
 export interface SharedMember { user: string; name: string; read: boolean; sendAs: boolean; manage: boolean }
@@ -828,7 +830,9 @@ export interface MailOverview extends MailStatus {
   /** The command that sets up the local test on the machine the workspace runs on. */
   testCommand: string;
   /** Who has which mailbox on the instance, as administrators bound them (E2). */
-  bindings?: { user: string; name: string; address: string; retained?: true }[];
+  bindings?: { user: string; name: string; address: string; retained?: true; active?: boolean }[];
+  /** Present when another page of the requested administrator view is available. */
+  moreAccounts?: boolean;
   serviceSenders?: { serviceAccount: string; name: string; address: string }[];
   /**
    * The mailboxes people connect themselves (E3): the address the organization's applications at Google and Microsoft

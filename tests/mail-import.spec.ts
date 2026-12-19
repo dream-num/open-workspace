@@ -163,7 +163,7 @@ test("BP23: Admin runs bulk <100-person IMAP migration wizard with CSV, folder p
     await setSetting(hedy, "mail.native.secret", SECRET);
 
     await hedy.setViewportSize({ width: 1440, height: 900 });
-    await visit(hedy, "#/admin/p/mail.settings");
+    await visit(hedy, "#/admin/p/mail.settings/migration");
     const wizard = hedy.getByRole("region", { name: "Bulk mail migration (<100 people)" });
     await expect(wizard).toBeVisible({ timeout: 20_000 });
     await assertNoHorizontalOverflow(hedy);

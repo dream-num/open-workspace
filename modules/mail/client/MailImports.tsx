@@ -1,3 +1,4 @@
+import { MailMember } from "./MailMember";
 import { useEffect, useRef, useState } from "react";
 import { importImapProviders, type ImportImapProvider, type MailImportView } from "@open-workspace/core/mail-import";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -8,9 +9,9 @@ import { PrivateImportLogin } from "./PrivateImportLogin.tsx";
 import "./mail-import.css";
 import type { MailOverview } from "@open-workspace/mail-contracts";
 
-type ImportProps = { overview: MailOverview; members: { userId: string; name: string }[]; mailbox?: never } | { mailbox: string; overview?: never; members?: never };
+type ImportProps = { overview: MailOverview; mailbox?: never } | { mailbox: string; overview?: never };
 
-export function MailImports({ overview, members, mailbox }: ImportProps) {
+export function MailImports({ overview, mailbox }: ImportProps) {
   const t = useT();
   const sources = (overview?.connected?.accounts ?? []).filter(account => account.provider === "imap" && account.state === "active");
   const [source, setSource] = useState(""), [adminTarget, setTarget] = useState("");
@@ -99,9 +100,7 @@ export function MailImports({ overview, members, mailbox }: ImportProps) {
         {sources.map(account => <option key={JSON.stringify([account.user, account.address])} value={JSON.stringify([account.user, account.address])}>{account.name} · {account.address}</option>)}
       </SelectControl></label>}
       {separate && <>
-        {members && <label className="ad-field">{t("mail.import.person")}<SelectControl required value={owner} onChange={event => setOwner(event.target.value)}>
-          <option value="">{t("mail.import.choose")}</option>{members.map(person => <option value={person.userId} key={person.userId}>{person.name}</option>)}
-        </SelectControl></label>}
+        {overview && <MailMember label={t("mail.import.person")} value={owner} onChange={setOwner}/>}
         <label className="ad-field">{t("mail.import.oldAddress")}<input required type="email" value={privateAddress} onChange={event => setPrivateAddress(event.target.value)}/></label>
         <label className="ad-field">{t("mail.import.imapProvider")}<SelectControl value={imapProvider} onChange={event => setImapProvider(event.target.value as ImportImapProvider | "")}>
           <option value="">{t("mail.import.customImap")}</option><option value="gmail">{t("mail.add.gmail")}</option><option value="microsoft">{t("mail.add.microsoft")}</option>

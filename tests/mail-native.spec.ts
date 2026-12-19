@@ -435,7 +435,7 @@ test("BP25 group mail rules, effective access and reply recipients", async ({ br
     await call(admin, "organization.group.member.add", { id, kind: "user", member: graceId, role: "member" });
     const department = await call<{ id: string }>(admin, "organization.department.create", { name: "Customer success" });
     await call(admin, "organization.member.departments.set", { userId: adaId, primaryDepartmentId: department.id });
-    await visit(admin, "#/admin/p/mail.settings");
+    await visit(admin, "#/admin/p/mail.settings/rules");
     const panel = admin.locator(".ml-routing");
     const scope = panel.getByRole("combobox", { name: "Apply to" });
     const save = panel.getByRole("button", { name: "Save changes" });
@@ -564,7 +564,7 @@ test("BP25 group mail rules, effective access and reply recipients", async ({ br
     await expect(ada.getByRole("list", { name: "Messages" })).toContainText("Confirmed for Friday", { timeout: 35_000 });
     const locale = await call<{ preferences: { uiLocale: { version: number } } }>(admin, "localization.preferences.get");
     await call(admin, "localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: locale.preferences.uiLocale.version } } });
-    await visit(admin, "#/admin/p/mail.settings");
+    await visit(admin, "#/admin/p/mail.settings/rules");
     await panel.getByRole("combobox", { name: "应用范围" }).selectOption("address");
     await panel.getByRole("combobox", { name: "选择对象" }).selectOption(id);
     await expect(panel.locator(".ml-routing-result")).toContainText("仅允许外部回信");

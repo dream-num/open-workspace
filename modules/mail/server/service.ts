@@ -1550,12 +1550,14 @@ export function createMail(deps: {
     if (!record) throw new WorkspaceError("not_found", `There is no shared mailbox ${wanted}. mail.shared.list names them.`, { hintCapabilities: ["mail.shared.list"] });
     return record;
   }
-  async function shown(context: ExecutionContext, address: string): Promise<SharedMailbox> {
+  async function shown(context: ExecutionContext, address: string, offset = 0, limit?: number): Promise<SharedMailbox> {
     const record = await repository.sharedMailbox(context.workspace, address);
     if (!record) throw new WorkspaceError("not_found", `There is no shared mailbox ${address}.`);
-    const members = await repository.members(context.workspace, address);
+    const roster = await repository.members(context.workspace, address);
+    const members = roster.slice(offset, limit ? offset + limit : undefined);
     const names = await namesOf(context.workspace, members.map((member) => member.user));
     return {
+      ...(limit && { moreMembers: offset + limit < roster.length }),
       address: record.address, name: record.name, provider: record.provider, createdAt: record.createdAt,
       members: members.map((member) => ({ user: member.user, name: names.get(member.user) ?? member.user, read: member.read, sendAs: member.sendAs, manage: member.manage })),
     };
@@ -1677,11 +1679,20 @@ export function createMail(deps: {
       return { text, notices: [...notices], ...(proofread && { changes: proofreadingChanges(content, text, context.localization?.uiLocale) }) };
     },
 
-    async overview(context: ExecutionContext): Promise<MailOverview> {
+    async overview(context: ExecutionContext, options: { view?: string; query?: string; limit?: number; offset?: number } = {}): Promise<MailOverview> {
       const current = await status(context);
       const address = current.mode === "off" ? undefined : await settings.address(context.workspace);
       const overview: MailOverview = { ...current, ...(address ? { address } : {}), domains: [], accounts: 0, testMailboxes: [], testCommand: MAIL_TEST_COMMAND };
-      if (deps.accounts) {
+      const { view, offset = 0, limit } = options;
+      const wantsConnected = !view || view === "external" || view === "migration";
+      const wantsBindings = !view || view === "mailboxes" || view === "migration";
+      const term = options.query?.trim().toLowerCase();
+      function page<T extends { name: string; address: string }>(items: T[]) {
+        const rows = term ? items.filter(row => row.name.toLowerCase().includes(term) || row.address.toLowerCase().includes(term)) : items;
+        if (limit && offset + limit < rows.length) overview.moreAccounts = true;
+        return rows.slice(offset, limit ? offset + limit : undefined);
+      }
+      if (deps.accounts && wantsConnected) {
         // E3 / BP40: what people connect themselves, and what the organization set for it; never a credential.
         const [connected, allSyncs, externalAllowed, allowedProviders] = await Promise.all([
           deps.accounts.everyone(context.workspace),
@@ -1703,14 +1714,14 @@ export function createMail(deps: {
             ...option, ...(option.provider === "imap" ? {} : { application: Boolean(await settings.application(context.workspace, option.provider)) }),
           }))),
           imapServers: await settings.imapServers(context.workspace),
-          accounts: connected.map((binding) => {
+          accounts: page(connected.map((binding) => {
             const sync = syncMap.get(`${binding.user}\u0000${binding.address}`);
             return {
               user: binding.user, name: named.get(binding.user) ?? binding.user, address: binding.address,
               provider: binding.provider as "gmail" | "microsoft" | "imap", state: binding.state,
               ...(sync ? { sync } : {}),
             };
-          }),
+          })),
         };
       }
       if (!current.ready) return overview;
@@ -1726,14 +1737,21 @@ export function createMail(deps: {
         }
         overview.verifiedDomains = verifiedDomains;
       }
-      if (current.mode === "test") overview.testMailboxes = await testMailboxes(client);
+      if (!wantsBindings) return overview;
+      if (current.mode === "test") overview.testMailboxes = page(await testMailboxes(client));
       const bindings = (await repository.bindings(context.workspace)).filter((binding) => isSelfHostedProvider(binding.provider));
       const senders = bindings.filter(row => row.kind === "organization-sender");
       const personal = bindings.filter(row => row.kind !== "organization-sender");
       const names = await namesOf(context.workspace, personal.map(binding => binding.user));
       const services = senders.length ? await deps.serviceAccounts?.people(context.workspace, [...new Set(senders.map(row => row.user))]) ?? [] : [];
       overview.serviceSenders = senders.map(row => ({ serviceAccount: row.user, name: services.find(person => person.id === row.user)?.name ?? row.user, address: row.address }));
-      overview.bindings = personal.map((binding) => ({ user: binding.user, name: names.get(binding.user) ?? binding.user, address: binding.address, ...(binding.retained && { retained: true as const }) }));
+      overview.bindings = page(personal.map((binding) => ({ user: binding.user, name: names.get(binding.user) ?? binding.user, address: binding.address, ...(binding.retained && { retained: true as const }) })));
+      if (view === "mailboxes" && deps.activeMember) {
+        const activeMember = deps.activeMember;
+        await Promise.all(overview.bindings.map(async binding => {
+          binding.active = await activeMember(context.workspace, binding.user, false);
+        }));
+      }
       return overview;
     },
 
@@ -2273,11 +2291,16 @@ export function createMail(deps: {
     stopWatching() { for (const key of [...watches.keys()]) unwatch(key); },
 
     /** The shared mailboxes the caller manages: every one for administrators. */
-    async sharedList(context: ExecutionContext): Promise<SharedMailbox[]> {
+    async sharedList(context: ExecutionContext, options: { summary?: boolean; address?: string; offset?: number; limit?: number; memberOffset?: number; memberLimit?: number } = {}): Promise<SharedMailbox[]> {
       const records = await repository.sharedMailboxes(context.workspace);
       const mine = new Set((await repository.memberships(context.workspace, context.actor.id)).filter((member) => member.manage).map((member) => member.address));
       const list: SharedMailbox[] = [];
-      for (const record of records) if (isAdministrator(context) || mine.has(record.address)) list.push(await shown(context, record.address));
+      const { offset = 0, limit } = options;
+      const visible = records.filter(record => (!options.address || options.address === record.address) && (isAdministrator(context) || mine.has(record.address)));
+      for (const { address, name, provider, createdAt } of visible.slice(offset, limit ? offset + limit : undefined)) {
+        list.push(options.summary ? { address, name, provider, createdAt, members: [] }
+          : await shown(context, address, options.memberOffset, options.memberLimit));
+      }
       return list;
     },
 
@@ -2305,10 +2328,13 @@ export function createMail(deps: {
      * away (MAIL-024). The provider is brought in line: a member who may read or send is in its group, through their
      * own mailbox there.
      */
-    async sharedMemberSet(context: ExecutionContext, input: { mailbox: string; user: string; read: boolean; sendAs: boolean; manage: boolean }): Promise<SharedMailbox> {
+    async sharedMemberSet(context: ExecutionContext, input: { mailbox: string; user: string; read: boolean; sendAs: boolean; manage: boolean; createOnly?: boolean }): Promise<SharedMailbox> {
       const record = await managed(context, input.mailbox);
       const members = await repository.members(context.workspace, record.address);
       const before = members.find((member) => member.user === input.user);
+      if (input.createOnly && before) {
+        throw new WorkspaceError("conflict", "This person is already a member of the shared mailbox.", { detail: { reason: "ALREADY_A_MAILBOX_MEMBER" } });
+      }
       const gone = !input.read && !input.sendAs && !input.manage;
       if (!gone && !before && !await isMember(context.workspace, input.user)) throw new WorkspaceError("invalid_input", `${input.user} is not a member of the organization.`);
       const via = await viaOf(context.workspace, input.user);

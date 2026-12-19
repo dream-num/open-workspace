@@ -5,6 +5,7 @@ import type { BrowserView, ProtectedPlace } from "@open-workspace/core/protectio
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./admin-files.css";
 import "./team-drive.css";
@@ -89,7 +90,7 @@ export default function AdminProtected() {
           onChange={(event) => setSetting({ ...setting, exportVerify: event.target.checked })}/>{t("drive.protected.exportVerify")}</label>
         <button className="ad-button primary" type="submit" disabled={busy || !chosen}>{t("drive.protected.protect")}</button>
       </form>
-      {!places && !failure && <p className="ad-message" role="status">{t("drive.protected.loading")}</p>}
+      {!places && !failure && <LoadingBar label={t("drive.protected.loading")}/>}
       {places && !places.length && <p className="ad-message">{t("drive.protected.nonePlaces")}</p>}
       {places && places.length > 0 && <div className="td-table-wrap"><table className="ad-table" aria-label={t("drive.protected.places")}>
         <thead><tr><th scope="col">{t("drive.adminFiles.name")}</th><th scope="col">{t("drive.protected.approvers")}</th>

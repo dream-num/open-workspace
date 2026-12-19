@@ -5,6 +5,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ArrowLeft, Bolt, Building, Lock, RefreshCw, Search, ShieldCheck, Users as GroupIcon } from "@open-workspace/client-core/ui/icons";
@@ -83,7 +84,7 @@ function GroupList() {
       </span>}
     </div>
     <GroupError message={groups.failure} retry={groups.reload}/>
-    {!groups.answer && !groups.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+    {!groups.answer && !groups.failure && <LoadingBar label={t("organization.loading")}/>}
     {filtered && (filtered.length === 0 ? <div className="og-groups-empty" role={filtering ? "status" : undefined}>
         <GroupIcon size={48}/>
         {filtering ? <>
@@ -242,7 +243,7 @@ function GroupPage({ id }: { id: string }) {
         <MembershipView expanded={showExpanded} count={expanded.answer?.effectiveCount} change={setShowExpanded}/>
       </div>
       <GroupError message={current.failure} retry={current.reload}/>
-      {!current.answer && !current.failure && <p role="status" className="ad-message">{t("organization.loading")}</p>}
+      {!current.answer && !current.failure && <LoadingBar label={t("organization.loading")}/>}
       {group && showExpanded && expanded.answer && !expanded.failure && <GroupRoster expanded members={expanded.answer.members}
         groupPath={here + "/"} groupName={group.name} query={query}/>}
       {group && !showExpanded && members.answer && !members.failure && <GroupRoster expanded={false} members={members.answer}

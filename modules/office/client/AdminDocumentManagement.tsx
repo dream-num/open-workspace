@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { HiddenStarter, LibraryManagement, LibraryType, OrgTemplateSummary } from "@open-workspace/core/document-management";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Layers, List, Plus } from "@open-workspace/client-core/ui/icons";
 import { TemplateTypes } from "./TemplateTypes";
@@ -75,6 +76,7 @@ export default function AdminDocumentManagement() {
     </div>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {notice && <p className="ad-message" role="status">{notice}</p>}
+    {!library && !error && <LoadingBar/>}
     {library && view === "templates" && <TemplateLibraryList key={catalogVersion} library={library} templates={templates} hidden={hidden}
       edit={setDialog} refresh={loadTemplates} onNotice={setNotice}/>}
     {library && view === "types" && <TemplateTypes library={library} refresh={loadTemplates}/>}

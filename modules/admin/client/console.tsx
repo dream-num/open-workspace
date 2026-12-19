@@ -3,6 +3,7 @@ import { routes } from "@open-workspace/core/api";
 import { sessionEnded } from "@open-workspace/client-core/account";
 import type { AdminPage, AdminSection } from "@open-workspace/client-core/admin";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Search } from "@open-workspace/client-core/ui/icons";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -143,7 +144,7 @@ export function Overview() {
     <h1>{entryName({ ...overview, messages: "admin" })}</h1>
     <p className="ad-lead">{t("admin.overview.lead")}</p>
     {failure && <p className="ad-message" role="alert">{failure}</p>}
-    {!failure && !modules && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!failure && !modules && <LoadingBar label={t("admin.loading")}/>}
     {modules && <div className="ad-filter-input">
       <Search size={20}/>
       <TextField type="search" aria-label={t("admin.overview.filter")} placeholder={t("admin.overview.filter")}

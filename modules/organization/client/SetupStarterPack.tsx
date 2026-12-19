@@ -15,6 +15,7 @@ import {
   type StarterPackLocalizedText,
   type StarterPackPreview,
 } from "@open-workspace/core/starter-packs";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { capability, Failure, Heading, useDate, useReader, useRefusal } from "./shared";
 
 /*
@@ -388,7 +389,7 @@ export function StarterPackManager({ onApplied, later, inSetup = false }: Starte
       </div>
 
       {loading && packs.length === 0 ? (
-        <p className="ad-message" role="status">{t("organization.loading")}</p>
+        <LoadingBar label={t("organization.loading")}/>
       ) : visiblePacks.length === 0 ? (
         <div className="og-sp-empty" role="status">
           <span>{t("organization.starterPack.noMatches")}</span>

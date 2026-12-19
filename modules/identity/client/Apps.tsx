@@ -2,6 +2,7 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import type { OAuthClientPolicyRules } from "@open-workspace/core/api";
 import { serviceAccountCapabilities } from "@open-workspace/core/service-account";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Info } from "@open-workspace/client-core/ui/icons";
 import { capabilityAvailability, callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -47,7 +48,7 @@ export default function Apps() {
 
   return <>
     <h1>{t("identity.apps.title")}</h1>
-    {available === undefined && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
+    {available === undefined && <LoadingBar label={t("identity.sa.loading")}/>}
     {available === null && <>
       <p className="ad-error" role="alert">{t("identity.apps.checkFailed")}</p>
       <button type="button" className="ad-button" onClick={() => setAttempt(attempt + 1)}>{t("identity.apps.retry")}</button>
@@ -170,7 +171,7 @@ function AppClients() {
     <p className="ad-lead">{t("identity.apps.lead")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {!clients && failure && <button type="button" className="ad-button" onClick={load}>{t("identity.apps.retry")}</button>}
-    {!clients && !failure && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
+    {!clients && !failure && <LoadingBar label={t("identity.sa.loading")}/>}
     {clients && !clients.length && <p className="ad-message">{t("identity.apps.none")}</p>}
     {clients && clients.length > 0 && <table className="ad-table" aria-label={t("identity.apps.title")}>
       <thead><tr><th>{t("identity.apps.app")}</th><th>{t("identity.apps.people")}</th><th>{t("identity.apps.registered")}</th><th>{t("identity.apps.rules")}</th><th>{t("identity.apps.access")}</th></tr></thead>

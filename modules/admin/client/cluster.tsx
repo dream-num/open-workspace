@@ -7,6 +7,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./regions.css";
 import "./cluster.css";
@@ -59,7 +60,7 @@ export default function Cluster() {
     <h1>{t("admin.cluster.title")}</h1>
     <p className="ad-lead">{t("admin.cluster.lead")}</p>
     {failure && !removing && !making && <p className="ad-error" role="alert">{failure}</p>}
-    {!cluster && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!cluster && !failure && <LoadingBar label={t("admin.loading")}/>}
     {cluster && <>
       <section className="ad-section" aria-labelledby="cl-cluster">
         <h2 id="cl-cluster">{t("admin.cluster.about")}</h2>

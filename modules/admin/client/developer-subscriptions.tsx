@@ -1,4 +1,5 @@
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -50,7 +51,7 @@ function SubscriptionList({ root }: { root: string }) {
   return <section className="ad-section">
     <h2>{t("admin.developer.subscriptions")}</h2>
     {failure && <p className="ad-error" role="alert">{failure}<button type="button" className="ad-button" onClick={() => request()}>{t("admin.reload")}</button></p>}
-    {!rows && busy && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!rows && busy && <LoadingBar label={t("admin.loading")}/>}
     {rows && (rows.length ? <div className="ad-developer-scroll">
       <table className="ad-table ad-records ad-developer-subscriptions" aria-label={t("admin.developer.subscriptions")}>
         <thead><tr><th>{t("admin.developer.destination")}</th><th>{t("admin.developer.owner")}</th>
@@ -128,7 +129,7 @@ function SubscriptionDetail({ id }: { id: string }) {
     finally { setBusy(false); }
   }
 
-  if (!subscription) return failure ? <p className="ad-error" role="alert">{failure}</p> : <p className="ad-message" role="status">{t("admin.loading")}</p>;
+  if (!subscription) return failure ? <p className="ad-error" role="alert">{failure}</p> : <LoadingBar label={t("admin.loading")}/>;
   const testDelivered = (task?.output as { delivered?: boolean } | undefined)?.delivered === true;
   const testMessage = polling ? "admin.developer.testPending"
     : task?.state === "cancelled" ? "admin.task.state.cancelled"
@@ -155,7 +156,7 @@ function SubscriptionDetail({ id }: { id: string }) {
         <button type="button" className="ad-button" disabled={loadingAttempts} onClick={() => requestAttempts()}>{t("admin.developer.refreshDeliveries")}</button>
       </div>
       {attemptsFailure && <p className="ad-error" role="alert">{attemptsFailure}</p>}
-      {!rows && loadingAttempts && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+      {!rows && loadingAttempts && <LoadingBar label={t("admin.loading")}/>}
       {rows && (rows.length ? <div className="ad-developer-scroll">
         <table className="ad-table ad-records ad-developer-deliveries" aria-label={t("admin.developer.deliveries")}>
           <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.developer.eventType")}</th>

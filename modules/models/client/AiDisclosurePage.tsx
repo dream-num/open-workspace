@@ -5,6 +5,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Lock, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
@@ -213,7 +214,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
   }
 
   if (adminMe === undefined) {
-    return <p className="ad-message">{t("models.disclosure.loading")}</p>;
+    return <LoadingBar label={t("models.disclosure.loading")}/>;
   }
   if (!canManage) {
     return <p className="ad-message" role="alert">{t("models.disclosure.forbidden")}</p>;

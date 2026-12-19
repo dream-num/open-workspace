@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -62,7 +63,7 @@ export default function BackupAndRestore() {
     <h1>{t("admin.restore.title")}</h1>
     <p className="ad-lead">{t("admin.restore.lead")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
-    {report === undefined && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {report === undefined && !failure && <LoadingBar label={t("admin.loading")}/>}
 
     {report === null && <section className="ad-section" aria-labelledby="rs-last">
       <h2 id="rs-last">{t("admin.restore.last")}</h2>

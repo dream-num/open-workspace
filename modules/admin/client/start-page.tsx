@@ -5,6 +5,7 @@ import { appName, startPageApps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 
 /*
@@ -200,7 +201,7 @@ export default function StartPageAdmin(_props: AdminPageProps) {
     <p className="ad-lead">{t("admin.startPage.lead")}</p>
     {failure && <p className="ad-message" role="alert">{failure}</p>}
     {notice && <p className="ad-message" role="status">{notice}</p>}
-    {!view && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!view && !failure && <LoadingBar label={t("admin.loading")}/>}
     {view && <>
       <section className="ad-setting" aria-labelledby="ad-startpage-org-heading">
         <div className="ad-setting-head">

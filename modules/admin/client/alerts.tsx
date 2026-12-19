@@ -9,6 +9,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import {
@@ -180,7 +181,7 @@ export default function AlertCenter() {
 
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {notice && <p className="ad-message" role="status">{notice}</p>}
-    {loading && !alerts && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {loading && !alerts && <LoadingBar label={t("admin.loading")}/>}
 
     {alerts && (alerts.length === 0 ? <p className="ad-message">{t("admin.alerts.none")}</p> : (
       <div className="al-scroll">

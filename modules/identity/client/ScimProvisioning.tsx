@@ -11,6 +11,7 @@ import {
   type ScimTokenListView,
   type ScimTokenSummary,
 } from "@open-workspace/core/scim";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import "./apps.css";
 
 interface AdminSettingRow {
@@ -135,7 +136,7 @@ export default function ScimProvisioning() {
         </button>
       </div>
       {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
-      {!view && !failure && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
+      {!view && !failure && <LoadingBar label={t("identity.sa.loading")}/>}
       {view && view.tokens.length === 0 && <p className="ad-message">{t("identity.scim.none")}</p>}
       {view && view.tokens.length > 0 && <div className="id-scroll">
         <table className="ad-table" aria-label={t("identity.scim.tokensHeading")}>

@@ -5,6 +5,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { composing } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Check, ChevronDown, CircleCheck, Clock3, Copy, MoveToInbox, Pencil, StickyNote, UserPlus } from "@open-workspace/client-core/ui/icons";
 import { Menu } from "@open-workspace/client-core/ui/Menu";
@@ -74,7 +75,7 @@ function AssigneePicker({ topic, assign }: { topic: GroupTopic; assign: (id: str
         <UserPlus size={20}/><span>{t("organization.groups.app.unassigned")}</span>{!topic.assigneeId && <Check size={18}/>}
       </button>}
       {members.failure ? <GroupError message={members.failure} retry={members.reload}/> :
-        !results ? <p role="status">{t("organization.loading")}</p> :
+        !results ? <LoadingBar label={t("organization.loading")}/> :
         !results.length ? <p role="status">{t("organization.groups.noMatchingMembers")}</p> :
         results.map(member => <button key={member.userId} type="button" aria-pressed={member.userId === topic.assigneeId} onClick={() => select(member.userId)}>
           <PersonChip id={member.userId} name={member.name} picture={pictures.get(member.userId)} size={30} avatarOnly defer embedded/>

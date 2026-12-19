@@ -8,6 +8,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./brand.css";
 
@@ -115,7 +116,7 @@ export default function BrandPage(_props: AdminPageProps) {
   useEffect(() => { if (wearing) applyBrand(wearing); }, [wearing]);
 
   if (failure) return <><h1>{t("admin.brand.title")}</h1><p className="ad-message" role="alert">{failure}</p></>;
-  if (!settings || !draft) return <><h1>{t("admin.brand.title")}</h1><p className="ad-message" role="status">{t("admin.loading")}</p></>;
+  if (!settings || !draft) return <><h1>{t("admin.brand.title")}</h1><LoadingBar label={t("admin.loading")}/></>;
   const { parts, limits } = settings;
 
   // What Save would change: a text left empty goes back to what the organization inherits.

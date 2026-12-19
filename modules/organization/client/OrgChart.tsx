@@ -3,6 +3,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Avatar } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowUp, Building, ChevronDown, ChevronRight, Users as UsersIcon } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
@@ -136,7 +137,7 @@ export default function OrgChart({ route }: AdminPageProps) {
       </label>}
     </div>
 
-    {!chart && !failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+    {!chart && !failure && <LoadingBar label={t("organization.loading")}/>}
 
     {chart && !chart.focus && chart.roots.length === 0 && (
       <p className="ad-message">{t("organization.orgchart.empty")}</p>

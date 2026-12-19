@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { NoticeChannel, NoticeView } from "@open-workspace/core/notification";
 import "./mail.css";
@@ -124,7 +125,7 @@ export default function Notices() {
 
     <section className="ad-section" aria-labelledby="nt-sent">
       <h2 id="nt-sent">{t("admin.notices.list")}</h2>
-      {!notices && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+      {!notices && <LoadingBar label={t("admin.loading")}/>}
       {notices && !notices.length && <p className="ad-message">{t("admin.notices.none")}</p>}
       {notices && notices.length > 0 && <table className="ad-table ad-records" aria-labelledby="nt-sent">
         <thead><tr>

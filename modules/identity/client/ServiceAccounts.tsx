@@ -4,6 +4,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { ActivityList, type ReadTasks } from "./AgentActivity";
@@ -74,7 +75,7 @@ export default function ServiceAccounts() {
     </div>
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
     {!accounts && failure && <button type="button" className="ad-button" onClick={load}>{t("identity.apps.retry")}</button>}
-    {!accounts && !failure && <p className="ad-message" role="status">{t("identity.sa.loading")}</p>}
+    {!accounts && !failure && <LoadingBar label={t("identity.sa.loading")}/>}
     {accounts && !accounts.length && <p className="ad-message">{t("identity.sa.none")}</p>}
     {accounts && accounts.length > 0 && <div className="id-scroll"><table className="ad-table" aria-label={t("identity.sa.title")}>
       <thead><tr>
@@ -301,7 +302,7 @@ function ReachOf({ account, onClose }: { account: ServiceAccount; onClose(): voi
   return <Dialog title={t("identity.sa.reachTitle", { name: account.name })} className="id-dialog" onClose={onClose}>
     <p className="id-note">{t("identity.sa.reachLead")}</p>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
-    {!reach && !failure && <p role="status">{t("identity.sa.loading")}</p>}
+    {!reach && !failure && <LoadingBar label={t("identity.sa.loading")}/>}
     {reach && !reach.length && <p>{t("identity.sa.reachNone")}</p>}
     {reach && reach.length > 0 && <table className="ad-table" aria-label={t("identity.sa.reachTitle", { name: account.name })}>
       <thead><tr><th>{t("identity.sa.resource")}</th><th>{t("identity.sa.roleGiven")}</th></tr></thead>

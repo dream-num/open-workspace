@@ -1,5 +1,6 @@
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { ArrowLeft, Check, ChevronDown, ShieldCheck, Users } from "@open-workspace/client-core/ui/icons";
@@ -74,7 +75,7 @@ export function MemberGrants({ member, members, assignments, scopes, revision, d
     </div>
     {!reader.whole && <p className="ad-hint">{t("organization.grants.limited")}</p>}
     {!active && <p className="ad-hint">{t("organization.grants.inactive")}</p>}
-    {loading ? <p role="status">{t("organization.loading")}</p>
+    {loading ? <LoadingBar label={t("organization.loading")}/>
       : !grants.length && (!reader.whole || responsibilities) && <p className="ad-hint">{t("organization.grants.empty")}</p>}
     <div className="og-grant-list">{grants.map(grant => {
       const direct = grant.principalKind === "user";

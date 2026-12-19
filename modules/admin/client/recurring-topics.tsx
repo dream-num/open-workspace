@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { OntologyMappingState, TopicSuggestions } from "@open-workspace/core/knowledge";
 import { conversationRoute } from "@open-workspace/core/navigation";
@@ -26,6 +27,7 @@ export default function RecurringTopics({ workspace, revision, dirty, onDraft }:
   return <section className="ad-card" aria-label={t("admin.mappings.recurring")}>
     <h3>{t("admin.mappings.recurring")}</h3>
     {failure && <p role="alert">{failure}</p>}
+    {!page && !failure && <LoadingBar label={t("admin.loading")}/>}
     {page && <>{!page.enabled || !page.suggestions.length ? <p>{t("admin.mappings.noTopics")}</p> : <ul>{page.suggestions.map(topic => <li key={topic.label}>
       <strong>{topic.label}</strong> <span>{t("admin.mappings.topicCount", { count: topic.count })}</span>
       <ul>{topic.evidence.map((source, index) => {

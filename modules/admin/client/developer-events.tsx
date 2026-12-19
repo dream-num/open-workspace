@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -18,7 +19,7 @@ export function DeveloperEvents() {
   return <section className="ad-section">
     <h2>{t("admin.developer.events")}</h2>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
-    {!events && !failure && <p role="status">{t("admin.loading")}</p>}
+    {!events && !failure && <LoadingBar label={t("admin.loading")}/>}
     {events && (events.length ? <div className="ad-developer-scroll">
       <table className="ad-table ad-records ad-developer-catalog" aria-label={t("admin.developer.events")}>
         <thead><tr><th>{t("admin.developer.eventType")}</th><th>{t("admin.developer.availability")}</th></tr></thead>

@@ -5,6 +5,7 @@ import {
 } from "@open-workspace/core/document-management";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -22,7 +23,7 @@ const emptyField = (): FieldDraft => ({ id: "", name: "", type: "selection", req
 
 export default function AdminLabels() {
   const t = useT();
-  const [labels, setLabels] = useState<LabelDefinition[]>([]);
+  const [labels, setLabels] = useState<LabelDefinition[]>();
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<LabelDefinition>();
   const [name, setName] = useState("");
@@ -221,7 +222,7 @@ export default function AdminLabels() {
           <span>{t("drive.labels.admin.showArchived")}</span>
         </label>
       </div>
-      {labels.length === 0 ? <p className="ad-message">{t("drive.labels.admin.empty")}</p> : <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("drive.labels.admin.title")}>
+      {!labels ? !error && <LoadingBar/> : labels.length === 0 ? <p className="ad-message">{t("drive.labels.admin.empty")}</p> : <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("drive.labels.admin.title")}>
         <thead>
           <tr>
             <th>{t("drive.labels.admin.name")}</th>

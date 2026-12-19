@@ -4,6 +4,7 @@ import {
 } from "@open-workspace/core/document-management";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./admin-doc-mgmt.css";
@@ -69,6 +70,7 @@ export default function AdminDocumentBranding() {
     <p className="ad-lead">{t("office.admin.docMgmt.brandingLead")}</p>
     {brandingError && <p className="ad-error" role="alert">{brandingError}</p>}
     {brandingNotice && <p className="ad-message" role="status">{brandingNotice}</p>}
+    {!branding && !brandingError && <LoadingBar/>}
     {branding && <form className="odm-card" onSubmit={saveBranding}>
       <label className="ad-switch">
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)}/>

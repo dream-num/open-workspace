@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { fileRef } from "@open-workspace/core/files";
@@ -31,6 +32,7 @@ function ScopeSwitch({ workspace, source, place, name, generation = 0, onChanged
     finally { setPending(undefined); }
   }
   return <div className="ad-indexing-switch">
+    {!state && !failure && <LoadingBar label={t("admin.loading")}/>}
     <label className="ad-switch"><input type="checkbox" checked={pending ?? state?.enabled ?? false} disabled={!state || pending !== undefined} onChange={() => void change()}/>{name}</label>
     {state?.enabled && !state.effective && <p role="status">{t("admin.indexing.inherited")}</p>}
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
@@ -84,6 +86,7 @@ function Places({ load, field, find, none, choose }: { load(words: string, after
       <button type="submit" disabled={busy} className="ad-button">{t(find)}</button>
     </form>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
+    {busy && <LoadingBar label={t("admin.loading")}/>}
     {rows && rows.length === 0 && !after && <p role="status">{t(none)}</p>}
     {rows && rows.length > 0 && <ul>{rows.map(row => <li key={row.id}>
       <button className="ad-button" onClick={() => choose(row)}>{row.label}</button>
@@ -95,7 +98,7 @@ function Places({ load, field, find, none, choose }: { load(words: string, after
 export default function Indexing({ workspace }: { workspace: string }) {
   const t = useT();
   const locale = useLocale();
-  const [modules, setModules] = useState<IndexingModule[]>([]), [source, setSource] = useState("");
+  const [modules, setModules] = useState<IndexingModule[]>(), [source, setSource] = useState("");
   const [generation, setGeneration] = useState(0);
   const [folder, setFolder] = useState<{ name: string; place: NonNullable<IndexingTarget["place"]> }>();
   const [failure, setFailure] = useState("");
@@ -108,14 +111,15 @@ export default function Indexing({ workspace }: { workspace: string }) {
     return () => { current = false; };
   }, []);
   const name = (id: string) => {
-    const display = modules.find((item) => item.module === id)?.display;
+    const display = modules?.find((item) => item.module === id)?.display;
     return pickLocalized(display?.name ?? id, display?.translations, locale, `admin.module.${id}`);
   };
   return <section className="ad-section" aria-label={t("admin.indexing.title")}>
     <h2>{t("admin.indexing.title")}</h2>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
+    {!modules && !failure && <LoadingBar label={t("admin.loading")}/>}
     <div className="ad-card ad-indexing-panel">
-      {modules.length > 1 && <label className="ad-indexing-source"><span>{t("admin.indexing.source")}</span><SelectControl className="ad-input" value={source} onChange={event => { setFolder(undefined); setSource(event.target.value); }}>
+      {modules && modules.length > 1 && <label className="ad-indexing-source"><span>{t("admin.indexing.source")}</span><SelectControl className="ad-input" value={source} onChange={event => { setFolder(undefined); setSource(event.target.value); }}>
         {modules.map(item => <option key={item.module} value={item.module}>{name(item.module)}</option>)}
       </SelectControl></label>}
       {source && <ScopeSwitch key={source} workspace={workspace} source={source} onChanged={() => setGeneration(value => value + 1)} name={t("admin.indexing.whole", { source: name(source) })}/>}

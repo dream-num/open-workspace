@@ -9,6 +9,7 @@ import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { UserText } from "@open-workspace/client-core/text";
 import { requestEvents, requestOperations as ops, type RequestDecider, type WorkspaceRequest } from "@open-workspace/core/request";
 import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Layers, MessageSquareText, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
 import { meetingHighlightsPreview, personalReplyPreview } from "./RequestReply.tsx";
 import { calendarAction, FactList, RequestPreview } from "./RequestPreview";
@@ -218,7 +219,7 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
       </section>}
       {!request.mayDecide && request.state === "waiting" && <div className="rq-actions"><button type="button" className="rq-secondary" disabled={busy} onClick={() => void act("cancel")}>{t("identity.request.cancel")}</button></div>}
     </>}
-    {!request && !error && <p role="status">{t("identity.request.loading")}</p>}
+    {!request && !error && <LoadingBar label={t("identity.request.loading")}/>}
     {error && <p className="rq-alert" role="alert">{error.startsWith(":") ? <UserText>{error.slice(1)}</UserText> : t(`identity.request.${error}`)}</p>}
   </div></main>;
 }
@@ -247,7 +248,7 @@ function All() {
   return <main className="rq-page"><div className="rq-column rq-inbox">
     <a className="rq-back" href="#/"><ArrowLeft size={18}/>{t("identity.request.workspaceHome")}</a>
     <h1>{t("identity.request.heading")}</h1>
-    {failed ? <p className="rq-alert" role="alert">{t("identity.request.loadFailed")}</p> : !lists ? <p role="status">{t("identity.request.loading")}</p> : <>
+    {failed ? <p className="rq-alert" role="alert">{t("identity.request.loadFailed")}</p> : !lists ? <LoadingBar label={t("identity.request.loading")}/> : <>
       {group(lists.decide, t("identity.request.toDecide"), t("identity.request.noneToDecide"))}
       {group(lists.asked, t("identity.request.asked"), t("identity.request.noneAsked"))}
       {group(lists.decided, t("identity.request.decided"), t("identity.request.noneDecided"))}

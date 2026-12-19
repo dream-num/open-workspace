@@ -1,4 +1,4 @@
-import { Activity, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import { Activity, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { frequencies, parseRepeatInterval, repeatIntervalLabel, type Frequency } from "@open-workspace/intl/recurrence";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, GroupExceptionOrder, ServiceDisplay, SettingTranslation, StoredSettingState } from "@open-workspace/core/configuration";
@@ -20,6 +20,7 @@ import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frame
 import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowLeft, ChevronRight, Layers, Lock, Menu, Pencil, Search } from "@open-workspace/client-core/ui/icons";
 import { Tabs } from "@open-workspace/client-core/ui/Tabs";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
@@ -603,7 +604,7 @@ function DeploymentLanguage() {
     <h1>{t("admin.deploymentLanguages")}</h1>
     {failure ? <p role="alert">{failure}</p> : settings
       ? <SettingsList settings={settings} onSaved={() => {}}/>
-      : <p role="status">{t("admin.loading")}</p>}
+      : <LoadingBar label={t("admin.loading")}/>}
   </>;
 }
 
@@ -638,7 +639,9 @@ function ConsoleShell({ app, search, navigation, page, children }: {
     chrome={{ bodyClassName: "ad-body" }}
     overlays={phone && nav ? <div className="ad-drawer"><PhoneDrawer open={open} onClose={close}>{nav}</PhoneDrawer></div> : undefined}
   >
-    <main ref={main} className="ad-main">{children}</main>
+    <main ref={main} className="ad-main">
+      <Suspense fallback={<LoadingBar label={t("admin.loading")}/>}>{children}</Suspense>
+    </main>
   </PageSurface>;
 }
 
@@ -836,7 +839,7 @@ function OrganizationConsole({ app, route, grants }: AppPageProps & { grants?: A
     && (settings ? assigned && !listed.length : forbiddenSettings);
   return <ConsoleShell app={app} page={routePath} search={{ label: t("admin.searchSettings"), value: query, onChange: setQuery }} navigation={navigation}>
     {failure && (!pageId || words) && !nonAdminKnowledgeReview && <p className="ad-message" role="alert">{failure}</p>}
-    {!failure && !settings && (!pageId || words) && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!failure && !settings && (!pageId || words) && <LoadingBar label={t("admin.loading")}/>}
     {nonAdminKnowledgeReview && principal?.workspace && <>
       <h1>{moduleName(module)}</h1>
       <KnowledgeConflicts workspace={principal.workspace.id}/>
@@ -1072,7 +1075,7 @@ function DelegatedConsole({ app, route, identity, workspace, grants }: AppPagePr
     {isKnowledgeConflictsRoute && workspace ? <>
       <h1>{t("admin.conflicts.title")}</h1>
       <KnowledgeConflicts workspace={workspace}/>
-    </> : identity && !grants ? <p role="status">{t("admin.loading")}</p>
+    </> : identity && !grants ? <LoadingBar label={t("admin.loading")}/>
       : hiddenBySuite ? <section className="ad-section" data-testid="admin-disabled-suite-page">
           <h1>{entryName(hiddenBySuite)}</h1>
           <p className="ad-message" role="status">{t("admin.disabledSuitePage.body", { suite: hiddenBySuite.requiresSuite ?? "" })}</p>
@@ -1105,7 +1108,7 @@ export default function Admin(props: AppPageProps) {
   const who = useSession();
   const t = useT();
   useEffect(() => { void refreshSession(); }, []);
-  if (who === undefined) return <PageSurface mode="workspace" app={props.app} className="ph ad-shell"><p role="status">{t("admin.loading")}</p></PageSurface>;
+  if (who === undefined) return <PageSurface mode="workspace" app={props.app} className="ph ad-shell"><LoadingBar label={t("admin.loading")}/></PageSurface>;
   const principal = who?.principal;
   if (!who || principal?.scopes.includes("admin") || administers(principal?.workspace?.role))
     return <OrganizationConsole key={principal?.workspace?.id} {...props}/>;

@@ -5,6 +5,7 @@ import { callCapability, capabilityText } from "@open-workspace/client-core/capa
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { embedded, UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ExternalLink, Undo2 } from "@open-workspace/client-core/ui/icons";
 
 /*
@@ -177,7 +178,7 @@ export function ActivityList({ read, undo, empty, label }: { read: ReadTasks; un
   const visible = tasks && placeFilter === "places" ? tasks.filter((task) => Boolean(task.place)) : tasks;
   return <>
     {failure && <p className="ca-error" role="alert">{t(failure)}</p>}
-    {!tasks && !failure && <p className="ca-row" role="status">{t("identity.agents.loading")}</p>}
+    {!tasks && !failure && <LoadingBar label={t("identity.agents.loading")}/>}
     {hasPlaces && <div className="ca-row" role="group" aria-label={t("identity.agents.filterPlace")}>
       <button type="button" className={placeFilter === "all" ? "primary" : "secondary"} onClick={() => setPlaceFilter("all")}>{t("identity.agents.filterAll")}</button>
       <button type="button" className={placeFilter === "places" ? "primary" : "secondary"} onClick={() => setPlaceFilter("places")}>{t("identity.agents.filterPlaces")}</button>

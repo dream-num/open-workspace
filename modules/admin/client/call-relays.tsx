@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 
 interface Profile { urls: string[]; lifetime: number; secretSet: boolean; managed: boolean; versions: { urls: number; lifetime: number; secret: number } }
@@ -62,6 +63,7 @@ export function RelaySettings({ onSaved }: { onSaved(): void }) {
   const submit = (event: FormEvent) => { event.preventDefault(); void save(false); };
   return <section className="ad-section" aria-labelledby="calls-relays">
     <h2 id="calls-relays">{t("admin.calls.relays.title")}</h2>
+    {!profile && !error && <LoadingBar label={t("admin.loading")}/>}
     {profile && <form className="ad-relay-form" onSubmit={submit}>
       <p className="ad-relay-lead">{t(profile.managed ? "admin.calls.relays.managed" : "admin.calls.relays.host")}</p>
       <div className="ad-relay-grid">

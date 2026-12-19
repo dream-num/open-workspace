@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { workspaceRoles, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
@@ -278,7 +279,7 @@ export function FormerMembersPanel({ onRestored, onCountChange }: {
       <span className="og-former-count">{t("organization.former.count", { count: total })}</span>
     </div>
 
-    {!list && !failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+    {!list && !failure && <LoadingBar label={t("organization.loading")}/>}
     {list && (list.length === 0
       ? <p className="ad-message">{query.trim() ? t("organization.former.noneMatching") : t("organization.former.none")}</p>
       : <div className="og-table-wrap"><table className="ad-table og-table og-users-table" aria-label={t("organization.former.title")}>

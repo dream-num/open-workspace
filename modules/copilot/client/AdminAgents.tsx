@@ -25,6 +25,7 @@ import {
 } from "@open-workspace/core/pending-changes";
 import { formatStorageBytes } from "@open-workspace/core/storage-quota";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { OrganizationAgents } from "./OrganizationAgents";
 import "./copilot.css";
@@ -305,7 +306,7 @@ function PolicyControlsPanel({
     </div>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {savedNotice && <p className="ad-message" role="status">{savedNotice}</p>}
-    {!settings && !error && <p className="ad-message" role="status">{t("copilot.adminControls.loading")}</p>}
+    {!settings && !error && <LoadingBar label={t("copilot.adminControls.loading")}/>}
     {settings && <>
       <div className="ad-section">
         <h2>{t(`copilot.adminControls.${area}.rulesHeading`)}</h2>
@@ -679,7 +680,7 @@ function ActivityPanel() {
     <p className="ad-lead">{t("copilot.adminControls.activityLead")}</p>
     <div className="ad-actions"><a className="ad-button" href="#/admin/p/console.audit">{t("copilot.adminControls.openAudit")}</a></div>
     {error && <p className="ad-error" role="alert">{error}</p>}
-    {!records && !error && <p className="ad-message" role="status">{t("copilot.adminControls.loading")}</p>}
+    {!records && !error && <LoadingBar label={t("copilot.adminControls.loading")}/>}
     {records && records.length === 0 && <p className="ad-message">{t("copilot.adminControls.activityEmpty")}</p>}
     {records && records.length > 0 && <div className="ad-scroll"><table className="ad-table" aria-label={t("copilot.adminControls.tab.activity")}>
       <thead><tr>

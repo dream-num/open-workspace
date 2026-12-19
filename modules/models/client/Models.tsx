@@ -6,6 +6,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
@@ -243,7 +244,7 @@ export default function AiModels({ route }: AdminPageProps) {
       {visibleTabs.map((each) => <a key={each} ref={tab === each ? activeTab : undefined} role="tab" aria-selected={tab === each} className="ad-tab" href={`#/admin/p/models.ai/${each}`}>{t(`models.tab.${each}`)}</a>)}
     </div>
     {reader.administers && reader.canManageFeatures && <NewFeatures/>}
-    {reader.loading && <p className="ad-message" role="status">{t("models.loading")}</p>}
+    {reader.loading && <LoadingBar label={t("models.loading")}/>}
     {!reader.loading && !reader.administers && <p className="ad-message">{t("models.notAdministrator")}</p>}
     {reader.administers && blockedByNoModel && <section className="ad-section" data-testid="models-tab-no-model">
       <p className="ad-message" role="status">{t("models.noModelTab.body")}</p>
@@ -260,7 +261,7 @@ export default function AiModels({ route }: AdminPageProps) {
     {reader.administers && tab === "policies" && <PoliciesTab canEdit={reader.canManageBudget}/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
     {reader.administers && !blockedByNoModel && !blockedBySuite && tab === "learning" && <LearningDataTab canManageLearning={reader.canManageLearning}/>}
-    {reader.administers && !blockedByNoModel && !blockedBySuite && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab canManageLearning={reader.canManageLearning}/></Suspense>}
+    {reader.administers && !blockedByNoModel && !blockedBySuite && tab === "releases" && <Suspense fallback={<LoadingBar label={t("models.loading")}/>}><ReleasesTab canManageLearning={reader.canManageLearning}/></Suspense>}
   </>;
 }
 
@@ -292,7 +293,7 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
       <p>{t("models.roles.noConnections")}</p>
       <a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("models.roles.goConnections")}</a>
     </div>}
-    {!roles.answer && !roles.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
+    {!roles.answer && !roles.failure && <LoadingBar label={t("models.loading")}/>}
     {roles.answer && <div className="ad-scroll"><table className="ad-table ad-records md-table" aria-label={t("models.tab.roles")}>
       <thead><tr>
         <th>{t("models.roles.role")}</th>
@@ -512,7 +513,7 @@ function EditRoleDialog({ role, models, connections, enabledConnections, label, 
       </label>}
       <div className="md-impact" role="region" aria-label={t("models.roles.impactTitle")}>
         <h3>{t("models.roles.impactTitle")}</h3>
-        {previewBusy && !preview && <p role="status">{t("models.roles.impactLoading")}</p>}
+        {previewBusy && !preview && <LoadingBar label={t("models.roles.impactLoading")}/>}
         {previewFailure && <p className="error" role="alert">{previewFailure}</p>}
         {preview && <>
           {preview.affectedFeatureCount > 0
@@ -654,7 +655,7 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
       <p>{t("models.setup.offer")}</p>
       <a className="ad-button primary" href="#/admin/p/models.ai/roles/setup">{t("models.setup.open")}</a>
     </div>}
-    {!connections.answer && !connections.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
+    {!connections.answer && !connections.failure && <LoadingBar label={t("models.loading")}/>}
     {connections.answer && (connections.answer.length === 0
       ? <p className="ad-message">{t("models.connections.none")}</p>
       : <div className="ad-scroll"><table className="ad-table ad-records md-table md-table-connections" aria-label={t("models.tab.connections")}>
@@ -795,7 +796,7 @@ function ModelsTab({ deployment }: { deployment: boolean }) {
   return <section>
     <p className="ad-message">{t("models.models.lead")}</p>
     <Failure text={models.failure || failure}/>
-    {!models.answer && !models.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
+    {!models.answer && !models.failure && <LoadingBar label={t("models.loading")}/>}
     {models.answer && (models.answer.length === 0 ? <p className="ad-message">{t("models.models.none")}</p>
       : <div className="ad-scroll"><table className="ad-table ad-records md-table" aria-label={t("models.tab.models")}>
         <thead><tr><th>{t("models.models.model")}</th><th>{t("models.models.connection")}</th><th>{t("models.models.can")}</th><th>{t("models.models.price")}</th>
@@ -899,7 +900,7 @@ function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onS
   const modules = [...new Set(list.map((feature) => feature.module))];
   return <section>
     <Failure text={features.failure || models.failure || failure}/>
-    {!features.answer && !features.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
+    {!features.answer && !features.failure && <LoadingBar label={t("models.loading")}/>}
     {features.answer && <>
       <div className="md-heading">
         <p className="ad-message">{t("models.features.lead")}</p>
@@ -1234,7 +1235,7 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
       <h2 id="md-dialog-title">{t("models.setup.title")}</h2>
       <p className="md-step-indicator">{t("models.setup.stepRoles")}</p>
       <p>{t("models.setup.rolesLead")}</p>
-      {(!activeRoles || !models.answer || !roleDraft) && !roles.failure && !models.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
+      {(!activeRoles || !models.answer || !roleDraft) && !roles.failure && !models.failure && <LoadingBar label={t("models.loading")}/>}
       {(roles.failure || models.failure || connections.failure || failure) && <p className="error" role="alert">{roles.failure || models.failure || connections.failure || failure}</p>}
       {roleDraft && <div className="md-setup-roles">
         {visibleRoles.map((entry) => {
@@ -1395,7 +1396,7 @@ function UsageTab() {
     <p className="md-hint">{t("models.usage.lead")}</p>
     <p className="md-hint">{t("models.usage.outside")}</p>
     <Failure text={failure}/>
-    {!shown && !failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
+    {!shown && !failure && <LoadingBar label={t("models.loading")}/>}
     {shown && (shown.length === 0 ? <p className="ad-message">{t("models.usage.none")}</p>
       : <div className="ad-scroll"><table className="ad-table ad-records md-table" aria-label={t("models.tab.usage")}>
         <thead><tr><th>{t("models.usage.when")}</th><th>{t("models.uses.use")}</th><th>{t("models.usage.who")}</th><th>{t("models.usage.meter")}</th><th>{t("models.models.model")}</th>
@@ -1485,7 +1486,7 @@ function PoliciesTab({ canEdit }: { canEdit: boolean }) {
   const month = (at: number) => new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(at);
   const locked = (key: string) => setting(key)?.locked;
   const Lock = ({ name }: { name: string }) => { const lock = locked(name); return lock ? <p className="md-hint">{t("models.policies.locked", { reason: lock.reason })}</p> : null; };
-  if (!read.answer) return <section>{read.failure ? <Failure text={read.failure}/> : <p className="ad-message" role="status">{t("models.loading")}</p>}</section>;
+  if (!read.answer) return <section>{read.failure ? <Failure text={read.failure}/> : <LoadingBar label={t("models.loading")}/>}</section>;
   const { budget: spent, models, dataKinds } = read.answer;
   const allowedList = setting(policy.allowed)?.value as string[] | undefined;
   const limited = allowedList !== undefined;

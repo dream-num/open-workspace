@@ -5,6 +5,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import "./regions.css";
 
@@ -136,7 +137,7 @@ export default function Regions() {
     <h1>{t("admin.regions.title")}</h1>
     <p className="ad-lead">{t("admin.regions.lead")}</p>
     {(refusal || failure) && <p className="ad-error" role="alert">{refusal || failure}</p>}
-    {!assignment && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {!assignment && !failure && <LoadingBar label={t("admin.loading")}/>}
 
     {assignment && <section className="ad-section" aria-labelledby="rg-home">
       <h2 id="rg-home">{t("admin.regions.yours")}</h2>

@@ -1,4 +1,5 @@
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { CalendarDays, Check, Globe, Plus, ShieldCheck, Trash2 } from "@open-workspace/client-core/ui/icons";
@@ -32,7 +33,7 @@ export default function AdminCalendarProviders() {
   const t = useT();
   const [redirectUri, setRedirectUri] = useState<string>();
   const [providers, setProviders] = useState<CalendarProviderCatalogEntry[]>([]);
-  const [connections, setConnections] = useState<CalendarProviderConnectionView[]>([]);
+  const [connections, setConnections] = useState<CalendarProviderConnectionView[]>();
   const [problem, setProblem] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -127,6 +128,7 @@ export default function AdminCalendarProviders() {
       <span>{t("calendar.coex.admin.privacyBoundary")}</span>
     </div>
 
+    {!connections && !problem && <LoadingBar/>}
     {problem && <p className="cal-problem" role="alert">{problem}</p>}
     {notice && <p className="cal-admin-notice" role="status">{notice}</p>}
 
@@ -186,7 +188,7 @@ export default function AdminCalendarProviders() {
 
       <section className="cal-admin-card" aria-label={t("calendar.coex.admin.configuredHeading")}>
         <h2><CalendarDays size={20} aria-hidden/> {t("calendar.coex.admin.configuredHeading")}</h2>
-        {connections.length === 0 ? (
+        {!connections ? null : connections.length === 0 ? (
           <p className="cal-muted">{t("calendar.coex.admin.empty")}</p>
         ) : (
           <ul className="cal-admin-list" aria-label={t("calendar.coex.admin.configuredHeading")}>

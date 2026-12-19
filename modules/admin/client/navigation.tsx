@@ -3,6 +3,7 @@ import { administers } from "@open-workspace/core/organization";
 import { switchWorkspace, useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections, type AdminSection } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Building, ChartColumn, ChevronDown, DollarSign, House, LayoutGrid, Link, Monitor, Settings, ShieldCheck, Users } from "@open-workspace/client-core/ui/icons";
 import { sectionName, type Entry } from "./console";
 
@@ -67,9 +68,10 @@ export function OrganizationSwitcher() {
       {identity}<span className="sr-only">{t("workspace.switchOrganization")}</span><ChevronDown size={18}/>
     </summary>
     <div className="ad-org-choices" role="group" aria-label={t("workspace.switchOrganization")}>
+      {pending && <LoadingBar label={t("admin.loading")}/>}
       {others.map(org => <button key={org.id} type="button" disabled={!!pending} onClick={() => void change(org.id)}>
         <span dir="auto">{org.name}</span>
-        <small>{pending === org.id ? t("admin.loading") : t(`workspace.account.role.${org.role}`)}</small>
+        <small>{t(`workspace.account.role.${org.role}`)}</small>
       </button>)}
       {failed && <p role="alert" className="ad-error">{t("admin.scope.failed")}</p>}
       {manage && <a href={organizationsLink}>{t("admin.scope.manage")}</a>}

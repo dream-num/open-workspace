@@ -12,6 +12,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Chip } from "@open-workspace/client-core/ui/Chip";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
@@ -341,7 +342,7 @@ export default function Users() {
       </div>
     )}
 
-    {!members.answer && !members.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+    {!members.answer && !members.failure && <LoadingBar label={t("organization.loading")}/>}
     {members.answer && <div className="og-users-toolbar">
       <div className="og-inline" role="group" aria-label={t("organization.users.filterByManager")}>
         <Chip selected={memberFilter === "all"} onClick={() => setMemberFilter("all")}>

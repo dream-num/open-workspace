@@ -4,6 +4,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Lock, Pencil, Plus, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -166,7 +167,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
         assignRole={canManageAdminRoles && adminRoles.answer ? () => setAssigningAdminRole(true) : undefined}
         assignScope={canManageScopes && canChoosePrivileges && targets.length && (reader.whole || member.role === "member") ? () => setAssigning(true) : undefined}
         canRevoke={canRevoke} revoke={grant => "role" in grant ? setRevoking(grant) : setRevokingAssignment(grant)}/>
-        : !members.failure && <p role="status">{t(members.answer ? "organization.grants.unavailable" : "organization.loading")}</p>}
+        : !members.failure && (members.answer ? <p role="status">{t("organization.grants.unavailable")}</p> : <LoadingBar label={t("organization.loading")}/>)}
     </> : <>
     <Heading title={t("organization.roles.title")} lead={t("organization.roles.lead")}/>
     <Failure text={members.failure}/>
@@ -197,7 +198,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
         </button>
       </div>
       <Failure text={adminRoles.failure || actionError}/>
-      {!adminRoles.answer && !adminRoles.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+      {!adminRoles.answer && !adminRoles.failure && <LoadingBar label={t("organization.loading")}/>}
       {adminRoles.answer && <div className="ad-scroll"><table className="ad-table ad-records og-table og-roles og-roles-table" aria-label={t("organization.adminroles.title")}>
         <thead><tr>
           <th>{t("organization.name")}</th>
@@ -258,7 +259,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
         </button>
       </div>
       <Failure text={assignments.failure}/>
-      {!assignments.answer && !assignments.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+      {!assignments.answer && !assignments.failure && <LoadingBar label={t("organization.loading")}/>}
       {roleGrants && (roleGrants.length === 0
         ? <p className="ad-message">{t("organization.adminroles.assignments.none")}</p>
         : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.adminroles.assignments.title")}>
@@ -316,7 +317,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
         </button>}
       </div>
       <Failure text={scopes.failure || actionError}/>
-      {!scopes.answer && !scopes.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+      {!scopes.answer && !scopes.failure && <LoadingBar label={t("organization.loading")}/>}
       {scopes.answer && (scopes.answer.scopes.length === 0
         ? <p className="ad-message">{t("organization.adminscopes.none")}</p>
         : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.adminscopes.title")}>

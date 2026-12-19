@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { refreshSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/PersonAvatar";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { accountProfileSettings, avatarStyles, type AvatarStyle } from "@open-workspace/core/accounts";
@@ -221,7 +222,7 @@ export default function DirectorySettings() {
   return <>
     <Heading title={t("organization.dirAdmin.title")} lead={t("organization.dirAdmin.lead")}/>
     <Failure text={settings.failure || failure}/>
-    {!settings.answer && !settings.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+    {!settings.answer && !settings.failure && <LoadingBar label={t("organization.loading")}/>}
 
     {settings.answer && <form className="og-card" onSubmit={(event) => void savePolicy(event)}>
       <div className="ad-settings-group">

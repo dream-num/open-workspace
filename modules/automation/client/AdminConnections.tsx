@@ -5,6 +5,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Check, KeyRound, Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useLoaded } from "./api";
@@ -97,7 +98,7 @@ export default function AdminConnections() {
 
     <div className="fl-admin-section">
     <h2 id="fl-conn-approvals">{t("flows.connections.approvals")}</h2>
-    {!approvals.value ? !approvals.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
+    {!approvals.value ? !approvals.error && <LoadingBar label={t("flows.loading")}/>
       : !approvals.value.length ? <p className="ad-message">{t("flows.connections.noApprovals")}</p>
       : <div className="ad-scroll"><table className="ad-table fl-conn-table ad-records" aria-labelledby="fl-conn-approvals">
         <thead><tr><th>{t("flows.connections.flow")}</th><th>{t("flows.admin.owner")}</th><th>{t("flows.connections.connection")}</th><th>{t("flows.connections.asksFor")}</th><th>{t("flows.connections.asked")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th></tr></thead>
@@ -122,7 +123,7 @@ export default function AdminConnections() {
       <h2 id="fl-conn-list">{t("flows.connections.services")}</h2>
       <button type="button" className="ad-button primary fl-conn-icon-button" onClick={() => setAdding(true)}><Plus size={16}/>{t("flows.connections.add")}</button>
     </div>
-    {!connections.value ? !connections.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
+    {!connections.value ? !connections.error && <LoadingBar label={t("flows.loading")}/>
       : !connections.value.length ? <p className="ad-message">{t("flows.connections.none")}</p>
       : <div className="ad-scroll"><table className="ad-table fl-conn-table ad-records" aria-labelledby="fl-conn-list">
         <thead><tr>

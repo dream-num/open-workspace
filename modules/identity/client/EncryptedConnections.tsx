@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { transportCapabilities, transportSettingKeys, type TransportPosture } from "@open-workspace/core/transport";
 import "./apps.css";
@@ -58,6 +59,7 @@ export default function EncryptedConnections() {
 
   return <>
     <h1>{t("identity.transport.title")}</h1>
+    {!posture && !failure && <LoadingBar/>}
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
     {saved && !failure && <p className="ad-message" role="status">{saved}</p>}
     <section className="ad-section" aria-labelledby={`${id}-policy`}>

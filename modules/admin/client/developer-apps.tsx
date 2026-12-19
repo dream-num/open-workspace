@@ -1,4 +1,5 @@
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
@@ -46,7 +47,7 @@ function AppGrants({ client, workspace, refresh }: { client: Client; workspace: 
   }
   return <>
     {failure && !confirm && <p role="alert" className="ad-error">{failure}</p>}
-    {!rows && busy && <p role="status">{t("admin.loading")}</p>}
+    {!rows && busy && <LoadingBar label={t("admin.loading")}/>}
     {rows && (rows.length ? <div className="ad-developer-scroll">
       <table className="ad-table" aria-label={t("admin.developer.grantsFor", { app: client.name })}>
         <thead><tr><th>{t("admin.developer.grantee")}</th><th>{t("admin.developer.scopes")}</th><th>{t("admin.developer.grantedAt")}</th><th>{t("admin.developer.lastUsed")}</th><th>{t("admin.developer.access")}</th></tr></thead>
@@ -84,7 +85,7 @@ export function DeveloperApps({ workspace, accounts, root, selected }: { workspa
     <h2>{t("admin.developer.apps")}</h2>
     {!accounts ? <p className="ad-message">{t("admin.developer.noAccounts")}</p> : <>
       {failure && <p role="alert" className="ad-error">{failure}</p>}
-      {!clients && !failure && <p role="status">{t("admin.loading")}</p>}
+      {!clients && !failure && <LoadingBar label={t("admin.loading")}/>}
       {clients && (clients.length ? <ul className="ad-developer-apps">{clients.map(client => <li key={client.id}>
         <a href={selected === client.id ? root : `${root}/${encodeURIComponent(client.id)}`} aria-expanded={selected === client.id}>{client.name}</a>
         <span className="ad-hint">{t("admin.developer.activeGrants", { count: client.people })}</span>

@@ -13,6 +13,31 @@ import { SERVER, startEmpty, tool } from "./support/workspace";
  */
 test.beforeEach(startEmpty);
 
+test("Admin keeps navigation available while a report loads and clears the bar on success or failure", async ({ page }) => {
+  for (const fail of [false, true]) {
+    const resume = Promise.withResolvers<void>();
+    await page.route("**/workspace-api/capabilities/region.operations.get", async route => {
+      await resume.promise;
+      if (fail) await route.abort();
+      else await route.continue();
+    }, { times: 1 });
+    const main = page.getByRole("main");
+    const bar = main.getByRole("progressbar", { name: "Loading…" });
+    try {
+      await page.goto("/#/admin/p/region.operations");
+      await expect(main.getByRole("heading", { name: "Operations", level: 1 })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Admin" })).toBeVisible();
+      await expect(bar).toHaveCSS("height", "3px");
+      await expect(bar).toHaveCSS("opacity", "1");
+      await expect(bar).toBeEmpty();
+    } finally { resume.resolve(); }
+    if (fail) await expect(main.getByRole("alert")).toBeVisible();
+    else await expect(main.locator("#op-checks")).toBeVisible();
+    await expect(bar).toHaveCount(0);
+    await page.goto("about:blank");
+  }
+});
+
 test("the compact Admin drawer keeps focus and gives the page the full window width", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/admin/p/automation.connectors");

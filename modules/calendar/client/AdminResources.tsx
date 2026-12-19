@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Building, Monitor, Plus, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { calendarApi, type BuildingView, type ResourceKind, type ResourceView } from "./api";
@@ -12,7 +13,7 @@ import "./calendar.css";
 export default function AdminResources() {
   const t = useT();
   const [buildings, setBuildings] = useState<BuildingView[]>([]);
-  const [resources, setResources] = useState<ResourceView[]>([]);
+  const [resources, setResources] = useState<ResourceView[]>();
   const [problem, setProblem] = useState<string>();
   const [notice, setNotice] = useState<string>();
 
@@ -125,6 +126,7 @@ export default function AdminResources() {
       <h1>{t("calendar.admin.resourcesTitle")}</h1>
       <p className="cal-muted">{t("calendar.admin.resourcesSubtitle")}</p>
     </header>
+    {!resources && !problem && <LoadingBar/>}
     {problem && <p className="cal-problem" role="alert">{problem}</p>}
     {notice && <p className="cal-admin-notice" role="status">{notice}</p>}
 
@@ -146,7 +148,7 @@ export default function AdminResources() {
           </label>
           <button type="submit" className="cal-filled" disabled={!buildingName.trim()}><Plus size={16} aria-hidden/> {t("calendar.admin.addBuilding")}</button>
         </form>
-        {buildings.length === 0 ? <p className="cal-muted">{t("calendar.admin.noBuildings")}</p> : (
+        {!resources ? null : buildings.length === 0 ? <p className="cal-muted">{t("calendar.admin.noBuildings")}</p> : (
           <ul className="cal-admin-list" aria-label={t("calendar.admin.buildings")}>
             {buildings.map((b) => <li key={b.id} className="cal-admin-item">
               <div className="cal-admin-item-info">
@@ -200,7 +202,7 @@ export default function AdminResources() {
           </label>
           <button type="submit" className="cal-filled" disabled={!resName.trim()}><Plus size={16} aria-hidden/> {t("calendar.admin.addResource")}</button>
         </form>
-        {resources.length === 0 ? <p className="cal-muted">{t("calendar.admin.noResources")}</p> : (
+        {!resources ? null : resources.length === 0 ? <p className="cal-muted">{t("calendar.admin.noResources")}</p> : (
           <ul className="cal-admin-list" aria-label={t("calendar.admin.roomsAndEquipment")}>
             {resources.map((r) => <li key={r.id} className="cal-admin-item">
               <div className="cal-admin-item-info">

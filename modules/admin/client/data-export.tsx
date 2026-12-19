@@ -9,6 +9,7 @@ import {
   DATA_EXPORT_DEFAULT_RETENTION_DAYS, DATA_EXPORT_MAX_RETENTION_DAYS, dataExportCapabilities,
   type DataExportJob, type DataExportSource, type DataExportStatus,
 } from "@open-workspace/core/data-export";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import "./data-export.css";
 
 /*
@@ -135,7 +136,7 @@ export default function DataExport() {
 
     <section className="ad-section" aria-labelledby={headingId}>
       <h2 id={headingId}>{t("admin.dataExport.history")}</h2>
-      {!exports && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+      {!exports && !failure && <LoadingBar label={t("admin.loading")}/>}
       {exports && exports.length === 0 && <p className="ad-message">{t("admin.dataExport.none")}</p>}
       {exports && exports.length > 0 && <div className="de-scroll">
         <table className="ad-table ad-records" aria-label={t("admin.dataExport.history")}>

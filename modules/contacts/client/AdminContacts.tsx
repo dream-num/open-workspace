@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { askSecretary } from "@open-workspace/client-core/surface";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
@@ -213,7 +214,7 @@ export default function AdminContacts() {
     </header>
     {error && !editing && !deleting && <p className="ad-error" role="alert">{error}</p>}
     {notice && <p role="status" className="ct-notice">{notice}</p>}
-    {loading ? <p role="status">{t("contacts.loading")}</p> : contacts.length === 0 ? <div className="ad-card"><p className="ad-message">{t("contacts.external.empty")}</p></div> : (
+    {loading ? <LoadingBar label={t("contacts.loading")}/> : contacts.length === 0 ? <div className="ad-card"><p className="ad-message">{t("contacts.external.empty")}</p></div> : (
       <div className="ct-admin-table">
         {contacts.map(entry => <div key={entry.id} className="ct-admin-row">
           <div className="ct-admin-info">

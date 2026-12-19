@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-privileges";
 import { trustedDomainCapabilities, trustedDomainSettingKeys, type TrustedDomain, type TrustedDomainsView } from "@open-workspace/core/trusted-domains";
@@ -69,6 +70,7 @@ export default function TrustedDomains() {
       <button type="button" className="ad-button primary" onClick={() => setAdding(true)}>{t("organization.trustedDomains.add")}</button>
     </Heading>
     <Failure text={failure}/>
+    {!view && !failure && <LoadingBar/>}
     {saved && !failure && <p className="ad-message" role="status">{saved}</p>}
     <section className="ad-section" aria-labelledby={`${id}-policy`}>
       <h2 id={`${id}-policy`}>{t("organization.trustedDomains.policy")}</h2>

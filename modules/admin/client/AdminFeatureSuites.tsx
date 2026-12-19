@@ -13,6 +13,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Lock } from "@open-workspace/client-core/ui/icons";
 import "./feature-suites.css";
 
@@ -145,9 +146,7 @@ export default function AdminFeatureSuites(_props: AdminPageProps) {
         </p>
       )}
       {loading && !state && (
-        <p className="ad-message" role="status">
-          {t("admin.loading")}
-        </p>
+        <LoadingBar label={t("admin.loading")}/>
       )}
 
       {state && FEATURE_SUITE_GROUPS.map((group) => {

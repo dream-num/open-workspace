@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -60,9 +61,10 @@ export function MailMember({ label, value, onChange, exclude = [] }: {
       <option value="">{t("mail.admin.allDepartments")}</option>
       {departments.map(item => <option key={item.id} value={item.id}>{item.displayPath || item.name}</option>)}
     </SelectControl>}
+    {loading && <LoadingBar label={t("mail.admin.loading")}/>}
     <label className="ad-field">{label}
       <SelectControl className="ad-input" required value={value} onChange={event => onChange(event.target.value)}>
-        <option value="">{t(loading ? "mail.admin.loading" : open && !members.length ? "mail.admin.noMember" : "mail.admin.choosePerson")}</option>
+        <option value="">{t(open && !loading && !members.length ? "mail.admin.noMember" : "mail.admin.choosePerson")}</option>
         {members.slice(0, pageSize).filter(person => !exclude.includes(person.userId)).map(member =>
           <option key={member.userId} value={member.userId}>{member.email ? `${member.name} (${member.email})` : member.name}</option>)}
       </SelectControl>

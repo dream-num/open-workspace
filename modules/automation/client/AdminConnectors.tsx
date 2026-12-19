@@ -15,6 +15,7 @@ import { McpProvider, RedirectUri, useMcpRegistration } from "./McpProvider";
 import { ConnectorPage } from "./ConnectorPage";
 import { catalogHref, ConnectorCatalog, connectorHref } from "./ConnectorCatalog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Check, Plus, TriangleAlert } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useLoaded } from "./api";
@@ -227,7 +228,7 @@ function ConnectorList({ returning }: { returning: string | null }) {
     {problem && <p className="ad-error" role="alert">{problem}</p>}
     {connectors.error ? <p className="ad-error" role="alert">{errorText(connectors.error)}</p> : null}
 
-    {!connectors.value ? !connectors.error && <p role="status">{t("flows.loading")}</p> :
+    {!connectors.value ? !connectors.error && <LoadingBar label={t("flows.loading")}/> :
       <ConnectorCatalog connectors={organizations} turn={turn} mcpActions={(connector) => <>
         <Menu.Item disabled={reading !== undefined} onClick={() => void refresh(connector)}>{t("flows.activity.refresh")}</Menu.Item>
         <Menu.Item onClick={() => setSelected(connector)}>{t("flows.connectors.people")}</Menu.Item>
@@ -608,7 +609,7 @@ function ConnectionsDialog({ connector, onClose }: { connector: ConnectorView; o
   return <Dialog title={t("flows.connectors.peopleTitle", { name: connector.name })} onClose={onClose}>
     {problem && <p className="error" role="alert">{problem}</p>}
     <p>{t("flows.connectors.audienceNote")}</p>
-    {listed.error ? <p role="alert">{errorText(listed.error)}</p> : !listed.value ? <p role="status">{t("flows.loading")}</p> : !listed.value.length ? <p>{t("flows.connectors.nobodyConnected")}</p>
+    {listed.error ? <p role="alert">{errorText(listed.error)}</p> : !listed.value ? <LoadingBar label={t("flows.loading")}/> : !listed.value.length ? <p>{t("flows.connectors.nobodyConnected")}</p>
       : <table className="ad-table fl-conn-table ad-records" aria-label={t("flows.connectors.peopleTitle", { name: connector.name })}>
         <tbody>{listed.value.map((connection) => <tr key={connection.id}>
           <td className="ad-record-title">{connection.kind === "personal" ? connection.person && <PersonChip id={connection.person.id} name={connection.person.name} size={22}/> : organizationName(connection)}<span className="fl-conn-sub">{connection.kind === "personal" ? t("flows.connectors.personal") : t("flows.connectors.organization")}{connection.account ? ` · ${connection.account}` : ""}</span></td>
@@ -661,7 +662,7 @@ function OrganizationAccount({ connector, account, onClose }: { connector: Conne
     const matches = [...names].filter(([, label]) => label.toLocaleLowerCase().includes(search));
     return <fieldset className="fl-conn-group">
       <legend>{t(`flows.connectors.grant.${kind}`)} ({selected.length})</legend>
-      {error ? <p role="alert">{errorText(error)}</p> : !entries ? <p role="status">{t("flows.loading")}</p> : null}
+      {error ? <p role="alert">{errorText(error)}</p> : !entries ? <LoadingBar label={t("flows.loading")}/> : null}
       <div className="cn-grants">{matches.map(([id, label]) => <label className="fl-conn-check" key={id}>
         <input type="checkbox" checked={selected.includes(id)} onChange={event => setUsers({ ...users,
           [kind]: event.target.checked ? [...selected, id] : selected.filter(item => item !== id) })}/>{counts.get(label) === 1 ? label : label + " · " + id}

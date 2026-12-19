@@ -17,6 +17,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { embedded, UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Check, CirclePause, ExternalLink, History, KeyRound, Lock, Play, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ActivityList, type ReadTasks } from "./AgentActivity";
@@ -476,7 +477,7 @@ export default function AgentsPage({ app, route }: AppPageProps) {
         {failure && tab !== "shared" && <p className="ca-error" role="alert">{t(failure)}</p>}
         {tab === "shared" && <SharedAgentPanel key={scope} selected={agent}/>}
         {tab === "permissions" && <>
-          {!list && !failure && <p className="ca-row" role="status">{t("identity.agents.loading")}</p>}
+          {!list && !failure && <LoadingBar label={t("identity.agents.loading")}/>}
           {list && !agents.length && <p className="ca-row">{t("identity.agents.none")} {withAccounts && <a className="ma-link" href="#/connect">{t("identity.agents.connectOne")}</a>}</p>}
           {agents.map((entry) => <AgentCard key={`${entry.kind}:${entry.grant ?? entry.id}:${entry.workspace}`} agent={entry} detail={entry.grant ? appDetails?.get(entry.grant) : undefined} here={entry.workspace === current?.id} onChange={load} attempt={attempt}/>)}
           {list && <Appointments revision={revision} attempt={attempt}/>}

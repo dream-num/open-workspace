@@ -2,6 +2,7 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { useEffect, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { AccessReason, ExplainedAction, PersonAccessExplanation } from "@open-workspace/core/operations";
@@ -38,7 +39,7 @@ function Reason({ reason }: { reason: AccessReason }) {
 
 export default function WhyCanOrCannot() {
   const t = useT();
-  const [members, setMembers] = useState<Member[]>([]);
+  const [members, setMembers] = useState<Member[]>();
   const [user, setUser] = useState("");
   const [file, setFile] = useState("");
   const [answer, setAnswer] = useState<PersonAccessExplanation>();
@@ -65,11 +66,12 @@ export default function WhyCanOrCannot() {
   return <>
     <h1>{t("admin.access.title")}</h1>
     <p className="ad-lead">{t("admin.access.lead")}</p>
+    {!members && <LoadingBar label={t("admin.loading")}/>}
     <form className="ad-filters" aria-label={t("admin.access.ask")} onSubmit={(event) => void explain(event)}>
       <label className="ad-field">{t("admin.access.person")}
         <SelectControl className="ad-input" aria-label={t("admin.access.person")} required value={user} onChange={(event) => setUser(event.target.value)}>
           <option value="">{t("admin.access.choosePerson")}</option>
-          {members.map((member) => <option key={member.userId} value={member.userId}>{member.name}{member.email ? ` (${member.email})` : ""}</option>)}
+          {members?.map((member) => <option key={member.userId} value={member.userId}>{member.name}{member.email ? ` (${member.email})` : ""}</option>)}
         </SelectControl>
       </label>
       <label className="ad-field">{t("admin.access.file")}

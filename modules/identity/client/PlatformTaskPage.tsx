@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useEffect, useState } from "react";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff, type AppManifest, type AppPageProps } from "@open-workspace/client-core/apps";
@@ -93,7 +94,7 @@ function Task({ id, agent }: { id?: string; agent?: AppManifest }) {
             <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.platformTask.decline")}</button>
             <button type="button" className="primary" disabled={busy} onClick={() => void act("allow")}>{t("identity.platformTask.allow")}</button>
           </>}
-        </div>}</> : !error && <p role="status">{t("identity.platformTask.loading")}</p>}
+        </div>}</> : !error && <LoadingBar label={t("identity.platformTask.loading")}/>}
       {error && <p role="alert">{t(`identity.platformTask.${error}`)}</p>}
     </div>
   </div></main>;

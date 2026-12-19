@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
 import type {
@@ -113,7 +114,7 @@ export function AccessPolicyAdmin() {
     }
   }
 
-  if (!policy) return error ? <p className="ad-error" role="alert">{error}</p> : <div className="ad-value">{t("mail.admin.loading")}</div>;
+  if (!policy) return error ? <p className="ad-error" role="alert">{error}</p> : <LoadingBar label={t("mail.admin.loading")}/>;
   return <>
     <div className="ad-filters">
       <label className="ad-field">
@@ -157,7 +158,7 @@ export function SecurityPolicyAdmin() {
     }
   }
 
-  if (!policy) return error ? <p className="ad-error" role="alert">{error}</p> : <div className="ad-value">{t("mail.admin.loading")}</div>;
+  if (!policy) return error ? <p className="ad-error" role="alert">{error}</p> : <LoadingBar label={t("mail.admin.loading")}/>;
   const mb = (bytes: number) => Math.round(bytes / (1024 * 1024));
   return <form className="ad-edit" onSubmit={event => { event.preventDefault(); void save(); }}>
     <div className="ad-filters">
@@ -384,7 +385,7 @@ export function GatewayAdmin() {
     }
   }
 
-  if (!config) return error ? <p className="ad-error" role="alert">{error}</p> : <div className="ad-value">{t("mail.admin.loading")}</div>;
+  if (!config) return error ? <p className="ad-error" role="alert">{error}</p> : <LoadingBar label={t("mail.admin.loading")}/>;
   const gatewayBrand = detectMailBrand({ host: config.host, address: config.from });
   return <form className="ad-edit" onSubmit={event => { event.preventDefault(); void save(); }}>
     <div className="ad-value">

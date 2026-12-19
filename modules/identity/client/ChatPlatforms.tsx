@@ -5,6 +5,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowLeft, Copy, RefreshCw } from "@open-workspace/client-core/ui/icons";
 import type { PlatformSupport } from "@open-workspace/core/chat-platform";
 import { chatPlatformCapabilities as ops, chatPlatformEvents, type ChatInstallation } from "@open-workspace/core/chat-platform-installations";
@@ -89,7 +90,7 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
       <div className="ad-actions"><button type="button" className="ad-button" onClick={refresh}>{t("identity.platformSetup.refresh")}</button></div>
     </div>
   </section>;
-  if (!catalog) return <p role="status">{t("identity.platformSetup.loading")}</p>;
+  if (!catalog) return <LoadingBar label={t("identity.platformSetup.loading")}/>;
   const { platforms, installations, targets, webhooks } = catalog;
   if (route.startsWith("targets/")) {
     const id = decodeURIComponent(route.slice("targets/".length));

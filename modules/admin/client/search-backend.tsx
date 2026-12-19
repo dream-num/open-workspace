@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { KnowledgeSearchBackend } from "@open-workspace/core/knowledge";
 
@@ -61,6 +62,7 @@ export default function SearchBackend({ deployment, mode, children }: {
     finally { setBusy(false); }
   }
   return <><div className="ad-settings-group"><section className="ad-setting" aria-label={t("admin.searchBackend.title")}><div className="ad-setting-head"><h3>{t("admin.searchBackend.title")}</h3>
+    {!state && !error && <LoadingBar label={t("admin.loading")}/>}
     {state?.enabled && <p>{t(!state.configured ? "admin.searchBackend.missing" : state.current ? "admin.searchBackend.current" : "admin.searchBackend.sync")}</p>}
     {state?.local && <p aria-live="polite">{t(`admin.searchBackend.${state.local.state}`)} {t("admin.searchBackend.statistics", {
       docs: state.local.docs, lag: state.local.lag, bytes: state.local.diskBytes,

@@ -8,6 +8,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { applyPalette, currentPack, installedPackDescriptors, useAppearance } from "@open-workspace/client-core/interface";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Badge } from "@open-workspace/client-core/ui/Badge";
 import { Check } from "@open-workspace/client-core/ui/icons";
 import { InterfacePackHighlights, InterfacePackPreview } from "./InterfacePreview";
@@ -105,7 +106,7 @@ export default function SetupInterface({ done, later }: SetupStepProps) {
       <h1>{t("admin.setup.interface.title")}</h1>
       <p className="setup-lead">{t("admin.setup.interface.description")}</p>
 
-      {!view && !error && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+      {!view && !error && <LoadingBar label={t("admin.loading")}/>}
 
       {view && (
         <>

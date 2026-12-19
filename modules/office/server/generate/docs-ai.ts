@@ -174,10 +174,15 @@ export async function proofreadDocument(text: string, review: (part: string) => 
     originals.set(sample, passages);
   }
 
-  async function check(samples: string[]) {
+  async function check(samples: string[], compact?: string) {
     // Pack what the model actually sees. The last record needs no separator.
     for (const group of modelBatches(samples, budget + 1, sample => sample)) {
-      const answer = await review(group.join("\n"));
+      // A run may span several chunk boundaries. Fold it once on the first
+      // pass only if the resulting source still contains every complete sample.
+      const packed = group.join("\n");
+      const shared = compact && group.length === samples.length && compact.length < packed.length
+        && group.every(sample => compact.includes(sample));
+      const answer = await review(shared ? compact : packed);
       for (const sample of group) {
         let { suggestions } = parsedProofread(answer, sample);
         // If a phrase occurs in two passages, ask about this passage alone.
@@ -195,7 +200,7 @@ export async function proofreadDocument(text: string, review: (part: string) => 
   }
 
   const samples = [...originals.keys()];
-  await check(samples);
+  await check(samples, parts.length > 1 ? proofreadingSample(text) : undefined);
   // An empty or rejected response can hide a miss. Reverse the order for an
   // independent look and revalidate against each untouched, uncompressed passage.
   if (parts.length > 1) {

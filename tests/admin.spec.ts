@@ -16,7 +16,8 @@ test.beforeEach(startEmpty);
 for (const outcome of ["success", "failure"]) {
   test(`Admin keeps navigation available and clears the report loading bar on ${outcome}`, async ({ page }) => {
     const resume = Promise.withResolvers<void>();
-    await page.route("**/workspace-api/capabilities/region.operations.get", async route => {
+    const report = "**/workspace-api/capabilities/region.operations.get";
+    await page.route(report, async route => {
       await resume.promise;
       if (outcome === "failure") await route.fulfill({ status: 503, json: { code: "unavailable" } });
       else await route.continue();
@@ -24,7 +25,8 @@ for (const outcome of ["success", "failure"]) {
     const main = page.getByRole("main");
     const bar = main.getByRole("progressbar", { name: "Loading…" });
     try {
-      await page.goto("/#/admin/p/region.operations");
+      // Wait for the data request so the module import fallback cannot satisfy the assertions.
+      await Promise.all([page.waitForRequest(report), page.goto("/#/admin/p/region.operations")]);
       await expect(main.getByRole("heading", { name: "Operations", level: 1 })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "Admin" })).toBeVisible();
       await expect(bar).toHaveCSS("height", "3px");

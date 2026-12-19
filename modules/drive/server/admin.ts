@@ -123,7 +123,7 @@ export function adminFileCapabilities(options: {
   }
 
   return [
-    capability<{ query?: string; owner?: string; trashed?: boolean; limit?: number; after?: string }>({
+    capability<{ query?: string; kind?: string; owner?: string; trashed?: boolean; limit?: number; after?: string }>({
       ...lookUp, id: "drive.admin.file.search",
       acts: [{ act: "reach", resource: "drive.file" }],
       description: "Finds files, folders and shared drives of the organization, whoever's they are, by a part of their name or their owner, the latest changed first. Answers what each is and where, never what is in it. For the organization's administrators. Omit after on the first request. For the next page, keep the filters and send the last file's id as after. A short or empty page marks the end of a stable results list.",
@@ -131,6 +131,7 @@ export function adminFileCapabilities(options: {
         type: "object", additionalProperties: false,
         properties: {
           query: { type: "string", description: "A part of the name, in any case." },
+          kind: { type: "string", description: "An exact file kind, such as site." },
           owner: { type: "string", description: "The owner's id, or a part of their name." },
           trashed: { type: "boolean", description: "true for what is in Trash alone, false for what is not; left out, both." },
           limit: { type: "integer", minimum: 1, maximum: 200 },
@@ -145,13 +146,13 @@ export function adminFileCapabilities(options: {
           createdAt: 1767225600000, modifiedAt: 1767225600000,
         }], []],
       },
-    }, async ({ query, owner, trashed, limit = 50, after }, context) => {
+    }, async ({ query, kind, owner, trashed, limit = 50, after }, context) => {
       administering(context);
       const catalog = await repository.catalog(context.workspace);
       const words = query?.trim().toLowerCase();
       const whose = owner?.trim().toLowerCase();
       const matching = catalog
-        .filter((file) => !words || file.name.toLowerCase().includes(words))
+        .filter((file) => (!kind || file.kind === kind) && (!words || file.name.toLowerCase().includes(words)))
         .map((file) => shown(file, catalog))
         .filter((file) => !whose || file.owner.id.toLowerCase() === whose || (file.owner.name ?? "").toLowerCase().includes(whose))
         .filter((file) => trashed === undefined || file.trashed === trashed)

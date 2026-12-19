@@ -186,7 +186,7 @@ const settings: ServerConfigDefinition[] = [{
   default: SHARED_DRIVE_DEFAULT_MAX_MEMBERS, minimum: 1, maximum: SHARED_DRIVE_DEFAULT_MAX_MEMBERS, scopes: ["organization"], effect: "live",
 }, {
   key: "files.maxUploadMegabytes", version: 1, type: "integer", label: "Largest upload",
-  description: "The largest file a person can upload, in megabytes. An organization may set it lower than the deployment, never higher.",
+  description: "Maximum size per file in MB. The default is 1024 MB and the minimum is 1 MB. The organization cannot exceed the deployment limit.",
   default: 1024, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
 }, {
   // The default is the largest image Google Sheets takes: "You can add images under 50 MB"

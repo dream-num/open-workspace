@@ -19,7 +19,7 @@ import settingsZhCN from "./settings.zh-CN.ts";
 const setting: ServerConfigDefinition = {
   key: WORKTREES_OFFERED, type: "boolean", version: 1, default: false,
   label: "Offer worktrees",
-  description: "Lets the owner of a document ask that agent changes to it be reviewed: every change an agent, an app or a service account makes to its content then goes into a worktree, which a person reviews and merges. Off, no document has the setting, and existing worktrees are kept and not merged.",
+  description: "Enable worktrees for document review and the agent’s pending changes policy. When off, edits to documents without mandatory review can take effect directly. Edits requiring review are blocked. Existing worktrees remain available without merging.",
   scopes: ["organization"], effect: "live", retainResetVersion: true,
 };
 

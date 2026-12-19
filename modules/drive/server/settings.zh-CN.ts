@@ -24,7 +24,7 @@ export default {
   },
   "files.maxUploadMegabytes": {
     label: "最大上传文件",
-    description: "用户可上传的最大文件，以 MB 为单位。组织可以设得比部署更低，但不能更高。",
+    description: "单个文件的上传上限，单位为 MB。默认 1024 MB，最低可设为 1 MB。组织上限不能超过部署上限。",
   },
   "files.maxPartMegabytes": {
     label: "文件的最大附属部分",

@@ -287,6 +287,33 @@ test("a shared drive retains files when its last manager leaves and an administr
   await remove(grace, folder, drive.id);
 });
 
+test("Admin opens Drive’s creation dialog once and shows the new shared drive (W15)", async () => {
+  const [admin] = accounts;
+  const name = `Operations ${Date.now()}`;
+  for (const width of [1440, 390]) {
+    await admin.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await visit(admin, "#/admin/p/drive.team-drives");
+    const shortcut = admin.getByRole("link", { name: "Create in Drive" });
+    await shortcut.click();
+    const dialog = admin.getByRole("dialog", { name: "New shared drive" });
+    await expect(dialog).toBeVisible();
+    await expect(admin).toHaveURL(/#\/shared-drives$/);
+    await admin.keyboard.press("Escape");
+    await admin.reload();
+    await expect(admin.getByRole("heading", { name: "Shared drives", exact: true })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await admin.goBack();
+    await shortcut.click();
+    const title = `${name} ${width}`;
+    await dialog.getByLabel("Name", { exact: true }).fill(title);
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(admin.getByRole("heading", { name: title })).toBeVisible();
+    await visit(admin, "#/admin/p/drive.team-drives");
+    await expect(admin.getByRole("button", { name: title })).toBeVisible();
+  }
+  await admin.setViewportSize({ width: 1440, height: 900 });
+});
+
 test("an administrator turns shared drive creation off and on while a member uses Drive (W15)", async () => {
   const [admin, member] = accounts;
   const name = `Research ${Date.now()}`;
@@ -297,6 +324,11 @@ test("an administrator turns shared drive creation off and on while a member use
   await setting.getByRole("checkbox").uncheck();
   await setting.getByRole("button", { name: "Save" }).click();
   try {
+    await expect(setting.locator(".ad-value")).toHaveText("Off");
+    await visit(admin, "#/admin/p/drive.team-drives");
+    await expect(admin.getByText("Your organization has turned off shared drive creation.")).toBeVisible();
+    await expect(admin.getByRole("link", { name: "Create in Drive" })).toHaveCount(0);
+    await visit(admin, "#/admin/files");
     await expect(setting.locator(".ad-value")).toHaveText("Off");
     await visit(member, "#/shared-drives");
     await member.getByRole("button", { name: "New", exact: true }).click();

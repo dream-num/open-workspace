@@ -283,6 +283,8 @@ export default {
   "drive.teamDrives.noMembers": "没有成员。",
   "drive.teamDrives.reload": "重新加载",
   "drive.teamDrives.roleFor": "{name} 的角色",
+  "drive.teamDrives.createInDrive": "前往云端硬盘新建",
+  "drive.teamDrives.creationOff": "组织已停用共享云端硬盘创建功能。",
   "drive.teamDrives.title": "管理共享云端硬盘",
   "drive.teamDrives.unlockSetting": "解锁{setting}",
   "drive.teamDrives.unnamed": "未命名的共享云端硬盘",

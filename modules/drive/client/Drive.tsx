@@ -51,7 +51,7 @@ import { FileLabelsEditor } from "./FileLabelsEditor";
 import { OrgTemplatesModal } from "./OrgTemplatesModal";
 import { SharedDriveCover, SharedDrivePicture } from "./drive-cover";
 import { FileName } from "./FileName";
-import { drivePages } from "./pages";
+import { drivePages, newSharedDriveRoute } from "./pages";
 import { uploadInParts } from "./resumable.ts";
 import { SearchBox, type SearchChip } from "./SearchBox";
 import { presetOf, presetRange, relevance, rememberSearch, searchHref, searchOf, startOfLocalDay, wordsText } from "./search";
@@ -531,6 +531,12 @@ export function Drive({ app, route, files }: AppPageProps) {
   }, [trashedView, documentIds, multipleDocuments, singlePdf, singleFolder, singleOtherFile, workspace, parentId, here?.id, here?.name]);
   const mayCreateDrive = session === null ? !sharingHere()
     : principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
+  useEffect(() => {
+    if (route !== newSharedDriveRoute || session === undefined) return;
+    // Consume the intent so closing or refreshing the list never reopens the dialog.
+    window.location.replace("#/shared-drives");
+    if (mayCreateDrive) setAction({ type: "project" });
+  }, [route, session, mayCreateDrive]);
   const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));
   const notAllowed = t("drive.askForAccess");
   const [sharing, setSharing] = useState<string>();

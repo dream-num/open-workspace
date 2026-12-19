@@ -62,18 +62,28 @@ function SiteRow({ settings, onSaved }: { settings: CompanyHomeSettings | null; 
   const [editing, setEditing] = useState(false);
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Found[]>();
+  const [searchError, setSearchError] = useState("");
+  const [after, setAfter] = useState("");
+  const [more, setMore] = useState(false);
   const { busy, error, save, clear } = useSaving((next) => { setEditing(false); onSaved(next); });
   useEffect(() => {
     if (!editing) return;
     let live = true;
+    setSearchError("");
+    setMore(false);
+    if (!after) setFound(undefined);
     // Drive's search for administrators finds a Site whoever made it, by its name. Looking is recorded there, so it is
     // asked once the typing rests.
     const asking = window.setTimeout(() => {
-      callCapability<Found[]>("drive.admin.file.search", { query: query.trim(), trashed: false, limit: 200 })
-        .then((files) => { if (live) setFound(files.filter((file) => file.kind === SITE_KIND)); }, () => { if (live) setFound([]); });
+      callCapability<Found[]>("drive.admin.file.search", { query: query.trim(), kind: SITE_KIND, trashed: false, limit: 21, ...(after && { after }) })
+        .then(files => {
+          if (!live) return;
+          setFound(previous => [...(after ? previous ?? [] : []), ...files.slice(0, 20)]);
+          setMore(files.length > 20);
+        }, failure => { if (live) setSearchError(errorText(failure)); });
     }, 300);
     return () => { live = false; window.clearTimeout(asking); };
-  }, [editing, query]);
+  }, [editing, query, after]);
   return <Row id="site" title={t("sites.admin.site")} hint={t("sites.admin.siteHint")}>
     {!editing && <>
       <div className="ad-value">{settings ? settings.siteName || t("sites.admin.siteGone") : t("sites.admin.notDesignated")}</div>
@@ -84,13 +94,15 @@ function SiteRow({ settings, onSaved }: { settings: CompanyHomeSettings | null; 
         <span>{t("sites.admin.designatedBy", { name: settings.designatedBy.name })}</span>
       </div>}
       <div className="ad-actions">
-        <button type="button" className="ad-button" onClick={() => { clear(); setEditing(true); }}>{settings ? t("sites.admin.designateAnother") : t("sites.admin.designate")}</button>
+        <button type="button" className="ad-button" onClick={() => { clear(); setAfter(""); setEditing(true); }}>{settings ? t("sites.admin.designateAnother") : t("sites.admin.designate")}</button>
+        <a className="ad-button ss-admin-link" href="#/sites">{t("sites.admin.goToSites")}</a>
         {settings?.available && <a className="ad-button ss-admin-link" href={COMPANY_HOME}>{t("sites.admin.open")}</a>}
       </div>
     </>}
     {editing && <div className="ad-edit">
       <p className="ad-hint">{t("sites.admin.designateHint")}</p>
-      <input className="ad-input" type="search" aria-label={t("sites.admin.findSite")} placeholder={t("sites.admin.findSite")} value={query} onChange={(event) => setQuery(event.target.value)}/>
+      <input className="ad-input" type="search" aria-label={t("sites.admin.findSite")} placeholder={t("sites.admin.findSite")} value={query} onChange={(event) => { setAfter(""); setQuery(event.target.value); }}/>
+      {searchError && <p role="alert" className="ad-error">{searchError}</p>}
       {found && !found.length && <p className="ad-message">{t("sites.admin.noSites")}</p>}
       {found && found.length > 0 && <ul className="ss-admin-list" aria-label={t("sites.admin.sitesFound")}>
         {found.map((file) => <li key={file.id}>
@@ -100,6 +112,7 @@ function SiteRow({ settings, onSaved }: { settings: CompanyHomeSettings | null; 
               onClick={() => void save(() => callCapability<CompanyHomeSettings>("sites.home.designate", { site: file.id }))}>{t("sites.admin.designate")}</button>}
         </li>)}
       </ul>}
+      {more && found?.length && <button type="button" className="ad-button" onClick={() => setAfter(found.at(-1)!.id)}>{t("sites.admin.moreSites")}</button>}
       <div className="ad-actions"><button type="button" className="ad-button" disabled={busy} onClick={() => setEditing(false)}>{t("sites.cancel")}</button></div>
     </div>}
     {error && <div className="ad-error" role="alert">{error}</div>}
@@ -212,16 +225,34 @@ function NavigationRow({ settings, onSaved }: { settings: CompanyHomeSettings; o
 
 const keyOf = (subject: HomeSubject) => subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`;
 
+const peoplePageSize = 20;
+
 function PeopleRow({ list, settings, members, groups, onSaved }: {
   list: "audience" | "publishers"; settings: CompanyHomeSettings; members: Member[]; groups: Group[]; onSaved: (settings: CompanyHomeSettings) => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
   const [chosen, setChosen] = useState<HomeSubject[]>([]);
+  const [query, setQuery] = useState("");
+  const [options, setOptions] = useState<Member[]>([]);
+  const [offset, setOffset] = useState(0);
+  const [added, setAdded] = useState<Member[]>([]);
+  const [searchError, setSearchError] = useState("");
+  useEffect(() => {
+    if (!editing) return;
+    const controller = new AbortController();
+    setOptions([]);
+    setSearchError("");
+    const timer = setTimeout(() => {
+      void callCapability<Member[]>("organization.member.list", { query: query.trim(), activeOnly: true, limit: peoplePageSize + 1, offset }, { signal: controller.signal })
+        .then(rows => { if (!controller.signal.aborted) setOptions(rows); }, cause => { if (!controller.signal.aborted) setSearchError(errorText(cause)); });
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [editing, query, offset]);
   const { busy, error, save, clear } = useSaving((next) => { setEditing(false); onSaved(next); });
   const nameOf = (subject: HomeSubject) => subject.kind === "members" ? t("sites.admin.everyone")
     : subject.kind === "group" ? groups.find((group) => group.id === subject.id)?.name ?? subject.id
-      : members.find((member) => member.userId === subject.id)?.name ?? subject.id;
+      : [...members, ...added].find((member) => member.userId === subject.id)?.name ?? subject.id;
   const has = (subject: HomeSubject) => chosen.some((entry) => keyOf(entry) === keyOf(subject));
   const add = (subject: HomeSubject) => setChosen((entries) => entries.some((entry) => keyOf(entry) === keyOf(subject)) ? entries : [...entries, subject]);
   const everyone = has({ kind: "members" });
@@ -242,11 +273,19 @@ function PeopleRow({ list, settings, members, groups, onSaved }: {
         <option value="">{t("sites.admin.addGroup")}</option>
         {groups.filter((group) => !has({ kind: "group", id: group.id })).map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
       </SelectControl>
-      <SelectControl className="ad-input" aria-label={t("sites.admin.addPerson")} value="" disabled={busy} onChange={(event) => { if (event.target.value) add({ kind: "user", id: event.target.value }); }}>
+      <input type="search" className="ad-input" aria-label={t("sites.admin.findPerson")} placeholder={t("sites.admin.findPerson")} value={query} maxLength={200}
+        onChange={event => { setQuery(event.target.value); setOffset(0); }}/>
+      <SelectControl className="ad-input" aria-label={t("sites.admin.addPerson")} value="" disabled={busy} onChange={(event) => { const person = options.find(item => item.userId === event.target.value);
+        if (person) { setAdded(existing => [...existing, person]); add({ kind: "user", id: person.userId }); } }}>
         <option value="">{t("sites.admin.addPerson")}</option>
-        {members.filter((member) => member.state === "active" && !has({ kind: "user", id: member.userId })).map((member) =>
+        {options.slice(0, peoplePageSize).filter((member) => member.state === "active" && !has({ kind: "user", id: member.userId })).map((member) =>
           <option key={member.userId} value={member.userId}>{member.email ? `${member.name} (${member.email})` : member.name}</option>)}
       </SelectControl>
+      {searchError && <div className="ad-error" role="alert">{searchError}</div>}
+      {(offset > 0 || options.length > peoplePageSize) && <div className="ad-actions">
+        <button type="button" className="ad-button" disabled={busy || !offset} onClick={() => setOffset(offset - peoplePageSize)}>{t("sites.admin.previousPeople")}</button>
+        <button type="button" className="ad-button" disabled={busy || options.length <= peoplePageSize} onClick={() => setOffset(offset + peoplePageSize)}>{t("sites.admin.nextPeople")}</button>
+      </div>}
       <ul className="ss-admin-list">
         {chosen.filter((subject) => subject.kind !== "members").map((subject) => <li key={keyOf(subject)}>
           <span><strong>{nameOf(subject)}</strong><small>{t(subject.kind === "group" ? "sites.admin.aGroup" : "sites.admin.aPerson")}</small></span>
@@ -275,12 +314,20 @@ export default function AdminSites() {
       if (error instanceof CapabilityRefusal && error.code === "not_found") { setSettings(null); setFailure(""); } else setFailure(errorText(error));
     });
   }, []);
+  useEffect(load, [load]);
   useEffect(() => {
-    load();
-    // The names beside the audience and the publishers come from the organization's directory.
-    callCapability<Member[]>("organization.member.list").then(setMembers, () => undefined);
-    callCapability<Group[]>("organization.group.list").then(setGroups, () => undefined);
-  }, [load]);
+    if (!settings) return;
+    const ids = [...new Set([...settings.audience, ...settings.publishers].flatMap(item => item.kind === "user" ? [item.id] : []))];
+    const controller = new AbortController();
+    const { signal } = controller;
+    const batches = [];
+    for (let start = 0; start < ids.length; start += 200) {
+      batches.push(callCapability<Member[]>("organization.member.list", { ids: ids.slice(start, start + 200) }, { signal }));
+    }
+    void Promise.all(batches).then(rows => { if (!signal.aborted) setMembers(rows.flat()); }, () => undefined);
+    void callCapability<Group[]>("organization.group.list", {}, { signal }).then(rows => { if (!signal.aborted) setGroups(rows); }, () => undefined);
+    return () => controller.abort();
+  }, [settings]);
   return <>
     <h1>{t("sites.admin.title")}</h1>
     <p className="ad-lead">{t("sites.admin.lead")}</p>

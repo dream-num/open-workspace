@@ -4,7 +4,8 @@
 .td-section > h2, .td-section > h3 { margin: 0 0 8px; font-size: var(--ow-font-size-16); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
 .td-form { flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 .td-filter-row { align-items: center; }
-.td-admin > h1 + .ad-filters { margin-top: 16px; }
+.td-admin-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.td-admin-heading h1 { margin: 0; }
 .td-admin > section + section { margin-top: 28px; }
 .td-admin > section > h2 { margin: 0 0 12px; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .td-protect-form { margin-bottom: 16px; padding: 16px 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }

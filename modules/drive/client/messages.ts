@@ -276,6 +276,8 @@ export default {
   "drive.teamDrives.noMembers": "No members.",
   "drive.teamDrives.reload": "Reload",
   "drive.teamDrives.roleFor": "Role for {name}",
+  "drive.teamDrives.createInDrive": "Create in Drive",
+  "drive.teamDrives.creationOff": "Your organization has turned off shared drive creation.",
   "drive.teamDrives.title": "Manage shared drives",
   "drive.teamDrives.unlockSetting": "Unlock {setting}",
   "drive.teamDrives.unnamed": "Untitled shared drive",

@@ -277,6 +277,7 @@ section:first-child > .dr-group { margin-top: 8px; }
   :root[data-form-factor="mobile"] .dr-bar { padding-inline: 4px; column-gap: 0; }
   :root[data-form-factor="mobile"] .dr-nav-toggle, :root[data-form-factor="mobile"] .dr-bar-end > button { width: 36px; }
 }
+:root[data-form-factor="mobile"] .dr-bar-end .ow-goal-indicator { display: none; }
 :root[data-form-factor="mobile"] .dr-bar-end { grid-column: 3; grid-row: 1; gap: 0; padding: 0; margin: 0; }
 :root[data-form-factor="mobile"] .dr-bar-end > button { display: inline-grid; }
 :root[data-form-factor="mobile"] .dr-search-wrap { grid-column: 1 / -1; grid-row: 2; width: 100%; max-width: none; margin: 0; }

@@ -1,14 +1,22 @@
 import { useEffect, useState } from "react";
+import type { CreationPolicy } from "@open-workspace/core/document-management";
+import { useSession } from "@open-workspace/client-core/account";
+import { Plus } from "@open-workspace/client-core/ui/icons";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { byName, nameFilter } from "@open-workspace/client-core/names";
+import { newSharedDriveRoute } from "./pages";
 import { TeamDrivePanel, type TeamDriveView } from "./TeamDrive";
 import "./admin-files.css";
 
 export default function AdminTeamDrives() {
   const t = useT();
   const locale = useLocale();
+  const session = useSession();
+  const [creationAllowed, setCreationAllowed] = useState<boolean | null>();
+  const principal = session?.principal;
+  const writable = principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
   const [drives, setDrives] = useState<TeamDriveView[]>();
   const [selected, setSelected] = useState<TeamDriveView>();
   const [query, setQuery] = useState("");
@@ -17,6 +25,10 @@ export default function AdminTeamDrives() {
 
   useEffect(() => {
     let live = true;
+    callCapability<CreationPolicy>("drive.policy.creation.get").then(
+      policy => { if (live) setCreationAllowed(policy.allowSharedDriveCreation); },
+      () => { if (live) setCreationAllowed(null); },
+    );
     callCapability<TeamDriveView[]>("drive.admin.drive.list").then((answer) => { if (live) setDrives(answer); }, (error: unknown) => {
       if (live) setFailure(errorText(error));
     });
@@ -43,7 +55,14 @@ export default function AdminTeamDrives() {
     .sort(byName(locale));
 
   return <div className="td-admin">
-    <h1>{title}</h1>
+    <div className="td-admin-heading">
+      <h1>{title}</h1>
+      {writable && creationAllowed && <a className="ad-button primary" href={`#${newSharedDriveRoute}`}>
+        <Plus size={18}/>{t("drive.teamDrives.createInDrive")}
+      </a>}
+      {writable && creationAllowed === false && <span className="ad-hint">{t("drive.teamDrives.creationOff")}</span>}
+      {writable && creationAllowed === null && <a className="ad-button" href="#/shared-drives">{t("drive.page.projects")}</a>}
+    </div>
     <div className="ad-filters td-form td-filter-row">
       <input className="ad-input" aria-label={t("drive.adminFiles.name")} placeholder={t("drive.adminFiles.name")} type="search"
         value={query} onChange={(event) => setQuery(event.target.value)}/>
@@ -53,7 +72,7 @@ export default function AdminTeamDrives() {
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
     {!failure && !shown && <p className="ad-message" role="status">{t("drive.teamDrives.loadingList")}</p>}
     {shown && !shown.length && <p className="ad-message">{t("drive.teamDrives.noMatching")}</p>}
-    {shown && shown.length > 0 && <div className="td-table-wrap">
+    {shown && shown.length > 0 && <div className="ad-scroll">
       <table className="ad-table" aria-label={title}>
         <thead><tr><th scope="col">{t("drive.adminFiles.name")}</th><th scope="col">{t("drive.teamDrives.managers")}</th>
           <th scope="col">{t("drive.teamDrives.members")}</th></tr></thead>

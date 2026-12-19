@@ -44,7 +44,9 @@ function pages(data: unknown): Page[] {
 function publication(title: string, path: string) {
   const id = /(?:^| )([a-z]{2,}) (\d+(?: \d+)*)(?: |$)/.exec(title);
   const slug = /^([a-z]{2,})[-_]?(\d+)$/.exec(path.toLowerCase());
-  if (id && slug && slug[1] === id[1] && slug[2].replace(/^0+/, "") === id[2].replaceAll(" ", "").replace(/^0+/, "")) return id[1];
+  if (!id || !slug || slug[1] !== id[1]) return;
+  const digits = id[2].replaceAll(" ", "").replace(/^0+/, "");
+  return slug[2].replace(/^0+/, "") === digits ? id[1] : false;
 }
 
 function conflictingHeadings(text: string, title: string, subject: string, acronym?: string) {
@@ -77,7 +79,7 @@ export function matchingPage(intent: NonNullable<ReturnType<typeof pageIntent>>,
     if (title !== intent.title && title !== publisher + " " + intent.title && title !== intent.title + " " + publisher) continue;
     const path = url.pathname.split("/").filter(Boolean).at(-1) ?? "";
     const series = publication(intent.title, path);
-    if (series && (url.search || url.hash)) continue;
+    if (series === false || (series && (url.search || url.hash))) continue;
     if (Array.isArray(page.excerpts) && page.excerpts.some(text =>
       typeof text === "string" && conflictingHeadings(text, title, intent.title, series))) continue;
     hosts.add(host);

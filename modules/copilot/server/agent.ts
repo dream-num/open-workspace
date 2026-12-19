@@ -52,6 +52,8 @@ export type ProviderEvent =
   | { type: "tool.started"; call: string; tool: AgentTool; input: unknown }
   | { type: "tool.ended"; call: string; tool: AgentTool; isError: boolean; text: string };
 
+export interface ReadSkill { name: string; instructions: string; text: string }
+
 export interface AgentTask {
   /** The instructions: policy, profile, rules, and what is open. */
   system: string;
@@ -69,6 +71,8 @@ export interface AgentTask {
   /** Refresh an explicitly named, previously reviewed target through the normal tool gates. */
   initialRead?: { name: string; input: Record<string, unknown> };
   contextSources?: ContextSources;
+  /** Populated only by a successful Studio read. Never parse the skill prompt wrapper for data. */
+  readSkill?(source: string): ReadSkill | undefined;
   /** Optional inline raster images attached to this turn for vision-capable chat models. */
   images?: { type: "image"; data: string; mimeType: string }[];
   /** The use of a model the run asks for. */

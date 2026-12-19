@@ -1,3 +1,4 @@
+import type { ReadSkill } from "./agent.ts";
 import { filenamePrefix, requestedSearches } from "./tool-discovery.ts";
 
 type Row = Record<string, unknown>;
@@ -100,9 +101,11 @@ export function skillLookup(prompt: string) {
   if (!request || request[1].toLowerCase() !== request[3].toLowerCase()) return;
   const [, , field, name] = request;
   let selected: string | undefined;
-  return (source: string, items: string[]) => {
+  return (source: string, items: string[], query?: string, body?: ReadSkill) => {
     if (source === "skills") {
       selected = undefined;
+      // An exact name filter includes all duplicates. Other filters may hide one.
+      if (query?.trim() && query.trim().toLowerCase() !== name.toLowerCase()) return;
       try {
         const entries = items.map(item => JSON.parse(item)).filter(item => item.name?.toLowerCase() === name.toLowerCase());
         const entry = entries[0];
@@ -111,10 +114,9 @@ export function skillLookup(prompt: string) {
       return;
     }
     if (source !== selected || items.length !== 1) return;
-    const item = items[0].trim();
-    const block = /\n<skills>\n<skill name="([a-z -]+)">\nWhen it applies: [^\n]*\n\n([^\n]+)\n<\/skill>\n<\/skills>$/i.exec(item);
-    if (block && block[1].toLowerCase() !== name.toLowerCase()) return;
-    const literal = /^(?:for (?:a |the )?([a-z -]+?)(?: check)?, )?(?:the )?(code|id|reference)(?: is|:) ([a-z0-9_-]{2,64})\.?$/i.exec(block?.[2] ?? item);
+    if (body && (body.text !== items[0] || body.name.toLowerCase() !== name.toLowerCase())) return;
+    const item = (body?.instructions ?? items[0]).trim();
+    const literal = /^(?:for (?:a |the )?([a-z -]+?)(?: check)?, )?(?:the )?(code|id|reference)(?: is|:) ([a-z0-9_-]{2,64})\.?$/i.exec(item);
     if (literal && (!literal[1] || literal[1].toLowerCase() === name.toLowerCase()) && literal[2].toLowerCase() === field.toLowerCase()
       && /\d/.test(literal[3])) return literal[3];
   };

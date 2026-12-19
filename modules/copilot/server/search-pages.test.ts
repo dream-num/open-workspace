@@ -25,6 +25,7 @@ test("numbered publications prefer an exact version and recognize a matching ser
   assert.equal(match([{ title, url: "https://atlas.example/guide/ams" }, official]), url);
   assert.equal(match([{ ...official, excerpts: ["# Atlas Map Series\n# " + title] }]), url);
   assert.equal(match([{ ...official, excerpts: ["# Another Guide\n# " + title] }]), undefined);
+  assert.equal(match([{ ...official, url: url.replace("AMS21", "AMS20") }]), undefined);
   assert.equal(match([{ ...official, url: url + "?campaign=123" }]), undefined);
   assert.equal(match([{ ...official, title: "Atlas https://other.example " + title }]), undefined);
 });

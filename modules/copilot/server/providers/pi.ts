@@ -643,7 +643,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
           const input = params as ContextPage;
           const page = await readPage(sources, input);
           if (lookup && !pending.size && !input.offset && input.from === undefined && input.until === undefined && page.items && page.next === undefined) {
-            const value = lookup(input.source, page.items);
+            const value = lookup(input.source, page.items, input.query, task.readSkill?.(input.source));
             if (value) verified.set(call, value);
           }
           if (page.items?.length && pending.get(input.source) === (input.offset ?? 0) &&

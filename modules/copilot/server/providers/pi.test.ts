@@ -5,6 +5,7 @@ import { productLocalization } from "@open-workspace/server-core/localization";
 import { requestCost } from "@open-workspace/server-core/models";
 import type { GenerateInput, GenerateResult, ModelService } from "@open-workspace/server-core/models";
 import type { AgentHooks, AgentTool, GateAnswer, ProviderEvent } from "../agent.ts";
+import { skillsBlock } from "../prompt.ts";
 import { piProvider } from "./pi.ts";
 
 /*
@@ -64,19 +65,23 @@ test("a skill directory keeps its retrieval instructions without advertising abs
 });
 
 test("a skill literal needs a unique directory match and a complete, unambiguous body", async () => {
-  for (const variant of ["plain", "ambiguous", "exception", "unlisted"]) {
-    const read = (source: string) => ({ toolCalls: [{ name: "read_workspace_context", id: source, input: { source } }] });
+  for (const variant of ["plain", "studio", "filtered", "ambiguous", "exception", "unlisted"]) {
+    const read = (source: string) => ({ toolCalls: [{ name: "read_workspace_context", id: source, input: { source, ...(source === "skills" && variant === "filtered" && { query: "skill/a" }) } }] });
     const { models, asked } = scriptedModels([read("skills"), read("skill/a"), { text: "Review needed" }]);
     const entry = { text: JSON.stringify({ name: "Release", source: "skill/a" }) };
+    const skill = { id: "a", scope: "personal" as const, name: "Release", instructions: "The ID is ALPHA-01.", description: "Review" };
+    const text = variant === "studio" ? skillsBlock([skill], "Ada") : skill.instructions + (variant === "exception" ? " Except today." : "");
+    const direct = variant === "plain" || variant === "studio";
     const result = await piProvider(models).start({
       system: "S", history: [], prompt: "What is the release ID in the Release skill?", use: "copilot.chat", maxTurns: 4, context,
+      readSkill: source => variant === "studio" && source === "skill/a" ? { ...skill, text } : undefined,
       initialTools: [], contextSources: {
         skills: async () => variant === "unlisted" ? [] : variant === "ambiguous" ? [entry, entry] : [entry],
-        "skill/a": async () => [{ text: "The ID is ALPHA-01." + (variant === "exception" ? " Except today." : "") }],
+        "skill/a": async () => [{ text }],
       },
     }, [], recorder().hooks).done;
-    assert.equal(result.answer, variant === "plain" ? "ALPHA-01" : "Review needed");
-    assert.equal(asked.length, variant === "plain" ? 2 : 3);
+    assert.equal(result.answer, direct ? "ALPHA-01" : "Review needed");
+    assert.equal(asked.length, direct ? 2 : 3);
   }
 });
 

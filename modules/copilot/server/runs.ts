@@ -51,7 +51,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort, LearningGovernancePort } from "@open-workspace/server-core/learning";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
+import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer, ReadSkill } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import { flowProposal, savedFlow } from "./flow-proposal.ts";
 import { chatConversation } from "./chat-conversation.ts";
@@ -903,7 +903,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return { task: id, state: task.state };
   }
 
-  function skillSources(context: ExecutionContext, choice: Choice, server: ReturnType<typeof serverSkillsForRun>) {
+  function skillSources(context: ExecutionContext, choice: Choice, server: ReturnType<typeof serverSkillsForRun>, read?: Map<string, ReadSkill>) {
     const pages: ContextSources = {};
     const studio = choice?.directory ?? choice?.applied ?? [];
     let listed = false;
@@ -924,7 +924,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // Check that the skill is still enabled and readable for this user.
         const current = await options.skills?.forRun(context, "", [id]);
         const skill = current?.applied.find(item => item.id === id);
-        return skill ? [{ text: skillsBlock([skill], context.actor.name) }] : [];
+        read?.delete("skill/" + id);
+        if (!skill) return [];
+        const text = skillsBlock([skill], context.actor.name);
+        if (!skill.flows?.length) read?.set("skill/" + id, { name: skill.name, instructions: skill.instructions, text });
+        return [{ text }];
       };
     }
     return pages;
@@ -2400,8 +2404,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext,
           provider.toolDiscovery ? "" : prompt, listPolicy ? "admin-group-mail" : undefined,
         );
+        const readSkills = new Map<string, ReadSkill>();
         const pages = provider.toolDiscovery && !discard && !sources && !bounded && !identity && !connectorMention && !fileSummary
-          ? skillSources(context, chosen, serverSkills) : undefined;
+          ? skillSources(context, chosen, serverSkills, readSkills) : undefined;
         // Prioritize the authorized guide's own references over incidental address tokens such as a .test domain.
         const runbook = pages && listPolicy && tools.some(tool => tool.capability === "workspace.skills.get")
           ? serverSkills.find(skill => skill.capabilities) : undefined;
@@ -2606,7 +2611,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               }).join("\n\n");
             },
           }),
-          historyTopic, contextSources: pages, history: historyTopic ? [{ prompt: historyTopic, answer: previous[0].answer }] : history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
+          historyTopic, readSkill: source => readSkills.get(source), contextSources: pages, history: historyTopic ? [{ prompt: historyTopic, answer: previous[0].answer }] : history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
           prompt: historyTopic ? prompt + "\nAll prior entries share the same statement. Quote only that statement verbatim." : recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses."
             : (setup || meeting) && provider.toolDiscovery && !search ? prompt + "\nIf details are missing, ask one short question naming the task and essential inputs only. Omit greetings, examples and defaults." : prompt,
           ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,

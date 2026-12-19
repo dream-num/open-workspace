@@ -28,7 +28,7 @@ import {
   CHARACTERS_CEILING, CHARACTERS_FLOOR, CHARACTERS_SETTING, DEFAULT_CHARACTERS, DEFAULT_SOURCES, readSources, SOURCES_CEILING, SOURCES_SETTING, type SourceLimits, type SourceReader,
 } from "./sources.ts";
 import { bp28Tools } from "./bp28-tools.ts";
-import { docBlockSchema, docBlocksText, docDraftMessages, docDraftSchema, draftedDocument, extractHeadings, MAX_STYLE, type SampleDocument } from "./doc-draft.ts";
+import { docBlockSchema, docBlocksText, docDraftPlan, extractHeadings, MAX_STYLE, type SampleDocument } from "./doc-draft.ts";
 import { IMAGE_ISOLATE_FEATURE, IMAGE_ISOLATE_USE } from "./image-isolate.ts";
 import { SHEET_AI_FEATURE, SHEET_AI_USE } from "./sheets-ai.ts";
 import {
@@ -431,8 +431,9 @@ export function generationTools(options: GenerationOptions): Capability[] {
     }
 
     const sources = await readSources(reader, context, input.sources, lim);
+    const plan = docDraftPlan({ instructions: words, style, document: docContext, sample: sampleDoc, sources: sources.list });
     const answer = await models.generate({
-      use: DRAFT_USE, output: docDraftSchema, maxOutputTokens: 4_000,
+      use: DRAFT_USE, output: plan.output, maxOutputTokens: 4_000,
       ...(sampleDoc ? { allowance: "docStyleImitation" as const } : {}),
       // Re-check every file (sources, sample and open document) when the model call's turn arrives.
       async authorize() {
@@ -448,9 +449,9 @@ export function generationTools(options: GenerationOptions): Capability[] {
           if (now.protected) throw new WorkspaceError("forbidden", `${now.name} is protected: its content opens only in an approved browser and is never sent to a model.`, { detail: { protected: true } });
         }
       },
-      messages: docDraftMessages({ instructions: words, style, document: docContext, sample: sampleDoc, sources: sources.list }),
+      messages: plan.messages,
     }, context);
-    const drafted = draftedDocument(answer.output, sampleDoc?.headings);
+    const drafted = plan.render(answer.output);
     if (!drafted) throw new WorkspaceError("unavailable", "The model answered with an empty document. Ask again in other words.");
     const draftText = docBlocksText(drafted.blocks);
     await options.aiFeedback?.()?.registerOutput({

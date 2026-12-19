@@ -31,7 +31,7 @@ export const skinClasses: readonly string[] = [
   "atmo-hairline-frameless", "atmo-hairline-layer", "atmo-hairline-node", "atmo-hairline-pulse", "atmo-hairline-svg", "atmo-spotlight",
   "atmo-spotlight-active", "atmo-spotlight-flush", "avatar", "bare", "branded", "consent",
   "consent-actions", "consent-code", "consent-duration", "consent-everything", "consent-grants", "consent-items", "consent-note", "consent-notice", "consent-organization", "consent-other", "consent-scopes", "consent-wide",
-  "current", "destructive", "dialog-actions", "disabled", "done", "dr-card-thumb", "dr-details", "draft-actions", "draft-compare", "draft-dialog", "draft-error", "draft-note", "editor-caret",
+  "current", "destructive", "dialog-actions", "disabled", "done", "dr-card-thumb", "dr-details", "draft-actions", "draft-compare", "draft-dialog", "draft-error", "draft-note", "editor-action-caret", "editor-action-main", "editor-action-split", "editor-caret",
   "editor-desktop", "editor-draft", "editor-error", "editor-freshness", "editor-header", "editor-header-actions", "editor-home", "editor-lost", "editor-message",
   "editor-mobile", "editor-name", "editor-people", "editor-return", "editor-round", "editor-share", "editor-shell", "editor-titleblock",
   "editor-titlerow", "editor-toast", "editor-tool", "editor-view-only", "emb-back", "emb-canvas", "emb-editor", "emb-file",

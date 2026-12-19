@@ -54,6 +54,8 @@ export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
   agent?: { app: string };
   /** Where @ asks for a person (MN2, mentions.tsx): set on a document, workbook or presentation shared through the workspace server. */
   mentionHost?: MentionHost;
+  /** Optional listener for selection or text-editing state changes that do not flow through `CommandExecuted`. */
+  watchSelection?: (listener: () => void) => () => void;
 }
 
 /**

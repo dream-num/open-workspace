@@ -1,5 +1,11 @@
 import { createElement } from "react";
-import { ArrangeTypeEnum, CommandType, CustomCommandExecutionError, HorizontalAlign, IAuthzIoService, ICommandService, IImageIoService, IMentionIOService, IPermissionService, IUndoRedoService, mergeLocales, Univer, VerticalAlign, type Injector } from "@univerjs/core";
+import {
+  ArrangeTypeEnum, BooleanNumber, BuildTextUtils, CommandType, CustomCommandExecutionError,
+  DEFAULT_DOCUMENT_PARAGRAPH_LINE_SPACING, DEFAULT_DOCUMENT_PARAGRAPH_SPACE_ABOVE, DEFAULT_DOCUMENT_PARAGRAPH_SPACE_BELOW,
+  HorizontalAlign, IAuthzIoService, ICommandService, IImageIoService, IMentionIOService, IPermissionService,
+  IUndoRedoService, IUniverInstanceService, mergeLocales, RichTextValue, SpacingRule, Univer, UniverInstanceType,
+  VerticalAlign, type DocumentDataModel, type Injector,
+} from "@univerjs/core";
 import { UnitAction } from "@univerjs/protocol";
 import { FUniver } from "@univerjs/core/facade";
 import { isConnectorShape, ShapeArrowTypeEnum, ShapeFillEnum, ShapeLineTypeEnum, ShapeTypeEnum } from "@univerjs-pro/engine-shape";
@@ -15,14 +21,17 @@ import { UniverSlidesPrintPlugin } from "@univerjs-pro/slides-print";
 import { UniverSlidesTablePlugin } from "@univerjs-pro/slides-table";
 import { UniverSlidesTableUIPlugin } from "@univerjs-pro/slides-table-ui";
 import { UniverSlidesThreadCommentUIPlugin } from "@univerjs-pro/slides-thread-comment-ui";
-import { EndSlideTextEditingCommand, hasActiveSlideTextEditor, ISlideDrawingStateService, ISlidePlaybackService, UniverSlidesUIPlugin } from "@univerjs-pro/slides-ui";
-import { UniverDocsPlugin } from "@univerjs/docs";
-import { UniverDocsUIPlugin } from "@univerjs/docs-ui";
+import { EndSlideTextEditingCommand, hasActiveSlideTextEditor, ISlideDrawingStateService, UniverSlidesUIPlugin } from "@univerjs-pro/slides-ui";
+import { DocSelectionManagerService, UniverDocsPlugin } from "@univerjs/docs";
+import {
+  AlignCenterCommand, AlignLeftCommand, AlignRightCommand, DeleteLeftCommand, DocSelectAllCommand, getStyleInTextRange,
+  SetInlineFormatBoldCommand, SetInlineFormatFontFamilyCommand, SetInlineFormatFontSizeCommand, SetInlineFormatItalicCommand,
+  SetInlineFormatStrikethroughCommand, SetInlineFormatTextColorCommand, SetInlineFormatUnderlineCommand, UniverDocsUIPlugin,
+} from "@univerjs/docs-ui";
 import { UniverDrawingPlugin } from "@univerjs/drawing";
 import { UniverDrawingUIPlugin } from "@univerjs/drawing-ui";
 import { UniverRenderEnginePlugin } from "@univerjs/engine-render";
 import { UniverUIPlugin } from "@univerjs/ui";
-import { UniverWatermarkPlugin } from "@univerjs/watermark";
 import "@univerjs/design/lib/index.css";
 import "@univerjs/ui/lib/index.css";
 import "@univerjs/docs-ui/lib/index.css";
@@ -37,7 +46,6 @@ import "@univerjs-pro/slides-thread-comment-ui/lib/index.css";
 import "@univerjs-pro/slides-print/lib/index.css";
 import "./slide.css";
 import "@univerjs/ui/facade";
-import "@univerjs/watermark/facade";
 import "@univerjs-pro/engine-chart/facade";
 import "@univerjs-pro/slides/facade";
 import "@univerjs-pro/slides-chart/facade";
@@ -49,7 +57,8 @@ import { dressComments } from "./comment-look";
 import { localTemplate, templateStyles } from "./templates";
 import { resolveLicense } from "./license";
 import { registerExchangeClient } from "./pro";
-import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { commandBridge, packLanguage, univerLocale } from "./commands";
+import { pickFormatParagraph } from "./doc-list-plan";
 import { watchPermissionAlerts } from "./permission-alerts";
 import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme, syncEditorTheme } from "./theme";
@@ -170,21 +179,29 @@ export interface SlideSession extends EditorSession {
   /** Removes the active slide. The last remaining slide is kept. */
   deleteSlide: () => unknown;
   moveSlide: (to: "up" | "down" | "start" | "end") => unknown;
-  setBackground: (color: string) => unknown;
-  setTheme: (themeId: string) => unknown;
   addText: () => unknown;
   addShape: (shape?: SelectedShape | ShapeTypeEnum) => unknown;
   addTable: (rows: number, columns: number) => unknown;
   /** Inserts an image from a URL or data URL into the active slide. */
   addImage: (source: string, part?: boolean) => Promise<unknown>;
-  present: () => unknown;
+  /** Starts slideshow playback using the SDK's single-screen or dual-screen presentation operations. */
+  present: (options?: { fromBeginning?: boolean; dualScreen?: boolean }) => unknown;
   /** Runs an SDK operation that takes the active slide as its target, such as opening one of its panels. */
   onSlide: (operation: string) => unknown;
+  // Selection state on the active slide, used to enable/disable context-dependent menus and toolbar controls.
+  selectedCount: () => number;
+  selectedGroupCount: () => number;
+  isEditingText: () => boolean;
+  hasTextTarget: () => boolean;
+  hasTextParagraphs: () => boolean;
+  canInsertLink: () => boolean;
   // The methods below act on the elements selected on the active slide and return false when nothing is selected.
   selectAll: () => unknown;
   deleteSelected: () => unknown;
   duplicateSelected: () => unknown;
   formatText: (style: TextFormat) => unknown;
+  setLineSpacing: (multiplier: number) => unknown;
+  toggleParagraphSpace: (edge: "above" | "below") => unknown;
   alignOnPage: (edge: PageEdge) => unknown;
   /** Spreads three or more selected elements so the gaps between them are equal. */
   distribute: (axis: "horizontal" | "vertical") => unknown;
@@ -263,7 +280,6 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     registerSlideCanvas(univer, container, editorLicense, Boolean(together));
     univer.registerPlugin(UniverSlidesThreadCommentUIPlugin);
     univer.registerPlugin(UniverSlidesPrintPlugin);
-    univer.registerPlugin(UniverWatermarkPlugin);
     registerExchangeClient(univer);
     univer.registerPlugin(UniverSlidesExchangeClientPlugin);
     if (joined) together!.register(univer, joined.plugins);
@@ -333,7 +349,11 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
 
     // The bridge between the SDK's selection on the canvas and the application's menus.
     const drawings = injector.get(ISlideDrawingStateService);
+    const instances = injector.get(IUniverInstanceService);
+    const docSelections = injector.get(DocSelectionManagerService);
     const selectedIds = () => drawings.getSnapshot().selectedIds;
+    const isEditingText = () => hasActiveSlideTextEditor(injector, file.id);
+    const activeTextDoc = () => isEditingText() ? instances.getCurrentUnitOfType<DocumentDataModel>(UniverInstanceType.UNIVER_DOC) : null;
     function selectedElements() {
       const slide = deck.getActiveSlide();
       return slide ? selectedIds().flatMap((id) => slide.getElementById(id) ?? []) : [];
@@ -345,6 +365,92 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         return shape && "getText" in shape ? [shape.getText()] : [];
       }) : [];
     }
+    const selectedGroupCount = () => {
+      const slide = deck.getActiveSlide();
+      if (!slide) return 0;
+      const ids = selectedIds();
+      return slide.getGroups().filter((group) => ids.includes(group.getId())).length;
+    };
+    const hasTextTarget = () => isEditingText() || selectedTexts().some((text) => Boolean(text.getRichText()));
+    const hasTextParagraphs = () => isEditingText()
+      || selectedTexts().some((text) => Boolean(text.getRichText()?.getData().body?.paragraphs?.length));
+    const canInsertLink = () => {
+      if (!activeTextDoc()) return false;
+      const ranges = docSelections.getTextRanges();
+      return Boolean(ranges?.length && !ranges[0].collapsed);
+    };
+    function readSelectionFormat() {
+      const doc = activeTextDoc();
+      if (doc) {
+        const range = docSelections.getActiveTextRange();
+        const ranges = docSelections.getDocRanges() ?? [];
+        const activeRanges = ranges.length > 0 ? ranges : range ? [range] : [];
+        const body = doc.getBody();
+        if (body) {
+          const activeRange = range ?? activeRanges[0] ?? { startOffset: 0, endOffset: 0, collapsed: true };
+          const text = getStyleInTextRange(body, activeRange, { ff: "Arial", fs: 18, ...doc.getDocumentStyle().textStyle });
+          const paragraphs = activeRanges.length > 0
+            ? BuildTextUtils.range.getParagraphsInRanges(activeRanges, body.paragraphs ?? [], body.dataStream ?? "")
+            : [];
+          const representative = pickFormatParagraph(paragraphs, body.dataStream ?? "") ?? body.paragraphs?.[0];
+          const paragraphStyle = representative?.paragraphStyle;
+          const lineSpacing = paragraphStyle?.spacingRule === SpacingRule.EXACT
+            ? undefined
+            : paragraphStyle?.lineSpacing ?? DEFAULT_DOCUMENT_PARAGRAPH_LINE_SPACING;
+          return {
+            bold: text.bl === BooleanNumber.TRUE,
+            italic: text.it === BooleanNumber.TRUE,
+            underline: text.ul?.s === BooleanNumber.TRUE,
+            strikethrough: text.st?.s === BooleanNumber.TRUE,
+            font: text.ff ?? undefined,
+            size: text.fs ?? undefined,
+            textColor: text.cl?.rgb ?? undefined,
+            lineSpacing,
+            spaceAbove: paragraphStyle?.spaceAbove?.v ?? DEFAULT_DOCUMENT_PARAGRAPH_SPACE_ABOVE,
+            spaceBelow: paragraphStyle?.spaceBelow?.v ?? DEFAULT_DOCUMENT_PARAGRAPH_SPACE_BELOW,
+          };
+        }
+      }
+      const data = selectedTexts()[0]?.getRichText()?.getData();
+      if (!data) return {};
+      const paragraphStyle = data.body?.paragraphs?.find((paragraph) => paragraph.paragraphStyle)?.paragraphStyle
+        ?? data.body?.paragraphs?.[0]?.paragraphStyle;
+      const run = data.body?.textRuns?.[0]?.ts ?? paragraphStyle?.textStyle ?? data.documentStyle?.textStyle;
+      const lineSpacing = paragraphStyle?.spacingRule === SpacingRule.EXACT
+        ? undefined
+        : paragraphStyle?.lineSpacing ?? DEFAULT_DOCUMENT_PARAGRAPH_LINE_SPACING;
+      return {
+        bold: Boolean(run?.bl),
+        italic: Boolean(run?.it),
+        underline: Boolean(run?.ul?.s),
+        strikethrough: Boolean(run?.st?.s),
+        size: run?.fs ?? undefined,
+        font: run?.ff ?? undefined,
+        textColor: run?.cl?.rgb ?? undefined,
+        lineSpacing,
+        spaceAbove: paragraphStyle?.spaceAbove?.v ?? DEFAULT_DOCUMENT_PARAGRAPH_SPACE_ABOVE,
+        spaceBelow: paragraphStyle?.spaceBelow?.v ?? DEFAULT_DOCUMENT_PARAGRAPH_SPACE_BELOW,
+      };
+    }
+    const updateSelectedParagraphs = (mutate: (paragraphStyle: Record<string, unknown>) => void) => {
+      const texts = selectedTexts();
+      let changed = false;
+      for (const text of texts) {
+        const rich = text.getRichText();
+        if (!rich) continue;
+        const cloned = structuredClone(rich.getData());
+        const paragraphs = cloned.body?.paragraphs;
+        if (!paragraphs?.length) continue;
+        for (const paragraph of paragraphs) {
+          const style = { ...(paragraph.paragraphStyle ?? {}) } as Record<string, unknown>;
+          mutate(style);
+          paragraph.paragraphStyle = style;
+        }
+        text.setRichText(RichTextValue.create(cloned));
+        changed = true;
+      }
+      return changed;
+    };
     type SelectedElement = ReturnType<typeof selectedElements>[number];
     // Shapes and other page elements expose position through differently named Facade methods.
     function box(element: SelectedElement) {
@@ -490,7 +596,19 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       },
       text: () => deck.getSlides().map((slide) => slide.getElements().flatMap((element) =>
         "getText" in element ? [element.getText().getPlainText() ?? ""] : []).filter(Boolean).join("\n")).join("\n\n") + "\n",
-      watermark: watermarkControl(api),
+      watchSelection(listener) {
+        let lastKey = "";
+        const drawingSub = drawings.state$.subscribe((snapshot) => {
+          const key = `${snapshot.context?.subUnitId ?? ""}|${snapshot.selectedIds.join(",")}|${snapshot.focusedId ?? ""}|${snapshot.activeEditingId ?? ""}`;
+          if (key === lastKey) return;
+          lastKey = key;
+          listener();
+        });
+        const textSub = docSelections.textSelection$.subscribe(() => {
+          if (isEditingText()) listener();
+        });
+        return () => { drawingSub.unsubscribe(); textSub.unsubscribe(); };
+      },
       preview: () => (deck.getSlideByIndex(0)?.getElements().flatMap((element) =>
         "getText" in element ? [element.getText().getPlainText() ?? ""] : []) ?? []).filter(Boolean).join("\n").slice(0, 300),
       zoom: (ratio) => api.executeCommand(SetSlideZoomRatioOperation.id, { unitId: file.id, zoomRatio: ratio }),
@@ -525,9 +643,6 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         if (!active || index < 0 || target < 0 || target > last || target === index) return false;
         return deck.moveSlide(active, target);
       },
-      setBackground: (color) =>
-        deck.getActiveSlide()?.setBackground({ type: api.Enum.SlideBackgroundTypeEnum.Solid, color }) ?? false,
-      setTheme: (themeId) => api.executeCommand("slide.operation.change-theme", { unitId: file.id, themeId }),
       onSlide: (operation) => {
         prepareSave();
         const slide = deck.getActiveSlide();
@@ -566,20 +681,26 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         const empty = Array.from({ length: rows }, () => Array.from({ length: columns }, () => ""));
         return deck.getActiveSlide()?.insertTableFromData(empty, { rows, columns }) ?? false;
       },
-      present: () => { prepareSave(); return injector.get(ISlidePlaybackService).start({ unitId: file.id }); },
-      selectionFormat: () => {
-        const run = selectedTexts()[0]?.getRichText()?.getData().body?.textRuns?.[0]?.ts;
-        return {
-          bold: Boolean(run?.bl), italic: Boolean(run?.it), underline: Boolean(run?.ul?.s),
-          strikethrough: Boolean(run?.st?.s), size: run?.fs ?? undefined, font: run?.ff ?? undefined,
-        };
+      present: ({ fromBeginning = false, dualScreen = false } = {}) => {
+        prepareSave();
+        const operation = dualScreen
+          ? "slide.operation.presentation.start-dual-screen"
+          : "slide.operation.presentation.start";
+        return api.executeCommand(operation, { unitId: file.id, fromBeginning });
       },
+      selectedCount: () => selectedIds().length,
+      selectedGroupCount,
+      isEditingText,
+      hasTextTarget,
+      hasTextParagraphs,
+      canInsertLink,
+      selectionFormat: readSelectionFormat,
       selectAll: () => {
-        const slide = deck.getActiveSlide();
-        if (!slide) return false;
-        return drawings.selectDrawings({ unitId: file.id, subUnitId: slide.getId() }, slide.getElements().map((element) => element.getId()));
+        if (isEditingText()) return api.executeCommand(DocSelectAllCommand.id);
+        return api.executeCommand("slide.operation.select-all");
       },
       deleteSelected: () => {
+        if (isEditingText()) return api.executeCommand(DeleteLeftCommand.id);
         const slide = deck.getActiveSlide();
         const elements = selectedElements();
         if (!slide || !elements.length) return false;
@@ -602,7 +723,29 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         if (!copies.length) return false;
         return drawings.selectDrawings({ unitId: file.id, subUnitId: slide.getId() }, copies);
       },
-      formatText: (style) => {
+      formatText: async (style) => {
+        if (isEditingText()) {
+          let ran = false;
+          if (style.bold !== undefined) ran = Boolean(await api.executeCommand(SetInlineFormatBoldCommand.id)) || ran;
+          if (style.italic !== undefined) ran = Boolean(await api.executeCommand(SetInlineFormatItalicCommand.id)) || ran;
+          if (style.underline !== undefined) ran = Boolean(await api.executeCommand(SetInlineFormatUnderlineCommand.id)) || ran;
+          if (style.strikethrough !== undefined) ran = Boolean(await api.executeCommand(SetInlineFormatStrikethroughCommand.id)) || ran;
+          if (style.color) ran = Boolean(await api.executeCommand(SetInlineFormatTextColorCommand.id, { value: style.color })) || ran;
+          if (style.size) ran = Boolean(await api.executeCommand(SetInlineFormatFontSizeCommand.id, { value: style.size })) || ran;
+          if (style.font) ran = Boolean(await api.executeCommand(SetInlineFormatFontFamilyCommand.id, { value: style.font })) || ran;
+          if (style.align === "left") ran = Boolean(await api.executeCommand(AlignLeftCommand.id)) || ran;
+          if (style.align === "center") ran = Boolean(await api.executeCommand(AlignCenterCommand.id)) || ran;
+          if (style.align === "right") ran = Boolean(await api.executeCommand(AlignRightCommand.id)) || ran;
+          if (style.valign) {
+            const editingId = drawings.getSnapshot().activeEditingId;
+            const shape = editingId ? deck.getActiveSlide()?.getShape(editingId) : undefined;
+            if (shape && "getText" in shape) {
+              shape.getText().setVerticalAlign(vertical[style.valign]);
+              ran = true;
+            }
+          }
+          return ran;
+        }
         const texts = selectedTexts();
         if (!texts.length) return false;
         for (const text of texts) {
@@ -617,6 +760,30 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
           if (style.valign) text.setVerticalAlign(vertical[style.valign]);
         }
         return true;
+      },
+      setLineSpacing: (multiplier) => {
+        if (isEditingText()) {
+          return api.executeCommand("doc-paragraph-setting.command", {
+            paragraph: { lineSpacing: multiplier, spacingRule: SpacingRule.AUTO },
+          });
+        }
+        return updateSelectedParagraphs((style) => {
+          style.lineSpacing = multiplier;
+          style.spacingRule = SpacingRule.AUTO;
+        });
+      },
+      toggleParagraphSpace: (edge) => {
+        const format = readSelectionFormat();
+        const next = (edge === "above" ? (format.spaceAbove ?? 0) : (format.spaceBelow ?? 0)) > 0 ? 0 : 10;
+        if (isEditingText()) {
+          return api.executeCommand("doc-paragraph-setting.command", {
+            paragraph: edge === "above" ? { spaceAbove: { v: next } } : { spaceBelow: { v: next } },
+          });
+        }
+        return updateSelectedParagraphs((style) => {
+          if (edge === "above") style.spaceAbove = { v: next };
+          else style.spaceBelow = { v: next };
+        });
       },
       alignOnPage: (edge) => {
         const slide = deck.getActiveSlide();

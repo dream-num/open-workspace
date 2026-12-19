@@ -33,7 +33,8 @@ const products: Record<OfficeKind, () => Promise<ProductModule<any>>> = {
 };
 
 /** Tells the shell what a Univer editor does, in the shell's terms. Every command runs through the SDK's event. */
-function watch({ api }: EditorSession, unitId: string, events: EditorEvents, grown: Set<() => void>) {
+function watch(session: EditorSession, unitId: string, events: EditorEvents, grown: Set<() => void>) {
+  const { api } = session;
   const commands = api.addEvent(api.Event.CommandExecuted, (event) => {
     // A mutation is a change to a document. Other units, such as a cell editor's own document, are not the file.
     if (event.type === CommandType.MUTATION && (!event.params?.unitId || event.params.unitId === unitId)) events.edited();
@@ -42,12 +43,13 @@ function watch({ api }: EditorSession, unitId: string, events: EditorEvents, gro
     }
     events.acted();
   });
+  const stopSelection = session.watchSelection?.(() => events.acted());
   // Feature plugins register many commands only once the editor has rendered or settled.
   const lifecycle = api.addEvent(api.Event.LifeCycleChanged, () => events.grew());
   // What the editor learns from the server after it opened, such as the document's review setting.
   const told = () => events.grew();
   grown.add(told);
-  return () => { commands.dispose(); lifecycle.dispose(); grown.delete(told); };
+  return () => { stopSelection?.(); commands.dispose(); lifecycle.dispose(); grown.delete(told); };
 }
 
 /**

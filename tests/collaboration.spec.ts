@@ -268,8 +268,10 @@ for (const kind of ["doc", "slide"] as const) {
         await expect(owner.getByRole("button", { name: "Restore this version", exact: true })).toBeVisible();
         await owner.getByRole("button", { name: "Back", exact: true }).click();
       } else {
-        await menu(reviewer, "View", "Watermark", "Draft");
-        await expect.poll(async () => (await (await owner.request.get(api(`files/${id}`))).json()).watermark).toBe("Draft");
+        // Slides disables watermark until Univer Slides renders presentation-level watermarks visibly.
+        await menu(reviewer, "View");
+        await expect(watermark).toBeDisabled();
+        await reviewer.keyboard.press("Escape");
         await expect(reviewer.getByRole("button", { name: "+ Add slide", exact: true })).toBeVisible();
       }
       await grant("viewer");

@@ -77,6 +77,8 @@ export interface EditorSession {
   holdFocus?: (held: boolean) => void;
   /** Commits in-progress input (for example an open text editor) before a snapshot is taken. */
   prepareSave?: () => void;
+  /** Selects all content in the active editor surface when Mod+A reaches the shell outside text inputs. */
+  selectAll?: () => unknown;
   zoom: (ratio: number) => unknown;
   /** Absent when the product cannot report the selection's format yet. */
   selectionFormat?: () => SelectionFormat;

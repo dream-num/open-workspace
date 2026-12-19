@@ -319,6 +319,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       preview: () => sheet.getRange(0, 0, Math.min(6, sheet.getMaxRows()), Math.min(5, sheet.getMaxColumns())).getDisplayValues()
         .map((row) => row.map((value) => value.replace(/[\r\n\t]/g, " ").slice(0, 60)).join("\t")).join("\n"),
       zoom: (ratio) => workbook.getActiveSheet().zoom(ratio),
+      selectAll: () => univerAPI.executeCommand("sheet.command.select-all"),
       // What is selected, for a reader such as Copilot (the context protocol): the sheet and the range, and how to read
       // them with the person's own permission through office.sheet.read. The cells themselves are not copied here.
       surface: (saved) => {

@@ -76,6 +76,7 @@ const map = {
   TextOverflow: "format_text_overflow", TextClip: "format_text_clip",
   TextRotateUp: "text_rotate_up", TextRotationDown: "text_rotation_down", TextRotationNone: "text_rotation_none",
   DriveAdd: ["add_to_drive", "hard_drive"],
+  CenterFocus: "filter_center_focus",
 };
 
 /**

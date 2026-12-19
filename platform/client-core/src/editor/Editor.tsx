@@ -1,3 +1,4 @@
+import { Menu } from "@base-ui/react/menu";
 import { PersonChip } from "../people/PersonCard";
 import { openedPartnerPlace } from "../account";
 import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
@@ -28,7 +29,7 @@ import {
   createFile, discardDraft, discardFreshFile, draftAsCopy, draftOf, duplicateFile, fileAsNow, filesChanged, filesPlace, isFreshFile, keepDraft, keepFreshFile, listFiles,
   markFreshFile, openForCollaboration, readContent, readDraft, saveContent, sharingHere, takePreviewSnapshot, updateFile,
 } from "../storage";
-import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry, type MenuGroup } from "../ui/menu";
+import { entryLabel, isAvailable, menuTexts, reasonFor, reasonText, shortcutText, type MenuAction, type MenuEntry, type MenuGroup } from "../ui/menu";
 import { arrangeEditor } from "./arrangement";
 import { editorFrame } from "../frames/own";
 import { PageSurface } from "../frames/PageSurface";
@@ -233,6 +234,24 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
   const [ProductDialog, setProductDialog] = useState<ComponentType<EditorDialogProps>>();
   const [refusedParts, setRefusedParts] = useState<ReturnType<typeof partsRefused>>();
   const dialogOpen = Boolean(panel || ProductDialog || refusedParts);
+  const selectAllRef = useRef<(() => void) | undefined>(undefined);
+  // Dual-screen slideshow audience windows open the same file URL with `?playMode=1`: keep only the canvas visible.
+  const audienceMode = kind === "slide" && new URLSearchParams(window.location.search).get("playMode") === "1";
+  // Keep Mod+A from selecting the editor's header/menu/toolbar DOM across all Office products when focus is outside inputs.
+  useEffect(() => {
+    const onSelectAll = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || composing(event) || dialogOpen) return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.code !== "KeyA") return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="dialog"], .side-panel')) return;
+      if (target === document.body || target === document.documentElement || (target instanceof Node && shell.current?.contains(target))) {
+        event.preventDefault();
+        selectAllRef.current?.();
+      }
+    };
+    window.addEventListener("keydown", onSelectAll);
+    return () => window.removeEventListener("keydown", onSelectAll);
+  }, [dialogOpen]);
   useEffect(() => {
     if (canCopy && canPrint) return;
     const fromEditor = (event: Event) => (event.target instanceof Node && host.current?.contains(event.target))
@@ -850,6 +869,12 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
   const context: EditorContext | undefined = loaded && {
     session: loaded.session, file, kind, locale, zoom, format: readFormat(loaded.session), server, app,
   };
+  const selectAllEntry = context && view ? findEntry(view.searchable.flatMap((group) => group.entries), "edit.select-all") : undefined;
+  selectAllRef.current = context && selectAllEntry && isAvailable(selectAllEntry, context)
+    ? () => run(() => selectAllEntry.run!(context))
+    : loaded?.session.selectAll
+      ? () => run(() => loaded.session.selectAll!())
+      : undefined;
   const kindLabel = t(describe(kind).label);
   // The comments button of the title bar runs the product's own View › Comments entry, where it has one.
   const comments = context && view ? findEntry(view.searchable.flatMap((group) => group.entries), "view.comments") : undefined;
@@ -874,7 +899,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
   const Frame = editorFrame();
   const fileFrameOwnsWorkspacePlaces = currentPack()?.capabilities?.fileFrameOwnsWorkspacePlaces !== false;
   return <PageSurface mode="file" app={owner} title={file.name} chrome={{ bar: false }}>
-    <Frame root={shell} kind={kind} phone={phoneFrame} menusHidden={menusHidden} printRestricted={!canPrint || lost}
+    <Frame root={shell} kind={kind} phone={phoneFrame} menusHidden={menusHidden || audienceMode} printRestricted={!canPrint || lost}
     // Opening a related file makes its product mark a way back to the source.
     home={<a className="editor-home" href={home} aria-label={homeLabel} data-tooltip={returnTo ? t(returnLabel(returnTo)) : homeLabel} onClick={(event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -954,11 +979,65 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
       })()}
       {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("workspace.comments")} data-tooltip={t("workspace.comments")}
         onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => comments.run!(context))}><MessageSquareText size={20}/></button>}
-      {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
-        <button key={action.id} className="secondary" disabled={!action.run}
-          title={!action.run && action.reason ? reasonText(action, locale, context) : undefined} onClick={() => run(() => action.run!(context))}>
-          <action.icon size={18}/> {translateText(`${messages}.menu.${action.id}`, action.label, locale)}
-        </button>)}
+      {context && view?.actions.map((action) => {
+        if (action === "separator") return null;
+        if (action.type === "button") {
+          const blocked = action.blocked?.(context);
+          const disabled = !action.run || Boolean(blocked);
+          const reason = (action.run && blocked) || action.reason;
+          return <button key={action.id} type="button" className="secondary" disabled={disabled}
+            title={disabled && reason ? reasonFor(reason, locale) : undefined} onClick={() => !disabled && run(() => action.run!(context))}>
+            <action.icon size={18}/> {translateText(`${messages}.menu.${action.id}`, action.label, locale)}
+          </button>;
+        }
+        if (action.type === "menu") {
+          const label = translateText(`${messages}.menu.${action.id}`, action.label, locale);
+          const Icon = action.iconFor?.(context) ?? action.icon;
+          const blocked = action.blocked?.(context);
+          const disabled = Boolean(blocked);
+          const moreLabel = `${label}: ${t("workspace.moreOptions2")}`;
+          const caret = <svg className="editor-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg>;
+          return <span key={action.id} className="editor-action-split">
+            {action.primary && <button type="button" className="secondary editor-action-main" disabled={disabled}
+              title={blocked ? reasonFor(blocked, locale) : undefined}
+              onMouseDown={(event) => event.preventDefault()} onClick={() => !disabled && run(() => action.primary!(context))}>
+              {Icon && <Icon size={18}/>} {label}
+            </button>}
+            <Menu.Root modal={false}>
+              <Menu.Trigger className={action.primary ? "secondary editor-action-caret" : "secondary"} disabled={disabled}
+                aria-label={action.primary ? moreLabel : label} data-tooltip={disabled ? undefined : (action.primary ? moreLabel : undefined)}
+                title={blocked ? reasonFor(blocked, locale) : undefined}
+                onMouseDown={(event) => event.preventDefault()}>
+                {!action.primary && Icon && <Icon size={18}/>}
+                {!action.primary && label}
+                {caret}
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner className="ow-layer" side="bottom" align="end" sideOffset={4}>
+                  <Menu.Popup className="ow-popup ow-list" aria-label={label}>
+                    {action.entries.map((item, index) => {
+                      if (item === "separator") return <Menu.Separator key={`separator-${index}`} className="ow-menu-separator"/>;
+                      const variant = item.labelFor?.(context);
+                      const itemLabel = item.literal ? (variant?.label ?? item.label)
+                        : variant ? translateText(`${messages}.menu.${item.id}.${variant.key}`, variant.label, locale)
+                        : translateText(`${messages}.menu.${item.id}`, item.label, locale);
+                      const itemBlocked = item.blocked?.(context);
+                      return <Menu.Item key={item.id} className="ow-list-item" disabled={Boolean(itemBlocked)}
+                        title={itemBlocked ? reasonFor(itemBlocked, locale) : undefined}
+                        onClick={() => !itemBlocked && run(() => item.run(context))}>
+                        <span className="ow-list-mark">{item.icon && <item.icon size={18}/>}</span>
+                        <span>{itemLabel}</span>
+                        {item.shortcut && <kbd className="ow-list-shortcut" aria-hidden>{shortcutText(item.shortcut)}</kbd>}
+                      </Menu.Item>;
+                    })}
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          </span>;
+        }
+        return null;
+      })}
       <Popover className="editor-share" label={t("workspace.share")} icon={<><Lock size={18}/><span>{t("workspace.share")}</span>
         <svg className="editor-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg></>}>
         <button type="button" disabled={!sharingHere()} title={sharingHere() ? undefined : t("workspace.availableOnceTheServerIsConnected")}
@@ -969,7 +1048,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
     panels={fileFrameOwnsWorkspacePlaces ? <><AppPanels current={owner?.id ?? kind}/><PanelButtons/></> : <AppPanels current={owner?.id ?? kind}/>}
     account={fileFrameOwnsWorkspacePlaces ? <AccountMenu/> : undefined}
     // Products that keep the SDK's own layout, such as Base and Board, define no application toolbar.
-    toolbar={context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.searchable} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
+    toolbar={!audienceMode && context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.searchable} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
       modes={editable && loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
     error={<>
       {!lost && <EditorGoalSlot fileId={file.id} fileName={file.name} fileKind={file.kind} canEdit={editable}/>}

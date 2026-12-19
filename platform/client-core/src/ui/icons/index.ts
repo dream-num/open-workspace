@@ -293,3 +293,4 @@ export { TextRotateUp } from "./TextRotateUp";
 export { TextRotationDown } from "./TextRotationDown";
 export { TextRotationNone } from "./TextRotationNone";
 export { DriveAdd } from "./DriveAdd";
+export { CenterFocus } from "./CenterFocus";

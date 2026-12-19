@@ -7,7 +7,7 @@ import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, P
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { translate, translateText, useLocale, type Locale } from "../i18n";
 import { consumeEditorFocusClaim, useEditorFocus } from "./focus";
-import { entryLabel, groupLabel, isAvailable, reasonText, shortcutText, type MenuAction, type MenuGroup, type UnavailableReason } from "./menu";
+import { entryLabel, groupLabel, isAvailable, reasonFor, reasonText, shortcutText, type MenuAction, type MenuGroup, type UnavailableReason } from "./menu";
 import { PresetPreview } from "./MenuBar";
 import { menuIcon } from "./menuIcons";
 import { palette } from "./palette";
@@ -27,6 +27,8 @@ export interface ToolMenuAction<C> {
   /** Three-level miniature markers drawn in a 3-column preset grid instead of text. */
   preview?: readonly [string, string, string];
   checked?: (context: C) => boolean;
+  /** Returns a reason while the current state rules this item out (such as offline or no matching selection). */
+  blocked?: (context: C) => UnavailableReason | false | undefined;
   run: (context: C) => unknown;
 }
 
@@ -40,6 +42,8 @@ export type ToolEntry<C> =
     /** Absent when the tool cannot act in the current product. */
     run?: (context: C) => unknown;
     reason?: UnavailableReason;
+    /** Returns a reason while the current state rules the tool out (for example when no text box is selected). */
+    blocked?: (context: C) => UnavailableReason | false | undefined;
     /** Reflects the format at the selection. Omit for plain actions. */
     active?: (context: C) => boolean;
   }
@@ -49,6 +53,7 @@ export type ToolEntry<C> =
     options: readonly { value: string; label: string; literal?: boolean; style?: CSSProperties }[];
     /** Current value at the selection. Unknown values show the placeholder. */
     value?: (context: C) => string | undefined;
+    blocked?: (context: C) => UnavailableReason | false | undefined;
     run: (context: C, value: string) => unknown;
     /** Width of the shown value in pixels. Google's are fixed, and a longer value is cut short. */
     width?: number;
@@ -66,6 +71,7 @@ export type ToolEntry<C> =
     type: "color"; id: string; label: string; icon: IconComponent;
     /** Current color at the selection, drawn as the indicator bar under the icon and highlighted in the palette. */
     value?: (context: C) => string | undefined;
+    blocked?: (context: C) => UnavailableReason | false | undefined;
     run: (context: C, color: string) => unknown;
     /** The entry above the grid that removes the color, such as "Reset" or "None". */
     reset?: { label: string; run: (context: C) => unknown };
@@ -75,6 +81,7 @@ export type ToolEntry<C> =
      *  "123", a few characters; `arrow` adds the small triangle Google puts on the alignment buttons. */
     type: "menu"; id: string; label: string; icon?: IconComponent; iconFor?: (context: C) => IconComponent; text?: string; arrow?: boolean;
     shortcut?: string;
+    blocked?: (context: C) => UnavailableReason | false | undefined;
     /** Reflects whether this tool's format is active at the selection. */
     active?: (context: C) => boolean;
     /** Layout of the popup: vertical list (default), 3-column visual preset grid (lists), or compact horizontal icon strip (alignment). */
@@ -293,28 +300,35 @@ function withShortcut(name: string, shortcut?: string) {
 function Button<C>({ entry, context, run, tl, locale }: Shared<C> & { entry: Of<C, "button"> }) {
   const name = tl(entry.id, entry.label);
   const tip = withShortcut(name, entry.shortcut);
-  const disabledReason = !entry.run && entry.reason ? `${name}: ${reasonText(entry, locale, context)}` : undefined;
+  const blocked = entry.blocked?.(context);
+  const disabled = !entry.run || Boolean(blocked);
+  const reason = (entry.run && blocked) || entry.reason;
+  const disabledReason = disabled && reason ? `${name}: ${reasonFor(reason, locale)}` : undefined;
   // Mouse down must not move focus, or the editor would lose its selection.
   return <button type="button" className={`ow-tool ${entry.showLabel ? "labeled" : ""}`}
-    data-tooltip={entry.run && (!entry.showLabel || entry.shortcut) ? tip : undefined}
-    title={entry.run ? undefined : (disabledReason ?? name)} aria-label={name}
-    aria-pressed={entry.active ? Boolean(entry.active(context)) : undefined} disabled={!entry.run}
-    onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.run!(context))}>
+    data-tooltip={!disabled && (!entry.showLabel || entry.shortcut) ? tip : undefined}
+    title={disabled ? (disabledReason ?? name) : undefined} aria-label={name}
+    aria-pressed={entry.active ? Boolean(entry.active(context)) : undefined} disabled={disabled}
+    onMouseDown={(event) => event.preventDefault()} onClick={() => !disabled && run(() => entry.run!(context))}>
     {!entry.showLabel && <entry.icon size={20}/>}{entry.showLabel && name}
   </button>;
 }
 
-function Choice<C>({ entry, context, run, tl, back }: Shared<C> & { entry: Of<C, "select"> }) {
+function Choice<C>({ entry, context, run, tl, back, locale }: Shared<C> & { entry: Of<C, "select"> }) {
   const name = tl(entry.id, entry.label);
+  const blocked = entry.blocked?.(context);
+  const disabled = Boolean(blocked);
   const items = entry.options.map((option) => ({
     value: option.value,
     label: option.literal ? option.label : tl(`${entry.id}.${option.value}`, option.label),
     style: option.style,
   }));
   const current = entry.value?.(context);
-  return <Select.Root items={items} modal={false} value={items.some((item) => item.value === current) ? current! : null}
+  return <Select.Root items={items} modal={false} disabled={disabled} value={items.some((item) => item.value === current) ? current! : null}
     onValueChange={(value) => { if (value !== null) run(() => entry.run(context, value)); }}>
-    <Select.Trigger className="ow-tool-select" aria-label={name} data-tooltip={name}>
+    <Select.Trigger className="ow-tool-select" aria-label={name}
+      data-tooltip={disabled ? undefined : name}
+      title={blocked ? `${name}: ${reasonFor(blocked, locale)}` : undefined}>
       <span className="ow-tool-value" style={{ width: entry.width }}><Select.Value placeholder={entry.placeholder ? tl(`${entry.id}.placeholder`, entry.placeholder) : name}/></span>
       <Select.Icon className="ow-tool-arrow"><Caret/></Select.Icon>
     </Select.Trigger>
@@ -360,14 +374,18 @@ function Stepper<C>({ entry, context, run, tl, back }: Shared<C> & { entry: Of<C
   </NumberField.Root>;
 }
 
-function Color<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<C, "color"> }) {
+function Color<C>({ entry, context, run, t, tl, back, locale }: Shared<C> & { entry: Of<C, "color"> }) {
   const name = tl(entry.id, entry.label);
+  const blocked = entry.blocked?.(context);
+  const disabled = Boolean(blocked);
   const current = entry.value?.(context);
   const normalized = current?.toLowerCase();
   const [open, setOpen] = useState(false);
   const choose = (action: () => unknown) => { setOpen(false); run(action); };
-  return <Popover.Root open={open} onOpenChange={setOpen}>
-    <Popover.Trigger className={current ? "ow-tool ow-color-button" : "ow-tool"} aria-label={name} data-tooltip={name}>
+  return <Popover.Root open={!disabled && open} onOpenChange={(next) => { if (!disabled) setOpen(next); }}>
+    <Popover.Trigger className={current ? "ow-tool ow-color-button" : "ow-tool"} aria-label={name} disabled={disabled}
+      data-tooltip={disabled ? undefined : name}
+      title={blocked ? `${name}: ${reasonFor(blocked, locale)}` : undefined}>
       <entry.icon size={20}/>
       {current && <span className="ow-color-bar" style={{ background: current }} aria-hidden="true"/>}
     </Popover.Trigger>
@@ -395,10 +413,13 @@ function Color<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<
   </Popover.Root>;
 }
 
-function Actions<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<C, "menu"> }) {
+function Actions<C>({ entry, context, run, t, tl, back, locale }: Shared<C> & { entry: Of<C, "menu"> }) {
   const actions = useRef<MenuRootActions | null>(null);
   const close = () => actions.current?.close();
   const name = tl(entry.id, entry.label);
+  const blocked = entry.blocked?.(context);
+  const disabled = Boolean(blocked);
+  const blockedTip = blocked ? `${name}: ${reasonFor(blocked, locale)}` : undefined;
   const options = entry.primary ? `${name}: ${t("workspace.moreOptions2")}` : withShortcut(name, entry.shortcut);
   const active = entry.active ? Boolean(entry.active(context)) : undefined;
   const Icon = entry.iconFor?.(context) ?? entry.icon;
@@ -413,13 +434,15 @@ function Actions<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: O
     return variant ? tl(`${item.id}.${variant.key}`, variant.label) : tl(item.id, item.label);
   };
   return <Menu.Root modal={false} actionsRef={actions}>
-    {entry.primary && <button type="button" className="ow-tool ow-split" data-tooltip={withShortcut(name, entry.shortcut)} aria-label={name}
+    {entry.primary && <button type="button" className="ow-tool ow-split" disabled={disabled}
+      data-tooltip={disabled ? undefined : withShortcut(name, entry.shortcut)} title={blockedTip} aria-label={name}
       aria-pressed={active}
-      onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.primary!(context))}>
+      onMouseDown={(event) => event.preventDefault()} onClick={() => !disabled && run(() => entry.primary!(context))}>
       {Icon && <Icon size={20}/>}
     </button>}
     <Menu.Trigger className={entry.primary ? "ow-tool ow-split-arrow" : `ow-tool ${entry.arrow ? "with-arrow" : ""} ${entry.text ? "with-text" : ""}`}
-      aria-label={options} data-tooltip={options} aria-pressed={!entry.primary ? active : undefined}>
+      disabled={disabled} aria-label={options} data-tooltip={disabled ? undefined : options} title={blockedTip}
+      aria-pressed={!entry.primary ? active : undefined}>
       {!entry.primary && (entry.text ?? (Icon && <Icon size={20}/>))}{(entry.arrow || entry.primary) && <Caret/>}
     </Menu.Trigger>
     <Menu.Portal>
@@ -429,25 +452,32 @@ function Actions<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: O
             if (item === "separator") return <Menu.Separator key={`separator-${index}`} className="ow-menu-separator"/>;
             const label = itemText(item);
             const checked = item.checked?.(context);
-            const act = () => run(() => item.run(context));
+            const itemBlocked = item.blocked?.(context);
+            const itemDisabled = Boolean(itemBlocked);
+            const itemTitle = itemBlocked ? reasonFor(itemBlocked, locale) : undefined;
+            const act = () => !itemDisabled && run(() => item.run(context));
             if (layout === "grid" && item.preview) {
               return item.checked
-                ? <Menu.CheckboxItem key={item.id} className="ow-preset-tile" aria-label={label} data-tooltip={label}
+                ? <Menu.CheckboxItem key={item.id} className="ow-preset-tile" disabled={itemDisabled} aria-label={label}
+                  data-tooltip={itemDisabled ? undefined : label} title={itemTitle}
                   checked={Boolean(checked)} closeOnClick onCheckedChange={act}>
                   <PresetPreview markers={item.preview}/>
                 </Menu.CheckboxItem>
-                : <Menu.Item key={item.id} className="ow-preset-tile" aria-label={label} data-tooltip={label} onClick={act}>
+                : <Menu.Item key={item.id} className="ow-preset-tile" disabled={itemDisabled} aria-label={label}
+                  data-tooltip={itemDisabled ? undefined : label} title={itemTitle} onClick={act}>
                   <PresetPreview markers={item.preview}/>
                 </Menu.Item>;
             }
             if (layout === "row" && item.icon) {
               const tip = withShortcut(label, item.shortcut);
               return item.checked
-                ? <Menu.CheckboxItem key={item.id} className="ow-row-item" aria-label={label} data-tooltip={tip}
+                ? <Menu.CheckboxItem key={item.id} className="ow-row-item" disabled={itemDisabled} aria-label={label}
+                  data-tooltip={itemDisabled ? undefined : tip} title={itemTitle}
                   checked={Boolean(checked)} closeOnClick onCheckedChange={act}>
                   <item.icon size={18}/>
                 </Menu.CheckboxItem>
-                : <Menu.Item key={item.id} className="ow-row-item" aria-label={label} data-tooltip={tip} onClick={act}>
+                : <Menu.Item key={item.id} className="ow-row-item" disabled={itemDisabled} aria-label={label}
+                  data-tooltip={itemDisabled ? undefined : tip} title={itemTitle} onClick={act}>
                   <item.icon size={18}/>
                 </Menu.Item>;
             }
@@ -457,8 +487,8 @@ function Actions<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: O
               {item.shortcut && <kbd className="ow-list-shortcut" aria-hidden>{shortcutText(item.shortcut)}</kbd>}
             </>;
             return item.checked
-              ? <Menu.CheckboxItem key={item.id} className="ow-list-item" checked={Boolean(checked)} closeOnClick onCheckedChange={act}>{content}</Menu.CheckboxItem>
-              : <Menu.Item key={item.id} className="ow-list-item" onClick={act}>{content}</Menu.Item>;
+              ? <Menu.CheckboxItem key={item.id} className="ow-list-item" disabled={itemDisabled} title={itemTitle} checked={Boolean(checked)} closeOnClick onCheckedChange={act}>{content}</Menu.CheckboxItem>
+              : <Menu.Item key={item.id} className="ow-list-item" disabled={itemDisabled} title={itemTitle} onClick={act}>{content}</Menu.Item>;
           })}
         </Menu.Popup>
       </Menu.Positioner>

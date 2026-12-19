@@ -118,11 +118,15 @@ export function menuTexts<C>(namespace: string, groups: MenuGroup<C>[], context:
 /** The label of a menu group, such as "File", under `<namespace>.menu.<group id>`. */
 export const groupLabel = <C>(namespace: string, group: MenuGroup<C>, locale: Locale) => translateText(`${namespace}.menu.${group.id}`, group.label, locale);
 
+export function reasonFor(reason: UnavailableReason, locale: Locale) {
+  // What "offline" means depends on where the files are kept, which the storage knows.
+  return translate(reason === "local" ? filesPlace().note : reasons[reason], locale);
+}
+
 export function reasonText<C>(entry: MenuAction<C>, locale: Locale, context: C) {
   const blocked = entry.blocked?.(context);
   const reason = ((entry.run || entry.panel || entry.children) && blocked) || entry.reason || "unsupported";
-  // What "offline" means depends on where the files are kept, which the storage knows.
-  return translate(reason === "local" ? filesPlace().note : reasons[reason], locale);
+  return reasonFor(reason, locale);
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);

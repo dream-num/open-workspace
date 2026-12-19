@@ -567,3 +567,142 @@ test("Docs menus support rename focus, table grid, shape gallery, page elements,
   await proofPanel.getByRole("button", { name: "Close", exact: true }).click();
   await expect(proofPanel).toHaveCount(0);
 });
+
+test("Slides supports 4 playback modes, selection-aware spacing and formatting, toolbar Image menu, Background panel, Arrange distinction, rename and whole-Office Select All protection", async ({ page }) => {
+  await openProduct(page, "Slides");
+  await page.getByRole("button", { name: /^Monthly business review/ }).click();
+  await saved(page);
+
+  // 1a. Mod+A before focusing canvas must never highlight editor header/menu/toolbar DOM.
+  await page.keyboard.press("ControlOrMeta+a");
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+
+  // 2. Slideshow split button opens all 4 SDK playback modes; primary button and Play from beginning start presentation.
+  await page.getByRole("button", { name: "Slideshow: more options", exact: true }).click();
+  await expect(page.getByRole("menu", { name: "Slideshow" }).getByRole("menuitem")).toHaveText([
+    "Play from beginning",
+    "Play from current slide",
+    "Dual-screen from beginning",
+    "Dual-screen from current slide",
+  ]);
+  await page.getByRole("menuitem", { name: "Play from beginning", exact: true }).click();
+  const exit = page.getByText("Exit", { exact: true });
+  await expect(exit).toBeVisible();
+  await exit.click();
+  await expect(exit).toHaveCount(0);
+
+  // View menu exposes the 4-mode Slideshow submenu, enabled Presenter view, and disabled Watermark (3).
+  await menu(page, "View");
+  await expect(page.getByRole("menuitem", { name: "Presenter view", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("menuitem", { name: "Watermark", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("menuitem", { name: "Slideshow", exact: true }).hover();
+  await expect(page.locator(".ow-menu.nested .ow-menu-item .ow-menu-label")).toHaveText([
+    "Play from beginning",
+    "Play from current slide",
+    "Dual-screen from beginning",
+    "Dual-screen from current slide",
+  ]);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+
+  // 2b. Dual-screen audience URL (?playMode=1) hides editor header and toolbar chrome.
+  const audiencePage = await page.context().newPage();
+  const audienceUrl = new URL(page.url());
+  audienceUrl.searchParams.set("playMode", "1");
+  await audiencePage.goto(audienceUrl.toString());
+  await expect(audiencePage.locator(".univer-host")).toBeVisible();
+  await expect(audiencePage.locator(".editor-header")).toBeHidden();
+  await expect(audiencePage.locator(".ow-toolbar-bar")).toHaveCount(0);
+  await audiencePage.close();
+
+  // 4. Toolbar Image button opens upload + Drive menu matching Insert > Image.
+  await page.getByRole("button", { name: "Image", exact: true }).click();
+  await expect(page.getByRole("menu", { name: "Image" }).getByRole("menuitem")).toHaveText([
+    "Upload from computer",
+    "Image from Drive",
+  ]);
+  await page.keyboard.press("Escape");
+
+  // 6. File > Rename focuses and selects the full presentation title.
+  await menu(page, "File", "Rename");
+  const nameInput = page.getByRole("textbox", { name: "File name", exact: true });
+  await expect(nameInput).toBeFocused();
+  await page.keyboard.type("Quarterly Deck");
+  await page.keyboard.press("Enter");
+  await expect(nameInput).toHaveValue("Quarterly Deck");
+
+  // 9 & 10. Start a fresh blank slide: Theme is removed from toolbar and disabled in Slide menu; Background opens the panel;
+  // selection-dependent formatting and Arrange items stay disabled until objects are selected.
+  await page.getByRole("button", { name: "New slide", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Theme", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Theme", exact: true })).toHaveCount(0);
+  await menu(page, "Slide");
+  await expect(page.getByRole("menuitem", { name: "Change theme", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+
+  await expect(page.getByRole("button", { name: "Bold", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Line & paragraph spacing", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Insert link", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Background", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Background", exact: true }).click();
+  await expect(page.locator('[data-u-comp="sidebar"]')).toBeVisible();
+  await page.locator('[data-u-comp="sidebar"] button').first().click();
+
+  await menu(page, "Format");
+  await expect(page.getByRole("menuitem", { name: "Text", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("menuitem", { name: "Line & paragraph spacing", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("menuitem", { name: "Format options", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+
+  // 5 & 8. Insert 1 text box and select it: text controls + Line & paragraph spacing + Center on page activate,
+  // while Distribute stays disabled (< 3 objects) and Align / Distribute / Center on page use distinct icons.
+  await page.getByRole("button", { name: "Text box", exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+
+  await expect(page.getByRole("button", { name: "Bold", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Line & paragraph spacing", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Line & paragraph spacing", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Double", exact: true }).click();
+  await page.getByRole("button", { name: "Line & paragraph spacing", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Add space before paragraph", exact: true }).click();
+
+  const spaced = await downloadSnapshot(page);
+  const lastSlide = spaced.data.slides[spaced.data.slideOrder.at(-1)];
+  const paragraphs = Object.values(lastSlide.elements as Record<string, { shapeData?: { shapeText?: { dataModel?: { doc?: { body?: { paragraphs?: { paragraphStyle?: { lineSpacing?: number; spaceAbove?: { v?: number } } }[] } } } } } }>)
+    .flatMap((el) => el.shapeData?.shapeText?.dataModel?.doc?.body?.paragraphs ?? []);
+  expect(paragraphs.some((p) => p.paragraphStyle?.lineSpacing === 2 && p.paragraphStyle?.spaceAbove?.v === 10)).toBe(true);
+
+  await menu(page, "Arrange");
+  const alignItem = page.getByRole("menuitem", { name: "Align", exact: true });
+  const distributeItem = page.getByRole("menuitem", { name: "Distribute", exact: true });
+  const centerItem = page.getByRole("menuitem", { name: "Center on page", exact: true });
+  await expect(alignItem).not.toHaveAttribute("aria-disabled", "true");
+  await expect(centerItem).not.toHaveAttribute("aria-disabled", "true");
+  await expect(distributeItem).toHaveAttribute("aria-disabled", "true");
+  const iconPaths = await Promise.all([alignItem, distributeItem, centerItem].map((item) => item.locator("svg path").first().getAttribute("d")));
+  expect(new Set(iconPaths).size).toBe(3);
+  await page.keyboard.press("Escape");
+
+  // With 3 objects selected via Mod+A, Distribute activates while chrome DOM stays unselected.
+  await page.getByRole("button", { name: "Shape", exact: true }).click();
+  await page.getByRole("button", { name: "Shape", exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+  await menu(page, "Arrange");
+  await expect(page.getByRole("menuitem", { name: "Distribute", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+
+  // 1b. Whole-Office Mod+A protection also holds in Docs and Sheets before canvas focus.
+  await openProduct(page, "Docs");
+  await page.getByRole("button", { name: /Blank document/ }).click();
+  await saved(page);
+  await page.keyboard.press("ControlOrMeta+a");
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+
+  await openProduct(page, "Sheets");
+  await page.getByRole("button", { name: /Blank spreadsheet/ }).click();
+  await saved(page);
+  await page.keyboard.press("ControlOrMeta+a");
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+});

@@ -5,7 +5,7 @@ import { translateEntry } from "./translation-entry";
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease,
   IndentIncrease, Italic, Link, List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer,
-  RemoveFormatting, SlidersHorizontal, Underline, UnfoldVertical,
+  RemoveFormatting, SlidersHorizontal, Underline, UnfoldVertical, Upload,
 } from "@open-workspace/client-core/ui/icons";
 import { NamedStyleType, PresetListType, SectionType } from "@univerjs/core";
 import {
@@ -29,7 +29,7 @@ import { ShapeGallery } from "./ShapeGallery";
 import { TableGridPicker } from "./TableGridPicker";
 import { createWordCountDialog } from "./WordCountDialog";
 import {
-  accessibilityEntry, commandEntry, driveImageEntry, exportEntry, noExport, notificationSettingsEntry, commandRun,
+  accessibilityEntry, commandEntry, driveImageEntry, driveImageTool, exportEntry, noExport, notificationSettingsEntry, commandRun,
   fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, unavailable,
   undoRedo, watermarkMenu, zoomTool, type CommandRef,
 } from "./shared";
@@ -483,7 +483,12 @@ export function toolbar(session: DocSession): ToolEntry<Context>[] {
     "separator",
     { type: "button", id: "tool.link", label: "Insert link", icon: Link, shortcut: "Mod+K", run: run(commands.link) },
     { type: "button", id: "tool.comment", label: "Insert comment", icon: MessageSquarePlus, shortcut: "Mod+Alt+M", run: run(commands.comment) },
-    { type: "button", id: "tool.image", label: "Insert image", icon: ImagePlus, run: run(commands.image) },
+    { type: "menu", id: "tool.image", label: "Insert image", icon: ImagePlus, entries: [
+      { id: "tool.image.upload", label: "Upload from computer", icon: Upload,
+        blocked: ({ session: current }) => current.commands.has(commands.image) ? false : "plugin",
+        run: ({ session: current }) => current.commands.execute(commands.image) },
+      driveImageTool<DocSession>((current, part) => current.document.insertImage({ source: part, imageSourceType: current.api.Enum.ImageSourceType.UUID })),
+    ] },
     "separator",
     { type: "menu", id: "tool.align", label: "Align", icon: AlignLeft, iconFor: ({ format }) => alignIcons[format.align ?? "left"], arrow: true, layout: "row", entries: [
       { id: "tool.align.left", label: "Left", shortcut: "Mod+Shift+L", icon: AlignLeft, checked: ({ format }) => (format.align ?? "left") === "left", run: execute(AlignLeftCommand) },

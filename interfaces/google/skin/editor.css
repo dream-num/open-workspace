@@ -11,6 +11,8 @@
 .editor-shell { display: flex; flex-direction: column; height: var(--ow-frame-height, 100dvh); background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .editor-shell :focus-visible:not(input):not(textarea):not(select), .editor-shell :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .editor-shell:fullscreen { background: var(--ow-color-page); }
+.editor-header, .ow-menubar, .ow-toolbar-bar, .ow-menu, .ow-popup, .editor-draft, .editor-freshness, .editor-toast { user-select: none; }
+.editor-name > input, .ow-search input, .ow-step-value { user-select: text; }
 .editor-header { display: flex; align-items: flex-start; flex: 0 0 auto; min-height: var(--ow-control-height-60); padding-inline-end: 12px; }
 .editor-home { display: inline-grid; place-items: center; flex: 0 0 48px; width: 48px; height: var(--ow-control-height-48); margin-block: 7px 4px; margin-inline: 8px 0; border-radius: var(--ow-radius-circle); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .editor-home:hover, .editor-tool:hover, .editor-round:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
@@ -40,7 +42,12 @@
 .editor-round { display: inline-grid; place-items: center; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .editor-round:disabled { color: var(--ow-color-on-surface-disabled); }
 .editor-header .secondary { height: var(--ow-control-height-40); min-height: 0; padding: 0 16px; border-color: var(--ow-color-outline); color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.editor-header .secondary:hover { background: var(--ow-color-state-hover-variant); }
+.editor-header .secondary:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
+.editor-action-split { display: inline-flex; align-items: center; }
+.editor-header .editor-action-main { padding-inline: 16px 12px; border-start-end-radius: var(--ow-radius-0); border-end-end-radius: var(--ow-radius-0); }
+.editor-header .editor-action-caret { width: 32px; padding: 0; margin-inline-start: -1px; border-start-start-radius: var(--ow-radius-0); border-end-start-radius: var(--ow-radius-0); }
+.editor-header .editor-action-caret .editor-caret { fill: currentColor; }
+.editor-header .editor-action-caret[data-popup-open] { background: var(--ow-color-state-hover-variant); }
 .editor-share > .popover-trigger { gap: 8px; height: var(--ow-control-height-40); padding-block: 0; padding-inline: 20px 12px; border-radius: var(--ow-radius-20); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .editor-share > .popover-trigger:hover { background: color-mix(in srgb, var(--ow-color-on-secondary-container) 8%, var(--ow-color-secondary-container)); box-shadow: var(--ow-elevation-control); }
 .editor-share > .popover-trigger .editor-caret { margin-inline-start: 2px; fill: currentColor; }
@@ -149,7 +156,8 @@
 .ow-color-bar { position: absolute; inset-block-end: 3px; width: 16px; height: 3px; border-radius: var(--ow-radius-2); pointer-events: none; }
 /* A dropdown: the value at a fixed width where Google fixes it, then the triangle 5 px after it. */
 .ow-tool-select { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; height: var(--ow-control-height-30); margin: 0 1px; padding-block: 0; padding-inline: 11px 13px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); background: transparent; border: 0; border-radius: var(--ow-radius-4); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.ow-tool-select:hover, .ow-tool-select[data-popup-open] { background: var(--ow-color-state-hover-variant); }
+.ow-tool-select:hover:not(:disabled):not([data-disabled]), .ow-tool-select[data-popup-open] { background: var(--ow-color-state-hover-variant); }
+.ow-tool-select:disabled, .ow-tool-select[data-disabled] { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .ow-tool-value { text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ow-tool-arrow { display: grid; place-items: center; flex: 0 0 13px; }
 /* The font size: a 24 px button on each side of a 34 px field, 3 px apart. */

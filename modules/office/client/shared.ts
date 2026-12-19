@@ -1,6 +1,6 @@
 import { createElement, type ComponentType } from "react";
 import { DriveImage } from "./DriveImage";
-import { Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
+import { DriveAdd, Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
 import { localeNames, locales, nounParams, translate, translateText } from "@open-workspace/client-core/i18n";
 import { appById, describe, kindById } from "@open-workspace/client-core/apps";
 import { can, type Kind } from "@open-workspace/client-core/model";
@@ -9,7 +9,7 @@ import { sharingHere } from "@open-workspace/client-core/storage";
 import { focusSecretaryComposer } from "@open-workspace/client-core/surface";
 import { isFileOffline, toggleFileOffline } from "@open-workspace/client-core/home/offline";
 import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "@open-workspace/client-core/ui/menu";
-import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
+import type { ToolEntry, ToolMenuAction } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext, EditorSession } from "./session";
 
 // Menu and toolbar pieces every product shares. Product modules compose them with their own entries.
@@ -59,6 +59,14 @@ export function commandRun<S extends EditorSession>(session: S, command: Command
 export function driveImageEntry<S extends EditorSession>(insert: (session: S, part: string) => Promise<unknown>): MenuAction<Context<S>> {
   return {
     id: "insert.image.drive", label: "Image from Drive", blocked: ({ server }) => server ? false : "offline",
+    run: ({ app, session }) => app.openDialog((props) => createElement(DriveImage, { ...props, insert: (part) => insert(session, part) })),
+  };
+}
+
+/** Toolbar Image menu item matching `insert.image.drive`. */
+export function driveImageTool<S extends EditorSession>(insert: (session: S, part: string) => Promise<unknown>): ToolMenuAction<Context<S>> {
+  return {
+    id: "tool.image.drive", label: "Image from Drive", icon: DriveAdd, blocked: ({ server }) => server ? false : "offline",
     run: ({ app, session }) => app.openDialog((props) => createElement(DriveImage, { ...props, insert: (part) => insert(session, part) })),
   };
 }

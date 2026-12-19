@@ -6,7 +6,7 @@ import { SmartDoc } from "./glyphs";
 import { officeKinds, type OfficeKind } from "./kinds";
 import { watchAgentToken } from "./agent-page";
 import { officeResourceLinks, watchOfficeLinkRoutes } from "./link-target";
-import { templates } from "./templates";
+import { officeStarters } from "./templates";
 import { Thumbnail } from "./Thumbnail";
 import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
 import sprite from "./product-marks.svg?no-inline";
@@ -74,7 +74,7 @@ export const office: AppManifest[] = officeKinds.map((id) => {
       // The registry imports the SDK: it loads when a file opens, not with the manifest.
       ...kind, id, editor: async () => (await import("./registry")).load(id), Miniature: Thumbnail,
       revisions: id === "pdf" ? undefined : async () => (await import("./file-revisions")).fileRevisions(id),
-      templates: templates.filter((template) => template.kind === id),
+      templates: officeStarters.filter((template) => template.kind === id),
     }],
   };
 });

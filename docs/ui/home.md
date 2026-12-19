@@ -21,8 +21,8 @@ The list layout and the dialogs were not measured; they use the type sizes, colo
 | --- | --- | --- |
 | Main menu button | Opens the drawer | A click outside it or Esc closes it. The desktop backdrop dims the page and its notifications by 8% in Google and 45% in Slack |
 | Search | Filters this product's files by name | While typing, the template strip hides and the heading becomes "Search results". `/` or Cmd/Ctrl+K focuses the field |
-| Start a new document | A blank file and templates | Docs has 7 entries, Sheets and Slides 6 each, as many as Google's first row. Smart Docs has 4. Base, Board and PDF have the blank file only |
-| Template gallery | Shows or hides all templates | Google opens a gallery by category. There are few templates here, so they unfold in place |
+| Start a new document | A blank file and templates | Each product shows a blank start and 20 built-in templates in a single scrolling row above recent files. Administrators can hide individual entries |
+| Template gallery | Shows or hides all templates | The gallery expands in place with search and previews. Shared entries can also be filtered by audience and category |
 | ⋮ › Hide all templates | Hides the template strip | A New button then appears at the bottom right, and Settings brings the strip back, as at Google |
 | Owned by anyone / by me / not by me | Owner filter | Every file belongs to the person looking at it, so "Not owned by me" is empty and says why. It becomes a real filter with sharing |
 | List view / Grid view | Switches the layout | The list is grouped into today, yesterday, previous 7 days, previous 30 days and earlier. The choice is kept in the browser and shared with Drive |
@@ -45,7 +45,7 @@ Thumbnails of templates and files are drawn by [Thumbnail](../../modules/office/
 
 Where the workspace server can draw covers, a file that has been saved shows its real first page, and the sketch is used only until the cover arrives. See [covers.md](covers.md).
 
-On file cards the sketch is drawn in the proportions of a real cover: a sheet as a grid 640px wide (24px rows, 11pt type), a document as a page 794px wide (11pt body, 28pt title), a slide as a 16:9 picture. A file without a cover therefore looks consistent next to one that has it. The template strip keeps its enlarged drawing.
+On file cards the sketch is drawn in the proportions of a real cover: a sheet as a grid 640px wide (24px rows, 11pt type), a document as a page 794px wide (11pt body, 28pt title), a slide as a 16:9 picture. A file without a cover therefore looks consistent next to one that has it. The template strip uses captured previews of the built-in designs.
 
 ## On a phone
 

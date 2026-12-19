@@ -53,7 +53,7 @@ const SITE_PAGE_TYPE = ["sites", "page"].join(".");
 
 registerMessages("sites", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
-/** The colors of each template's small picture: its banner and its page. */
+/** Fallback colors for existing sites created from the original templates. */
 const looks: Record<string, [string, string]> = {
   event: ["#c5221f", "#ffffff"], club: ["#0b8043", "#ffffff"], project: ["#1a73e8", "#ffffff"], team: ["#e37400", "#fffbf5"], "help-center": ["#7b1fa2", "#faf5ff"],
 };
@@ -91,14 +91,7 @@ export const sites: AppManifest = {
   kinds: [{
     id: SITE_KIND, label: "Site", plural: "Sites", title: "Untitled site", color: "#5069ca", icon: SitesMark, frame: "sheet",
     View: lazy(() => import("./Editor")), Miniature: SiteMiniature, SavedCover: lazy(() => import("./SiteCover")),
-    templates: [
-      ...siteStarters,
-      { id: "event", name: "Event", subtitle: "Personal" },
-      { id: "club", name: "Club", subtitle: "Personal" },
-      { id: "project", name: "Project", subtitle: "Work" },
-      { id: "team", name: "Team", subtitle: "Work" },
-      { id: "help-center", name: "Help center", subtitle: "Work" },
-    ],
+    templates: siteStarters,
   }],
   resourceLinks: [
     {

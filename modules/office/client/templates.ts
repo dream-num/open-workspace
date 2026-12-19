@@ -166,8 +166,9 @@ export const officeStarters: Template[] = [
   { id: "seasons", kind: "pdf", name: "Year planner", subtitle: "Four quarters on one landscape page", style: "violet" },
 ];
 
-export const templates: Template[] = [
-  ...officeStarters,
+// Sample files and unopened documents can still depend on these IDs for their first snapshot.
+// Only officeStarters are offered for new files in product homes and Admin.
+const legacyTemplates: Template[] = [
   { id: "brief", kind: "doc", name: "Project brief", subtitle: "Plan the work", style: "fern",
     lines: ["Project brief", "Purpose", "What are we trying to accomplish, and for whom?", "Scope", "List deliverables, owners, and milestones.", "Success criteria", "Decide how the team will measure progress."] },
   { id: "notes", kind: "doc", name: "Meeting notes", subtitle: "Capture decisions", style: "clay",
@@ -208,7 +209,8 @@ export const templates: Template[] = [
     slides: [{ title: "Photo album", subtitle: "A year in pictures" }, { title: "Highlights", subtitle: "Add a photo and a caption to each slide" }] },
 ];
 
-export const templateById = (id?: string) => templates.find((template) => template.id === id);
+export const templateById = (id?: string) =>
+  officeStarters.find(template => template.id === id) ?? legacyTemplates.find(template => template.id === id);
 
 /** A cell that reads the same in every language: empty, a number, a time, or a formula that names no text. */
 const sameEverywhere = (cell: string | number) => typeof cell === "number" || /^[\d:.,]*$/.test(cell) || (cell.startsWith("=") && !cell.includes('"'));

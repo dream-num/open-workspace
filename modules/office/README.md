@@ -112,7 +112,7 @@ In a live native editor the header identifies the other people currently connect
 
 ## Built-in Office templates
 
-The [template library](../../docs/design/template-library.md) adds 20 workbooks to the existing small examples. [The starter registry](client/sheet-starters.ts) builds the initial worksheet on first creation only. A formula pass precedes chart creation so both calculated and entered series are present. Every conditional format and chart references the new workbook. Opening an existing file uses its saved snapshot.
+The [template library](../../docs/design/template-library.md) offers 20 workbooks. Only the curated entries appear on the product homes and in Admin. Older IDs remain readable for sample files and files that still need their initial content. [The starter registry](client/sheet-starters.ts) builds the initial worksheet on first creation only. A formula pass precedes chart creation so both calculated and entered series are present. Every conditional format and chart references the new workbook. Opening an existing file uses its saved snapshot.
 
 [Browser checks](../../tests/sheet-starters.spec.ts) change the inputs, inspect exported snapshots and reopen the sales workbook. [Docs and Smart Docs](client/doc-starters.ts), [Slides](client/slide-starters.ts), [Smart Tables](client/base-starters.ts), [Whiteboard](client/board-starters.ts) and [PDF](client/pdf-starters.ts) each add another 20 entries. They create native editor data. PDF text, pictures and decorative paths are separate objects.
 

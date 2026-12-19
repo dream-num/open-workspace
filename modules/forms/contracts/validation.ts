@@ -59,6 +59,14 @@ export function validateFormStructure(form: {
   if (artwork != null && !templateById(artwork)) {
     issues.push({ field: "theme.headerArtwork", message: messages?.invalidImage ?? "Unknown form artwork." });
   }
+  const image = form.theme?.headerImageData;
+  if (image != null && !validImageData(image)) {
+    issues.push({ field: "theme.headerImageData", message: messages?.invalidImage ?? "Invalid header image." });
+  }
+  const position = form.theme?.headerPosition;
+  if (position != null && ![position.x, position.y].every(value => Number.isInteger(value) && value >= 0 && value <= 100)) {
+    issues.push({ field: "theme.headerPosition", message: messages?.invalidImage ?? "Invalid header image position." });
+  }
   if (form.theme?.header) checkCopy(form.theme.header);
   for (const style of Object.values(form.theme?.typography ?? {})) {
     if (!style || (style.size !== undefined && !textSizes.some((size) => size === style.size)) ||

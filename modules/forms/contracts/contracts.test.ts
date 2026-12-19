@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { coverOf } from "./cover.ts";
 import {
   assertSafeRegex,
   baseFieldTypeForQuestion,
@@ -8,8 +9,10 @@ import {
   evaluateFormPath,
   evaluateSignInRequirement,
   formatAnswerForSheet,
+  formTemplates,
   gradeQuizResponse,
   isSafeHttpUrl,
+  localizeStarter,
   neutralizeSpreadsheetFormula,
   parsePrefillQuery,
   questionTypesForField,
@@ -20,6 +23,35 @@ import {
   type FormDefinition,
   type FormQuestion,
 } from "./index.ts";
+
+test("covers keep localized questions and visible choices, excluding quiz keys and remote URLs", () => {
+  const starter = (id: string, locale: string) => {
+    const template = localizeStarter(formTemplates.find(t => t.id === id)!, locale);
+    return { ...template, title: template.name };
+  };
+  const event = starter("event-registration", "en-US");
+  const cover = coverOf({ ...event, sections: [...event.sections].reverse(), questions: [...event.questions].reverse() });
+  assert.deepEqual(cover.questions.map(q => q.title), ["Full name", "Email address"]);
+  assert.equal(cover.headerArtwork, event.id);
+  const cake = starter("cake-order", "zh-CN");
+  const [question] = coverOf(cake).questions;
+  assert.equal(question.title, "预计几人分享？");
+  assert.deepEqual(question.options, ["2 至 4 人"]);
+  const quiz = starter("knowledge-quiz", "en-US");
+  const remote = coverOf({ ...quiz, theme: { ...quiz.theme, headerImageUrl: "https://example.org/photo" } });
+  assert.deepEqual(Object.keys(remote).sort(), ["accentColor", "backgroundColor", "questions", "title"]);
+  assert.ok(remote.questions.every(q => !("quiz" in q)));
+  for (const headerImageData of ["data:text/html;base64,AA==", "data:image/png;base64," + "a".repeat(512 * 1024)]) {
+    assert.ok(validateFormStructure({ ...event, theme: { ...event.theme, headerImageData } }).some(i => i.field === "theme.headerImageData"));
+  }
+  const custom = { ...event.theme, headerImageData: "data:image/png;base64,AAAA", headerPosition: { x: 0, y: 100 } };
+  assert.deepEqual(coverOf({ ...event, theme: custom }).headerPosition, { x: 0, y: 100 });
+  assert.equal(coverOf({ ...event, theme: { ...custom, headerImageData: null } }).headerPosition, undefined);
+  for (const x of [-1, 4.5, 101]) {
+    const theme = { ...custom, headerPosition: { x, y: 50 } };
+    assert.ok(validateFormStructure({ ...event, theme }).some(i => i.field === "theme.headerPosition"));
+  }
+});
 
 test("existing fields offer only question types that preserve the original column", () => {
   const types = ["text", "number", "currency", "rating", "date", "phone", "email", "singleSelect", "multiSelect"];

@@ -277,7 +277,7 @@ function TaskEditor({ item, people, me, busy, cancel, save }: {
       </label>
       {people && <label><span>{t("chat.tasks.assignee")}</span>
         <SelectControl aria-label={t("chat.tasks.assign")} value={to} onChange={event => setTo(event.target.value)} disabled={busy}>
-          <option value={me}>{t("chat.tasks.mine")}</option>
+          <option value={me}>{t("chat.you")}</option>
           {people.filter(person => person.id !== me && !person.external).map(person =>
             <option key={person.id} value={person.id}>{person.name}</option>)}
         </SelectControl>

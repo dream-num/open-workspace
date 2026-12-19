@@ -69,6 +69,9 @@ test("a member given an admin role finds the pages the role reaches, and no othe
         await expect(page.locator(".ad-main h1").first()).toBeVisible();
         await page.waitForTimeout(400);
         await expect(page.locator(".ad-main [role=alert]")).toHaveCount(0);
+        if (role === "services" && href === "#/admin/p/copilot.agents") {
+          await expect(page.getByRole("heading", { name: "Organization agents" })).toHaveCount(0);
+        }
       });
 
       await visit(page, `#/admin/p/${not[0]}`);

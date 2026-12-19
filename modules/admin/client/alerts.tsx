@@ -183,7 +183,7 @@ export default function AlertCenter() {
 
     {alerts && (alerts.length === 0 ? <p className="ad-message">{t("admin.alerts.none")}</p> : (
       <div className="al-scroll">
-        <table className="ad-table" aria-label={t("admin.alerts.title")}>
+        <table className="ad-table ad-records" aria-label={t("admin.alerts.title")}>
           <thead>
             <tr>
               <th>{t("admin.alerts.severity")}</th>
@@ -197,15 +197,15 @@ export default function AlertCenter() {
           <tbody>
             {alerts.map((alert) => (
               <tr key={alert.id}>
-                <td><span className={`al-severity ${alert.severity}`}>{t(`admin.alerts.severity.${alert.severity}`)}</span></td>
-                <td>
+                <td className="ad-record-status"><span className={`al-severity ${alert.severity}`}>{t(`admin.alerts.severity.${alert.severity}`)}</span></td>
+                <td className="ad-record-title">
                   <div className="al-title">{alert.title}</div>
                   <p className="al-summary">{alert.summary}</p>
                   {alert.assignee && <p className="ad-hint">{t("admin.alerts.assignedTo", { assignee: alert.assignee })}</p>}
                 </td>
-                <td><span className={statusClass(alert.status)}>{t(`admin.alerts.status.${alert.status}`)}</span></td>
-                <td>{alert.eventCount}</td>
-                <td>{formatDateTime(alert.lastSeenAt)}</td>
+                <td data-label={t("admin.alerts.status")}><span className={statusClass(alert.status)}>{t(`admin.alerts.status.${alert.status}`)}</span></td>
+                <td data-label={t("admin.alerts.events")}>{alert.eventCount}</td>
+                <td data-label={t("admin.alerts.lastSeen")}>{formatDateTime(alert.lastSeenAt)}</td>
                 <td>
                   <div className="al-row-actions">
                     <button type="button" className="ad-button" onClick={() => openTriage(alert)}>{t("admin.alerts.triage")}</button>

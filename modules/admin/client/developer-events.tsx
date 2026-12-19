@@ -20,7 +20,7 @@ export function DeveloperEvents() {
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {!events && !failure && <p role="status">{t("admin.loading")}</p>}
     {events && (events.length ? <div className="ad-developer-scroll">
-      <table className="ad-table ad-developer-catalog" aria-label={t("admin.developer.events")}>
+      <table className="ad-table ad-records ad-developer-catalog" aria-label={t("admin.developer.events")}>
         <thead><tr><th>{t("admin.developer.eventType")}</th><th>{t("admin.developer.availability")}</th></tr></thead>
         <tbody>{events.map(event => <tr key={event.type}>
           <td><details open={opened === event.type}><summary onClick={click => { click.preventDefault(); setOpened(current => current === event.type ? undefined : event.type); }}><code>{event.type}</code></summary>

@@ -231,7 +231,7 @@ export default function AdminCalendarProviders() {
       <section className="cal-admin-card" aria-label={t("calendar.coex.admin.abilitiesHeading")}>
         <h2>{t("calendar.coex.admin.abilitiesHeading")}</h2>
         <div className="cal-coex-table-wrap">
-          <table className="cal-coex-table">
+          <table className="cal-coex-table ad-records">
             <thead>
               <tr>
                 <th>{t("calendar.coex.admin.providerKind")}</th>
@@ -241,12 +241,12 @@ export default function AdminCalendarProviders() {
             <tbody>
               {providers.map((entry) => (
                 <tr key={entry.kind}>
-                  <td>
+                  <td className="ad-record-title">
                     <strong>{providerLabel(entry.kind)}</strong>
                     {entry.builtIn && <span className="cal-coex-chip">{t("calendar.coex.admin.builtIn")}</span>}
                   </td>
                   {abilityKeys.map((key) => (
-                    <td key={key} className={entry.abilities[key] ? "supported" : "unsupported"}>
+                    <td key={key} data-label={t(`calendar.coex.ability.${key}`)} className={entry.abilities[key] ? "supported" : "unsupported"}>
                       {entry.abilities[key]
                         ? <span aria-label={t("calendar.coex.supported")}><Check size={16} aria-hidden/></span>
                         : <span className="cal-muted" aria-label={t("calendar.coex.notSupported")}>—</span>}

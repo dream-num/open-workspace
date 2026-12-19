@@ -402,7 +402,7 @@ export default function LearningDataTab({ canManageLearning = true }: { canManag
         </div>
       ))}
       {stats?.byDepartment && stats.byDepartment.length > 0 && (
-        <table className="ad-table md-table">
+        <table className="ad-table ad-records md-table">
           <thead><tr>
             <th>{t("models.learning.department")}</th>
             <th>{t("models.learning.totalCaptures")}</th>
@@ -411,15 +411,15 @@ export default function LearningDataTab({ canManageLearning = true }: { canManag
             <th>{t("models.learning.discardRate")}</th>
           </tr></thead>
           <tbody>{stats.byDepartment.map((dept) => <tr key={dept.departmentId} data-dept-suppressed={dept.suppressed ? "true" : "false"}>
-            <td>{dept.suppressed ? dept.departmentName : t("models.learning.cohortPeople", { name: dept.departmentName, count: dept.headcount })}</td>
+            <td className="ad-record-title">{dept.suppressed ? dept.departmentName : t("models.learning.cohortPeople", { name: dept.departmentName, count: dept.headcount })}</td>
             {dept.suppressed ? (
               <td colSpan={4}>{t("models.learning.fewerThanPeople", { count: dept.minimumGroupSize })}</td>
             ) : (
               <>
-                <td>{dept.totalCaptures ?? 0}</td>
-                <td>{formatPct(dept.acceptanceRate)}</td>
-                <td>{formatPct(dept.editRate)}</td>
-                <td>{formatPct(dept.rejectionRate)}</td>
+                <td data-label={t("models.learning.totalCaptures")}>{dept.totalCaptures ?? 0}</td>
+                <td data-label={t("models.learning.confirmRate")}>{formatPct(dept.acceptanceRate)}</td>
+                <td data-label={t("models.learning.editRate")}>{formatPct(dept.editRate)}</td>
+                <td data-label={t("models.learning.discardRate")}>{formatPct(dept.rejectionRate)}</td>
               </>
             )}
           </tr>)}</tbody>

@@ -125,18 +125,18 @@ export default function Notices() {
       <h2 id="nt-sent">{t("admin.notices.list")}</h2>
       {!notices && <p className="ad-message" role="status">{t("admin.loading")}</p>}
       {notices && !notices.length && <p className="ad-message">{t("admin.notices.none")}</p>}
-      {notices && notices.length > 0 && <table className="ad-table" aria-labelledby="nt-sent">
+      {notices && notices.length > 0 && <table className="ad-table ad-records" aria-labelledby="nt-sent">
         <thead><tr>
           <th>{t("admin.notices.subject")}</th><th>{t("admin.notices.to")}</th><th>{t("admin.notices.where")}</th>
           <th>{t("admin.notices.by")}</th><th>{t("admin.notices.when")}</th><th>{t("admin.notices.state")}</th>
         </tr></thead>
         <tbody>{notices.map((notice) => <tr key={notice.id}>
-          <td>{notice.title}{notice.urgency === "high" && <p className="ad-hint">{t("admin.notices.urgent")}</p>}</td>
-          <td>{audience(notice)}</td>
-          <td>{notice.channels.map((channel) => t(`admin.notices.channel.${channel}`)).join(", ")}</td>
-          <td>{notice.author.name}</td>
-          <td>{when(notice.createdAt)}</td>
-          <td>
+          <td className="ad-record-title">{notice.title}{notice.urgency === "high" && <p className="ad-hint">{t("admin.notices.urgent")}</p>}</td>
+          <td data-label={t("admin.notices.to")}>{audience(notice)}</td>
+          <td data-label={t("admin.notices.where")}>{notice.channels.map((channel) => t(`admin.notices.channel.${channel}`)).join(", ")}</td>
+          <td data-label={t("admin.notices.by")}>{notice.author.name}</td>
+          <td data-label={t("admin.notices.when")}>{when(notice.createdAt)}</td>
+          <td className="ad-record-status">
             <span className={`ad-status${notice.state === "sent" ? "" : notice.state === "failed" ? " refused" : " task-running"}`}>
               {notice.state === "sent" ? t("admin.notices.state.sent", { count: notice.recipients ?? 0 }) : t(`admin.notices.state.${notice.state}`)}
             </span>

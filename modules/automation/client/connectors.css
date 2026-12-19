@@ -100,6 +100,12 @@ a > .cn-provider-mark, h2 > .cn-provider-mark { margin-inline-end: .5rem; }
 .cn-status[data-state="off"]::before { background: var(--ow-color-on-surface-muted); }
 .cn-status:is([data-state="waiting"], [data-state="changedCard"], [data-state="failing"])::before { background: var(--ow-color-error); }
 .cn-menu-trigger { display: inline-flex; align-items: center; gap: 8px; background: transparent; color: var(--ow-color-primary); border: 0; font: inherit; cursor: pointer; padding: 8px; border-radius: 20px; }
+@container admin-content (max-width: 760px) {
+  .cn-catalog-table { border-radius: var(--ow-radius-12); }
+  .cn-catalog-table td { height: auto; }
+  .cn-catalog-table .cn-address { display: inline; white-space: normal; }
+  .cn-filter, .cn-menu-trigger { min-height: 44px; }
+}
 .cn-menu-trigger:hover, .cn-menu-trigger[data-popup-open] { background: var(--ow-color-surface-container); }
 .cn-menu-layer { z-index: 100; }
 .cn-menu { background: var(--ow-color-surface); color: var(--ow-color-on-surface); border-radius: var(--ow-radius-8); padding: 8px 0; min-width: 160px; box-shadow: var(--ow-elevation-menu); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
@@ -113,7 +119,6 @@ a > .cn-provider-mark, h2 > .cn-provider-mark { margin-inline-end: .5rem; }
 .cn-mcp-settings .fl-conn-check { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
 @media (max-width: 800px) {
   .cn-heading { flex-wrap: wrap; }
-  .cn-catalog-table { min-width: 780px; }
 }
 
 .cn-details { width: 100%; overflow-wrap: anywhere; }

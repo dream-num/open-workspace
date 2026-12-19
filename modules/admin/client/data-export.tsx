@@ -137,7 +137,7 @@ export default function DataExport() {
       {!exports && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
       {exports && exports.length === 0 && <p className="ad-message">{t("admin.dataExport.none")}</p>}
       {exports && exports.length > 0 && <div className="de-scroll">
-        <table className="ad-table" aria-label={t("admin.dataExport.history")}>
+        <table className="ad-table ad-records" aria-label={t("admin.dataExport.history")}>
           <thead>
             <tr>
               <th>{t("admin.dataExport.created")}</th>
@@ -150,21 +150,21 @@ export default function DataExport() {
           </thead>
           <tbody>
             {exports.map((job) => <tr key={job.id}>
-              <td>
+              <td className="ad-record-title">
                 <div>{formatDate(job.createdAt)}</div>
                 <div className="ad-hint">{job.requestedBy.name} · {t(job.scope === "personal" ? "admin.audit.takeoutScope.personal" : "admin.audit.takeoutScope.organization")}</div>
               </td>
-              <td>{job.apps.map((appId) => sourceNames.get(appId) ?? appId).join(", ")}</td>
-              <td>
+              <td data-label={t("admin.dataExport.apps")}>{job.apps.map((appId) => sourceNames.get(appId) ?? appId).join(", ")}</td>
+              <td className="ad-record-status">
                 <span className={statusClass(job.status)}>{t(`admin.dataExport.status.${job.status}`)}</span>
                 {job.error && <div className="ad-hint">{job.error}</div>}
               </td>
-              <td>
+              <td data-label={t("admin.dataExport.archive")}>
                 {job.status === "ready" || job.fileCount !== undefined
                   ? t("admin.dataExport.archiveSummary", { files: job.fileCount ?? 0, size: formatBytes(job.archiveSize) })
                   : "—"}
               </td>
-              <td>{formatDate(job.expiresAt)}</td>
+              <td data-label={t("admin.dataExport.expires")}>{formatDate(job.expiresAt)}</td>
               <td>
                 <div className="de-row-actions">
                   {job.status === "ready" && job.downloadUrl && (

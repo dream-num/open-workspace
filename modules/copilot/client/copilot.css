@@ -646,13 +646,14 @@
   .cp-policy-table th, .cp-policy-table td { padding: 10px 8px; }
   .cp-policy-table td.cp-policy-val select.ad-input { min-width: 150px; max-width: 210px; font-size: var(--ow-font-size-13); }
 }
-@media (max-width: 640px) {
+@container admin-content (max-width: 760px) {
   .cp-policy-table, .cp-policy-table tbody { display: block; width: 100%; }
   .cp-policy-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .cp-policy-table tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 12px; border-bottom: 1px solid var(--ow-color-divider-subtle); }
   .cp-policy-table tbody tr:last-child { border-bottom: 0; }
   .cp-policy-table tbody td { display: block; padding: 0; border: 0; }
-  .cp-policy-table tbody td.cp-policy-rule { flex: 1 1 100%; }
+  .cp-policy-table tbody td.cp-policy-rule { flex: 1 1 100%; min-width: 0; }
+  .cp-policy-rule code { overflow-wrap: anywhere; }
   .cp-policy-table tbody td.cp-policy-val { flex: 1 1 180px; min-width: 0; }
   .cp-policy-table tbody td.cp-policy-val select.ad-input { width: 100%; min-width: 0; max-width: 100%; }
   .cp-policy-table tbody td.cp-policy-lock { flex: none; text-align: start; }

@@ -212,7 +212,7 @@ export default function OrganizationReports() {
       <section className="ad-section">
         <h2>{t("admin.reports.dailyHeading")}</h2>
         <div className="rp-scroll">
-          <table className="ad-table" aria-label={t("admin.reports.dailyHeading")}>
+          <table className="ad-table ad-records" aria-label={t("admin.reports.dailyHeading")}>
             <thead>
               <tr>
                 <th>{t("admin.reports.col.date")}</th>
@@ -230,19 +230,19 @@ export default function OrganizationReports() {
                 const width = Math.round((bucket.totalEvents / maxDayEvents) * 100);
                 return (
                   <tr key={bucket.date}>
-                    <td><code className="ad-code">{bucket.date}</code></td>
+                    <td className="ad-record-title"><code className="ad-code">{bucket.date}</code></td>
                     <td className="rp-bar-cell">
                       <div className="rp-bar-wrap">
                         <div className="rp-bar-track"><div className="rp-bar-fill" style={{ width: `${width}%` }} /></div>
                         <span className="rp-pct">{bucket.totalEvents}</span>
                       </div>
                     </td>
-                    <td>{bucket.activeUsers}</td>
-                    <td>{bucket.filesCreated}</td>
-                    <td>{bucket.filesDownloaded}</td>
-                    <td>{bucket.signIns}</td>
-                    <td>{bucket.failedSignIns}</td>
-                    <td>{bucket.adminActions}</td>
+                    <td data-label={t("admin.reports.metric.activeUsers")}>{bucket.activeUsers}</td>
+                    <td data-label={t("admin.reports.metric.filesCreated")}>{bucket.filesCreated}</td>
+                    <td data-label={t("admin.reports.metric.filesDownloaded")}>{bucket.filesDownloaded}</td>
+                    <td data-label={t("admin.reports.metric.signIns")}>{bucket.signIns}</td>
+                    <td data-label={t("admin.reports.metric.failedSignIns")}>{bucket.failedSignIns}</td>
+                    <td data-label={t("admin.reports.metric.adminActions")}>{bucket.adminActions}</td>
                   </tr>
                 );
               })}
@@ -259,7 +259,7 @@ export default function OrganizationReports() {
         ) : <>
         <p className="ad-hint">{t("admin.reports.appsSummary", { active: apps.activeMembers ?? 0, total: apps.totalMembers })}</p>
         <div className="rp-scroll">
-          <table className="ad-table" aria-label={t("admin.reports.tab.apps")}>
+          <table className="ad-table ad-records" aria-label={t("admin.reports.tab.apps")}>
             <thead>
               <tr>
                 <th>{t("admin.reports.col.app")}</th>
@@ -276,17 +276,17 @@ export default function OrganizationReports() {
                 const pct = Math.round(row.adoptionRate * 100);
                 return (
                   <tr key={row.app}>
-                    <td>{t(`admin.reports.app.${row.app}`)}</td>
-                    <td>{row.activeUsers}</td>
+                    <td className="ad-record-title">{t(`admin.reports.app.${row.app}`)}</td>
+                    <td data-label={t("admin.reports.metric.activeUsers")}>{row.activeUsers}</td>
                     <td className="rp-bar-cell">
                       <div className="rp-bar-wrap">
                         <div className="rp-bar-track"><div className="rp-bar-fill" style={{ width: `${pct}%` }} /></div>
                         <span className="rp-pct">{pct}%</span>
                       </div>
                     </td>
-                    <td>{row.totalActions}</td>
-                    <td>{row.refusedActions}</td>
-                    <td>{formatDateTime(row.lastActivityAt)}</td>
+                    <td data-label={t("admin.reports.col.actions")}>{row.totalActions}</td>
+                    <td data-label={t("admin.reports.col.refused")}>{row.refusedActions}</td>
+                    <td data-label={t("admin.reports.col.lastActivity")}>{formatDateTime(row.lastActivityAt)}</td>
                     <td><a className="rp-link" href={auditHref({ kind: APP_KIND_PREFIX[row.app] })}>{t("admin.reports.investigate")}</a></td>
                   </tr>
                 );
@@ -302,7 +302,7 @@ export default function OrganizationReports() {
       <section className="ad-section">
         {activity.rows.length === 0 ? <p className="ad-message">{t("admin.reports.activityNone")}</p> : (
           <div className="rp-scroll">
-            <table className="ad-table" aria-label={t("admin.reports.tab.activity")}>
+            <table className="ad-table ad-records" aria-label={t("admin.reports.tab.activity")}>
               <thead>
                 <tr>
                   <th>{t("admin.reports.col.actor")}</th>
@@ -318,20 +318,20 @@ export default function OrganizationReports() {
               <tbody>
                 {activity.rows.map((row) => (
                   <tr key={row.actorId}>
-                    <td>
+                    <td className="ad-record-title">
                       <div>{row.actorName}</div>
                       <code className="ad-code">{row.actorId}</code>
                     </td>
-                    <td><span className="rp-chip">{row.role}</span></td>
-                    <td>{row.totalActions}</td>
-                    <td>{row.refusedActions}</td>
-                    <td>{row.adminActions}</td>
-                    <td>
+                    <td className="ad-record-status"><span className="rp-chip">{row.role}</span></td>
+                    <td data-label={t("admin.reports.col.actions")}>{row.totalActions}</td>
+                    <td data-label={t("admin.reports.col.refused")}>{row.refusedActions}</td>
+                    <td data-label={t("admin.reports.metric.adminActions")}>{row.adminActions}</td>
+                    <td data-label={t("admin.reports.col.appsUsed")}>
                       <div className="rp-chips">
                         {row.appsUsed.map((app) => <span key={app} className="rp-chip">{t(`admin.reports.app.${app}`)}</span>)}
                       </div>
                     </td>
-                    <td>{formatDateTime(row.lastActiveAt)}</td>
+                    <td data-label={t("admin.reports.col.lastActivity")}>{formatDateTime(row.lastActiveAt)}</td>
                     <td><a className="rp-link" href={auditHref({ actor: row.actorId })}>{t("admin.reports.investigate")}</a></td>
                   </tr>
                 ))}

@@ -618,16 +618,16 @@ export function Tasks() {
       </table></div>
     </section>}
     {!tasks && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
-    {tasks && (tasks.length === 0 ? <p className="ad-message">{t("admin.tasks.none")}</p> : <div className="ad-scroll"><table className="ad-table" aria-label={t("admin.tasks.title")}>
+    {tasks && (tasks.length === 0 ? <p className="ad-message">{t("admin.tasks.none")}</p> : <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("admin.tasks.title")}>
       <thead><tr><th>{t("admin.tasks.what")}</th><th>{t("admin.tasks.state")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.tasks.asked")}</th><th>{t("admin.tasks.attempts")}</th><th><span className="ad-hidden">{t("admin.tasks.actions")}</span></th></tr></thead>
       <tbody>{tasks.map((task) => <tr key={task.id}>
-        <td><code className="ad-code">{task.kind}</code>{task.error && <div className="ad-hint">{task.error.message}</div>}</td>
-        <td><span className={`ad-status task-${task.state}`}>{t(`admin.task.state.${task.state}`)}</span>
+        <td className="ad-record-title"><code className="ad-code">{task.kind}</code>{task.error && <div className="ad-hint">{task.error.message}</div>}</td>
+        <td className="ad-record-status"><span className={`ad-status task-${task.state}`}>{t(`admin.task.state.${task.state}`)}</span>
           {task.position !== undefined && <div className="ad-hint">{t("admin.tasks.position", { position: task.position + 1 })}</div>}
           {task.waitingFor && <div className="ad-hint">{task.waitingFor}</div>}</td>
-        <td>{task.actor.kind === "system" ? t("admin.audit.system") : task.actor.name}</td>
-        <td>{when(task.createdAt)}</td>
-        <td>{t("admin.tasks.attemptsOf", { attempts: task.attempts, most: task.maxAttempts })}</td>
+        <td data-label={t("admin.audit.who")}>{task.actor.kind === "system" ? t("admin.audit.system") : task.actor.name}</td>
+        <td data-label={t("admin.tasks.asked")}>{when(task.createdAt)}</td>
+        <td data-label={t("admin.tasks.attempts")}>{t("admin.tasks.attemptsOf", { attempts: task.attempts, most: task.maxAttempts })}</td>
         <td className="ad-row-actions">
           {!finished(task.state) && !task.cancelRequested && <button type="button" className="ad-button" onClick={() => act(task.id, "cancel")}>{t("admin.cancel")}</button>}
           {(task.state === "failed" || task.state === "cancelled") && <button type="button" className="ad-button" onClick={() => act(task.id, "retry")}>{t("admin.tasks.retry")}</button>}

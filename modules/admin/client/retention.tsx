@@ -165,7 +165,7 @@ export default function Retention() {
       {!rules && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
       {rules && rules.length === 0 && <p className="ad-message">{t("admin.retention.noRules")}</p>}
       {rules && rules.length > 0 && <div className="ret-scroll">
-        <table className="ad-table" aria-label={t("admin.retention.rulesHeading")}>
+        <table className="ad-table ad-records" aria-label={t("admin.retention.rulesHeading")}>
           <thead>
             <tr>
               <th>{t("admin.retention.col.name")}</th>
@@ -179,19 +179,19 @@ export default function Retention() {
           </thead>
           <tbody>
             {rules.map((rule) => <tr key={rule.id}>
-              <td>
+              <td className="ad-record-title">
                 <div>{rule.name}</div>
                 <div className="ret-meta"><code className="ad-code">{rule.id}</code></div>
               </td>
-              <td>{t(`admin.retention.app.${rule.app}`)}</td>
-              <td>{t(`admin.retention.action.${rule.action}`)}</td>
-              <td>
+              <td data-label={t("admin.retention.col.app")}>{t(`admin.retention.app.${rule.app}`)}</td>
+              <td data-label={t("admin.retention.col.action")}>{t(`admin.retention.action.${rule.action}`)}</td>
+              <td data-label={t("admin.retention.col.days")}>
                 {rule.action === "keep" && rule.retentionDays === 0
                   ? t("admin.retention.indefinite")
                   : t("admin.retention.daysValue", { days: rule.retentionDays })}
               </td>
-              <td>{rule.scope ? <code className="ad-code">{rule.scope}</code> : t("admin.retention.scopeAll")}</td>
-              <td>
+              <td data-label={t("admin.retention.col.scope")}>{rule.scope ? <code className="ad-code">{rule.scope}</code> : t("admin.retention.scopeAll")}</td>
+              <td className="ad-record-status">
                 <span className={rule.enabled ? "ad-status" : "ad-status not_loaded"}>
                   {rule.enabled ? t("admin.retention.enabled") : t("admin.retention.disabled")}
                 </span>
@@ -221,7 +221,7 @@ export default function Retention() {
       {!holds && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
       {holds && holds.length === 0 && <p className="ad-message">{t("admin.retention.noHolds")}</p>}
       {holds && holds.length > 0 && <div className="ret-scroll">
-        <table className="ad-table" aria-label={t("admin.retention.holdsHeading")}>
+        <table className="ad-table ad-records" aria-label={t("admin.retention.holdsHeading")}>
           <thead>
             <tr>
               <th>{t("admin.retention.col.name")}</th>
@@ -234,12 +234,12 @@ export default function Retention() {
           </thead>
           <tbody>
             {holds.map((hold) => <tr key={hold.id}>
-              <td>
+              <td className="ad-record-title">
                 <div>{hold.name}</div>
                 <div className="ret-meta">{formatDate(hold.createdAt)}</div>
               </td>
-              <td>{t(`admin.retention.app.${hold.app}`)}</td>
-              <td>
+              <td data-label={t("admin.retention.col.app")}>{t(`admin.retention.app.${hold.app}`)}</td>
+              <td data-label={t("admin.retention.col.targets")}>
                 {!hold.targetUsers?.length && !hold.targetResources?.length
                   ? t("admin.retention.targetsAll")
                   : <>
@@ -247,11 +247,11 @@ export default function Retention() {
                     {hold.targetResources?.length ? <div>{t("admin.retention.resourcesCount", { count: hold.targetResources.length })}</div> : null}
                   </>}
               </td>
-              <td>
+              <td data-label={t("admin.retention.col.reason")}>
                 <div>{hold.reason}</div>
                 {hold.releaseReason && <div className="ret-meta">{t("admin.retention.releasedWithReason", { reason: hold.releaseReason })}</div>}
               </td>
-              <td>
+              <td className="ad-record-status">
                 <span className={hold.state === "active" ? "ad-status refused" : "ad-status not_loaded"}>
                   {t(`admin.retention.holdState.${hold.state}`)}
                 </span>

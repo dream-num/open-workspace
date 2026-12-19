@@ -282,7 +282,7 @@ export default function AdminNotifications() {
 
       <h3 className="nt-admin-subhead">{t("notifications.admin.kindOverridesHeading")}</h3>
       <p className="ad-note">{t("notifications.admin.kindOverridesLead")}</p>
-      <div className="ad-scroll"><table className="ad-table" aria-label={t("notifications.admin.kindOverridesHeading")}>
+      <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("notifications.admin.kindOverridesHeading")}>
         <thead>
           <tr>
             <th>{t("notifications.admin.colKind")}</th>
@@ -297,9 +297,9 @@ export default function AdminNotifications() {
             const draft = overrides[kind.id] ?? { level: "", escalationMinutes: "" };
             const name = attentionKindName(t, kind.id, kind.description);
             return <tr key={kind.id}>
-              <td title={kind.id}>{name}</td>
-              <td>{kind.defaultLevel}</td>
-              <td>
+              <td className="ad-record-title" title={kind.id}>{name}</td>
+              <td data-label={t("notifications.admin.colDefaultLevel")}>{kind.defaultLevel}</td>
+              <td data-label={t("notifications.admin.colOverrideLevel")}>
                 <SelectControl
                   className="ad-input nt-admin-override-select"
                   aria-label={t("notifications.admin.overrideLevelFor", { kind: name })}
@@ -310,7 +310,7 @@ export default function AdminNotifications() {
                   {attentionLevels.map((lvl) => <option key={lvl} value={lvl}>{lvl}</option>)}
                 </SelectControl>
               </td>
-              <td>
+              <td data-label={t("notifications.admin.colOverrideEscalation")}>
                 <input
                   type="number"
                   className="ad-input nt-admin-override-num"
@@ -322,7 +322,7 @@ export default function AdminNotifications() {
                   onChange={(e) => setOverrides((prev) => ({ ...prev, [kind.id]: { ...draft, escalationMinutes: e.target.value } }))}
                 />
               </td>
-              <td>{kind.p0Criteria}</td>
+              <td data-label={t("notifications.admin.colP0Criteria")}>{kind.p0Criteria}</td>
             </tr>;
           })}
         </tbody>
@@ -344,7 +344,7 @@ export default function AdminNotifications() {
       </div>
       <p className="ad-note">{t("notifications.admin.capAlertsLead")}</p>
       {alerts.length === 0 ? <p className="ad-note">{t("notifications.admin.capAlertsEmpty")}</p> : (
-        <div className="ad-scroll"><table className="ad-table" aria-label={t("notifications.admin.capAlertsHeading")}>
+        <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("notifications.admin.capAlertsHeading")}>
           <thead>
             <tr>
               <th>{t("notifications.admin.colDay")}</th>
@@ -356,10 +356,10 @@ export default function AdminNotifications() {
           </thead>
           <tbody>
             {alerts.map((alert) => <tr key={alert.id}>
-              <td>{alert.day}</td>
-              <td>{alert.p0Count} / {alert.cap}</td>
-              <td>{alert.topKinds.join(", ") || "—"}</td>
-              <td>{alert.acknowledgedAt ? t("notifications.admin.ackedAt", { when: formatTime(alert.acknowledgedAt) }) : t("notifications.admin.unacknowledged")}</td>
+              <td className="ad-record-title">{alert.day}</td>
+              <td data-label={t("notifications.admin.colP0Count")}>{alert.p0Count} / {alert.cap}</td>
+              <td data-label={t("notifications.admin.colTopKinds")}>{alert.topKinds.join(", ") || "—"}</td>
+              <td data-label={t("notifications.admin.colStatus")}>{alert.acknowledgedAt ? t("notifications.admin.ackedAt", { when: formatTime(alert.acknowledgedAt) }) : t("notifications.admin.unacknowledged")}</td>
               <td>
                 {!alert.acknowledgedAt && <button type="button" className="ad-button" disabled={busy !== ""} onClick={() => void onAck(alert.id)}>
                   {t("notifications.admin.acknowledge")}
@@ -376,7 +376,7 @@ export default function AdminNotifications() {
       <h2 id="nt-admin-metrics">{t("notifications.admin.metricsHeading")}</h2>
       <p className="ad-note">{t("notifications.admin.metricsLead", { min: metrics?.minimumGroupSize ?? 10 })}</p>
       {!metrics || metrics.groups.length === 0 ? <p className="ad-note">{t("notifications.admin.metricsEmpty")}</p> : (
-        <div className="ad-scroll"><table className="ad-table" aria-label={t("notifications.admin.metricsHeading")}>
+        <div className="ad-scroll"><table className="ad-table ad-records" aria-label={t("notifications.admin.metricsHeading")}>
           <thead>
             <tr>
               <th>{t("notifications.admin.colDepartment")}</th>
@@ -393,16 +393,16 @@ export default function AdminNotifications() {
           </thead>
           <tbody>
             {metrics.groups.map((row, idx) => <tr key={`${row.departmentId ?? "org"}-${row.kind ?? "all"}-${idx}`}>
-              <td>{row.departmentName ?? t("notifications.admin.orgUnassigned")}</td>
-              <td><code>{row.kind ?? "—"}</code></td>
-              <td>{row.suppressed ? (row.suppressedReason ?? t("notifications.admin.suppressedCohort", { count: metrics.minimumGroupSize })) : row.headcount}</td>
-              <td>{row.suppressed || !row.metrics ? "—" : row.metrics.count}</td>
-              <td>{row.suppressed || !row.metrics ? "—" : formatDuration(row.metrics.avgTimeToDecisionMs)}</td>
-              <td>{row.suppressed || !row.metrics ? "—" : pct(row.metrics.decidedFromCardShare)}</td>
-              <td>{row.suppressed || !row.metrics ? "—" : pct(row.metrics.openedBeforeDecideShare)}</td>
-              <td>{row.suppressed || !row.metrics ? "—" : pct(row.metrics.ignoredSnoozedExpiredShare)}</td>
-              <td>{row.suppressed || !row.metrics ? "—" : row.metrics.p0PerPersonPerDay.toFixed(2)}</td>
-              <td>{row.suppressed || !row.metrics ? "—" : pct(row.metrics.escalationRate)}</td>
+              <td className="ad-record-title">{row.departmentName ?? t("notifications.admin.orgUnassigned")}</td>
+              <td data-label={t("notifications.admin.colKind")}><code>{row.kind ?? "—"}</code></td>
+              <td data-label={t("notifications.admin.colPeople")}>{row.suppressed ? (row.suppressedReason ?? t("notifications.admin.suppressedCohort", { count: metrics.minimumGroupSize })) : row.headcount}</td>
+              <td data-label={t("notifications.admin.colItems")}>{row.suppressed || !row.metrics ? "—" : row.metrics.count}</td>
+              <td data-label={t("notifications.admin.colAvgDecision")}>{row.suppressed || !row.metrics ? "—" : formatDuration(row.metrics.avgTimeToDecisionMs)}</td>
+              <td data-label={t("notifications.admin.colCardShare")}>{row.suppressed || !row.metrics ? "—" : pct(row.metrics.decidedFromCardShare)}</td>
+              <td data-label={t("notifications.admin.colOpenedShare")}>{row.suppressed || !row.metrics ? "—" : pct(row.metrics.openedBeforeDecideShare)}</td>
+              <td data-label={t("notifications.admin.colIgnoredShare")}>{row.suppressed || !row.metrics ? "—" : pct(row.metrics.ignoredSnoozedExpiredShare)}</td>
+              <td data-label={t("notifications.admin.colP0Rate")}>{row.suppressed || !row.metrics ? "—" : row.metrics.p0PerPersonPerDay.toFixed(2)}</td>
+              <td data-label={t("notifications.admin.colEscalationRate")}>{row.suppressed || !row.metrics ? "—" : pct(row.metrics.escalationRate)}</td>
             </tr>)}
           </tbody>
         </table></div>

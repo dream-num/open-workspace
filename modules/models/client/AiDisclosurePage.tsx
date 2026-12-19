@@ -347,7 +347,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
 
           <h3>{t("models.disclosure.stylesHeading")}</h3>
           <div className="md-disclosure-table-wrap">
-            <table className="ad-table">
+            <table className="ad-table ad-records">
               <thead>
                 <tr>
                   <th>{t("models.disclosure.colKind")}</th>
@@ -362,8 +362,8 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                   const allowed = policy.allowedStylesByKind[kind] ?? [];
                   return (
                     <tr key={kind}>
-                      <td><strong>{t(`models.disclosure.kind.${kind}`)}</strong></td>
-                      <td>
+                      <td className="ad-record-title"><strong>{t(`models.disclosure.kind.${kind}`)}</strong></td>
+                      <td data-label={t("models.disclosure.colStyle")}>
                         <SelectControl
                           aria-label={t("models.disclosure.styleFor", { kind: t(`models.disclosure.kind.${kind}`) })}
                           data-testid={`ai-disclosure-style-${kind}`}
@@ -376,7 +376,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                           ))}
                         </SelectControl>
                       </td>
-                      <td>
+                      <td data-label={t("models.disclosure.colPlacement")}>
                         <SelectControl
                           aria-label={t("models.disclosure.placementFor", { kind: t(`models.disclosure.kind.${kind}`) })}
                           data-testid={`ai-disclosure-placement-${kind}`}
@@ -389,7 +389,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                           ))}
                         </SelectControl>
                       </td>
-                      <td>
+                      <td data-label={t("models.disclosure.colCustomLabel")}>
                         <input
                           type="text"
                           aria-label={t("models.disclosure.labelFor", { kind: t(`models.disclosure.kind.${kind}`) })}
@@ -516,7 +516,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
               <p className="ad-message">{t("models.disclosure.auditEmpty")}</p>
             ) : (
               <div className="md-disclosure-table-wrap">
-                <table className="ad-table">
+                <table className="ad-table ad-records">
                   <thead>
                     <tr>
                       <th>{t("models.disclosure.auditColTime")}</th>
@@ -530,12 +530,12 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                   <tbody>
                     {audit.records.map((rec) => (
                       <tr key={rec.id}>
-                        <td>{displayDate(rec.createdAt, locale, { dateStyle: "short", timeStyle: "short" })}</td>
-                        <td><code>{rec.modelUse}</code></td>
-                        <td>{t(`models.disclosure.kind.${rec.contentKind}`)}</td>
-                        <td>{t(`models.disclosure.origin.${rec.sourceOrigin}`)}</td>
-                        <td>{rec.standards.join(", ") || "—"}</td>
-                        <td>{rec.humanEdited ? t("models.disclosure.yes") : t("models.disclosure.no")}</td>
+                        <td className="ad-record-title">{displayDate(rec.createdAt, locale, { dateStyle: "short", timeStyle: "short" })}</td>
+                        <td data-label={t("models.disclosure.auditColUse")}><code>{rec.modelUse}</code></td>
+                        <td data-label={t("models.disclosure.colKind")}>{t(`models.disclosure.kind.${rec.contentKind}`)}</td>
+                        <td data-label={t("models.disclosure.auditColOrigin")}>{t(`models.disclosure.origin.${rec.sourceOrigin}`)}</td>
+                        <td data-label={t("models.disclosure.inspectStandards")}>{rec.standards.join(", ") || "—"}</td>
+                        <td data-label={t("models.disclosure.inspectHumanEdited")}>{rec.humanEdited ? t("models.disclosure.yes") : t("models.disclosure.no")}</td>
                       </tr>
                     ))}
                   </tbody>

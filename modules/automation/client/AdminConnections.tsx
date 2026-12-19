@@ -98,14 +98,14 @@ export default function AdminConnections() {
     <h2 id="fl-conn-approvals">{t("flows.connections.approvals")}</h2>
     {!approvals.value ? !approvals.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
       : !approvals.value.length ? <p className="ad-message">{t("flows.connections.noApprovals")}</p>
-      : <div className="ad-scroll"><table className="ad-table fl-conn-table" aria-labelledby="fl-conn-approvals">
+      : <div className="ad-scroll"><table className="ad-table fl-conn-table ad-records" aria-labelledby="fl-conn-approvals">
         <thead><tr><th>{t("flows.connections.flow")}</th><th>{t("flows.admin.owner")}</th><th>{t("flows.connections.connection")}</th><th>{t("flows.connections.asksFor")}</th><th>{t("flows.connections.asked")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th></tr></thead>
         <tbody>{approvals.value.map((approval) => <tr key={approval.id}>
-          <td><strong>{approval.flow.name}</strong></td>
-          <td>{approval.owner.name}</td>
-          <td>{approval.connection.name}</td>
-          <td>{approval.scope === "flow" ? t("flows.connections.forFlow") : t("flows.connections.forRun", { kinds: (approval.kinds ?? []).join(", ") })}</td>
-          <td>{formatWhen(approval.requestedAt, locale)}</td>
+          <td className="ad-record-title"><strong>{approval.flow.name}</strong></td>
+          <td data-label={t("flows.admin.owner")}>{approval.owner.name}</td>
+          <td data-label={t("flows.connections.connection")}>{approval.connection.name}</td>
+          <td data-label={t("flows.connections.asksFor")}>{approval.scope === "flow" ? t("flows.connections.forFlow") : t("flows.connections.forRun", { kinds: (approval.kinds ?? []).join(", ") })}</td>
+          <td data-label={t("flows.connections.asked")}>{formatWhen(approval.requestedAt, locale)}</td>
           <td className="fl-conn-actions">
             <button type="button" className="ad-button primary fl-conn-icon-button" aria-label={t("flows.connections.approveName", { flow: approval.flow.name, connection: approval.connection.name })}
               onClick={() => void act(() => api.decide(approval.id, "approve"))}><Check size={16}/>{t("flows.connections.approve")}</button>
@@ -123,22 +123,22 @@ export default function AdminConnections() {
     </div>
     {!connections.value ? !connections.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
       : !connections.value.length ? <p className="ad-message">{t("flows.connections.none")}</p>
-      : <div className="ad-scroll"><table className="ad-table fl-conn-table" aria-labelledby="fl-conn-list">
+      : <div className="ad-scroll"><table className="ad-table fl-conn-table ad-records" aria-labelledby="fl-conn-list">
         <thead><tr>
           <th>{t("flows.mine.name")}</th><th>{t("flows.connections.proof")}</th><th>{t("flows.connections.operations")}</th><th>{t("flows.connections.who")}</th>
           <th>{t("flows.connections.data")}</th><th>{t("flows.connections.approval")}</th><th>{t("flows.admin.status")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th>
         </tr></thead>
         <tbody>{connections.value.map((connection) => <tr key={connection.id} className={connection.enabled ? undefined : "fl-conn-off"}>
-          <td><strong>{connection.name}</strong><span className="fl-conn-sub">{connection.address}</span>{connection.description && <span className="fl-conn-sub">{connection.description}</span>}</td>
-          <td>{t(`flows.connections.proofKind.${connection.proof.kind}`)}
+          <td className="ad-record-title"><strong>{connection.name}</strong><span className="fl-conn-sub">{connection.address}</span>{connection.description && <span className="fl-conn-sub">{connection.description}</span>}</td>
+          <td data-label={t("flows.connections.proof")}>{t(`flows.connections.proofKind.${connection.proof.kind}`)}
             {connection.proof.kind !== "signed" && <span className="fl-conn-sub">{connection.secretSet ? t("flows.connections.secretSet") : t("flows.connections.secretNotSet")}</span>}</td>
-          <td>{connection.operations.length ? connection.operations.map((operation) => <code key={operation.name} className="ad-code fl-conn-operation" title={`${operation.method} ${operation.path}`}>{operation.name}</code>) : t("flows.connections.noOperations")}</td>
-          <td>{who(connection)}</td>
-          <td>{connection.data.kinds.includes("*") ? t("flows.connections.anyData") : connection.data.kinds.length ? connection.data.kinds.join(", ") : t("flows.connections.noData")}
+          <td data-label={t("flows.connections.operations")}>{connection.operations.length ? connection.operations.map((operation) => <code key={operation.name} className="ad-code fl-conn-operation" title={`${operation.method} ${operation.path}`}>{operation.name}</code>) : t("flows.connections.noOperations")}</td>
+          <td data-label={t("flows.connections.who")}>{who(connection)}</td>
+          <td data-label={t("flows.connections.data")}>{connection.data.kinds.includes("*") ? t("flows.connections.anyData") : connection.data.kinds.length ? connection.data.kinds.join(", ") : t("flows.connections.noData")}
             <span className="fl-conn-sub">{connection.data.private ? t("flows.connections.stays") : t("flows.connections.leaves")}{connection.data.region ? ` · ${connection.data.region}` : ""}</span></td>
-          <td>{connection.approval.firstUse ? t("flows.connections.firstUse") : t("flows.connections.noApproval")}
+          <td data-label={t("flows.connections.approval")}>{connection.approval.firstUse ? t("flows.connections.firstUse") : t("flows.connections.noApproval")}
             {connection.approval.kinds.length > 0 && <span className="fl-conn-sub">{t("flows.connections.eachRun", { kinds: connection.approval.kinds.join(", ") })}</span>}</td>
-          <td>{!connection.enabled ? <span className="ad-status not_loaded">{t("flows.editor.off")}</span>
+          <td data-label={t("flows.admin.status")}>{!connection.enabled ? <span className="ad-status not_loaded">{t("flows.editor.off")}</span>
             : !connection.health ? <span className="ad-status not_loaded">{t("flows.connections.untested")}</span>
             : connection.health.ok ? <span className="ad-status" title={formatWhen(connection.health.at, locale)}>{t("flows.connections.working")}</span>
             : <span className="fl-conn-problem"><span className="ad-status refused">{t("flows.connections.failing")}</span>{connection.health.message}</span>}</td>

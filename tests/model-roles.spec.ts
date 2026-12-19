@@ -66,6 +66,22 @@ async function addStubConnection(request: APIRequestContext) {
 
 const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true });
 
+test("direct visits show the active Admin tab on a phone before other modules load", async ({ page, request }) => {
+  await capability(request, "admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });
+  await addStubConnection(request);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [route, name] of [["copilot.agents/activity", "Activity"], ["models.ai/releases", "Releases"]]) {
+    await page.goto(`/#/admin/p/${route}`);
+    const selected = page.getByRole("tab", { name, selected: true, exact: true });
+    await expect(selected).toHaveCSS("height", "48px");
+    await expect.poll(() => selected.evaluate(element => {
+      const tab = element.getBoundingClientRect();
+      const strip = element.closest('[role="tablist"]')!.getBoundingClientRect();
+      return tab.left >= strip.left && tab.right <= strip.right;
+    })).toBe(true);
+  }
+});
+
 test("Roles is the first tab, hides Images in when Main model supports vision, previews 30-day cost impact, updates following features in one act, and supports one-click Follow/Override", async ({ page, request }) => {
   // BP93: Enable `ai.operations` (default OFF) so Part R.3 "Replay first" and Releases tab are active.
   await capability(request, "admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });

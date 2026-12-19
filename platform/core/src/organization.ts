@@ -63,6 +63,8 @@ export interface MemberResponsibility {
 }
 
 export interface MemberResponsibilities {
+  /** Assignment references only. The administrative directory controls access to grant details. */
+  adminAssignments?: string[];
   assets?: MemberResponsibility[];
   organizationHead: boolean;
   departments: { id: string; name: string }[];

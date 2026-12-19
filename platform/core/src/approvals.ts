@@ -324,6 +324,8 @@ export interface ApprovalRoutePreview {
 }
 
 export interface ApprovalTemplateView {
+  /** Only present on list results for a caller allowed to change this template. */
+  canEdit?: true;
   id: string;
   workspaceId: string;
   slug: string;

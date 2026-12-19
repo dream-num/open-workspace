@@ -133,6 +133,8 @@ export interface SharedAgent {
   departmentName?: string;
   responsible: { id: string; name: string; active: boolean };
   maintainers?: { id: string; name: string }[];
+  /** A personal maintenance assignment, independent of the caller's wider administrative scope. */
+  isMaintainer?: true;
   agentProfile?: OrganizationAgentProfile;
   canManage: boolean;
   canDisable: boolean;
@@ -166,6 +168,7 @@ const sharedAccount: JsonSchema = {
     responsible: { type: "object", additionalProperties: false, required: ["id", "name", "active"],
       properties: { id, name: { type: "string" }, active: { type: "boolean" } } },
     maintainers: { type: "array", items: named }, agentProfile: organizationAgentProfileSchema,
+    isMaintainer: { enum: [true] },
     canManage: { type: "boolean" }, canDisable: { type: "boolean" },
   },
 };

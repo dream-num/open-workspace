@@ -374,7 +374,17 @@ function JsonField({ name, hint, value, onChange }: { name: string; hint?: strin
   </div>;
 }
 
-/** Commit once on blur. A partial name can collide with a sibling or sort first as an integer key. */
+/** Object.keys puts integer names first. Keep the edited row under the pointer when blur precedes a click. */
+function useFieldOrder(keys: string[]) {
+  const [order, setOrder] = useState<string[]>([]);
+  const remaining = new Set(keys);
+  const names = order.filter(key => remaining.delete(key));
+  names.push(...remaining);
+  const rememberRename = (name: string, next: string) => setOrder(names.map(key => key === name ? next : key));
+  return { names, rememberRename };
+}
+
+/** Commit once on blur. A partial name can collide with a sibling. */
 function FieldName({ id, label, name, taken, rename }: {
   id?: string; label?: string; name: string; taken(name: string): boolean; rename(name: string): void;
 }) {
@@ -403,7 +413,7 @@ function ObjectField({ name, parent, schema, value, onChange, variables, entry }
     if (next === undefined) delete copy[key];
     onChange(copy);
   };
-  const free = Object.keys(value).filter(key => !Object.hasOwn(properties, key));
+  const { names: free, rememberRename } = useFieldOrder(Object.keys(value).filter(key => !Object.hasOwn(properties, key)));
   const taken = (key: string) => Object.hasOwn(value, key) || Object.hasOwn(properties, key);
   const id = useId();
   const members = extra?.properties as Record<string, Schema> | undefined;
@@ -426,7 +436,10 @@ function ObjectField({ name, parent, schema, value, onChange, variables, entry }
       // The key is editable. Keep the input mounted while the user types a new name.
       const fieldId = `${id}-${index}`;
       const input = <FieldName id={fieldId} label={extra.properties ? undefined : t("flows.panel.fieldName", { name })}
-        name={key} taken={taken} rename={next => onChange(Object.fromEntries(Object.entries(value).map(([each, item]) => [each === key ? next : each, item])))}/>;
+        name={key} taken={taken} rename={next => {
+          rememberRename(key, next);
+          onChange(Object.fromEntries(Object.entries(value).map(([each, item]) => [each === key ? next : each, item])));
+        }}/>;
       const remove = <button type="button" className="fl-icon-button" aria-label={t("flows.panel.removeField", { name: key })} onClick={() => set(key, undefined)}><X size={20}/></button>;
       if (extra.properties) return <ObjectField key={index} name={key} parent={parent && `${parent}.entry`} schema={extra}
         value={(value[key] ?? {}) as Record<string, unknown>} variables={variables} onChange={next => set(key, next)}
@@ -1575,7 +1588,9 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
   const type = judged ? JUDGED : webhook ? INCOMING_WEBHOOK : timed ? TIMED : filter?.type as string | undefined;
   const starter = starters.find((entry) => entry.type === type);
   const input = definition.input?.schema?.document as Schema | undefined;
-  const fields = Object.entries((input?.properties ?? {}) as Record<string, Schema>);
+  const properties = (input?.properties ?? {}) as Record<string, Schema>;
+  const { names, rememberRename } = useFieldOrder(Object.keys(properties));
+  const fields = names.map((name): [string, Schema] => [name, properties[name]]);
   const required = (input?.required ?? []) as string[];
   const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith("/document/metadata/schedule") || finding.pointer?.startsWith(`/document/metadata/${AGENT_STARTER_KEY}`) || finding.pointer?.startsWith(`/document/metadata/${INCOMING_WEBHOOK_STARTER_KEY}`) || finding.pointer === "/input" || finding.pointer?.startsWith("/input/") || finding.pointer?.startsWith("/document/metadata/chatMessage") || finding.pointer?.startsWith("/document/metadata/ownMention"));
   const nameTaken = (next: string) => fields.some(([key]) => key === next);
@@ -1672,7 +1687,10 @@ function StarterPanel({ file, definition, starters, editable, onChange, findings
         <p className="fl-field-hint">{t("flows.panel.valuesLead")}</p>
         {fields.map(([name, schema], index) => <div key={index} className="fl-pair fl-manual-input">
           <FieldName label={t("flows.panel.valueName")} name={name} taken={nameTaken}
-            rename={next => setInput(fields.map(([key, value], at) => [at === index ? next : key, value]), required.map(each => each === name ? next : each))}/>
+            rename={next => {
+              rememberRename(name, next);
+              setInput(fields.map(([key, value], at) => [at === index ? next : key, value]), required.map(each => each === name ? next : each));
+            }}/>
           <SelectControl aria-label={t("flows.panel.valueType")} value={typesOf(schema)[0] ?? "string"} onChange={(event) => setInput(fields.map(([key, value], at) => [key, at === index ? { ...value, type: event.target.value } : value]), required)}>
             {FIELD_TYPES.map((kind) => <option key={kind} value={kind}>{t(`flows.type.${kind}`)}</option>)}
           </SelectControl>

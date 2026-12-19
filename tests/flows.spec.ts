@@ -296,6 +296,10 @@ test.describe("Flows in a workspace of one's own", () => {
     await field.press("Tab");
     const saved = async () => (await capability<Flow>(request, "automation.flow.get", { id: flow.id })).definition;
     await expect.poll(async () => (await saved()).do).toEqual([{ keep: { set: { version: "v1", "2026Cost": "macOS" } } }]);
+    // The name commits between pointer down and click. Integer keys must not move another row under the pointer.
+    await field.fill("2026");
+    await page.getByRole("button", { name: "Remove 2026Cost" }).click();
+    await expect.poll(async () => (await saved()).do).toEqual([{ keep: { set: { version: "v1" } } }]);
 
     await page.locator('[data-pointer="starter"]').click();
     const input = page.locator(".fl-manual-input").getByRole("textbox", { name: "Name" }).nth(1);
@@ -305,6 +309,10 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect.poll(async () => (await saved()).input).toEqual({ schema: { format: "json", document: {
       type: "object", required: ["2026Cost"], properties: { version: { type: "string" }, "2026Cost": { type: "number" } },
     } } });
+    await input.fill("2026");
+    await input.press("Tab");
+    await expect(input).toHaveValue("2026");
+    await expect(page.locator(".fl-manual-input").nth(1).getByRole("checkbox")).toBeChecked();
   });
 
   test("Check if enables comparison fields after a variable is chosen and saves the comparison", async ({ page, request }) => {

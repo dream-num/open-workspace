@@ -78,7 +78,7 @@ test("management links open the original app controls in the selected language",
     await expect(rule).toHaveValue("users");
     await expect(picker).toHaveAttribute("placeholder", "搜索组织成员…");
     await expect(original).toBeVisible();
-    await expect(admin.locator(".ap-form")).not.toContainText("approval SLA benchmark");
+    await expect(admin.getByText(/approval SLA benchmark/)).toHaveCount(0);
     await capture(admin, "16-templates");
     await original.getByRole("button", { name: "移除" }).click();
     await expect(publish).toBeDisabled();

@@ -7,7 +7,7 @@ import type { ResolvedCard } from "@open-workspace/core/resource-links";
  * - Modules may register a custom body renderer for their own resource types (e.g. an event or a meeting) via
  *   `registerResourceCardBody`; files use the default card body built in LK3.
  * - `registerResourceCardRenderer` lets the full `ResourceCard` implementation plug into the slot cleanly.
- * Kept in `.ts` (matching `decision-stance-store.ts`) so Node `--experimental-strip-types --test` executes tests directly.
+ * Kept in `.ts` so Node `--experimental-strip-types --test` executes tests directly.
  */
 
 export interface ResourceCardBodyProps {

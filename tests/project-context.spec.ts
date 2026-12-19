@@ -408,7 +408,7 @@ test("project references, traceable relationships, scoped follow-ups and revocat
     await admin("admin.featureSuites.set", { suiteId: "projects.governance", enabled: true });
     const polling: string[] = [];
     page.on("request", request => {
-      if (/stance-proposals|projects\\.stance\\.list/.test(request.url())) polling.push(request.url());
+      if (/stance-proposals|projects\.stance\.list/.test(request.url())) polling.push(request.url());
     });
     await page.goto(server.origin + "/#/chat/c/" + space.id);
     await page.reload();

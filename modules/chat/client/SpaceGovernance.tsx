@@ -7,6 +7,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { useCallback, useEffect, useState } from "react";
 import { chatApi } from "./api";
+import { notificationEvent } from "./Inbox";
 
 /*
  * Space governance and moderation panel for managers (CA3; AGH-221, AGH-224, AGH-225, AGH-226, AGH-227).
@@ -31,7 +32,7 @@ export function SpaceGovernance({ conversation, hasHousekeeping, onChanged }: {
   const load = useCallback(() => setRevision(value => value + 1), []);
   // Moderation may finish after the manager opens the dialog. Refresh on the
   // recipient's private notification and read through the manager-only APIs.
-  useLiveEvents(["notifications.notification.created"], event => {
+  useLiveEvents([notificationEvent("created")], event => {
     const notice = event.data as { app?: string; category?: string };
     if (notice.app === "chat" && notice.category === "agent") load();
   }, load);

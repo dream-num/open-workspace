@@ -8,13 +8,15 @@ import { ChevronDown, ChevronRight } from "@open-workspace/client-core/ui/icons"
 import { ATTENTION_LIVE_EVENTS } from "@open-workspace/core/attention";
 import { matchesNotification, type NotificationBucket } from "@open-workspace/core/notification";
 
+export const notificationEvent = (event: "created" | "read") => `notifications.notification.${event}`;
+
 export function useInbox(off: readonly string[] | undefined, scope?: string) {
   const provider = notificationStream(off);
   const feeds = notificationFeeds(off);
   const [counts, setCounts] = useState<{ scope: string; sources: NotificationBucket[] }>();
   const [revision, setRevision] = useState(0);
   const reload = () => setRevision(n => n + 1);
-  useLiveEvents(provider ? [...["created", "read"].map(event => `notifications.notification.${event}`), ...ATTENTION_LIVE_EVENTS] : [], reload, reload);
+  useLiveEvents(provider ? [notificationEvent("created"), notificationEvent("read"), ...ATTENTION_LIVE_EVENTS] : [], reload, reload);
   useEffect(() => {
     if (!provider || !scope) return;
     let live = true;

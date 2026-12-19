@@ -519,6 +519,7 @@ export default {
   "workspace.capability.contacts.external.create": "创建外部联系人",
   "workspace.capability.contacts.external.delete": "删除外部联系人",
   "workspace.capability.contacts.external.get": "查看外部联系人",
+  "workspace.capability.contacts.external.import": "导入共享外部联系人",
   "workspace.capability.contacts.external.list": "列出外部联系人",
   "workspace.capability.contacts.external.update": "更新外部联系人",
   "workspace.capability.contacts.frequent.list": "列出常用联系人",

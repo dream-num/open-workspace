@@ -20,7 +20,7 @@ export type AdminSection = "directory" | "devices" | "apps" | "connections" | "s
 export const adminSections: readonly AdminSection[] = ["directory", "devices", "apps", "connections", "security", "reporting", "billing", "account"];
 
 /** What an Admin page is given: the address after `#/admin/p/<id>`, if any. */
-export interface AdminPageProps { route: string; delegatedScopes?: AdminScope[]; roleAssignments?: AdminRoleAssignment[] }
+export interface AdminPageProps { route: string; panel?: string; settingsRevision?: number; delegatedScopes?: AdminScope[]; roleAssignments?: AdminRoleAssignment[] }
 
 /** Resolves the signed-in member's active delegated department admin scopes and BP57 admin role assignments. */
 export function useDelegatedAdminScopes(identity?: string, route = "") {
@@ -91,12 +91,24 @@ export interface AdminPage {
    * ask for that membership leaves it out.
    */
   privileges?: "any" | { organization?: readonly AdminPrivilegeId[]; department?: readonly AdminPrivilegeId[] };
+  /** Accept authorized bookmarks, but omit the page from navigation, Home, and search. */
+  unlisted?: boolean;
   /** Hidden from Admin navigation when the organization has no configured AI model (BP70 / Part P.3). */
   requiresModel?: boolean;
   /** Hidden from Admin navigation and routes when this workspace Feature Suite is disabled (BP93). */
   requiresSuite?: FeatureSuiteId;
   /** Setting keys this page draws itself, omitted from its automatically generated module form. */
   managedSettings?: readonly string[];
+  /** Each panel has its own address. The module groups its registered settings alongside its own controls. */
+  panels?: {
+    title: string;
+    items: readonly {
+      id: string; label: string; help: string;
+      /** Optional picker for mutually independent groups of credentials. Ungrouped settings stay visible. */
+      picker?: { label: string; options: Record<string, string>; group: (key: string) => string | undefined };
+    }[];
+    setting: (key: string) => string;
+  };
   /** For routes with their own task bar. The title is a message id; backRoute is relative to this Admin page. */
   fullPage?: (route: string) => { title: string; backRoute: string } | undefined;
   Page: ComponentType<AdminPageProps>;
@@ -144,3 +156,9 @@ export function installAdminPages(pages: AdminPage[]) {
 }
 
 export const adminPages = () => installed;
+
+/** Keep cross-links to organization settings in sync with the target page's grants. */
+export function useMayOpenOrganizationPage(id: string) {
+  const grants = useAdminGrants();
+  return adminPages().some(page => page.id === id && !page.deployment && (!grants || mayOpenAdminPage(page, grants)));
+}

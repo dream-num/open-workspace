@@ -519,6 +519,7 @@ export default {
   "workspace.capability.contacts.external.create": "Create external contact",
   "workspace.capability.contacts.external.delete": "Delete external contact",
   "workspace.capability.contacts.external.get": "View external contact",
+  "workspace.capability.contacts.external.import": "Import shared external contacts",
   "workspace.capability.contacts.external.list": "List external contacts",
   "workspace.capability.contacts.external.update": "Update external contact",
   "workspace.capability.contacts.frequent.list": "List frequent contacts",

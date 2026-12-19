@@ -125,11 +125,9 @@ export function useSkillMention(draft: ReturnType<typeof usePromptDraft>, source
     } else if (options.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       highlight(options[(index + (event.key === "ArrowDown" ? 1 : options.length - 1)) % options.length].id);
     } else if (options.length && (event.key === "Enter" || event.key === "Tab")) pick(options[index]);
-    else if (event.key !== "Enter" || event.shiftKey || !(projectsOnly || projectRows.loading)) return false;
-    // A complete skill invocation pasted with its arguments is already a prompt.
-    // A pending project search must not consume the submit keystroke.
-    else if (!projectsOnly && !sources?.onlySources && skills?.some(skill => skill.active &&
-      (typed.startsWith(skill.name.toLocaleLowerCase() + " ") || typed.startsWith(skill.slug + " ")))) return false;
+    // Only the explicit project menu owns Enter without a selection. Background
+    // suggestions must not swallow a submitted prompt while the catalog loads.
+    else if (event.key !== "Enter" || event.shiftKey || !projectsOnly) return false;
     event.preventDefault();
     event.stopPropagation();
     return true;

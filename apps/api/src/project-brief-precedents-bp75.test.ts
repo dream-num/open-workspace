@@ -867,7 +867,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Finding #3: Direct REST routes accept OAuth Bearer tokens (`{ pipeline: true }`)!
     const restPrecedents = await call("GET", "/workspace-api/projects/precedents?query=discount", undefined, outsideAgent.headers);
-    assert.equal(restPrecedents.status, 200, `OAuth REST GET /decisions/precedents failed: ${JSON.stringify(restPrecedents.body)}`);
+    assert.equal(restPrecedents.status, 200, `OAuth REST GET /projects/precedents failed: ${JSON.stringify(restPrecedents.body)}`);
     const restCondAdd = await call("POST", `/workspace-api/projects/${encodeURIComponent(reqDec.id)}/conditions`, {
       conditionText: "Quarterly check-in scheduled within 30 days",
       scope: "this_case_only",

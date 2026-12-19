@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, prepareAccounts, visit, workTogetherInNewOrganization } from "./support/accounts";
 
 /*
- * BP76 Chrome E2E — Admin › Apps › Decisions, Admin › Reporting › Decisions,
+ * BP76 Chrome E2E — Admin › Apps › Projects, Admin › Reporting › Projects,
  * Decision Context Completeness Card & Post-Decision Review Completion (Z.7–Z.11).
  *
  * Runs cleanly with ZERO AI model configured (Part P.3).
@@ -19,14 +19,14 @@ test.afterAll(async () => {
   await closeAccounts(accounts ?? []);
 });
 
-test("BP76 E2E: Admin Decisions starters & edit, Reporting S.1 suppression, Decision completeness warning & due review completion", async () => {
+test("BP76 E2E: project governance starters & edit, Reporting S.1 suppression, Decision completeness warning & due review completion", async () => {
   const [admin, owner] = accounts;
   const stamp = Date.now();
   await admin.setViewportSize({ width: 1440, height: 900 });
   await owner.setViewportSize({ width: 1440, height: 900 });
   // A department in the shared directory would require a primary department for all later invitations.
   await workTogetherInNewOrganization(admin, owner, `Decision governance ${stamp}`);
-  // BP93: Enable `projects.governance` (default OFF) before testing BP76 Admin Decisions, Reporting & Context Completeness.
+  // BP93: Enable `projects.governance` (default OFF) before testing BP76 project governance, Reporting & Context Completeness.
   await call(admin, "admin.featureSuites.set", { suiteId: "projects.governance", enabled: true });
   await admin.reload({ waitUntil: "networkidle" });
   await owner.reload({ waitUntil: "networkidle" });
@@ -39,7 +39,7 @@ test("BP76 E2E: Admin Decisions starters & edit, Reporting S.1 suppression, Deci
   expect(ownerSession.modelsConfigured).toBe(false);
 
   // ---------------------------------------------------------------------------
-  // 1. Admin › Apps › Decisions: seed 11 starter decision types & edit one
+  // 1. Admin › Apps › Projects: seed 11 starter decision types & edit one
   // ---------------------------------------------------------------------------
   await visit(admin, "#/admin/p/projects.apps");
   await expect(admin.getByTestId("admin-decisions-page")).toBeVisible();
@@ -60,7 +60,7 @@ test("BP76 E2E: Admin Decisions starters & edit, Reporting S.1 suppression, Deci
   await expect(admin.getByTestId("decision-type-row-customer_discount")).toContainText("45 days");
 
   // ---------------------------------------------------------------------------
-  // 2. Admin › Reporting › Decisions: S.1 suppression indicator & zero individual scoring
+  // 2. Admin › Reporting › Projects: S.1 suppression indicator & zero individual scoring
   // ---------------------------------------------------------------------------
   const smallDept = await call<{ id: string }>(admin, "organization.department.create", {
     name: `BP76 Small Team ${stamp}`,

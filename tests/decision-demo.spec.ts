@@ -11,7 +11,7 @@ import { SERVER, startEmpty } from "./support/workspace";
  *   2. Discuss & Decide: Attach evidence, set decision deadline, and record choice
  *      "85% (15% discount, annual prepay)" with explicit rationale in the UI.
  *   3. Carry Out: Record confirmed business outcome (`completed_in_business_terms`) and verify
- *      the unified execution/outcome status in the Decisions UI.
+ *      the unified execution/outcome status in the Projects UI.
  *   4. Review: Schedule and complete post-decision review recording "renewal won", verifying
  *      the Review panel in the UI.
  *   5. Learn & Reuse:

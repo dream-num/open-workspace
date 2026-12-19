@@ -119,7 +119,7 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
   });
 
   // ---------------------------------------------------------------------------
-  // 1. Open Decisions -> "My policies" as Sales member (Bob)
+  // 1. Open Projects -> "My policies" as Sales member (Bob)
   // ---------------------------------------------------------------------------
   await visit(sales, "#/projects/records");
   await sales.getByTestId("decisions-policies-tab").click();

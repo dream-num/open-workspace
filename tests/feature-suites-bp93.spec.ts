@@ -4,19 +4,19 @@ import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
 import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run.ts";
 
 /*
- * BP93 Chrome E2E — Admin › Account › Feature suites, Progressive Default Decisions UI Convergence,
+ * BP93 Chrome E2E — Admin › Account › Feature suites, Project record visibility,
  * Admin Navigation Gating, and Cross-App Menu / Launcher Enforcement.
  *
  * Runs cleanly against the production build with ZERO AI models configured (Part P.3):
  *   1. Out-of-the-box clean Defaults (`projects.core` ON, `projects.governance` OFF, `ai.extraction` OFF):
- *      - Decisions IS present in the App Launcher;
- *      - Decisions nav hides `"My inferred positions"`;
+ *      - Projects is present in the App Launcher;
+ *      - Projects navigation hides `"My inferred positions"`;
  *      - Decision detail shows concise Evidence + compact 1-line execution status (`outcome-status-compact`),
  *        while hiding `"As known at"` (`outcome-ladder-bitemporal`), `"Explain lineage"`, `"Same source"` counters,
  *        `ContextCompletenessCard`, and `ExtractionProposalsBanner`;
  *      - Members without an active role or scoped grant see no decision actions in Chat.
- *      - Admin nav shows `Feature suites` while hiding `Decision rights`, `Admin › Apps › Decisions`,
- *        and `Admin › Reporting › Decisions`.
+ *      - Admin nav shows `Feature suites` while hiding `Decision rights`, `Admin › Apps › Projects`,
+ *        and `Admin › Reporting › Projects`.
  *   2. Toggles `Project governance` ON in `Admin › Account › Feature suites`:
  *      - Project reports appear while the legacy configuration stays out of the menu.
  *      - Decision detail now shows `"My inferred positions"`, `"As known at"` bitemporal time traveler,
@@ -24,7 +24,7 @@ import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support
  *      - Governance alone does not add a proposal action to Chat.
  *   3. Toggles `Projects` OFF in `Admin › Account › Feature suites`:
  *      - Cascades `Project governance` OFF cleanly;
- *      - Decisions disappears from the App Launcher, and Chat hides `"Use as evidence…"` & `"Mark as a decision"`.
+ *      - Projects disappears from the App Launcher and Chat hides the project action.
  */
 
 test("BP93: Default Projects interface, Admin Feature Suites toggles, Governance unlock, and Projects cascade OFF", async ({ page }) => {
@@ -98,7 +98,7 @@ test("BP93: Default Projects interface, Admin Feature Suites toggles, Governance
     });
 
     // -------------------------------------------------------------------------
-    // 1. Out-of-the-box defaults: clean Decisions UI + clean Chat + clean Admin
+    // 1. Out-of-the-box defaults: clean Projects UI + clean Chat + clean Admin
     // -------------------------------------------------------------------------
     await page.goto(`${server.origin}/#/projects`);
     await expect(page.getByRole("heading", { name: "My projects", exact: true })).toBeVisible({ timeout: 30_000 });
@@ -229,7 +229,7 @@ test("BP93: Default Projects interface, Admin Feature Suites toggles, Governance
     await expect(page.locator('.apps-group-grid a[href="#/projects"]')).toHaveCount(0);
     await page.keyboard.press("Escape");
 
-    // Chat message More menu no longer shows Use as evidence, Mark as a decision, or Propose for decision
+    // Chat hides the project action when Projects is disabled.
     await page.goto(`${server.origin}/#/chat/c/${encodeURIComponent(room.id)}`);
     await expect(chatMsg).toBeVisible({ timeout: 20_000 });
     await chatMsg.locator("[data-message-content]").hover();

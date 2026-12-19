@@ -16,7 +16,7 @@ import { installed } from "./modules.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
- * BP83-Lite — Lightweight Time in Decisions (DEC-BP-060, DEC-BP-062, DEC-BP-AT-21, DEC-BP-AT-22).
+ * BP83-Lite — Lightweight Time in Projects (DEC-BP-060, DEC-BP-062, DEC-BP-AT-21, DEC-BP-AT-22).
  *
  * Verified on BOTH SQLite and PostgreSQL over HTTP, REST, and MCP with ZERO AI models configured (P.3):
  *   1. DEC-BP-AT-21: Quote option expiring Friday + decision deadline next Wednesday ->
@@ -394,7 +394,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(apr15Q1?.inForceAtQueryTime, false);
     assert.equal(apr15Q2?.inForceAtQueryTime, true);
 
-    // Verify REST GET /decisions/precedents?inForceAsOf=...
+    // Verify REST GET /projects/precedents?inForceAsOf=...
     const restPrecedents = await harness.call(
       "GET",
       `/workspace-api/projects/precedents?query=${encodeURIComponent("discount reseller X")}&inForceAsOf=${encodeURIComponent("2026-03-15T12:00:00.000Z")}`,

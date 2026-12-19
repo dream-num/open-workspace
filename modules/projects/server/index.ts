@@ -149,7 +149,7 @@ import { createProjectCapabilities, projectEvents } from "./project-capabilities
 import { registerGoalRoutes } from "./project-routes.ts";
 
 /*
- * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
+ * Projects server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
  * System of record for working decisions, versioned options, pinned materials,
  * recommendations, linked actions, unified source links, and human-confirmed proposals.
  */

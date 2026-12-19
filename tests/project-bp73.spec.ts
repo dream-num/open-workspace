@@ -5,10 +5,10 @@ import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "
  * BP73 — The Decision Object, Its Sources & Three Accumulation Paths (Part Z.1, Z.2, Z.13, Z.14;
  * DEC-BP-AT-01, DEC-BP-AT-09, and the record paths retained by ADR 0122).
  *
- * Exercises the Decisions UI in Chrome in model-free mode:
- * - Decisions page loads cleanly with the Z.14 no-model notice linking to AI models and MCP setup,
+ * Exercises the Projects UI in Chrome in model-free mode:
+ * - Project records page loads cleanly with the Z.14 no-model notice linking to AI models and MCP setup,
  *   and zero empty or disabled AI controls.
- * - Notifications inbox links to Decisions.
+ * - Notifications inbox links to Projects.
  * - Existing record -> add option -> update option to v2
  *   (immutable version history) -> decide with rationale -> reopen (reopenCount = 1).
  * - Chat messages no longer open standalone decisions.
@@ -134,7 +134,7 @@ test("BP73: Project records, no-model notice without empty AI controls, existing
   await expect(records).toHaveAttribute("href", "#/projects/records");
   await records.click();
 
-  // 2. Decisions page in model-free mode displays Z.14 notice and ZERO empty AI controls
+  // 2. Project records page in model-free mode displays Z.14 notice and ZERO empty AI controls
   const notice = ada.getByTestId("decisions-no-model-notice");
   await expect(notice).toBeVisible();
   await expect(notice).toContainText("Suggestions and briefs need a model, or your own agent connected over MCP");
@@ -276,7 +276,7 @@ test("BP73: Project records, no-model notice without empty AI controls, existing
   });
   expect(agentRecResp.ok(), await agentRecResp.text()).toBe(true);
 
-  // Verify Decisions list shows both the Structured approval decision and the Outside agent decision
+  // Verify project record list shows both the Structured approval decision and the Outside agent decision
   await visit(ada, "#/projects/records");
   const approvalCard = ada.locator('[data-testid^="decision-card-"]').filter({ hasText: approvalTitle }).first();
   await expect(approvalCard).toBeVisible();

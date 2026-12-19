@@ -2,8 +2,8 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { knowledgeCapabilities, type KnowledgePassage, type PassageAnchor } from "@open-workspace/core/knowledge";
 
 /*
- * Decisions passage navigation for canonical `decision` anchors (BP89; Z.17 E.8, E.9).
- * Builds and parses deep links opening Decisions directly on a cited decision, exact option version,
+ * Project record navigation for canonical `decision` anchors (BP89; Z.17 E.8, E.9).
+ * Builds and parses deep links opening Projects directly on a cited decision, exact option version,
  * or evidence item (`#/projects/<id>?option=<opt>&version=<ver>&evidence=<ev>&anchor=1` and
  * `#/projects?decision=<id>&option=<opt>&version=<ver>&evidence=<ev>`).
  */
@@ -30,7 +30,7 @@ function safeDecode(raw: string): string | undefined {
 }
 
 /**
- * Builds an internal hash href opening Decisions on the cited decision, optional option version,
+ * Builds an internal hash href opening Projects on the cited decision, optional option version,
  * and optional evidence item with GM3 anchor highlighting enabled (Z.17 E.8, E.9).
  */
 export function decisionAnchorHref(
@@ -49,7 +49,7 @@ export function decisionAnchorHref(
   return `#/projects/${encodeURIComponent(anchor.decisionId)}?${params.toString()}`;
 }
 
-/** Navigates directly to a `decision` anchor in Decisions and returns its internal hash href. */
+/** Navigates directly to a `decision` anchor in Projects and returns its internal hash href. */
 export function openDecisionAnchor(
   anchor: DecisionAnchor,
   options?: { revision?: string; evidenceId?: string; passageId?: string },
@@ -62,7 +62,7 @@ export function openDecisionAnchor(
 }
 
 /**
- * Parses Decisions route paths and query parameters for `decision` anchor navigation.
+ * Parses Projects route paths and query parameters for `decision` anchor navigation.
  * Supports BOTH:
  *   - `#/projects/<id>?option=<optId>&version=<ver>&evidence=<evId>&revision=<rev>&anchor=1`
  *   - `#/projects?decision=<id>&option=<optId>&version=<ver>&evidence=<evId>&revision=<rev>`

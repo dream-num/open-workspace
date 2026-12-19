@@ -17,7 +17,7 @@ import {
 } from "./time-service.ts";
 
 /*
- * BP83-Lite — Capabilities & Events for Lightweight Time in Decisions:
+ * BP83-Lite — Capabilities & Events for Lightweight Time in Projects:
  *   - projects.time.set
  *   - projects.time.get
  *   - projects.time.checkDue

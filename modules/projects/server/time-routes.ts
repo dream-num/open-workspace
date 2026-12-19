@@ -7,7 +7,7 @@ import type { ServerContext } from "@open-workspace/server-core/module";
 import { DECISION_TIME_CAPABILITIES } from "./time-capabilities.ts";
 
 /*
- * BP83-Lite — Authenticated REST routes for Lightweight Time in Decisions.
+ * BP83-Lite — Authenticated REST routes for Lightweight Time in Projects.
  *
  * Every route enforces live identity via `allow("read", { pipeline: true })` /
  * `allow("write", { pipeline: true })` and dispatches exclusively through

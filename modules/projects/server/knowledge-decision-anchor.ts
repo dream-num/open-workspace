@@ -20,7 +20,7 @@ import {
 /*
  * Canonical `decision` PassageAnchor Producer & Live-Rights Anchor Resolver (BP89; Z.17 E.8, E.9):
  *   - Emits canonical `PassageAnchor` of `kind: "decision"` (`{ kind: "decision", decisionId, optionId?, version? }`)
- *     from Decisions' `PassageSource` for both the decision record and every immutable `OptionVersion`.
+ *     from the project record's `PassageSource` for both the decision record and every immutable `OptionVersion`.
  *   - Enforces live caller read permissions fail-closed in `readableRevisions` and `resolve` before any
  *     existence check or option version lookup (decision 0081 / E.8).
  */
@@ -119,7 +119,7 @@ async function isDecisionReadableLive(
 }
 
 /**
- * Builds Decisions' canonical `PassageSource` producing strictly schema-valid `kind: "decision"` anchors
+ * Builds the project record's canonical `PassageSource` producing strictly schema-valid `kind: "decision"` anchors
  * for the decision itself and every immutable `OptionVersion` (E.8, E.9).
  */
 export function createDecisionPassageSource(options: DecisionPassageSourceOptions): IndexedSource {

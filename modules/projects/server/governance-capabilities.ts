@@ -78,7 +78,7 @@ export const decisionGovernanceEvents: EventDefinition[] = [
     type: DECISION_EVENTS.typeDeleted,
     version: 1,
     resource: DECISION_TYPE_RESOURCE,
-    description: "An organization decision type template was deleted from Admin Decisions configuration.",
+    description: "An organization decision type template was deleted from the project governance settings.",
     data: eventObj(
       {
         id: { type: "string", description: "Deleted decision type id." },
@@ -359,7 +359,7 @@ export function createDecisionGovernanceCapabilities(options: {
         leftOut: administrationLeftOut,
         requires: { scopes: ["write"] },
         acts: [{ act: "edit", resource: DECISION_TYPE_RESOURCE }],
-        description: "Creates or updates an organization decision type in Admin Decisions with examples, required materials, BP56 form template, brief template, rationale requirement, review period, retention rule, execution target, and outcome steps.",
+        description: "Creates or updates an organization decision type in the project governance settings with examples, required materials, BP56 form template, brief template, rationale requirement, review period, retention rule, execution target, and outcome steps.",
         input: {
           type: "object",
           additionalProperties: false,

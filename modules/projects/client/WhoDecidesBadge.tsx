@@ -10,7 +10,7 @@ import { recordsApi, type ResolvedDecisionRightsView } from "./api";
 
 /*
  * Live "Who decides this?" chip + delegated agent decision review/reopen cards (BP74; Z.3, Z.3a, ADR 0086).
- * Mounted cleanly inside `Decisions.tsx` detail view.
+ * Shown in the project record detail view.
  */
 
 interface PendingAgentDecisionView {

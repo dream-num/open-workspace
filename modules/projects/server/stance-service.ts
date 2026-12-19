@@ -13,6 +13,7 @@ import type { DecisionEvidencePort, DecisionRightsPort, DecisionRightsQuery } fr
 import type { EditorSnapshots } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { turnedOffReason } from "@open-workspace/server-core/module";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { getMinimumGroupSize, suppressSmallGroup, type MinimumGroupSizeService } from "@open-workspace/server-core/privacy";
 import type { ProjectRecordsRepository, StoredDecision } from "./repository.ts";
@@ -341,7 +342,7 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
 
   async function assertActiveMember(context: ExecutionContext): Promise<void> {
     if (options.isOn && !(await options.isOn(context.workspace))) {
-      throw new WorkspaceError("not_enabled", "Decisions is turned off for this organization.");
+      throw new WorkspaceError("not_enabled", turnedOffReason("projects"));
     }
     if (context.actor.kind === "system") return;
     if (context.role === "guest") {

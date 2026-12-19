@@ -18,7 +18,7 @@ import type {
 import { DECISION_RESOURCE } from "./service.ts";
 
 /*
- * BP83-Lite — Lightweight Time in Decisions (DEC-BP-060, DEC-BP-062, DEC-BP-AT-21, DEC-BP-AT-22):
+ * BP83-Lite — Lightweight Time in Projects (DEC-BP-060, DEC-BP-062, DEC-BP-AT-21, DEC-BP-AT-22):
  *   1. Deadline & earliest option closing time (`min(deadlineAt, ...options.closesAt)`) with
  *      atomic pre-deadline P0 Part K attention elevation (`projects.deadline.imminent`).
  *   2. Validity windows (`effectiveFrom`, `effectiveUntil`), advance P2 renewal notice

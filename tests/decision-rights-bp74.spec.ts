@@ -3,7 +3,7 @@ import { api, call, closeAccounts, PAGE, prepareAccounts, sessionUserId, visit }
 
 /*
  * BP74 — Admin › Decision rights matrix CRUD, CSV export/import, "Who decides this?" live tester,
- * and Decisions UI WhoDecidesBadge + pending-review Confirm + without_review Reopen (Z.3, Z.3a, ADR 0086).
+ * and Projects UI WhoDecidesBadge + pending-review Confirm + without_review Reopen (Z.3, Z.3a, ADR 0086).
  */
 
 const form = (values: Record<string, string>) => ({
@@ -52,7 +52,7 @@ async function connectOutsideAgent(
   return { clientId: client, token: tokens.access_token };
 }
 
-test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides tester, and Decisions UI Confirm + Reopen", async () => {
+test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides tester, and Projects UI Confirm + Reopen", async () => {
   const [hedy] = accounts;
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
@@ -117,7 +117,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   await expect(tester.getByTestId("dr-test-explanation")).toContainText("You may decide this yourself.");
   await expect(tester.getByTestId("dr-test-agent-mode")).toContainText("With review");
 
-  // 5. Decisions UI: WhoDecidesBadge + pending with_review Confirm + without_review Reopen
+  // 5. Projects UI: WhoDecidesBadge + pending with_review Confirm + without_review Reopen
   const outsideAgent = await connectOutsideAgent(hedy, `BP74Agent-${stamp}`, "default");
   const delegation = await call<{ id: string }>(hedy, "authorization.decisionRights.delegation.grant", {
     agentId: outsideAgent.clientId,
@@ -127,7 +127,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
     allowWithoutReview: true,
   });
 
-  // 5a. Pending with_review agent decision -> open in Decisions UI -> Confirm in one click!
+  // 5a. Pending with_review agent decision -> open in Projects UI -> Confirm in one click!
   const pendingDec = await call<{ id: string; options: { id: string }[] }>(hedy, "projects.decision.create", {
     question: `Approve airport hotel exception ($300) ${stamp}?`,
     typeId: ruleType,
@@ -155,7 +155,7 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   await expect(hedy.getByTestId("decision-state-badge")).toHaveText("Decided");
   await expect(hedy.getByTestId("agent-reviewed-pill")).toContainText("Decided by an agent (reviewed)");
 
-  // 5b. Switch rule to bounded without_review -> agent auto-decides -> open Decisions UI -> verify pill & Reopen!
+  // 5b. Switch rule to bounded without_review -> agent auto-decides -> open Projects UI -> verify pill & Reopen!
   const rulesRes = await call<{ rules: { id: string; decisionTypeId: string; version: number }[] }>(
     hedy,
     "authorization.decisionRights.list",

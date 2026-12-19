@@ -3,6 +3,8 @@ import { useOfficePreview } from "@open-workspace/client-core/editor/office-prev
 import { useT } from "@open-workspace/client-core/i18n";
 import type { Kind, WorkspaceFile } from "@open-workspace/client-core/model";
 import { download, errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
+import { PreviewMedia } from "@open-workspace/client-core/ui/PreviewMedia";
 import { Download, X } from "@open-workspace/client-core/ui/icons";
 import { editorsFor, isOfficePreviewable, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MailAttachment } from "@open-workspace/mail-contracts";
@@ -17,7 +19,7 @@ function OfficeAttachment({ file, blob, kind }: { file: WorkspaceFile; blob: Blo
   const t = useT();
   const { hostRef, state, errorDetail } = useOfficePreview(file, blob, kind, t("mail.files.noPreview"));
   return <><div ref={hostRef} className="ml-office-host" data-state={state} hidden={state === "error"}/>
-    {state === "loading" && <p role="status">{t("mail.web.loading")}</p>}
+    {state === "loading" && <LoadingBar placement="overlay" label={t("mail.web.loading")}/>}
     {state === "error" && <p role="alert">{errorDetail || t("mail.files.noPreview")}</p>}</>;
 }
 
@@ -56,7 +58,8 @@ function FileDialog({ target, close }: { target: AttachmentTarget; close(): void
     parentId: null, createdAt: 0, modifiedAt: 0,
   }), [target.mailbox, target.message, file.blobId, file.name, file.type]);
   const viewer = viewerFor(info), office = isOfficePreviewable(info) ? editorsFor(info)[0] : undefined;
-  const [text, setText] = useState("");
+  const [text, setText] = useState<string | null>();
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const modal = dialog.current;
     modal?.showModal();
@@ -65,7 +68,10 @@ function FileDialog({ target, close }: { target: AttachmentTarget; close(): void
   useEffect(() => {
     let active = true;
     if (loaded && (viewer === "text" || viewer === "markdown")) {
-      void loaded.blob.slice(0, TEXT_PREVIEW_BYTES).text().then(value => { if (active) setText(value); });
+      setText(undefined);
+      void loaded.blob.slice(0, TEXT_PREVIEW_BYTES).text().then(value => {
+        if (active) setText(value);
+      }, () => { if (active) setText(null); });
     }
     return () => { active = false; };
   }, [loaded, viewer]);
@@ -76,13 +82,13 @@ function FileDialog({ target, close }: { target: AttachmentTarget; close(): void
         <button className="ml-round" disabled={!loaded} onClick={() => loaded && download(loaded.blob, file.name)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={20}/></button>
         <button className="ml-round" onClick={close} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
       <div className="ml-file-stage">
-        {error ? <p role="alert">{error}</p> : !loaded ? <p role="status">{t("mail.web.loading")}</p>
+        {error || failed || text === null ? <p role="alert">{error || t("mail.files.noPreview")}</p>
+          : !loaded || ((viewer === "text" || viewer === "markdown") && text === undefined) ? <LoadingBar placement="overlay" label={t("mail.web.loading")}/>
           : office ? <OfficeAttachment file={info} blob={loaded.blob} kind={office}/>
-          : viewer === "image" ? <img src={loaded.url} alt={file.name}/>
-          : viewer === "pdf" && loaded.type.toLowerCase().split(";")[0] === "application/pdf" ? <iframe title={file.name} src={loaded.url}/>
-          : viewer === "video" ? <video controls src={loaded.url}/>
-          : viewer === "audio" ? <audio controls src={loaded.url}/>
-          : viewer === "text" || viewer === "markdown" ? <article className="ml-file-text"><pre>{text}</pre>{loaded.blob.size > TEXT_PREVIEW_BYTES && <p>{t("mail.files.textTruncated")}</p>}</article> : <p>{t("mail.files.noPreview")}</p>}
+          : viewer === "image" || viewer === "video" || viewer === "audio" || (viewer === "pdf" && loaded.type.toLowerCase().split(";")[0] === "application/pdf")
+            ? <PreviewMedia kind={viewer} src={loaded.url} name={file.name} onError={() => setFailed(true)}/>
+          : viewer === "text" || viewer === "markdown" ? <article className="ml-file-text"><pre>{text}</pre>{loaded.blob.size > TEXT_PREVIEW_BYTES && <p>{t("mail.files.textTruncated")}</p>}</article>
+          : <p>{t("mail.files.noPreview")}</p>}
       </div>
     </div>
   </dialog>;

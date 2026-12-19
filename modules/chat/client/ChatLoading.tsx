@@ -1,10 +1,7 @@
 import { useT } from "@open-workspace/client-core/i18n";
-import { ProgressActivity } from "@open-workspace/client-core/ui/icons";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 
 export function ChatLoading() {
   const t = useT();
-  return <div className="ch-wait" role="status">
-    <ProgressActivity className="ch-spin" size={24} aria-hidden/>
-    <span>{t("chat.loading")}</span>
-  </div>;
+  return <LoadingBar placement="list" label={t("chat.loading")}/>;
 }

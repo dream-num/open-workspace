@@ -1303,7 +1303,7 @@ button.cp-skill-flow:hover { background: var(--ow-color-secondary-container); }
 
 /* Sent turn attachments displayed right above `.cp-prompt`, aligned to the user's side. */
 .cp-turn-attachments { align-self: flex-end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 85%; }
-.cp-turn-att-image { display: block; max-width: 220px; max-height: 156px; border-radius: var(--ow-radius-12); overflow: hidden;
+.cp-turn-att-image { position: relative; display: block; max-width: 220px; max-height: 156px; border-radius: var(--ow-radius-12); overflow: hidden;
   border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); line-height: 0;
   transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), transform var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .cp-turn-att-image:hover { border-color: var(--ow-color-outline); transform: translateY(-1px); }

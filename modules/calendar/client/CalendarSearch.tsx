@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { PeoplePicker, useDirectoryEntries } from "@open-workspace/client-core/people/PeoplePicker";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ChevronDown, Search, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
@@ -106,7 +107,7 @@ export function CalendarSearchResults({ query, revision, date, zone, locale, unc
     return () => { active = false; };
   }, [query, revision, date, zone, unchecked, t]);
   if (error) return <p className="cal-problem" role="alert">{error}</p>;
-  if (!results?.length) return <p className="cal-find-empty" role="status">{t(results ? "calendar.find.empty" : "calendar.find.loading")}</p>;
+  if (!results?.length) return results ? <p className="cal-find-empty" role="status">{t("calendar.find.empty")}</p> : <LoadingBar label={t("calendar.find.loading")}/>;
   let previous = "";
   return <div className="cal-find-results">
     <h2 className="cal-visually-hidden" role="status">{t("calendar.find.results", { count: results.length })}</h2>

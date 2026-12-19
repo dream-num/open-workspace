@@ -24,6 +24,7 @@
   font-weight: var(--ow-font-weight-medium);
 }
 .prj-preview-body {
+  position: relative;
   display: grid;
   min-inline-size: 0;
   min-block-size: 0;

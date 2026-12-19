@@ -4,6 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { conversationChanged, type AgentCallInvitation, type AgentConversation } from "@open-workspace/copilot-contracts";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { PersonalAgentMark } from "./agent-mark";
 import { useAgent } from "./agent-store";
 import "./agent-call.css";
@@ -102,7 +103,7 @@ function ScopedHeader({ scope }: { scope: string }) {
       <button type="button" disabled={busy} onClick={() => void respond("decline")}>{t("copilot.call.decline")}</button>
     </> : <>
       {device
-        ? agent && <Suspense fallback={null}><ActiveCall key={call.id} id={call.id} session={call.session} name={agent.name} device={device}/></Suspense>
+        ? agent && <Suspense fallback={<LoadingBar/>}><ActiveCall key={call.id} id={call.id} session={call.session} name={agent.name} device={device}/></Suspense>
         : <button type="button" disabled={busy} onClick={() => { consent = acceptedHere(scope, call.id); setPaused(false); setCall({ ...call }); }}>{t("copilot.call.resume")}</button>}
       <a href="#/chat/agent">{t("copilot.call.chat")}</a>
       <button type="button" disabled={busy} onClick={() => void respond("end")}>{t("copilot.call.end")}</button>

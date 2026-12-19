@@ -9,6 +9,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ChevronLeft, ChevronRight, Clock3, ExternalLink, Eye, FileSpreadsheet, FileText, Lock, Maximize, Minimize, Moon, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import {
@@ -194,7 +195,7 @@ export function PresentFileDialog({ initialTitle, call, presenting, host, agent,
       {orgViewOnly && <small className="mc-present-viewonly-hint">{t("meet.present.viewOnlyByOrg")}</small>}
     </label>
     {problem && <p className="mc-present-dialog-error" role="alert">{problem}</p>}
-    {!files && !problem && <p className="mc-present-dialog-empty">{t("meet.present.loadingFiles")}</p>}
+    {!files && !problem && <LoadingBar label={t("meet.present.loadingFiles")}/>}
     {files && files.length === 0 && <p className="mc-present-dialog-empty">{t("meet.present.noFiles")}</p>}
     {files && files.length > 0 && <input type="search" className="mc-present-search" aria-label={t("meet.present.search")}
       placeholder={t("meet.present.search")} value={query} disabled={!!starting} onChange={event => setQuery(event.target.value)}/>}
@@ -786,7 +787,7 @@ export function PresentationStage({ appearance, call, presenting, isPresenter, h
 
     <div className="mc-file-workspace">
       <div className="mc-file-canvas-wrap" data-dimmed={dark && fileKind === "pdf"}>
-        {loading && <div className="mc-file-loading" role="status">{t("meet.present.loadingEditor")}</div>}
+        {loading && <div className="mc-file-loading"><LoadingBar label={t("meet.present.loadingEditor")}/></div>}
         {loadError && <div className="mc-file-error" role="alert">{loadError}</div>}
         <div ref={containerRef} className="mc-file-canvas" data-testid="presentation-editor" inert={playing && !isPresenter}/>
         {playing && <div className="mc-playback-tools">

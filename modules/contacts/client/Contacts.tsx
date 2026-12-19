@@ -10,6 +10,7 @@ import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { PeoplePicker, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal, Popover } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   ChevronDown, Menu, RotateCcw, Star, Building, ChevronLeft, CloudUpload, Contact as ContactIcon, Copy, Download, Merge, Pencil, Plus, Smartphone, Tag, Trash2, UserPlus, Users, X,
 } from "@open-workspace/client-core/ui/icons";
@@ -588,6 +589,7 @@ export default function Contacts({ app, route }: AppPageProps) {
               />
             </div>
           </header>
+          {loading && <LoadingBar label={t("contacts.loading")}/>}
 
           {section === "contacts" && <>
             {page.contacts.length ? <ContactList rows={page.contacts} chosen={chosen} labels={labels} busy={busy} hasMore={!!page.next}
@@ -599,7 +601,6 @@ export default function Contacts({ app, route }: AppPageProps) {
                 <button className="ct-primary" onClick={() => open("create")}>{t("contacts.create")}</button>
                 <button onClick={() => open("import")}>{t("contacts.import")}</button>
               </div>}</div>}
-            {loading && <p role="status">{t("contacts.loading")}</p>}
             {page.next && <button disabled={loading} onClick={() => void more()}>{t("contacts.more")}</button>}
           </>}
 
@@ -674,7 +675,6 @@ export default function Contacts({ app, route }: AppPageProps) {
                 </div>
               </div>)}
             </div> : !loading && <div className="ct-empty"><UserPlus size={48}/><h2>{t("contacts.other.empty")}</h2></div>}
-            {loading && <p role="status">{t("contacts.loading")}</p>}
           </>}
 
           {section === "directory" && <>
@@ -714,7 +714,6 @@ export default function Contacts({ app, route }: AppPageProps) {
                 <span>{[entry.departmentPath, entry.title].filter(Boolean).join(" · ")}</span>
               </div>)}
             </div> : !loading && <div className="ct-empty"><Users size={48}/><h2>{t("contacts.directory.empty")}</h2></div>}
-            {loading && <p role="status">{t("contacts.loading")}</p>}
           </>}
 
           {section === "external" && <>
@@ -733,7 +732,6 @@ export default function Contacts({ app, route }: AppPageProps) {
                 <span>{[entry.company, entry.title].filter(Boolean).join(" · ")}</span>
               </div>)}
             </div> : !loading && <div className="ct-empty"><Building size={48}/><h2>{t("contacts.external.empty")}</h2></div>}
-            {loading && <p role="status">{t("contacts.loading")}</p>}
           </>}
 
           {section === "mergeFix" && <>
@@ -751,7 +749,6 @@ export default function Contacts({ app, route }: AppPageProps) {
                 </div>
               </div>)}
             </div> : !loading && <div className="ct-empty"><Merge size={48}/><h2>{t("contacts.mergeFix.empty")}</h2></div>}
-            {loading && <p role="status">{t("contacts.loading")}</p>}
           </>}
         </>}
 

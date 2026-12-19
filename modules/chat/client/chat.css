@@ -178,9 +178,7 @@
 .ch-empty-state p { color: var(--ow-color-on-surface-variant); max-width: 360px; text-wrap: balance; }
 .ch-setup { margin: 0 16px 16px; padding: 48px; }
 .ch-setup h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.ch-wait { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 0; padding: 24px; color: var(--ow-color-on-surface-variant); }
-.ch-wait .ch-spin { color: var(--ow-color-primary); }
-@media (prefers-reduced-motion: reduce) { .ch-wait .ch-spin, .ch-receipt .ch-spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ch-receipt .ch-spin { animation: none; } }
 .ch-list { overflow-y: auto; }
 .ch-list-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px 8px; }
 .ch-list-head h1 { font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); }
@@ -343,7 +341,6 @@ a.ch-row:not([aria-current]):hover, .ch-found:hover { background: var(--ow-color
 .ch-conversation-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .ch-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ch-timeline { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0 16px; }
-.ch-timeline > .ch-wait { height: 100%; box-sizing: border-box; }
 .ch-timeline.thread { padding-top: 24px; }
 .ch-older { display: block; margin: 8px auto; padding: 6px 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); }
 .ch-day, .ch-unread-line { display: flex; align-items: center; gap: 12px; margin: 16px 24px 8px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
@@ -1670,6 +1667,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   outline-offset: 2px;
 }
 .ch-lightbox-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -1969,7 +1967,7 @@ h2.ch-section-title { margin: 8px 0 0; font-size: var(--ow-font-size-13); font-w
   align-items: flex-end;
 }
 /* Reserve the cover well and its surrounding controls before reading any file metadata. */
-.ch-card-slots { display: grid; gap: 8px; width: 440px; max-width: 100%; }
+.ch-card-slots { position: relative; display: grid; gap: 8px; width: 440px; max-width: 100%; }
 .ch-card-slot {
   height: 440px;
   padding: 12px;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { X } from "@open-workspace/client-core/ui/icons";
 import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
 import { mailApi } from "./api";
@@ -42,7 +43,7 @@ export default function SignatureDialog({ mailbox, onClose }: { mailbox: string;
     <form onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="ml-vacation-body">
         <p>{t("mail.signature.help", { mailbox })}</p>
-        {!saved && !error && <p role="status">{t("mail.web.loading")}</p>}
+        {!saved && !error && <LoadingBar label={t("mail.web.loading")}/>}
         {saved && <div className="ml-vacation-fields"><label>{t("mail.signature.text")}
           <textarea value={text} rows={4} maxLength={2047} disabled={saving || stale} onChange={event => setText(event.target.value)}/></label></div>}
         {error && <p role="alert">{error}</p>}

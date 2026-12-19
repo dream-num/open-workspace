@@ -2,6 +2,7 @@ import type { ImageCategory, ImagePack } from "@open-workspace/chat-contracts";
 import type { EmojiPickerProps } from "@open-workspace/client-core/emoji";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Search, Star, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -150,6 +151,7 @@ export function EmojiPicker({ trigger, onPick, onClose, beside, unicodeOnly = fa
         onPick(value);
       }}><EmojiGlyph value={value}/></button>;
   }
+  const source = pack === "org" && !needle ? list : catalog;
   return <div ref={panel} popover="manual" tabIndex={-1} className="ch-emoji" role="dialog" aria-label={t("chat.emoji")} onKeyDown={keyDown}>
     <div className="ch-emoji-head">
       <label><Search size={18}/><input type="search" ref={search} aria-label={t("chat.emoji.search")} placeholder={t("chat.emoji.search")}
@@ -181,9 +183,8 @@ export function EmojiPicker({ trigger, onPick, onClose, beside, unicodeOnly = fa
     }}>
       {pack === "org" && !needle && list && <EmojiUpload list={list} reload={reload}/>}
       <div className={large ? "ch-emoji-grid ch-emoji-large" : "ch-emoji-grid"}>{results.slice(0, limit).map(button)}</div>
-      {!results.length && <p role="status">{t(pack === "org" && !needle
-        ? list === null ? "chat.emoji.unavailablePack" : list ? "chat.emoji.empty" : "chat.loading"
-        : catalog === null ? "chat.emoji.unavailable" : catalog ? "chat.emoji.empty" : "chat.loading")}</p>}
+      {!results.length && (source === undefined ? <LoadingBar label={t("chat.loading")}/> :
+        <p role="status">{t(source ? "chat.emoji.empty" : pack === "org" && !needle ? "chat.emoji.unavailablePack" : "chat.emoji.unavailable")}</p>)}
     </div>
   </div>;
 }

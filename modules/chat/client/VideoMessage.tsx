@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { CAMERA_BITS, startRecording, type ActiveRecording, type Recording } from "@open-workspace/client-core/recorder";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Pause, Play, StopCircle, X } from "@open-workspace/client-core/ui/icons";
 import { clock } from "./capture-recording";
 
@@ -120,7 +121,7 @@ export function VideoMessage({ maxSeconds, onSend, onClose }: {
           ? <video key="review" src={reviewing.url} controls playsInline preload="auto" aria-label={t("chat.video.review")}/>
           : <video key="camera" ref={preview} className="mirror" muted playsInline autoPlay aria-label={t("chat.video.camera")}/>}
         {phase.at === "countdown" && <span className="ch-capture-count big" aria-hidden="true">{phase.left}</span>}
-        {phase.at === "opening" && <p className="ch-video-note" role="status">{t("chat.video.opening")}</p>}
+        {phase.at === "opening" && <LoadingBar placement="overlay" label={t("chat.video.opening")}/>}
         {phase.at === "failed" && <p className="ch-video-note" role="alert">{t(`chat.video.${phase.problem}`)}</p>}
       </div>
       <div className="ch-video-status">

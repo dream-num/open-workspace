@@ -2,6 +2,7 @@ import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { SessionSummary } from "@open-workspace/copilot-contracts";
 import { open, remove, useConversation } from "./store";
@@ -14,7 +15,7 @@ export function History({ onOpen }: { onOpen?: () => void }) {
   const [sessions, setSessions] = useState<SessionSummary[]>();
   const load = () => callCapability<SessionSummary[]>("copilot.session.list", { limit: 50 }).then(setSessions, () => setSessions([]));
   useEffect(() => { void load(); }, [current]);
-  if (!sessions) return <p className="cp-history-empty" role="status">{t("copilot.loading")}</p>;
+  if (!sessions) return <LoadingBar label={t("copilot.loading")}/>;
   if (!sessions.length) return <p className="cp-history-empty">{t("copilot.noConversations")}</p>;
   const when = displayDateFormatter(locale, { dateStyle: "medium", timeStyle: "short" });
   return <ul className="cp-history" aria-label={t("copilot.conversations")}>

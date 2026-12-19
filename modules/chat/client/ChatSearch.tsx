@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ConversationView } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { RecipientList, useRecipientSearch } from "@open-workspace/client-core/people/RecipientPicker";
 import { errorText } from "@open-workspace/client-core/shell";
 import { composing } from "@open-workspace/client-core/text";
@@ -94,6 +95,7 @@ export function ChatSearch({ initial, conversations, current, scope, me, onFound
       {value && <IconButton icon={X} label={t("chat.clearSearch")} onClick={() => { edit(""); input.current?.focus(); }}/>}
     </form>
     {expanded && <div className="ch-search-suggestions">
+      {loading && <LoadingBar label={t("chat.loading")}/>}
       {options.length > 0 && <RecipientList id={list} label={t("chat.find.open")} results={options} active={active}
         onActive={setActive} onPick={entry => void pick(entry)}/>}
       {error && <p role="alert" className="ch-error">{error}</p>}

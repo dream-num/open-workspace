@@ -86,7 +86,7 @@ test("HP1 Admin Start page, Settings personal choice, root landing, and deep-lin
     await expect(grace.getByRole("region", { name: "Work history" })).not.toContainText(taskTitle);
     const otherGroups = ada.getByRole("region", { name: "My groups" });
     await expect(otherGroups).toBeVisible();
-    await expect(otherGroups.getByText("Loading…")).toHaveCount(0);
+    await expect(otherGroups.getByRole("progressbar", { includeHidden: true })).toHaveCount(0);
     await expect(otherGroups).not.toContainText(groupName);
 
     await orgSelect.selectOption("chat");

@@ -2,6 +2,7 @@ import type { ThreadTask } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowLeft } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import type { MentionTaskAnswer, MentionTaskView } from "@open-workspace/core/mention-task";
@@ -143,7 +144,7 @@ export function TaskView({ conversation, id, me }: { conversation: string; id: s
     </header>
     <div className="ch-task-content">
       {error && <p role="alert">{error} <button type="button" className="ch-follow" onClick={refresh}>{t("chat.retry")}</button></p>}
-      {!task && !error && <p role="status">{t("chat.loading")}</p>}
+      {!task && !error && <LoadingBar label={t("chat.loading")}/>}
       {task && <>
         <TaskStatus state={task.state} canCancel={requester && task.canCancel === true} onCancel={async () => { await chatApi.cancelTask(id); refresh(); }}/>
         {task.reason && <p dir="auto">{task.reason}</p>}

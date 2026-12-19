@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { mailUndoSeconds, type MailUndoPreference, type MailUndoSeconds } from "@open-workspace/mail-contracts";
@@ -46,7 +47,7 @@ export default function UndoPreferenceDialog({ workspace, member, onClose }: { w
     <form onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="ml-vacation-body">
         <p id="ml-undo-pref-help">{t("mail.undo.help")}</p>
-        {!saved && !error && <p role="status">{t("mail.web.loading")}</p>}
+        {!saved && !error && <LoadingBar label={t("mail.web.loading")}/>}
         {saved && <div className="ml-vacation-fields"><label>{t("mail.undo.period")}
           <SelectControl value={seconds ?? ""} disabled={saving || stale || !!saved.lockedReason} aria-describedby="ml-undo-pref-help"
             onChange={event => setSeconds(mailUndoSeconds.find(value => String(value) === event.target.value) ?? null)}>

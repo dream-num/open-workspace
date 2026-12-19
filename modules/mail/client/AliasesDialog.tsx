@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { X } from "@open-workspace/client-core/ui/icons";
 import type { MailAlias } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
@@ -32,7 +33,7 @@ export default function AliasesDialog({ mailbox, onClose }: { mailbox: string; o
       <button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.web.dismiss")}><X size={20}/></button></header>
     <div className="ml-vacation-body">
       <p>{t("mail.aliases.help", { mailbox })}</p>
-      {!aliases && !error && <p role="status">{t("mail.web.loading")}</p>}
+      {!aliases && !error && <LoadingBar label={t("mail.web.loading")}/>}
       {error && <p role="alert">{error}</p>}
       {aliases && !aliases.length && <p className="ml-muted">{t("mail.aliases.none")}</p>}
       {aliases && aliases.length > 0 && <ul className="ml-found" aria-label={t("mail.aliases.list")}>

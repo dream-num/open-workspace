@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
@@ -161,7 +162,7 @@ export function Readers({ conversation, message, close }: { conversation: string
         </li>)}</ul>
         : <p>{t("chat.receipts.empty")}</p>)}
       {error && <p className="ch-error" role="alert">{error}</p>}
-      {busy ? <p role="status">{t("chat.loading")}</p> : (after || page?.next) && <footer>
+      {busy ? <LoadingBar label={t("chat.loading")}/> : (after || page?.next) && <footer>
         {after && <Button size="sm" className="ch-readers-more" onClick={() => setCursors(cursors.slice(0, -1))}>{t("chat.receipts.previous")}</Button>}
         {page?.next && <Button size="sm" className="ch-readers-more" onClick={() => setCursors([...cursors, page.next!])}>{t("chat.receipts.more")}</Button>}
       </footer>}

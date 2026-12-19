@@ -233,9 +233,19 @@ test("a project keeps its chosen sheet, shows one action for the latest revision
   await expect(linked).toHaveAttribute("href", original!);
   await expect(page.getByRole("link", { name: "View latest", exact: true })).toBeVisible();
   await expect(view).toHaveCount(0);
-  await button("Compare versions").click();
+  const resume = Promise.withResolvers<void>();
+  await page.route("**/MaterialPreview-*.js", async route => {
+    await resume.promise;
+    await route.continue();
+  });
+  const opening = page.locator(".ow-loading-dialog").getByRole("progressbar", { name: "Loading…" });
+  try {
+    await button("Compare versions").click();
+    await expect(opening).toBeVisible();
+  } finally { resume.resolve(); }
   const comparison = page.getByRole("dialog", { name: "Compare versions" });
   await expect(comparison.getByTestId("readonly-workbook-view")).toHaveCount(2, { timeout: 30000 });
+  await expect(opening).toHaveCount(0);
   await comparison.getByRole("button", { name: /^A1\b/ }).click();
   await expect(comparison.getByTestId("base-workbook-diff-fx-text")).toHaveText("Item");
   await expect(comparison.getByTestId("target-workbook-diff-fx-text")).toHaveText("Revised terms");

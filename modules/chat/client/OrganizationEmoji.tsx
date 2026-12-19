@@ -3,6 +3,7 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { useEffect, useState } from "react";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { chatApi } from "./api";
 import { readFileAsBase64 } from "./ConversationCoverEditor";
 
@@ -96,7 +97,7 @@ export function AdminEmoji() {
   return <details className="ch-admin-emoji" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t("chat.emoji.manage")}</summary>
     {error && <p role="alert">{error}</p>}
-    {open && !list && <p role="status">{t(list === null ? "chat.emoji.unavailablePack" : "chat.loading")}</p>}
+    {open && !list && (list === null ? <p role="status">{t("chat.emoji.unavailablePack")}</p> : <LoadingBar label={t("chat.loading")}/>)}
     {open && list && <>
       {!list.items.length && <p>{t("chat.emoji.empty")}</p>}
       {list.items.map(item => <div key={item.id}>

@@ -6,6 +6,7 @@ import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-co
 import { CatalogThumbnail, coverMargins } from "@open-workspace/client-core/covers";
 import { PageSurface, SurfaceSearchBox } from "@open-workspace/client-core/frames/PageSurface";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { displayNumber, displayTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { displayDate, formatWhen, type WorkspaceFile } from "@open-workspace/client-core/model";
@@ -126,7 +127,7 @@ function useWork(areas: Area[], period: Period, select: (value: Period) => void,
 function Status({ data, ids, empty }: { data: Results; ids: Source[]; empty: string }) {
   const t = useT();
   if (ids.some(id => data[id] === null)) return <p role="status">{t("workbench.unavailable")}</p>;
-  if (ids.some(id => data[id] === undefined)) return <p role="status">{t("workbench.loading")}</p>;
+  if (ids.some(id => data[id] === undefined)) return <LoadingBar label={t("workbench.loading")}/>;
   return ids.some(id => data[id]?.rows.length) ? null : <p role="status">{empty}</p>;
 }
 
@@ -197,7 +198,7 @@ function Dashboard({ areas, files, query, secretary, requests }: Props) {
       {found.map(item => <a key={item.href} href={item.href}>
         <small>{t(`workbench.title.${item.id}`)}</small><bdi>{item.title}</bdi>
       </a>)}
-      {!found.length && <p>{refreshing ? t("workbench.loading") : t("workbench.noMatch")}</p>}
+      {!found.length && (refreshing ? <LoadingBar label={t("workbench.loading")}/> : <p>{t("workbench.noMatch")}</p>)}
     </main>;
   }
   const changePeriod = (value: Period) => { refresh(); setPeriod(value); setState(undefined); setLimit(12); setProject(undefined); setCategory("all"); };

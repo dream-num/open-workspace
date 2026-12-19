@@ -9,6 +9,7 @@ import {
   catalogCapabilities as capabilities, type CatalogList, type LanguagePackVersion, type LanguagePackView, type PackEntry, type PackValidation,
 } from "@open-workspace/core/language-packs";
 import { coverage } from "@open-workspace/intl/packs";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import "./packs.css";
 
 /*
@@ -41,7 +42,7 @@ function Overview() {
     <h1>{t("localization.packs.title")}</h1>
     <p className="ad-lead">{t("localization.packs.lead")}</p>
     {error && <p className="ad-error" role="alert">{error}</p>}
-    {!list && !error && <p className="ad-message" role="status">{t("localization.packs.loading")}</p>}
+    {!list && !error && <LoadingBar label={t("localization.packs.loading")}/>}
     {list && <>
       <p className="ad-message">{t(list.mode === "managed" ? "localization.packs.mode.managed" : "localization.packs.mode.bundled")}</p>
       <div className="ad-scroll"><table className="ad-table ad-records lp-table" aria-label={t("localization.packs.languages")}>
@@ -167,7 +168,7 @@ function Language({ locale }: { locale: string }) {
     <p className="ad-lead">{t("localization.packs.languageLead")}</p>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {notice && <p className="ad-message" role="status">{notice}</p>}
-    {view === undefined && !error && <p className="ad-message" role="status">{t("localization.packs.loading")}</p>}
+    {view === undefined && !error && <LoadingBar label={t("localization.packs.loading")}/>}
 
     {view !== undefined && <section className="ad-section" aria-labelledby="lp-coverage">
       <h2 id="lp-coverage">{t("localization.packs.coverage")}</h2>

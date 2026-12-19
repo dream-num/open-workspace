@@ -632,7 +632,7 @@ test("camera backgrounds hide video if the model cannot load and recover on retr
     await host.getByRole("button", { name: "Blur background", exact: true }).click();
     await host.getByRole("button", { name: "Turn on camera" }).click();
     try {
-      await expect(host.getByRole("status").filter({ hasText: "Loading background files" })).toBeVisible();
+      await expect(host.getByRole("progressbar", { name: /Loading background files/ })).toBeVisible();
     } finally { download.resolve(); }
     const retry = host.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeVisible({ timeout: 35_000 });
@@ -659,10 +659,10 @@ test("camera backgrounds hide video if the model cannot load and recover on retr
     }, { times: 1 });
     await panel.getByRole("button", { name: "Blur background", exact: true }).click();
     try {
-      await expect(panel.getByRole("status")).toHaveText("Preparing effects from the local cache…");
+      await expect(panel.getByRole("progressbar", { name: "Preparing effects from the local cache…" })).toBeVisible();
     } finally { initialize.resolve(); }
     await ready();
-    await expect(panel.locator("[data-preparing=true]")).toHaveCount(0);
+    await expect(panel.getByRole("progressbar", { includeHidden: true })).toHaveCount(0);
     await plays(preview);
   } finally { await closeAccounts(pages); }
 });

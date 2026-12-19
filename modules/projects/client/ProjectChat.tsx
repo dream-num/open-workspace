@@ -6,6 +6,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowUp, ChevronRight, MessagesSquare } from "@open-workspace/client-core/ui/icons";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import type { ProjectItem } from "./project-sources";
@@ -81,7 +82,7 @@ export function ProjectChat({ room, workspace, active, restricted, manage }: {
       <span className="po-chat-people">{room.space.people.slice(0, 4).map(person =>
         <PersonChip key={person.id} id={person.id} name={person.name} picture={person.picture} size={26} avatarOnly defer/>)}</span>
     </div>
-    {!messages ? <p role="status">{t(messages === null ? "projects.panel.unavailable" : "projects.loading")}</p>
+    {!messages ? messages === null ? <p role="status">{t("projects.panel.unavailable")}</p> : <LoadingBar label={t("projects.loading")}/>
       : !messages.length ? <p>{t("projects.summary.noMessages")}</p>
       : messages.map(message => {
         const mine = message.sender.id === me && message.sender.kind === "person";

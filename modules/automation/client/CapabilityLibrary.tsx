@@ -5,6 +5,7 @@ import { capabilityCatalog } from "@open-workspace/client-core/capabilities";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
 import { CapabilityPicker, useShortcuts } from "./CapabilityPicker";
@@ -76,7 +77,7 @@ export function CapabilityLibrary() {
   }
   return <main>
     <h1>{t("flows.catalog.title")}</h1>
-    {loaded.error ? <p role="alert">{errorText(loaded.error)}</p> : !loaded.value ? <p role="status">{t("flows.loading")}</p> :
+    {loaded.error ? <p role="alert">{errorText(loaded.error)}</p> : !loaded.value ? <LoadingBar label={t("flows.loading")}/> :
       <CapabilityPicker library functions={loaded.value[0]} starters={loaded.value[1]} onChoose={choose}/>}
     {selected && <Details key={selected.id} entry={selected} data={details} onClose={() => setSelected(undefined)}/>}
   </main>;
@@ -126,7 +127,7 @@ function Details({ entry, data, onClose }: { entry: Entry; data: ReturnType<type
       <div><h3>{t("flows.catalog.examples")}</h3>
         <ul>{examples.map(template => <li key={template.id}>{translateText(`flows.template.${template.id}.name`, template.name)}</li>)}</ul>
       </div>}
-    {data.flows.error ? <p role="alert">{errorText(data.flows.error)}</p> : !data.flows.value ? <p role="status">{t("flows.loading")}</p> :
+    {data.flows.error ? <p role="alert">{errorText(data.flows.error)}</p> : !data.flows.value ? <LoadingBar label={t("flows.loading")}/> :
       <div><h3>{t("flows.catalog.used", { count: flows.length })}</h3>
         {flows.map(flow => <a key={flow.id} href={`#/flows/f/${flow.id}`}>{flow.name}</a>)}
       </div>}

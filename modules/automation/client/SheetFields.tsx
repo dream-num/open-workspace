@@ -3,6 +3,7 @@ import { isExpression, valueOf } from "@open-workspace/automation-contracts/expr
 import type { Variable } from "@open-workspace/automation-contracts/tree";
 import { useT } from "@open-workspace/client-core/i18n";
 import { readFile } from "@open-workspace/client-core/storage";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, useLoaded } from "./api";
 import { sheetFields, withFields, type StepInput } from "@open-workspace/automation-contracts/action-inputs";
@@ -32,7 +33,7 @@ export function SheetFields({ action, input, keys, variables, render, change }: 
   }, [workbook]);
   const text = (key: string) => typeof input[key] === "string" ? input[key] : "";
   const custom = dynamic || keys.some(key => isExpression(input[key]) && (record || removal || key === "sheet" || key === "sheetId"));
-  if (!custom && workbook && value === undefined && !error) return <p role="status" className="fl-field-hint">{t("flows.drive.loading")}</p>;
+  if (!custom && workbook && value === undefined && !error) return <LoadingBar label={t("flows.drive.loading")}/>;
   if ((!workbook || value === null) && !creates && !keys.some(key => input[key] !== undefined)) return null;
   if (custom || !value || manual) return <>
     {dynamic && <p className="fl-field-hint">{t("flows.drive.dynamicSheet")}</p>}

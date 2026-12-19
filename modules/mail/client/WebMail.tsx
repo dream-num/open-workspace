@@ -21,6 +21,7 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { GENERAL_CONTEXT } from "@open-workspace/core/surface";
 import { extractMailMessageParagraphs, isSelfHostedProvider, isTestAddress, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
 import { download, errorText, Modal, Popover } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Select } from "@open-workspace/client-core/ui/Select";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import {
@@ -1231,11 +1232,11 @@ export default function WebMail({ app, route }: AppPageProps) {
   const sidebar = { inline, expanded, meet, schedule, select: setMeet, act: meeting.act };
   if (!status || !mailboxes) return <PageSurface {...mailSurface} className={pageClass} chrome={chrome}
     sidebar={<MailSidebar {...sidebar} inbox="#/mail"><div className="ml-nav" aria-hidden/></MailSidebar>}>
-    <div className="ml-panel"><p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>
+    <div className="ml-panel"><LoadingBar placement="list" label={t("mail.web.loading")}/></div>
   </PageSurface>;
   const closeSettings = () => setSettingsDialog(undefined);
   const dialog = settingsDialog && current?.address === settingsDialog.mailbox
-    ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
+    ? <Suspense fallback={<LoadingBar placement="dialog"/>}>{settingsDialog.type === "vacation"
       ? <VacationDialog key={current.address} mailbox={current.address} zone={readerZone} onClose={closeSettings}/>
       : settingsDialog.type === "undo" ? <UndoPreferenceDialog workspace={organization} member={me} onClose={closeSettings}/>
       : settingsDialog.type === "signature" ? <SignatureDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>
@@ -1466,7 +1467,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
         {anchorBanner && !visibleThread && <p className={`ml-anchor-banner ${anchorBanner.kind}`} role="alert" data-anchor-status={anchorBanner.kind} data-anchor-reason={anchorBanner.reason}>{anchorBanner.text}</p>}
         {listProblem && !(anchorBanner && !visibleThread) && !anchorPending && <p className="ml-problem" role="alert">{listProblem}</p>}
-        {!listProblem && !(anchorBanner && !visibleThread) && place.message && !visibleThread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
+        {!listProblem && !(anchorBanner && !visibleThread) && place.message && !visibleThread && <LoadingBar label={t("mail.web.loading")}/>}
         {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} assistant={status?.assistant} timeZone={readerZone}
           aiPanelOpen={aiPanel} onToggleAiPanel={() => setAiPanel((open) => !open)} changeStar={changeStar} back={back}
           targetMessage={mailPath.startsWith("/mail/message/") && !place.anchor ? place.message : undefined}
@@ -1491,7 +1492,7 @@ export default function WebMail({ app, route }: AppPageProps) {
             <button type="button" className="ml-round" aria-label={t("mail.web.newer")} title={t("mail.web.newer")} disabled={position === 0} onClick={() => setPosition(Math.max(0, position - PAGE_SIZE))}><ChevronLeft size={20}/></button>
             <button type="button" className="ml-round" aria-label={t("mail.web.older")} title={t("mail.web.older")} disabled={position + PAGE_SIZE >= total} onClick={() => setPosition(position + PAGE_SIZE)}><ChevronRight size={20}/></button>
           </div>
-          {!list && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
+          {!list && <LoadingBar placement="list" label={t("mail.web.loading")}/>}
           {list && !listed.length && <p className="ml-empty">{t(place.view === "search" ? "mail.web.nothingFound" : `mail.web.empty.${place.view}`)}</p>}
           {listed.length > 0 && <ul className="ml-list" aria-label={t("mail.web.messages")}>
             {listed.map((message) => {

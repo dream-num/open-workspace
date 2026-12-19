@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Lock } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
@@ -43,7 +44,7 @@ export function AgentSettings() {
     void callCapability<{ id: string; name: string }[]>("organization.group.list").then((found) => setGroups(new Map(found.map((group) => [group.id, group.name]))), () => undefined);
   }, []);
   useEffect(() => { if (agent && !draft) setDraft({ name: agent.name, persona: agent.persona, face: agent.face }); }, [agent, draft]);
-  if (!agent || !draft) return <div className="cp-agent" role="status">{unread || t("copilot.loading")}</div>;
+  if (!agent || !draft) return <div className="cp-agent">{unread ? <p role="status">{unread}</p> : <LoadingBar label={t("copilot.loading")}/>}</div>;
 
   const save = async () => {
     setStatus(""); setError("");
@@ -102,7 +103,7 @@ export function AgentSettings() {
     <section className="cp-rules" aria-label={t("copilot.rules.title")}>
       <h3>{t("copilot.rules.title")}</h3>
       <p className="cp-intro">{t("copilot.rules.intro")}</p>
-      {!rules ? <p role="status">{t("copilot.loading")}</p> : rules.map((rule) => <div key={rule.key} className="cp-rule" role="group" aria-label={t(`copilot.rule.${ruleName(rule.key)}`)} data-rule={rule.key}>
+      {!rules ? <LoadingBar label={t("copilot.loading")}/> : rules.map((rule) => <div key={rule.key} className="cp-rule" role="group" aria-label={t(`copilot.rule.${ruleName(rule.key)}`)} data-rule={rule.key}>
         <label htmlFor={`cp-rule-${rule.key}`}>{t(`copilot.rule.${ruleName(rule.key)}`)}</label>
         <SelectControl id={`cp-rule-${rule.key}`} value={rule.own === undefined ? "" : String(rule.own)} disabled={Boolean(rule.locked)} onChange={(event) => void choose(rule, event.target.value)}>
           <option value="">{t("copilot.rules.useAbove", { value: valueName(rule.value) })}</option>

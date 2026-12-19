@@ -5,6 +5,7 @@ import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { BookOpen, Building, ChevronDown, Contact, FileText, Lock, MessageSquareText, SlidersHorizontal, Users, X } from "@open-workspace/client-core/ui/icons";
 import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
@@ -342,7 +343,7 @@ export function SpaceAgentDialog({ navigation, conversation, catalog, onClose, o
         </span>
         <ChevronDown size={18} aria-hidden/>
       </summary>
-      <Suspense fallback={<p role="status">{t("chat.loading")}</p>}>
+      <Suspense fallback={<LoadingBar label={t("chat.loading")}/>}>
         <IdentityFields seed={dedicated.id} label={label} name={name} face={current} first={first}
           disabled={busy} onName={setDisplayName} onFace={setFace}/>
       </Suspense>
@@ -365,7 +366,7 @@ export function SpaceAgentDialog({ navigation, conversation, catalog, onClose, o
 
   return <Dialog navigation={navigation} title={<><AgentEntryMark size={20}/>{agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</>} onClose={onClose} wide className="ch-agent-dialog">
     <div className="ch-agent-body">
-    {!read && !error && <p role="status">{t("chat.loading")}</p>}
+    {!read && !error && <LoadingBar label={t("chat.loading")}/>}
     {agent && shown && <>
       {identity ?? <div className="ch-agent-card">
         <Avatar person={{ id: agent.agent.id, name: agent.agent.name, kind: "app", ...agentPortrait({ ...shown, ...agent.agent }) }} size={40}/>

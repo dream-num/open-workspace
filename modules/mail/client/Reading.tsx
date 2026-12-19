@@ -10,6 +10,7 @@ import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/clie
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CalendarDays, Download, Lock, X } from "@open-workspace/client-core/ui/icons";
 import { extension, uploadFormatLabel, uploadIcon } from "@open-workspace/client-core/uploads";
 import {
@@ -512,7 +513,7 @@ export function MessagePreview({ mailbox, message, attachment, name, onClose }: 
   const save = (part: string) => void mailApi.part(mailbox, message, attachment, part).then((file) => download(blobOf(file.content, file.type), file.name), (failure) => setProblem(errorText(failure)));
   return <Dialog label={preview?.subject || name} onClose={onClose} wide>
     {problem && <p className="ml-problem" role="alert">{problem}</p>}
-    {!preview && !problem && <p role="status">{t("mail.web.loading")}</p>}
+    {!preview && !problem && <LoadingBar label={t("mail.web.loading")}/>}
     {preview && <article className="ml-preview" aria-label={t("mail.read.attachedMessage")}>
       <dl className="ml-preview-head">
         <dt>{t("mail.web.from")}</dt><dd>{preview.from}</dd>
@@ -541,7 +542,7 @@ export function Original({ mailbox, message, onClose }: { mailbox: string; messa
   const text = useMemo(() => file ? new TextDecoder("utf-8").decode(Uint8Array.from(atob(file.content), (character) => character.charCodeAt(0))) : "", [file]);
   return <Dialog label={t("mail.read.original")} onClose={onClose} wide>
     {problem && <p className="ml-problem" role="alert">{problem}</p>}
-    {!file && !problem && <p role="status">{t("mail.web.loading")}</p>}
+    {!file && !problem && <LoadingBar label={t("mail.web.loading")}/>}
     {file && <>
       <div className="ml-dialog-actions"><button type="button" className="ml-outlined" onClick={() => download(blobOf(file.content, file.type), file.name)}><Download size={20}/>{t("mail.read.downloadOriginal")}</button></div>
       <pre className="ml-original" aria-label={t("mail.read.original")}>{text}</pre>

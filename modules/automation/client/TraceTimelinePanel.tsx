@@ -4,6 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Clock3, ExternalLink, Globe } from "@open-workspace/client-core/ui/icons";
 import { STAGE_TIME_CLASSES, type StageTimeClass } from "@open-workspace/core/outcomes-stages";
 import {
@@ -186,7 +187,7 @@ export function TraceTimelinePanel({
       )}
 
       {error && <p className="fl-error" role="alert">{error}</p>}
-      {(loadingList || loadingTimeline) && <p className="fl-loading" role="status">{t("flows.trace.loading")}</p>}
+      {(loadingList || loadingTimeline) && <LoadingBar label={t("flows.trace.loading")}/>}
 
       {!loadingTimeline && !timeline && !error && (
         <p className="fl-empty">{t("flows.trace.empty")}</p>

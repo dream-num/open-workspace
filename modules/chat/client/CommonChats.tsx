@@ -3,6 +3,7 @@ import type { CommonConversations } from "@open-workspace/chat-contracts";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import type { DirectoryCard } from "@open-workspace/core/people";
@@ -31,7 +32,7 @@ export default function CommonChats({ card }: { card: DirectoryCard }) {
       <ConversationAvatar conversation={room} size={32}/>
       <UserText>{room.name || t("chat.adminGroup")}</UserText>
     </a>)}
-    {status === "loading" && <span role="status" className="pc-line">{t("chat.loading")}</span>}
+    {status === "loading" && <LoadingBar label={t("chat.loading")}/>}
     {status === "error" && <>
       <span role="alert" className="pc-line">{t("chat.common.error")}</span>
       <Button size="sm" className="pc-link" onClick={() => setAttempt(value => value + 1)}>{t("chat.retry")}</Button>

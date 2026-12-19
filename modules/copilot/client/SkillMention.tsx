@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { PROJECT_RESOURCE_TYPE } from "@open-workspace/core/projects";
 import { ProjectChip, rememberProject, useMatchingProjects } from "./ProjectMentions";
 import { references } from "./project-references";
@@ -132,9 +133,10 @@ export function useSkillMention(draft: ReturnType<typeof usePromptDraft>, source
     event.stopPropagation();
     return true;
   };
-  const status = !projectsOnly || projectRows.rows.length ? undefined : projectRows.loading ? t("copilot.loading")
+  const loading = projectsOnly && projectRows.loading;
+  const status = !projectsOnly || projectRows.rows.length || loading ? undefined
     : t(projectRows.failed ? "copilot.project.failed" : "copilot.project.empty");
-  return { groups, options, active: index, id, pick, keys, close, status, projectsOnly,
+  return { groups, options, active: index, id, pick, keys, close, loading, status, projectsOnly,
     canPickProject: projectRows.available, scroll: projectRows.scroll, showAll: () => setProjectAt(undefined) };
 }
 
@@ -142,7 +144,7 @@ export function SkillMenu({ mention }: { mention: ReturnType<typeof useSkillMent
   const t = useT();
   const menu = useRef<HTMLDivElement>(null);
   const { id, options, active, status } = mention;
-  const visible = options.length > 0 || !!status;
+  const visible = options.length > 0 || mention.loading || !!status;
   useLayoutEffect(() => {
     const list = menu.current;
     const composer = list?.parentElement;
@@ -175,6 +177,7 @@ export function SkillMenu({ mention }: { mention: ReturnType<typeof useSkillMent
     {mention.projectsOnly && <button type="button" className="cp-mention-back" onClick={mention.showAll}>
       <ChevronLeft size={16}/>{t("copilot.project.back")}
     </button>}
+    {mention.loading && <LoadingBar label={t("copilot.loading")}/>}
     <div id={id} role="listbox" aria-label={t(label)} onScroll={event => mention.scroll(event.currentTarget)}>
       {status && <div className="cp-mention-status" role="status">{status}</div>}
       {mention.groups.map(group => <div key={group.label} role="group" aria-label={group.label}>

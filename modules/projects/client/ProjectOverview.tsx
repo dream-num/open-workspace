@@ -4,6 +4,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayNumber, displayTimeZone } from "@open-workspace/client-core/localization";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayDate, formatWhen, trashedIds, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ChevronRight, Clock3, FolderKanban, CalendarDays, ClipboardList, ListChecks, MessagesSquare, Users } from "@open-workspace/client-core/ui/icons";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import type { GoalWatch, ProjectRecord, ProjectSignal } from "@open-workspace/core/projects";
@@ -98,7 +99,7 @@ export function ProjectOverview({ goal, watches, files, select, materials, check
   const meetingRows = rows.filter(row => row.kind === "meeting");
   const scheduleUnavailable = rows.some(row => ["meeting", "event", "calendar"].includes(row.kind) && !row.item);
   const summary = (loaded: boolean, unavailable: boolean, value: string) => {
-    if (!loaded) return t("projects.loading");
+    if (!loaded) return <LoadingBar label={t("projects.loading")}/>;
     if (unavailable) return t("projects.panel.unavailable");
     return value;
   };
@@ -186,7 +187,7 @@ export function ProjectOverview({ goal, watches, files, select, materials, check
   const visibleTasks = filter ? groups[filter] : open.filter(task => task.href !== first?.href || goal.openFindingsCount);
   return <div className="po-summary">
     <ProjectBrief goal={goal} facts={facts} pending={!ready}/>
-    {!ready ? <p role="status" className="prj-muted">{t("projects.summary.loading")}</p>
+    {!ready ? <LoadingBar label={t("projects.summary.loading")}/>
       : (approvals.some(row => !row.request) || rows.some(row => !row.item)) &&
         <p role="status" className="prj-muted">{t("projects.summary.unavailable")}</p>}
     <PlanSummary goal={goal}/>
@@ -240,7 +241,7 @@ export function ProjectOverview({ goal, watches, files, select, materials, check
             <h2>{t("projects.summary.approvalProgress")}</h2>
             <button type="button" onClick={() => select("approvals")}>{t("projects.summary.openApprovals")}<ChevronRight size={16}/></button>
           </div>
-          {!result && <p className="prj-muted">{t("projects.loading")}</p>}
+          {!result && <LoadingBar label={t("projects.loading")}/>}
           {result && !requests.length && <p className="prj-muted">{t(approvals.length ? "projects.panel.unavailable" : "projects.summary.noRequests")}</p>}
           {!!requests.length && <small>{t("projects.summary.approvals")} · {displayNumber(pending.length)} · {t("projects.summary.approvalCount", { count: requests.filter(row => row.status === "approved").length })}</small>}
           {requests.slice(0, 4).map(request => <a key={request.id} className="po-line" href={"#/approvals/" + encodeURIComponent(request.id)}>

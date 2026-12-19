@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import { Answer, CodeBlock, CopyText, InsertReply } from "./Answer";
 import { OutputFile } from "./OutputFile";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Card } from "@open-workspace/client-core/ui/Card";
 import { appById, appName } from "@open-workspace/client-core/apps";
@@ -1141,7 +1142,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
             : planning.form === "narrate"
               ? <SlideNarration deck={planning.deck} onClose={() => setPlanning(undefined)}/>
               : <SlideDraft deck={planning.deck} onClose={() => setPlanning(undefined)}/>}</div>;
-  if (conversation.opening) return <p className="cp-history-empty" role="status">{t("copilot.loading")}</p>;
+  if (conversation.opening) return <LoadingBar label={t("copilot.loading")}/>;
   // Keep actions above the field. Read-only context shares the notice below it.
   const searchOnly = limited && !going;
   const removeSources = searchOnly ? t("copilot.source.removeSources") : undefined;
@@ -1357,7 +1358,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
         {offerSources && <SelectedSources sources={turnSources} disabled={submitting}/>}
         <PendingAttachmentTray items={attachments} onRemove={removeAttachment} disabled={submitting}/>
         <PromptField draft={prompt} label={promptLabel} disabled={unavailable || submitting}
-          controls={mention.options.length || mention.status ? mention.id : undefined} selected={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
+          controls={mention.options.length || mention.status || mention.loading ? mention.id : undefined} selected={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
           onKeyDown={keys} onPaste={handlePaste} onBlur={mention.close}/>
         <div className="cp-composer-bar">
           <div className="cp-composer-start cp-menu-wrap" ref={plusRef}>

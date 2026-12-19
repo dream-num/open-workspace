@@ -5,6 +5,7 @@ import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   ChevronRight,
   ExternalLink,
@@ -90,7 +91,7 @@ function VoiceSpeechSettings() {
         <h3><Mic size={18} aria-hidden/>{t("copilot.settings.voice.dictationTitle")}</h3>
         <p className="cp-intro">{t("copilot.settings.voice.dictationIntro")}</p>
       </div>
-      {loading && !voice && <p className="cp-in-effect" role="status">{t("copilot.loading")}</p>}
+      {loading && !voice && <LoadingBar label={t("copilot.loading")}/>}
       {voice?.state === "unavailable" && voice.reason && <p className="cp-settings-note" role="note">{voice.reason}</p>}
       {voice && <div className="cp-settings-form">
         <div className="cp-field">
@@ -170,7 +171,7 @@ function VoiceSpeechSettings() {
           <span>{t("copilot.read.always")}</span>
           {!reading.choice.may.readAloud && <small>{t("copilot.read.locked")}</small>}
         </span>
-      </label> : <p className="cp-in-effect" role="status">{t("copilot.loading")}</p>}
+      </label> : <LoadingBar label={t("copilot.loading")}/>}
     </section>
   </div>;
 }

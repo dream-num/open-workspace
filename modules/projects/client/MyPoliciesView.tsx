@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { FileText, Lock, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { policiesApi, type PolicyAnswerResult, type PolicyView } from "./policy-api";
 
@@ -174,7 +175,7 @@ export function MyPoliciesView({ locale, initialPolicyId }: MyPoliciesViewProps)
       )}
 
       {loading ? (
-        <p className="dc-muted" role="status">{t("projects.policies.loading")}</p>
+        <LoadingBar label={t("projects.policies.loading")}/>
       ) : policies.length === 0 ? (
         <p className="dc-empty" data-testid="policies-empty-state">{t("projects.policies.empty")}</p>
       ) : (

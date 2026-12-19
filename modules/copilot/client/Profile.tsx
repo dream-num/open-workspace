@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { download } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Download, Import, Lock } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { profileStyles, type ProfileInEffect, type ProfileItem } from "@open-workspace/copilot-contracts";
@@ -28,7 +29,7 @@ export function Profile() {
     setDraft(Object.fromEntries(editable.map((item) => [item, answer.profile.person[item] ?? ""])));
   }, (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)));
   useEffect(() => { void load(); }, []);
-  if (!read) return <div className="cp-profile" role="status">{error || t("copilot.loading")}</div>;
+  if (!read) return <div className="cp-profile">{error ? <p role="status">{error}</p> : <LoadingBar label={t("copilot.loading")}/>}</div>;
   const { items, policy } = read.profile;
 
   const report = (changed: Changed) => {

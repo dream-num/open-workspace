@@ -4,6 +4,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { TextField } from "@open-workspace/client-core/ui/TextField";
@@ -65,7 +66,7 @@ export function ThreadBranch({ view, name, active, children, onBrowse, onNavigat
       aria-controls={expanded ? id : undefined} onClick={() => setExpanded(value => !value)}/>
     {children}
     {expanded && <div className="ch-thread-tree" id={id}>
-      {error ? <span role="alert">{error}</span> : !preview ? <span role="status">{t("chat.loading")}</span>
+      {error ? <span role="alert">{error}</span> : !preview ? <LoadingBar label={t("chat.loading")}/>
         : !preview.length ? <span>{t("chat.thread.noOpen")}</span> : preview.map(root =>
           <a key={root.id} href={threadLink(root)} onClick={onNavigate} aria-current={active === root.id ? "page" : undefined} title={threadTitle(root, t, view.blockedSenders)}>
             {root.replies?.following ? <FollowedStar/> : <MessageSquare size={14}/>}
@@ -164,7 +165,7 @@ function ThreadResults({ conversation, blocked, query, resolution, followedOnly,
         {!!root.replies?.unread && <span className="ch-badge">{t("chat.unreadCount", { count: root.replies.unread })}</span>}
       </span>
     </a>)}
-    {error ? <p role="alert">{error}</p> : busy ? <p role="status" className="ch-empty">{t("chat.loading")}</p>
+    {error ? <p role="alert">{error}</p> : busy ? <LoadingBar label={t("chat.loading")}/>
       : next ? <Button size="sm" className="text-button" onClick={() => { setBusy(true); setPage(next); }}>{t("chat.moreResults")}</Button>
         : !results.length && <p className="ch-empty">{t("chat.thread.noMatches")}</p>}
   </div>;

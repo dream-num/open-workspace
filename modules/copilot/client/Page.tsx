@@ -5,6 +5,7 @@ import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UnifiedSearch } from "@open-workspace/client-core/knowledge";
 import { Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Tabs } from "@open-workspace/client-core/ui/Tabs";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { ArrowLeft, ChevronRight, ListChecks, Menu, MessageSquarePlus, Minimize, Search, Settings, X } from "@open-workspace/client-core/ui/icons";
@@ -124,10 +125,11 @@ export default function Page({ app, route, files }: AppPageProps) {
         </button>
       </div>
       {tasks ? <div key={section} className="ag-main">
-        {!showTasks ? <p role="status">{work.status === undefined ? t("copilot.loading") : work.error || t("copilot.work.proactiveOff")}</p> :
-          <Suspense fallback={null}>{section === "tasks" ? <TaskOverview work={work} files={files}/> : <ScheduledActions/>}</Suspense>}
+        {!showTasks && work.status === undefined ? <LoadingBar label={t("copilot.loading")}/> :
+          !showTasks ? <p role="status">{work.error || t("copilot.work.proactiveOff")}</p> :
+          <Suspense fallback={<LoadingBar/>}>{section === "tasks" ? <TaskOverview work={work} files={files}/> : <ScheduledActions/>}</Suspense>}
       </div> : section === "search" ? <UnifiedSearch files={files}/> : section === "notebooks" ? (
-        <Suspense fallback={null}><Notebooks initialId={sub ? decodeURIComponent(sub) : undefined}/></Suspense>
+        <Suspense fallback={<LoadingBar/>}><Notebooks initialId={sub ? decodeURIComponent(sub) : undefined}/></Suspense>
       ) : <>
         {mode === "chat" && <>
           <WorkSummary {...work} href="#/copilot/tasks"/>

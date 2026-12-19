@@ -19,6 +19,7 @@ import { PersonChip, PersonName } from "@open-workspace/client-core/people/Perso
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, Globe, Headphones, Link as LinkIcon, MarkChatUnread, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, RefreshCw, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
@@ -1022,7 +1023,8 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const pending = message.pendingCards;
   const attachments = !removed && (pending || files.length > 0 || (message.links?.length ?? 0) > 0) && (
     <div className="ch-cards" data-message-content={!hasBubble || undefined} data-pending-cards={pending && !delivery ? message.id : undefined}>
-      {pending && <div className="ch-card-slots" role="status" aria-label={t("chat.loading")}>
+      {pending && <div className="ch-card-slots">
+        <LoadingBar placement="overlay" label={t("chat.loading")}/>
         {Array.from({ length: pending.files + pending.links }, (_, index) => (
           <div key={index} aria-hidden="true" className="ch-card-slot" data-kind={index >= pending.files ? "link" : message.clip ? "video" : "file"}/>
         ))}

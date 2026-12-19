@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Lock, Plus, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { DECISION_SCOPES, type DecisionScope } from "@open-workspace/core/project-records";
@@ -127,7 +128,7 @@ export function PolicyPinSection({ decisionId, canEdit, locale, onChanged }: Pol
       {error && <p className="dc-error" role="alert">{error}</p>}
 
       {loading ? (
-        <p className="dc-muted">{t("projects.policyPin.loading")}</p>
+        <LoadingBar label={t("projects.policyPin.loading")}/>
       ) : pins.length === 0 ? (
         <p className="dc-muted" data-testid="policy-pin-empty">{t("projects.policyPin.empty")}</p>
       ) : (

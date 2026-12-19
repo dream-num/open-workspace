@@ -5,6 +5,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { localeNames, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { applyLocalization, deviceTimeZone, refreshLocalization, useLocalizationPreferences } from "@open-workspace/client-core/localization";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Snackbar } from "@open-workspace/client-core/ui/Snackbar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { localizationPreferencesCapabilities as capabilities, type LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
@@ -232,7 +233,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
             ? <button type="button" className="text-button" onClick={() => window.location.reload()}>{t("localization.reload")}</button>
             : <button type="button" className="text-button" onClick={() => setError(undefined)}>{t("workspace.close")}</button>}
         </div>}
-        {!prefs && !error && <p role="status">{t("localization.loading")}</p>}
+        {!prefs && !error && <LoadingBar label={t("localization.loading")}/>}
         {prefs && view && <form className="lr-form" onSubmit={save}>
           {suggested && <aside className="lr-suggested">
             <p>{t("localization.suggestion", { values: [firstLanguage && localeNames[firstLanguage], firstZone].filter(Boolean).join(" · ") })}</p>

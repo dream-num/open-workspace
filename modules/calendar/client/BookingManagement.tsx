@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { deviceTimeZone } from "@open-workspace/client-core/localization";
 import { Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Check, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import type { GuestBookingReceipt, ManagedBooking, PrivateBooking } from "@open-workspace/calendar-contracts/booking";
@@ -71,7 +72,7 @@ export function BookingManagement({ reference, request, signedIn = false, backgr
   if (!booking) return <section className="cb-panel"><h1>{t("calendar.booking.manage")}</h1>
     {error ? <><p role="alert">{t(error === 404 ? (signedIn ? "calendar.booking.verifiedOnly" : "calendar.booking.unavailable") : "calendar.booking.failed")}</p>
       {error !== 404 && <Button onClick={() => retry(attempt + 1)}>{t("calendar.booking.retry")}</Button>}</>
-      : <p role="status">{t("calendar.booking.loading")}</p>}
+      : <LoadingBar label={t("calendar.booking.loading")}/>}
   </section>;
   const guest = "publicId" in booking ? booking : undefined;
   const close = () => { if (!saving) location.replace(guest ? "#/bookings/" + guest.publicId : "#/calendar"); };

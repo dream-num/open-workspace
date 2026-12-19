@@ -122,7 +122,7 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
     await closeAccounts(accounts ?? []);
   });
 
-  test("CHAT-AT-151: preview local files and Drive documents without sending or changing the draft", async () => {
+  test("CHAT-AT-151: preview local files and Drive documents without sending or changing the draft", async ({}, info) => {
     test.setTimeout(180_000);
     const [, ada] = accounts;
     const name = `Budget ${Date.now()}`;
@@ -142,9 +142,23 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
       await picker.getByRole("button", { name: "Insert" }).click();
       for (const file of ["prices.xlsx", name]) {
         const button = queue.getByRole("button", { name: `Preview ${file}` });
-        await button.press("Enter");
         const preview = ada.getByRole("dialog", { name: file, exact: true });
+        const loading = preview.getByRole("progressbar");
+        const resume = Promise.withResolvers<void>();
+        const resource = file === name ? api(`files/${sheet}/content`) : "**/sheet-*.js";
+        await ada.route(resource, async route => {
+          await resume.promise;
+          await route.continue();
+        }, { times: 1 });
+        try {
+          await button.press("Enter");
+          await expect(loading).toBeVisible();
+          const stage = await preview.locator(".ch-file-stage").boundingBox();
+          expect(await loading.boundingBox()).toEqual({ ...stage, height: 3 });
+          await info.attach(file + " loading", { body: await ada.screenshot(), contentType: "image/png" });
+        } finally { resume.resolve(); }
         await expect(preview.locator(".ch-preview-office")).toHaveAttribute("data-state", "ready", { timeout: 45_000 });
+        await expect(loading).toHaveCount(0);
         await expect(preview.locator('canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
         await expect(preview.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
         await preview.getByRole("button", { name: "Close", exact: true }).click();

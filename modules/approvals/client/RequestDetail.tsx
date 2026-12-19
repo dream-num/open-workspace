@@ -6,6 +6,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   Bell, Check, ChevronLeft, MessageSquare, RotateCcw, Send, UserPlus, X,
 } from "@open-workspace/client-core/ui/icons";
@@ -287,7 +288,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
     return val === undefined || val === null || val === "" ? "—" : String(val);
   }
 
-  if (loading) return <p className="ap-muted">{t("approvals.loading")}</p>;
+  if (loading) return <LoadingBar label={t("approvals.loading")}/>;
   if (!detail) {
     return (
       <div>

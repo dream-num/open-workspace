@@ -8,6 +8,7 @@ import { isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model
 import { listFiles } from "@open-workspace/client-core/storage";
 import { describeSurface } from "@open-workspace/client-core/surface";
 import { documentBlocked, openDocument } from "@open-workspace/copilot-contracts";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { capability } from "./availability";
 import { DocumentSources } from "./DocumentSources";
 
@@ -61,7 +62,7 @@ function SamplePicker({ current, selected, disabled, onChange }: {
     {open && <div>
       <input type="search" aria-label={t("copilot.docDraft.sampleFind")} placeholder={t("copilot.docDraft.sampleFind")} value={query} disabled={disabled} onChange={(event) => setQuery(event.target.value)}/>
       <label><input type="radio" name="cp-doc-sample" checked={!selected} disabled={disabled} onChange={() => onChange(undefined)}/>{t("copilot.docDraft.sampleNone")}</label>
-      {error ? <p role="alert">{t("copilot.sources.error")}</p> : !shown ? <p role="status">{t("copilot.loading")}</p>
+      {error ? <p role="alert">{t("copilot.sources.error")}</p> : !shown ? <LoadingBar label={t("copilot.loading")}/>
         : !shown.length && <p role="status">{t("copilot.sources.empty")}</p>}
       {shown?.map((file) => <label key={file.id}><input type="radio" name="cp-doc-sample" checked={selected?.id === file.id} disabled={disabled}
         onChange={() => onChange({ id: file.id, name: file.name })}/>{file.name}</label>)}

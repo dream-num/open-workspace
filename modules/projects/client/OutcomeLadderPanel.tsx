@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useFeatureSuite } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   Check,
   Info,
@@ -273,7 +274,7 @@ export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdat
 
   // Project record default: concise 1-line execution/outcome status summary (BP93).
   if (!governanceEnabled) {
-    if (loading && !ladder) return null;
+    if (loading && !ladder) return <LoadingBar label={t("projects.outcome.loading")}/>;
     const latestReached = [...(ladder?.steps ?? [])].reverse().find((step) => step.status === "reached");
     return (
       <section className="dc-section-box" data-testid="outcome-status-compact">
@@ -557,7 +558,7 @@ export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdat
 
       {/* Material Design 3 Ordered Stepper */}
       {loading && !ladder ? (
-        <p className="dc-muted" role="status">{t("projects.outcome.loading")}</p>
+        <LoadingBar label={t("projects.outcome.loading")}/>
       ) : ladder ? (
         <ol className="dc-stepper" data-testid="outcome-ladder-stepper">
           {ladder.steps.map((step, index) => {

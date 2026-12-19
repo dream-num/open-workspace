@@ -14,6 +14,7 @@ import { useSidebarHeaderAction } from "@open-workspace/client-core/interface";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Keyboard, Link, Phone, Plus, Search, Users, Video, VideoCall, X } from "@open-workspace/client-core/ui/icons";
 import { meetingCodeOf } from "@open-workspace/core/meeting-code";
 import type { CallView } from "@open-workspace/core/call";
@@ -57,7 +58,7 @@ export default function Meet(props: AppPageProps) {
   else if (code && first !== "calls") page = <KeptRoom key={code} kind="meeting" id={code} phone={phone}/>;
   else page = <Home key={session} tab={first === "calls" ? "calls" : "meetings"} phone={phone} app={props.app}/>;
   return <div className={`meet ${phone ? "meet-phone" : ""}`}>
-    <Suspense fallback={<div className="meet-loading"/>}>{page}</Suspense>
+    <Suspense fallback={<div className="meet-loading"><LoadingBar/></div>}>{page}</Suspense>
   </div>;
 }
 
@@ -285,6 +286,7 @@ function Meetings({ locale, phone, off }: { locale: string; phone: boolean; off:
       </div>
     </div>
     {problem && <p className="mh-problem" role="alert">{problem}</p>}
+    {!meetings && !problem && <LoadingBar placement="list"/>}
     {meetings && !onDay.length && <div className="mh-empty">
       <EmptyIllustration/>
       <h2>{t("meet.home.nothingToday")}</h2>

@@ -5,6 +5,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import type { KnowledgeAnswer, KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { chatApi } from "./api";
 import { Dialog } from "./Dialogs";
 import { Avatar } from "./Message";
@@ -41,7 +42,7 @@ export function SpaceQuestion({ conversation, agent, includeMessages, files, clo
       <label className="ch-label">{t("chat.spaceQuestion.prompt")}<input value={question} required maxLength={4096} disabled={busy} autoFocus
         onChange={event => { setQuestion(event.target.value); setSources(undefined); setAnswer(undefined); setError(""); }}/></label>
       <p>{t(includeMessages ? "chat.spaceQuestion.messagesPrivate" : "chat.spaceQuestion.private")}</p>
-      {busy && <p role="status">{t("chat.loading")}</p>}
+      {busy && <LoadingBar label={t("chat.loading")}/>}
       {error && <p role="alert">{error}</p>}
       {answer && <div aria-live="polite"><p>{answer.found ? answer.answer : t(includeMessages ? "chat.spaceQuestion.messagesEmpty" : "chat.spaceQuestion.empty")}</p>
         {answer.sources.length > 0 && <PassageLinks passages={answer.sources} name={name}/>}

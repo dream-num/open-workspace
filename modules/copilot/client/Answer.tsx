@@ -4,6 +4,7 @@ import remarkMath from "remark-math";
 import remarkGfm from "remark-gfm";
 import "./answer-visual.css";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Card } from "@open-workspace/client-core/ui/Card";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
@@ -220,7 +221,7 @@ export const Answer = memo(function Answer({ text, prompt, scoped, complete, att
           }
           if (!scoped && language === "workspace-html") {
             const code = <ViewSource language="html" source={source} complete={complete}/>;
-            return block?.kind === "page" ? <Suspense fallback={null}><PagePreview html={block.html}/></Suspense> : code;
+            return block?.kind === "page" ? <Suspense fallback={<LoadingBar/>}><PagePreview html={block.html}/></Suspense> : code;
           }
           if (!block && (language === "workspace-view" || language === "workspace-form")) {
             return <ViewSource language="json" source={source} complete={complete}/>;

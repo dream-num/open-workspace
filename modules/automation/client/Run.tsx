@@ -6,6 +6,7 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowLeft, Check, Play, RotateCw, X } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { failureMessage } from "./labels";
@@ -179,7 +180,7 @@ export function RunPage({ id, functions, starters, me }: { id: string; functions
   const firstFailed = run.value?.steps.find((step) => step.state === "failed" || (step.state === "waiting" && (step.confirm || step.waiting || step.awaiting)))?.pointer;
   const shown = selected ?? firstFailed;
   if (run.error) return <p className="fl-error" role="alert">{run.error instanceof CapabilityRefusal ? run.error.message : errorText(run.error)}</p>;
-  if (!run.value) return <p className="fl-loading" role="status">{t("flows.loading")}</p>;
+  if (!run.value) return <LoadingBar label={t("flows.loading")}/>;
   const definition = revision.value;
   return <div className="fl-run-page">
     <div className="fl-run-head">

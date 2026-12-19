@@ -1,3 +1,4 @@
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useEffect, useState, type ReactNode } from "react";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -42,7 +43,7 @@ export function SetupModelConsent({ children, identity = false }: { identity?: b
   }
   return <>
     {feature?.enabled && scope ? children(scope) : <>
-      {feature === undefined && !failure && <p role="status">{t("copilot.loading")}</p>}
+      {feature === undefined && !failure && <LoadingBar label={t("copilot.loading")}/>}
       {feature !== undefined && (ready ? <>
         <p>{t(identity ? "copilot.setup.intro.enableAbout" : "copilot.setup.help.enableAbout", { model: uses.map(use => use.proposal!.model).join(", ") })}</p>
         <button type="button" className="primary" disabled={busy} onClick={() => void enable()}>{t("copilot.setup.help.enable")}</button>

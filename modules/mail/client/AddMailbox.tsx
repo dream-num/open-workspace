@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Mail, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -205,7 +206,7 @@ export function AddMailbox({ options, mailboxes, reconnect, onClose, onAdded }: 
       <p className="ml-why">{t(kind === "shared" ? "mail.add.sharedHint" : "mail.add.delegatedHint")}</p>
       <label className="ml-option"><span>{t("mail.add.through")}</span>
         <SelectControl value={via} onChange={(event) => setVia(event.target.value)}>{(kind === "shared" ? microsoft : gmail).map((mailbox) => <option key={mailbox.address} value={mailbox.address}>{mailbox.address}</option>)}</SelectControl></label>
-      {kind === "shared" && (found === undefined ? <p className="ml-why" role="status">{t("mail.add.finding")}</p>
+      {kind === "shared" && (found === undefined ? <LoadingBar label={t("mail.add.finding")}/>
         : found.length ? <ul className="ml-found" aria-label={t("mail.add.found")}>
           {found.map((entry) => <li key={entry.address}>
             <span><b>{entry.name ?? entry.address}</b>{entry.name && <> <span className="ml-why">{entry.address}</span></>}</span>

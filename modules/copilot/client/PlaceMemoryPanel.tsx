@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   PLACE_MEMORY_TEXT_MAX,
@@ -105,7 +106,7 @@ export function PlaceMemoryPanel() {
       <button type="button" role="tab" aria-selected={kind === "meeting_series"} className={kind === "meeting_series" ? "primary" : "secondary"}
         onClick={() => setKind("meeting_series")}>{t("copilot.placeMemory.tab.meeting_series")}</button>
     </div>
-    {loading ? <p role="status">{t("copilot.loading")}</p>
+    {loading ? <LoadingBar label={t("copilot.loading")}/>
       : !places.length ? <p className="cp-in-effect">{t(`copilot.placeMemory.noPlaces.${kind}`)}</p>
         : <>
           <div className="cp-field">

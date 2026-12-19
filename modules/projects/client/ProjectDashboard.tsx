@@ -10,6 +10,7 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import {
   AppWindow,
   ArrowLeft,
@@ -697,7 +698,7 @@ export function ProjectDashboard({
     setNotice(t("projects.workspace.shareLinkCopied"));
   }
 
-  if (loading && !goal) return <p className="dc-muted" role="status">{t("projects.workspace.loading")}</p>;
+  if (loading && !goal) return <LoadingBar label={t("projects.workspace.loading")}/>;
   if (!goal) return <p className="dc-error" role="alert">{error || t("projects.workspace.notFound")}</p>;
 
   const watchFiles = new Map(goal.bindings.filter(item => item.resource.type === FILE_RESOURCE)

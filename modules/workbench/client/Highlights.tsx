@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats, displayNumber } from "@open-workspace/client-core/localization";
 import { displayDate, formatWhen } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Plus } from "@open-workspace/client-core/ui/icons";
 import { Popover } from "@open-workspace/client-core/ui/Popover";
 import { calendarDays } from "@open-workspace/intl/time";
@@ -26,7 +27,7 @@ export function Distribution({ data, range, selected, select, add }: {
   return <section className="wb-distribution" aria-label={title}>
     <h2>{title}</h2>
     <small title={t("workbench.dueHint")}>{t("workbench.dueRange", { dates })}</small>
-    {!groups ? <p role="status">{t(data.tasks === null ? "workbench.unavailable" : "workbench.loading")}</p> :
+    {!groups ? data.tasks === null ? <p role="status">{t("workbench.unavailable")}</p> : <LoadingBar label={t("workbench.loading")}/> :
       !total ? <div className="wb-no-due">
         <p>{t("workbench.noDue")}</p>
         <button type="button" onClick={add}><Plus size={16}/>{t("workbench.addDated")}</button>
@@ -96,7 +97,7 @@ function Counter({ range, rows, label, hint, partial, kind, href }: {
       {counts.map((value, i) => <i key={starts[i].date} style={{ height: (value / max) * 100 + "%" }}
         title={displayDate(starts[i].start, locale, range.days.length > 31 ? { month: "long", year: "numeric" } : { dateStyle: "medium" }) + " · " + displayNumber(value)}/>)}
     </span>}
-    <p>{status || hint}</p>
+    {rows === undefined ? <LoadingBar label={t("workbench.loading")}/> : <p>{status || hint}</p>}
     <small>{displayDate(range.start, locale, { dateStyle: "short" })} – {displayDate(range.end - 1, locale, { dateStyle: "short" })}</small>
     {rows?.map(row => <a key={row.href} href={row.href}><bdi>{row.title}</bdi><small>{formatWhen(row.at!, locale)}</small></a>)}
     <a href={href}>{t(kind === "drive" ? "workbench.openDrive" : "workbench.feed.approvals")}</a>

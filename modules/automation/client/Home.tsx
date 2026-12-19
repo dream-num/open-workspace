@@ -13,6 +13,7 @@ import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Clock3, Play, Search, Sparkles, Star, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
@@ -375,11 +376,11 @@ export function MyFlows({ compact, me, onRan }: { compact?: boolean; me?: string
       <a href={`#/flows/f/${flow.id}`}>{t("flows.mine.open")}</a>
     </p>)}
     {problem && <p className="fl-error" role="alert">{problem}</p>}
-    {flows.error ? <p className="fl-error" role="alert">{errorText(flows.error)}</p> : !flows.value ? <p className="fl-loading" role="status">{t("flows.loading")}</p>
+    {flows.error ? <p className="fl-error" role="alert">{errorText(flows.error)}</p> : !flows.value ? <LoadingBar placement="list" label={t("flows.loading")}/>
       : !list.length ? compact ? <p className="fl-empty">{t("flows.mine.empty")}</p>
         : <div className="fl-page-empty"><h2>{t("flows.mine.empty")}</h2><p>{t("flows.mine.emptyHint")}</p><div className="fl-discover-actions">{importButton}{createButton}</div></div>
         : needEffects && effects.error ? <p role="alert">{errorText(effects.error)}</p>
-        : needEffects && !effects.value ? <p role="status">{t("flows.loading")}</p>
+        : needEffects && !effects.value ? <LoadingBar placement="list" label={t("flows.loading")}/>
         : !visible.length ? <p className="fl-empty" role="status">{t(filtered ? "flows.catalog.empty" : "flows.mine.noMatches")}</p>
         : <table className="fl-table">
         <thead><tr><th>{t("flows.mine.name")}</th>{!compact && <th>{t("flows.mine.starter")}</th>}{!compact && <th>{t("flows.mine.lastRun")}</th>}<th>{t(compact ? "flows.mine.on" : "flows.activity.state")}</th></tr></thead>
@@ -568,7 +569,7 @@ export function Activity({ compact, onlyFlow }: { compact?: boolean; onlyFlow?: 
       </SelectControl>
       <button type="button" className="fl-text-button" disabled={refreshing} onClick={refresh}>{t("flows.activity.refresh")}</button>
     </div>
-    {runs.error ? <p className="fl-error" role="alert">{errorText(runs.error)}</p> : !runs.value ? <p className="fl-loading" role="status">{t("flows.loading")}</p>
+    {runs.error ? <p className="fl-error" role="alert">{errorText(runs.error)}</p> : !runs.value ? <LoadingBar placement="list" label={t("flows.loading")}/>
       : !runs.value.length ? <div className={compact ? "fl-empty" : "fl-page-empty"}>
         <h2>{t(flow || state ? "flows.activity.noMatches" : "flows.activity.noActivity")}</h2>
         {flow || state

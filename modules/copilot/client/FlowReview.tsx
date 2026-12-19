@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { displayDateTime } from "@open-workspace/client-core/model";
 import { UserText } from "@open-workspace/client-core/text";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ChevronDown, ExternalLink } from "@open-workspace/client-core/ui/icons";
 import type { GraphContext } from "@open-workspace/core/knowledge";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
@@ -47,7 +48,7 @@ function EvidenceDetails({ entity }: { entity: string }) {
     void resolve().catch(() => null).then(result => { if (!controller.signal.aborted) setEvidence(result); });
     return () => controller.abort();
   }, [entity]);
-  if (!evidence) return <span role="status">{t(evidence === null ? "copilot.work.sourceUnavailable" : "copilot.loading")}</span>;
+  if (!evidence) return evidence === null ? <span role="status">{t("copilot.work.sourceUnavailable")}</span> : <LoadingBar label={t("copilot.loading")}/>;
   return <div className="ag-flow-source">
     <strong><UserText>{evidence.name}</UserText></strong>
     {evidence.owner && <span>{t("copilot.work.responsible", { name: evidence.owner })}</span>}

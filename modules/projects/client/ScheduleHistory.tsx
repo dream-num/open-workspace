@@ -3,6 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayTimeZone } from "@open-workspace/client-core/localization";
 import { displayDate, displayDateTime } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { APPROVAL_REQUEST_RESOURCE, type ApprovalRequestDetail } from "@open-workspace/core/approvals";
 import type { FactHistoryResult } from "@open-workspace/core/knowledge";
@@ -132,7 +133,7 @@ function Inspector({ goal, events }: { goal: ProjectRecord; events: Event[] }) {
       </label>}
       {(date || moment !== undefined) && <button type="button" onClick={() => { setDate(""); setMoment(undefined); }}>{t("projects.schedule.all")}</button>}
     </div>
-    {result === undefined ? <p role="status">{t("projects.panel.loading")}</p>
+    {result === undefined ? <LoadingBar label={t("projects.panel.loading")}/>
       : !result ? <p>{t("projects.schedule.unavailable")}</p>
       : date || moment !== undefined
       ? then ? <div className="psect-row"><RecordedPlan entry={then}/></div> : <p>{t("projects.schedule.unknown")}</p>

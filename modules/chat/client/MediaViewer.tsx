@@ -1,6 +1,7 @@
 import type { FileCard } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { formatBytes } from "@open-workspace/client-core/model";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { Crop, Download, ExternalLink, Fit, Play, X, ZoomIn, ZoomOut } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
@@ -263,6 +264,7 @@ export function ImageLightbox({ name, src, driveHref, triggerRef, onClose, onEdi
         onPointerUp={(event) => endPointer(event, false)}
         onPointerCancel={(event) => endPointer(event, true)}
       >
+        {!loaded && !failed && <LoadingBar placement="overlay" label={t("chat.loading")}/>}
         {failed ? (
           <div className="ch-lightbox-error" role="alert">
             <p>{t("chat.media.imageError")}</p>
@@ -274,7 +276,7 @@ export function ImageLightbox({ name, src, driveHref, triggerRef, onClose, onEdi
           <img
             className="ch-lightbox-image"
             src={src}
-            onLoad={onEdit ? event => setLoaded(event.currentTarget) : undefined}
+            onLoad={event => setLoaded(event.currentTarget)}
             alt={name}
             draggable={false}
             data-scale={scale}
@@ -300,6 +302,7 @@ export function InlineVideoCard({ card, driveHref }: {
 }) {
   const t = useT();
   const [playing, setPlaying] = useState(false);
+  const [metadataReady, setMetadataReady] = useState(false);
   // Whether the file could not be played; the text is chosen when it is drawn, so that nothing here depends on `t`.
   const [playbackError, setPlaybackError] = useState(false);
   const [rangeUnsupported, setRangeUnsupported] = useState(false);
@@ -338,6 +341,7 @@ export function InlineVideoCard({ card, driveHref }: {
   }, [playing, contentUrl]);
 
   function startPlayback() {
+    setMetadataReady(false);
     setPlaybackError(false);
     setRangeUnsupported(false);
     setPlaying(true);
@@ -378,6 +382,7 @@ export function InlineVideoCard({ card, driveHref }: {
             </div>
           ) : (
             <>
+              {!metadataReady && <LoadingBar placement="overlay" label={t("chat.loading")}/>}
               <video
                 ref={videoRef}
                 className="ch-video-player"
@@ -388,6 +393,7 @@ export function InlineVideoCard({ card, driveHref }: {
                 playsInline
                 autoPlay
                 onLoadedMetadata={(event) => {
+                  setMetadataReady(true);
                   const element = event.currentTarget;
                   if (element.seekable.length === 0 || (Number.isFinite(element.duration) && element.duration > 0 && element.seekable.end(element.seekable.length - 1) <= 0)) {
                     setRangeUnsupported(true);

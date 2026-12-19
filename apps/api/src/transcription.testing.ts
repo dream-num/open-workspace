@@ -82,7 +82,8 @@ export async function transcriptionWorker(t: TestContext, data: string, settings
     try { assert.deepEqual(await exited, [0, null]); } finally { clearTimeout(limit); }
   };
   t.after(stop);
-  const [status] = await Promise.race([once(child, "message", { signal: AbortSignal.timeout(20_000) }), exited]);
+  // Give a cold API process the same startup budget as the worker-role tests. Queue deadlines start after ready.
+  const [status] = await Promise.race([once(child, "message", { signal: AbortSignal.timeout(90_000) }), exited]);
   assert.equal(status, "ready");
   return stop;
 }

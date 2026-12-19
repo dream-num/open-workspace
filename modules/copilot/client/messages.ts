@@ -1515,6 +1515,7 @@ export default {
   "copilot.attachments.attached": "Attached files",
   "copilot.attachments.file": "File",
   "copilot.output.email": "Email",
+  "copilot.output.partial": "Files saved before the task stopped may be incomplete. Check the contents before sharing.",
   "copilot.output.download": "Download",
   "copilot.output.downloading": "Downloading…",
   "copilot.output.denied": "Download is no longer allowed for this file.",

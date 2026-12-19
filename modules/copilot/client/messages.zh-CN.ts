@@ -1522,6 +1522,7 @@ export default {
   "copilot.attachments.attached": "已附加的文件",
   "copilot.attachments.file": "文件",
   "copilot.output.email": "附到邮件",
+  "copilot.output.partial": "任务中断前保存的文件可能不完整，分享前请先核对内容。",
   "copilot.output.download": "下载",
   "copilot.output.downloading": "下载中…",
   "copilot.output.denied": "此文件已不允许下载。",

@@ -359,6 +359,31 @@ test("a saved workbook opens in an unsent space or mail draft (COP-09, CHAT-041,
     await expect(card.locator(".cp-output-preview")).toHaveCount(0);
     await expect(download).toHaveCount(0);
     await info.attach("restricted-preview", { body: await card.screenshot(), contentType: "image/png" });
+
+    const followUp = "Create a document for the site visit and check the details.";
+    await page.request.post(`http://127.0.0.1:${model.port}/stub/script`, { data: { model: "gpt-4.1", responses: [
+      { promptIncludes: followUp, toolCalls: [{ name: "office_document_create", arguments: { kind: "doc", name: "Site visit", text: "Check the loading dock." } }] },
+      { promptIncludes: followUp, status: 400 },
+    ] } });
+    await composer.fill(followUp);
+    await composer.press("Enter");
+    const interrupted = page.locator(".cp-turn").last();
+    await expect(interrupted).toHaveAttribute("data-state", "failed", { timeout: 30_000 });
+    await expect(interrupted.getByRole("alert")).toContainText("may be incomplete");
+    await expect(interrupted.locator(".cp-output")).toContainText("Site visit");
+    await expect(interrupted.getByRole("alert").locator("code")).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 1280 });
+    await page.mouse.move(0, 0);
+    await interrupted.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await info.attach("saved-before-failure", { body: await interrupted.screenshot(), contentType: "image/png" });
+    const prefs = await call("localization.preferences.get");
+    await call("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: prefs.preferences.uiLocale.version } } });
+    await page.reload();
+    await expect(interrupted.locator(".cp-output")).toContainText("Site visit");
+    await expect(interrupted.getByRole("alert")).toContainText("文件可能不完整");
+    await expect(interrupted.getByRole("button", { name: "转发到会话" })).toBeVisible();
+    await interrupted.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await info.attach("saved-before-failure-zh", { body: await interrupted.screenshot(), contentType: "image/png" });
   } finally {
     await server.stop();
     await mail.stop();

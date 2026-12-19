@@ -604,7 +604,23 @@ export const PROJECT_INITIATION_POLICY_PORT = token<ProjectInitiationPolicyPort>
 // 7. PROJECT_IDENTITY_PORT (ADR 0122 — Shared server-side Project access)
 // ---------------------------------------------------------------------------
 
+export interface ProjectSchedule {
+  id: string;
+  title: string;
+  owner: string;
+  access: "read" | "write";
+  members: string[];
+}
+
+export interface ProjectSchedules {
+  list(context: ExecutionContext): Promise<Omit<ProjectSchedule, "members">[]>;
+  get(context: ExecutionContext, id: string): Promise<ProjectSchedule | undefined>;
+  link(context: ExecutionContext, id: string, type: "todos.item" | "calendar.event", item: string, following?: string): Promise<void>;
+  unlink(context: ExecutionContext, id: string, type: "todos.item" | "calendar.event", item: string): Promise<void>;
+}
+
 export interface ProjectIdentityPort {
+  schedules?: ProjectSchedules;
   /** Returns the caller's live project access snapshot across all active goals. */
   identityFor(context: ExecutionContext): Promise<ProjectIdentitySnapshot>;
   /** Lists active goals bound to `resource` that the caller participates in. */

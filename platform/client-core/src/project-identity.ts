@@ -51,6 +51,7 @@ let inflight: Promise<ProjectIdentitySnapshot | undefined> | undefined;
 let stopLive: (() => void) | undefined;
 let initializedSessionWatch = false;
 const listeners = new Set<() => void>();
+const targets = new Map<string, { type: string; id: string; readers: number }>();
 
 function notify(): void {
   for (const listener of listeners) listener();
@@ -103,6 +104,7 @@ function resetForScope(nextScope: string | undefined): void {
   stopLive?.();
   stopLive = undefined;
   inflight = undefined;
+  targets.clear();
   activeScope = nextScope;
   state = {
     loaded: false,
@@ -146,7 +148,8 @@ export async function refreshProjectIdentity(): Promise<ProjectIdentitySnapshot 
   if (inflight) return inflight;
 
   const expectedScope = scope;
-  const run = callCapability<ProjectIdentitySnapshot>(PROJECT_CAPABILITIES.identityMe, {})
+  const bindingTargets = Array.from(targets.values(), ({ type, id }) => ({ type, id }));
+  const run = callCapability<ProjectIdentitySnapshot>(PROJECT_CAPABILITIES.identityMe, bindingTargets.length <= 100 ? { bindingTargets } : {})
     .then((snapshot) => {
       if (activeScope !== expectedScope) return undefined;
       const focusedProjectId = resolveFocusedProjectId(snapshot, state.focusedProjectId ?? readStoredFocus(expectedScope));
@@ -210,7 +213,7 @@ export function goalsForResource(type: string, id: string): ActiveGoalSummary[] 
 }
 
 /**
- * Determines whether decision-collection controls ("Use as evidence…", "Mark as a decision")
+ * Determines whether "Add to project" controls for selected communication
  * should be displayed for the signed-in caller across workspace apps.
  *
  * - Under `scoped` initiation policy (enterprise strict mode): ONLY users holding an active
@@ -241,6 +244,22 @@ export function useProjectIdentity(resource?: { type: string; id: string }) {
       void refreshProjectIdentity();
     }
   }, [scope, current.loaded]);
+
+  const type = resource?.type, id = resource?.id;
+  useEffect(() => {
+    if (!scope || !type || !id) return;
+    const key = JSON.stringify([scope, type, id]);
+    const target = targets.get(key) ?? { type, id, readers: 0 };
+    targets.set(key, target);
+    if (++target.readers === 1) {
+      // A shell read already in flight has no editor bindings. Wait for it
+      // before requesting the current set of open resources together.
+      void Promise.resolve(inflight).then(() => {
+        if (scope === activeScope && targets.has(key)) void refreshProjectIdentity();
+      });
+    }
+    return () => { if (!--target.readers) targets.delete(key); };
+  }, [scope, type, id]);
 
   const activeGoals = current.snapshot?.activeGoals ?? [];
   const resourceGoals = resource

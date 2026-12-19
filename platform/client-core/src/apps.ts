@@ -41,6 +41,24 @@ export const returnLabel = (target: ReturnTarget) => target.label === "thread" ?
   : target.label === "conversation" ? "workspace.backToConversation" : target.label === "site" ? "workspace.backToSite" : "workspace.back";
 
 /** What an app's own page is given. `route` is the address after `#`. */
+/** A schedule can be displayed inline or opened on a single draft or occurrence. */
+export interface ScheduleSurfaceProps {
+  scope: string;
+  date: string;
+  writable: boolean;
+  people: { id: string; name: string }[];
+  itemIds: ReadonlySet<string>;
+  eventIds: ReadonlySet<string>;
+  calendarIds: ReadonlySet<string>;
+  featured: ReadonlySet<string>;
+  toggleFeatured?(event: string): void;
+  request?: { kind: "create"; title: string; meeting: boolean } | { kind: "open"; event: string; occurrence?: string };
+  openItem(id: string): void;
+  onDateChange?(date: string): void;
+  onChanged(created?: string): void;
+  onClose(): void;
+}
+
 export interface AppPageProps { app: AppManifest; route: string; files: WorkspaceFile[] }
 
 /** A page hosted inside another app's surface. Internal links stay under base, without the leading hash. */
@@ -260,6 +278,7 @@ export interface AppManifest {
   namedLabel?: string;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
+  Schedule?: ComponentType<ScheduleSurfaceProps>;
   /** Lazy content views offered without the app's own product bar or navigation. */
   embeddedPages?: Readonly<Record<string, ComponentType<EmbeddedPageProps>>>;
   /** The same lazy request form used by the approval center, including its validation and route preview. */

@@ -1,7 +1,7 @@
 import { dashboardScript, MOST_PAGE_RECORDS, sampleRows, type Dashboard } from "@open-workspace/sites-contracts";
 import type english from "./starter-words.ts";
 
-export function dashboardHome(id: Dashboard, w: typeof english.dashboard) {
+export function dashboardHome(id: Dashboard, w: typeof english.dashboard, sampleOnly = false) {
   const growth = id === "growth";
   const body = `<main class="${id}">
   <header><strong><i></i>${w.title}</strong><span id="source" role="status">${w.loading}</span><button id="refresh">${w.refresh} ↻</button></header>
@@ -13,7 +13,7 @@ export function dashboardHome(id: Dashboard, w: typeof english.dashboard) {
 </main>
 <script src="${dashboardScript(id)}"></script>`;
   const config = { id, w, sample: sampleRows(id), pageSize: MOST_PAGE_RECORDS };
-  const content = `(() => {\nconst config = ${JSON.stringify(config)};\n${script}\n})();`;
+  const content = `(() => {\nconst config = ${JSON.stringify(config)};\n${script}${sampleOnly ? sampleScript : bindingScript}\n})();`;
   return { body, css, assets: [{ path: dashboardScript(id), content }] };
 }
 
@@ -284,7 +284,11 @@ function show(rows, linked) {
   render();
 }
 
-const api = window.workspace?.bindings;
+`;
+const sampleScript = `channel.onchange = period.onchange = render;
+document.getElementById("refresh").hidden = true;
+show(sample, false);`;
+const bindingScript = String.raw`const api = window.workspace?.bindings;
 async function refresh() {
   if (!api) return clear(w.unavailable);
   const request = ++generation;

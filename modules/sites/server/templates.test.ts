@@ -3,9 +3,31 @@ import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { drafts } from "./drafts.ts";
 import { memorySites } from "./memory.ts";
+import { starterPreview } from "./starter-preview.ts";
 import { templateFiles, templateIds } from "./templates.ts";
 
 const localized = new Set(["blank", "event", "club", "project", "team", "help-center"]);
+
+test("every gallery starter has a self-contained example only while its files match the original", async () => {
+  const store = drafts({ repository: memorySites() });
+  const caller: ExecutionContext = {
+    workspace: "workspace", actor: { id: "pat", name: "Pat", kind: "person" }, channel: "page", requestId: "site", scopes: ["read", "write"],
+  };
+  const name = "A & B </title><script>changed()</script>";
+  for (const id of templateIds.filter(id => !localized.has(id) || id === "blank")) {
+    const { files } = templateFiles(id, name, "zh-CN");
+    const saved = await store.prepare(caller, { files });
+    const version = saved.map(entry => entry.file);
+    const example = starterPreview(id, name, version);
+    assert.ok(example, id);
+    assert.match(example, /default-src 'none'/);
+    assert.doesNotMatch(example, /<script>changed\(\)|<script src=|href="style.css"|href="#|src="\w+\.webp"|url\(\w+\.webp\)|window\.workspace/);
+    for (const file of version) {
+      const changed = version.map(entry => entry === file ? { ...entry, hash: "changed" } : entry);
+      assert.equal(starterPreview(id, name, changed), undefined, file.path);
+    }
+  }
+});
 
 test("the gallery collection uses one English edition across workspace languages", () => {
   const collection = templateIds.filter(id => !localized.has(id));

@@ -8,6 +8,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { frameData, frameInfo, openFrame, type Frame } from "./api";
 
 /*
@@ -90,6 +91,7 @@ export function SiteFrame({ target, title, className, onOpened, onPick, reload =
   const [navigation, setNavigation] = useState<SiteNavigationItem[]>([]);
   const element = useRef<HTMLIFrameElement>(null);
   const [frame, setFrame] = useState<Frame>();
+  const [starter, setStarter] = useState<string>();
   const [failure, setFailure] = useState("");
   const [renewal, setRenewal] = useState(0);
   // The language the visitor chose among the Site's, for this frame only (G8): nothing of theirs or the Site's changes.
@@ -107,12 +109,18 @@ export function SiteFrame({ target, title, className, onOpened, onPick, reload =
     let live = true;
     setFailure("");
     setFrame(undefined);
+    setStarter(undefined);
     setNavigation([]);
     openFrame({ ...target, ...(chosen ? { language: chosen } : {}) }).then((answer) => {
       if (!live) return;
+      if ("starter" in answer) { setStarter(answer.starter); return; }
       setFrame(answer);
       opened.current?.(answer);
-    }, (error: unknown) => { if (live) { setFrame(undefined); setFailure(errorText(error)); } });
+    }, (error: unknown) => {
+      if (!live) return;
+      setFailure(error instanceof CapabilityRefusal && error.code === "not_configured"
+        ? texts.current("sites.originRequired") : errorText(error));
+    });
     return () => { live = false; };
   }, [target.site, target.version, target.page, reload, renewal, chosen]);
 
@@ -271,7 +279,11 @@ export function SiteFrame({ target, title, className, onOpened, onPick, reload =
   }, [frame, onPick, target.site, target.page]);
 
   if (failure) return <div className={`ss-frame-message ${className ?? ""}`} role="alert"><p>{failure}</p></div>;
-  if (!frame) return <div className={`ss-frame-message ${className ?? ""}`} role="status"><p>{t("sites.opening")}</p></div>;
+  if (starter) return <div className={`ss-frame-shell ${className ?? ""}`}>
+    <iframe className="ss-frame" title={title} srcDoc={starter} referrerPolicy="no-referrer" sandbox="allow-scripts"/>
+    <footer className="ss-published-source">{t("sites.starterPreview")}</footer>
+  </div>;
+  if (!frame) return <div className={`ss-frame-shell ${className ?? ""}`}><LoadingBar label={t("sites.opening")}/></div>;
   const root = new URL(frame.url);
   if (picking) root.searchParams.set("pick", "1");
   confine(root.origin);

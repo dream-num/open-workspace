@@ -243,6 +243,8 @@ export default {
   "sites.notPublishedYet": "Not published yet",
   "sites.notSaved": "Not saved",
   "sites.opening": "Opening…",
+  "sites.starterPreview": "Template preview. To preview edits, connect live data or publish, ask your administrator to set WORKSPACE_SITES_ORIGIN.",
+  "sites.originRequired": "To preview or publish this site, ask your administrator to configure a separate Sites hostname (WORKSPACE_SITES_ORIGIN).",
   "sites.page": "Page",
   "sites.pageActions": "Actions for {page}",
   "sites.pageLabel": "Page",

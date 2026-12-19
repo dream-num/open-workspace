@@ -91,7 +91,9 @@ People open it from the launcher, at `<WORKSPACE_URL>/company`, or by signing in
 
 ## Operating static sites
 
-Set `WORKSPACE_SITES_ORIGIN` to a dedicated hostname served by the API and `WORKSPACE_URL` to the address of the workspace. Keep the workspace session cookie host-only. On a single local machine, `http://127.0.0.1:3010` and `http://localhost:3010` can address the same process. A deployment without a content hostname supports drafts.
+Set `WORKSPACE_SITES_ORIGIN` to a dedicated hostname served by the API and `WORKSPACE_URL` to the address of the workspace. Keep the workspace session cookie host-only. On a single local machine, `http://127.0.0.1:3010` and `http://localhost:3010` can address the same process.
+
+Without a content hostname, editors can save drafts and see the bundled example for an unchanged gallery template. The server checks the draft files against the packaged template and builds the example from the packaged files. It runs in a sandbox with sample data and no workspace bridge. Previewing edits, displaying live data and publishing require the separate hostname.
 
 An editor creates a Site or opens it from Drive. Draft versions include HTML, CSS, JavaScript and local assets. The preview runs in an opaque sandbox. A page can read its own display metadata with `window.workspace.info()`. The bridge verifies the current visitor against the Site and release on each request. Published viewers see the released version. The Share dialog manages draft editors separately from published viewers and publishers.
 

@@ -7,6 +7,7 @@ import type { FileViewProps } from "@open-workspace/client-core/apps";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { updateFile } from "@open-workspace/client-core/storage";
@@ -274,7 +275,7 @@ export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
   }
   const access = project?.access;
   if (failure && !project) return <main className="message" role="alert"><h1>{t("sites.cannotOpen")}</h1><p>{failure}</p><a href={appPath(appById("sites")!)}>{t("sites.backToSites")}</a></main>;
-  if (!project) return <main className="message" role="status">{t("sites.opening")}</main>;
+  if (!project) return <main><LoadingBar label={t("sites.opening")}/></main>;
 
   return <PageSurface mode="file" app={appById("sites")} title={name} chrome={{ bar: false }}>
   <div className="ss-editor">

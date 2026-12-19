@@ -256,6 +256,8 @@ export default {
   "sites.notPublishedYet": "尚未发布",
   "sites.notSaved": "未保存",
   "sites.opening": "正在打开…",
+  "sites.starterPreview": "当前显示模板示例。如需预览修改、连接实时数据或发布网站，请联系管理员配置 WORKSPACE_SITES_ORIGIN。",
+  "sites.originRequired": "如需预览或发布此网站，请联系管理员配置独立的网站域名（WORKSPACE_SITES_ORIGIN）。",
   "sites.page": "页面",
   "sites.pageActions": "{page} 的操作",
   "sites.pageLabel": "页面",

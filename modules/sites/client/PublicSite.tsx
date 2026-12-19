@@ -3,6 +3,7 @@ import { BRIDGE, type BridgeAnswer, type BridgeRequest, type SiteNavigationItem 
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import { openPublicFrame, publicFrameInfo, type Frame } from "./api";
 import "./sites.css";
@@ -112,7 +113,7 @@ export default function PublicSite({ route }: { route: string }) {
   }, [frame]);
 
   if (failure) return <div className="ss-published"><div className="ss-frame-message" role="alert"><p>{failure}</p></div></div>;
-  if (!frame) return <div className="ss-published"><div className="ss-frame-message" role="status"><p>{t("sites.opening")}</p></div></div>;
+  if (!frame) return <div className="ss-published"><LoadingBar label={t("sites.opening")}/></div>;
 
   const root = new URL(frame.url);
   confine(root.origin);

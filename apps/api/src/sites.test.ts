@@ -612,12 +612,23 @@ test(`${database}: proposals from agents change nothing until a person accepts t
 
 }
 
-test("without an origin of their own, Sites keep drafts and serve nothing", async (context) => {
+test("without an origin, Sites only show a bundled example to an authorized editor who requests it", async (context) => {
   const { capability, person, call } = await accountsServer(context);
   const ada = await person("ada", "member");
   const site = (await capability("sites.project.create", { name: "Plain" }, ada)).body.id as string;
   const refused = await call("POST", "/workspace-api/sites/frame", { site, version: 1 }, ada);
   assert.equal(refused.status, 503);
   assert.match(refused.body.message, /WORKSPACE_SITES_ORIGIN/);
+  const example = { site, version: 1, allowStarter: true };
+  const result = await call("POST", "/workspace-api/sites/frame", example, ada);
+  assert.equal(result.status, 200);
+  assert.deepEqual(Object.keys(result.body), ["starter"]);
+  assert.equal((await call("POST", "/workspace-api/sites/frame", { site, allowStarter: true }, ada)).status, 503);
+  assert.equal((await call("POST", "/workspace-api/sites/frame", { ...example, page: "other.html" }, ada)).status, 503);
+  const other = await person("other", "member");
+  assert.equal((await call("POST", "/workspace-api/sites/frame", example, other)).status, 404);
+  const changed = await capability("sites.draft.update", { site, baseVersion: 1, put: [{ path: "index.html", content: "<h1>Edited</h1>" }] }, ada);
+  assert.equal(changed.status, 200);
+  assert.equal((await call("POST", "/workspace-api/sites/frame", { ...example, version: 2 }, ada)).status, 503);
   assert.equal((await capability("sites.release.publish", { site }, ada)).status, 503);
 });

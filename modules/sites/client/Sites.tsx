@@ -33,7 +33,7 @@ function Preview({ site, version }: { site: string; version: number }) {
     <RepairNotice site={site} version={version}/>
     <div className={`ss-preview-stage ${width ? "framed" : ""}`}>
       <div className="ss-preview-device" style={width ? { width } : undefined}>
-        <SiteFrame target={{ site, version }} title={t("sites.previewOf", { name })} className="ss-preview-frame" onOpened={(frame) => setName(frame.info.name)}/>
+        <SiteFrame target={{ site, version }} title={name ? t("sites.previewOf", { name }) : t("sites.previewTitle")} className="ss-preview-frame" onOpened={(frame) => setName(frame.info.name)}/>
       </div>
     </div>
     <div className="ss-preview-bar" role="toolbar" aria-label={t("sites.previewTools")}>

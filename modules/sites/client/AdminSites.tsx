@@ -5,6 +5,7 @@ import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { LoadingBar } from "@open-workspace/client-core/ui/LoadingBar";
 import { ArrowDown, ArrowUp } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
@@ -333,7 +334,7 @@ export default function AdminSites() {
     <h1>{t("sites.admin.title")}</h1>
     <p className="ad-lead">{t("sites.admin.lead")}</p>
     {failure && <p className="ad-message" role="alert">{failure}</p>}
-    {!failure && settings === undefined && <p className="ad-message" role="status">{t("sites.opening")}</p>}
+    {!failure && settings === undefined && <LoadingBar label={t("sites.opening")}/>}
     {!failure && settings !== undefined && <>
       <SiteRow settings={settings} onSaved={setSettings}/>
       {settings && <>

@@ -343,7 +343,9 @@ export const eventOperations = {
     description: "With ids alone, returns visible series summaries for linked events, without descriptions or hidden guests. Otherwise lists the occurrences of events between two instants, worked out from each event's series for the viewer's time zone: each with its kind of time, its start and end instants, its title and its calendar's color. Without calendars, the caller's calendars and shared calendars they read, and the events they are invited to. A private event of a calendar the caller only reads is shown as busy, without details; a calendar shared for free and busy only is refused here: calendar.freebusy.query answers for it.",
     input: {
       type: "object", additionalProperties: false,
-      oneOf: [{ required: ["from", "to"], not: { required: ["ids"] } }, { required: ["ids"], maxProperties: 1 }],
+      if: { required: ["ids"] },
+      then: { maxProperties: 1 },
+      else: { required: ["from", "to"] },
       properties: {
         ids: { type: "array", minItems: 1, maxItems: 100, items: eventId, description: "Only these event summaries, omitting inaccessible events." },
         search: { type: "object", additionalProperties: false, description: "Search readable event details in a range of up to eleven years. Private busy placeholders are excluded.", properties: {

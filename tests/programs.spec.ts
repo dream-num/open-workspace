@@ -401,7 +401,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "projects_identity_me",
     "projects_material_read", "projects_project_remove", "projects_project_transfer",
     "workbench_activity_list",
-    "projects_project_create", "projects_project_get", "projects_project_list", "projects_project_update",
+    "projects_project_create", "projects_project_get", "projects_project_digest", "projects_project_list", "projects_project_update",
     "projects_project_participants_set", "projects_project_share_list", "projects_project_share_grant", "projects_project_share_revoke",
     "projects_project_bind", "projects_project_unbind", "projects_project_approval_start",
     "projects_project_archive", "projects_project_reopen",

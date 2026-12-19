@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { projectCommunicationKinds } from "@open-workspace/client-core/project-communication";
 import { argumentsOf, compareCatalogs } from "@open-workspace/intl/messages";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
+
+test("every supported project communication source has a label in both languages", () => {
+  for (const kind of projectCommunicationKinds) {
+    const id = `projects.communication.kind.${kind}` as const;
+    assert.ok(english[id], id);
+    assert.ok(chinese[id], id);
+  }
+});
 
 test("Projects's Chinese catalog has every message, with its English source's arguments (GLB-021)", async () => {
   const own = Object.fromEntries(Object.entries(chinese).filter(([id]) => id in english));

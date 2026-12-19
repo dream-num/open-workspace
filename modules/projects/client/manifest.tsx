@@ -2,7 +2,7 @@ import { Suspense, lazy } from "react";
 import { useFeatureSuite } from "@open-workspace/client-core/account";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
-import { registerDecisionEvidencePicker } from "@open-workspace/client-core/decision-evidence-menu";
+import { registerProjectCommunicationPicker } from "@open-workspace/client-core/project-communication";
 import { registerEditorGoalSlot, type EditorGoalSlotProps } from "@open-workspace/client-core/project-identity";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
@@ -27,10 +27,9 @@ function LazyEditorGoalSlotRenderer(props: EditorGoalSlotProps) {
 
 registerEditorGoalSlot(LazyEditorGoalSlotRenderer);
 
-// Lazy-load the GM3 "Use as evidence" picker only when invoked so the entry script stays well under budget (BP91).
-registerDecisionEvidencePicker(async (target) => {
-  const { openUseAsEvidenceDialog } = await import("./UseAsEvidenceDialog");
-  openUseAsEvidenceDialog(target);
+registerProjectCommunicationPicker(async (target) => {
+  const { openAddCommunication } = await import("./AddCommunication");
+  openAddCommunication(target);
 });
 
 export const projects: AppManifest = {

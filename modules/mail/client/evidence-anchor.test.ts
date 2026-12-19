@@ -31,21 +31,20 @@ test("buildMailParagraphEvidenceTarget builds canonical mailPart PinnedAnchor fo
     paragraph: paragraphs[1],
   });
 
-  assert.equal(isPinnedAnchor(target.anchor), true);
-  assert.equal(target.anchor.revision, undefined);
-  assert.equal(target.anchor.resource.type, MAIL_MESSAGE_RESOURCE);
-  assert.deepEqual(JSON.parse(target.anchor.resource.id), ["alice@openworkspace.test", "mail-msg-42"]);
-  assert.equal(target.anchor.anchor.kind, "mailPart");
-  if (target.anchor.anchor.kind !== "mailPart") throw new Error("Expected mailPart anchor");
-  assert.equal(target.anchor.anchor.mailboxId, "alice@openworkspace.test");
-  assert.equal(target.anchor.anchor.messageId, "mail-msg-42");
-  assert.equal(target.anchor.anchor.mimePart, MAIL_PLAIN_MIME_PART);
-  assert.equal(target.anchor.anchor.startOffset, paragraphs[1].startOffset);
-  assert.equal(target.anchor.anchor.quote?.exact, para2);
-  assert.ok(target.anchor.anchor.quote?.prefix);
-  assert.ok(target.anchor.anchor.quote?.suffix);
-  assert.equal(target.sourceApp, "mail");
-  assert.match(passageAnchorHref(target.anchor.resource, target.anchor.anchor) ?? "", /^#\/mail\/message\/mail-msg-42\?/);
+  assert.equal(isPinnedAnchor(target), true);
+  assert.equal(target.revision, undefined);
+  assert.equal(target.resource.type, MAIL_MESSAGE_RESOURCE);
+  assert.deepEqual(JSON.parse(target.resource.id), ["alice@openworkspace.test", "mail-msg-42"]);
+  assert.equal(target.anchor.kind, "mailPart");
+  if (target.anchor.kind !== "mailPart") throw new Error("Expected mailPart anchor");
+  assert.equal(target.anchor.mailboxId, "alice@openworkspace.test");
+  assert.equal(target.anchor.messageId, "mail-msg-42");
+  assert.equal(target.anchor.mimePart, MAIL_PLAIN_MIME_PART);
+  assert.equal(target.anchor.startOffset, paragraphs[1].startOffset);
+  assert.equal(target.anchor.quote?.exact, para2);
+  assert.ok(target.anchor.quote?.prefix);
+  assert.ok(target.anchor.quote?.suffix);
+  assert.match(passageAnchorHref(target.resource, target.anchor) ?? "", /^#\/mail\/message\/mail-msg-42\?/);
 });
 
 test("buildMailParagraphEvidenceTarget builds canonical HTML mailPart PinnedAnchor for selected text", () => {
@@ -65,11 +64,11 @@ test("buildMailParagraphEvidenceTarget builds canonical HTML mailPart PinnedAnch
     selectedText: "Approved addendum #7 with cap.",
   });
 
-  assert.equal(isPinnedAnchor(target.anchor), true);
-  assert.equal(target.anchor.revision, undefined);
-  assert.equal(target.anchor.anchor.kind, "mailPart");
-  if (target.anchor.anchor.kind !== "mailPart") throw new Error("Expected mailPart anchor");
-  assert.equal(target.anchor.anchor.mimePart, MAIL_HTML_MIME_PART);
-  assert.equal(target.anchor.anchor.quote?.exact, "Approved addendum #7 with cap.");
-  assert.ok(target.anchor.anchor.startOffset > 0);
+  assert.equal(isPinnedAnchor(target), true);
+  assert.equal(target.revision, undefined);
+  assert.equal(target.anchor.kind, "mailPart");
+  if (target.anchor.kind !== "mailPart") throw new Error("Expected mailPart anchor");
+  assert.equal(target.anchor.mimePart, MAIL_HTML_MIME_PART);
+  assert.equal(target.anchor.quote?.exact, "Approved addendum #7 with cap.");
+  assert.ok(target.anchor.startOffset > 0);
 });

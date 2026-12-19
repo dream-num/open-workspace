@@ -3,10 +3,10 @@ import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { session as account } from "@open-workspace/client-core/account";
 import {
-  hasDecisionEvidencePicker,
-  openDecisionEvidencePicker,
-  subscribeDecisionEvidencePicker,
-} from "@open-workspace/client-core/decision-evidence-menu";
+  hasProjectCommunicationPicker,
+  openProjectCommunicationPicker,
+  subscribeProjectCommunicationPicker,
+} from "@open-workspace/client-core/project-communication";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Popover } from "@open-workspace/client-core/shell";
 import { EllipsisVertical } from "@open-workspace/client-core/ui/icons";
@@ -41,7 +41,7 @@ const OwnMenu = memo(function OwnMenu(entries: Parameters<typeof CommentEntries>
 });
 
 function CommentMenus({ menu }: { menu: CommentMenu }) {
-  const available = useSyncExternalStore(subscribeDecisionEvidencePicker, hasDecisionEvidencePicker);
+  const available = useSyncExternalStore(subscribeProjectCommunicationPicker, hasProjectCommunicationPicker);
   if (!available) return null;
   return <>
     {menu.sdk && createPortal(<CommentEntries place={menu.sdk} act={menu.act}/>, menu.sdk.node)}
@@ -53,8 +53,6 @@ function CommentMenus({ menu }: { menu: CommentMenu }) {
 export function watchCommentMenus(
   session: EditorSession,
   fileId: string,
-  fileName?: string,
-  getRevision?: () => string | undefined,
 ): () => void {
   if (!session.commands.commentOf) return () => {};
   const mountNode = document.createElement("div");
@@ -66,10 +64,9 @@ export function watchCommentMenus(
     if (node === sdkNode) openMore?.click();
     const comment = await session.commands.commentOf?.(card);
     if (!comment || !root) return;
-    const revision = getRevision?.();
-    openDecisionEvidencePicker(buildOfficeCommentEvidenceTarget({
-      workspace: (await account())?.principal?.workspace?.id ?? "default", fileId, fileName, subUnitId: comment.subUnitId, threadId: comment.threadId,
-      commentId: comment.commentId, text: comment.text, ...(revision ? { revision } : {}),
+    openProjectCommunicationPicker(buildOfficeCommentEvidenceTarget({
+      workspace: (await account())?.principal?.workspace?.id ?? "default", fileId, subUnitId: comment.subUnitId, threadId: comment.threadId,
+      commentId: comment.commentId, text: comment.text,
     }));
   };
   let menu: CommentMenu = { own: [], sdk: null, act };

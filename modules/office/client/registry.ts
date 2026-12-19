@@ -2,9 +2,7 @@ import { CommandType } from "@univerjs/core";
 import { DISABLE_AUTO_FOCUS_KEY } from "@univerjs/ui";
 import type { EditorEvents, EditorModule } from "@open-workspace/client-core/editor/session";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { subscribeDecisionEvidencePicker } from "@open-workspace/client-core/decision-evidence-menu";
 import { isPresentableKind } from "@open-workspace/core/call-presentation";
-import { contentRevision } from "@open-workspace/core/files";
 import { officeReviewCapabilities, type DocumentReviewSetting } from "@open-workspace/core/office-review";
 import type { OfficeKind } from "./kinds";
 import { registerMessages } from "@open-workspace/client-core/i18n";
@@ -12,7 +10,6 @@ import type { EditorSession, OfficeMountOptions, ProductModule } from "./session
 import { watchPassage } from "./knowledge-navigation";
 import { watchCommentMenus } from "./comment-menus";
 import { watchOfficeLinkTarget } from "./link-target";
-import { resolvePinnedFileRevision } from "./historical-snapshot";
 import { comparisonOf } from "./compare";
 import { agentApp } from "./agent-page";
 
@@ -50,8 +47,7 @@ function watch({ api }: EditorSession, unitId: string, events: EditorEvents, gro
   // What the editor learns from the server after it opened, such as the document's review setting.
   const told = () => events.grew();
   grown.add(told);
-  const stopEvidencePicker = subscribeDecisionEvidencePicker(() => events.grew());
-  return () => { stopEvidencePicker(); commands.dispose(); lifecycle.dispose(); grown.delete(told); };
+  return () => { commands.dispose(); lifecycle.dispose(); grown.delete(told); };
 }
 
 /**
@@ -109,22 +105,10 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
           const isViewOverlay = Boolean((options as OfficeMountOptions).view);
           const isLiveCanvas = app === undefined && !isViewOverlay && !presenting;
           const isInteractive = app === undefined && !viewer && !presenting;
-          let latestPinnedRevision = String(contentRevision(file));
-          if (isLiveCanvas && options.collaboration) {
-            void resolvePinnedFileRevision(file.id, latestPinnedRevision).then((resolved) => {
-              latestPinnedRevision = resolved;
-            });
-          }
           const stopPassage = !file.protected && isLiveCanvas
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
           const stopCommentMenus = !file.protected && isInteractive
-            ? watchCommentMenus(
-                session,
-                file.id,
-                file.name,
-                () => latestPinnedRevision,
-              )
-            : undefined;
+            ? watchCommentMenus(session, file.id) : undefined;
           const stopTarget = isLiveCanvas ? watchOfficeLinkTarget(session, file.id) : undefined;
           // @ in the text, for whoever may write in it (MN2), and in comments, for whoever may comment (MN3). Loaded with its editor's SDK packages, apart from the shell.
           let stopMentions: (() => void) | undefined, stopped = false;

@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { can, displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { isProjectCommunication } from "@open-workspace/client-core/project-communication";
 import { fileAsNow } from "@open-workspace/client-core/storage";
 import { errorText, Modal, ShareDialog } from "@open-workspace/client-core/shell";
 import { Popover } from "@open-workspace/client-core/ui/Popover";
@@ -434,8 +435,8 @@ function Section(props: Props) {
     {communications.length > 0 && <ul className="psect-list">
       {communications.map(binding => {
         const { resource, anchor } = binding.communication!;
-        const kind = t(`projects.useAsEvidence.anchorKind.${anchor.kind}`);
-        if (anchor.kind !== "message" && anchor.kind !== "mailPart" && anchor.kind !== "comment") return null;
+        if (!isProjectCommunication(anchor)) return null;
+        const kind = t(`projects.communication.kind.${anchor.kind}`);
         const href = passageAnchorHref(resource, { ...anchor, quote: undefined });
         return <li className="psect-row" key={binding.id}>
           <span>

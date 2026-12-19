@@ -9,10 +9,10 @@ import { useSession } from "@open-workspace/client-core/account";
 import { appById, appName, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import {
-  hasDecisionEvidencePicker,
-  openDecisionEvidencePicker,
-  subscribeDecisionEvidencePicker,
-} from "@open-workspace/client-core/decision-evidence-menu";
+  hasProjectCommunicationPicker,
+  openProjectCommunicationPicker,
+  subscribeProjectCommunicationPicker,
+} from "@open-workspace/client-core/project-communication";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
@@ -412,14 +412,14 @@ function MailUseAsEvidenceButton({ mailboxId, message }: { mailboxId: string; me
   const t = useT();
   const who = useSession();
   const workspace = who?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-  const evidencePickerReady = useSyncExternalStore(
-    subscribeDecisionEvidencePicker,
-    hasDecisionEvidencePicker,
+  const projectPickerReady = useSyncExternalStore(
+    subscribeProjectCommunicationPicker,
+    hasProjectCommunicationPicker,
   );
   const paragraphs = useMemo(() => extractMailMessageParagraphs(message).paragraphs, [message]);
   const pendingSelectionRef = useRef("");
   const [capturedSelection, setCapturedSelection] = useState("");
-  if (!evidencePickerReady) return null;
+  if (!projectPickerReady) return null;
 
   const readSelection = () => (typeof window !== "undefined" ? window.getSelection()?.toString()?.trim() ?? "" : "");
 
@@ -427,7 +427,7 @@ function MailUseAsEvidenceButton({ mailboxId, message }: { mailboxId: string; me
     const selectedText = index === undefined ? (pendingSelectionRef.current || readSelection()) : "";
     pendingSelectionRef.current = "";
     const paragraph = index !== undefined ? paragraphs[index] : paragraphs[0];
-    openDecisionEvidencePicker(
+    openProjectCommunicationPicker(
       buildMailParagraphEvidenceTarget({
         workspace,
         mailboxId,
@@ -440,7 +440,7 @@ function MailUseAsEvidenceButton({ mailboxId, message }: { mailboxId: string; me
   const openSelected = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    openDecisionEvidencePicker(
+    openProjectCommunicationPicker(
       buildMailParagraphEvidenceTarget({
         workspace,
         mailboxId,

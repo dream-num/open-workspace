@@ -24,7 +24,7 @@ import { liveChannel } from "./live.ts";
  *   - Whether the signed-in user may initiate Projects (`canInitiateGoal`)
  *   - Which active Projects they participate in and their exact role (`owner`/`decider`/`contributor`/`observer`)
  *   - Which active Project is currently focused (`focusedProjectId`)
- *   - Whether contextual decision collection controls should appear (`mayShowDecisionButtons`)
+ *   - Whether communication can be added to a project (`mayAddToProject`)
  *
  * Syncs automatically on session changes and over the shared `live` channel whenever goals
  * or the organization's project creation policy change.
@@ -220,7 +220,7 @@ export function goalsForResource(type: string, id: string): ActiveGoalSummary[] 
  *   `owner`, `decider`, or `contributor` role on at least one active Project see collection buttons.
  * Project creation permission alone never implies an active project.
  */
-export function mayShowDecisionButtons(): boolean {
+export function mayAddToProject(): boolean {
   if (!isCurrentSuiteEnabled(FEATURE_SUITES.projectsCore)) return false;
   const who = currentSession();
   if (!who) return false;
@@ -288,7 +288,6 @@ export function useProjectIdentity(resource?: { type: string; id: string }) {
     hasActiveProjectIdentity: activeGoals.length > 0,
     hasActiveCollectorIdentity: current.snapshot?.hasActiveCollectorIdentity ?? false,
     hasActiveDeciderIdentity: current.snapshot?.hasActiveDeciderIdentity ?? false,
-    mayShowDecisionButtons: mayShowDecisionButtons(),
     setFocusedProjectId,
     refresh: refreshProjectIdentity,
   };

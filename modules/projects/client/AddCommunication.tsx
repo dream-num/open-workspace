@@ -1,16 +1,34 @@
 import { useEffect, useId, useState } from "react";
-import type { DecisionEvidenceMenuTarget } from "@open-workspace/client-core/decision-evidence-menu";
+import { createRoot } from "react-dom/client";
 import { useT } from "@open-workspace/client-core/i18n";
+import { isProjectCommunication } from "@open-workspace/client-core/project-communication";
 import { useProjectIdentity } from "@open-workspace/client-core/project-identity";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { anchorQuoteOf } from "@open-workspace/core/anchors";
+import { anchorQuoteOf, type PinnedAnchor } from "@open-workspace/core/anchors";
 import type { ProjectRecord } from "@open-workspace/core/projects";
 import { projectApi } from "./project-api";
 import "./project-sections.css";
 
-export function AddCommunication({ target, close }: { target: DecisionEvidenceMenuTarget; close(): void }) {
+let dismiss: (() => void) | undefined;
+
+export function openAddCommunication(target: PinnedAnchor) {
+  dismiss?.();
+  const holder = document.createElement("div");
+  document.body.append(holder);
+  const root = createRoot(holder);
+  function close() {
+    if (dismiss !== close) return;
+    dismiss = undefined;
+    root.unmount();
+    holder.remove();
+  }
+  dismiss = close;
+  root.render(<AddCommunication target={target} close={close}/>);
+}
+
+function AddCommunication({ target, close }: { target: PinnedAnchor; close(): void }) {
   const t = useT();
   const heading = useId();
   const identity = useProjectIdentity();
@@ -19,7 +37,7 @@ export function AddCommunication({ target, close }: { target: DecisionEvidenceMe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<ProjectRecord>();
-  const { resource, anchor, revision } = target.anchor;
+  const { resource, anchor, revision } = target;
   const quote = anchorQuoteOf(anchor)?.exact;
   const project = projects?.find(row => row.id === selected);
 
@@ -36,7 +54,7 @@ export function AddCommunication({ target, close }: { target: DecisionEvidenceMe
 
   async function add() {
     if (!project || !quote || busy) return;
-    if (anchor.kind !== "message" && anchor.kind !== "mailPart" && anchor.kind !== "comment") return;
+    if (!isProjectCommunication(anchor)) return;
     setBusy(true);
     setError("");
     try {
@@ -61,9 +79,9 @@ export function AddCommunication({ target, close }: { target: DecisionEvidenceMe
       <p role="status">{t("projects.communication.saved", { project: saved.title })}</p>
       <a href={"#/projects/p/" + encodeURIComponent(saved.id) + "?section=communication"} onClick={close}>{t("projects.form.open")}</a>
     </div> : <div className="psect-stack">
-      <section className="ue-preview">
-        <span className="ue-badge">{t(`projects.useAsEvidence.anchorKind.${anchor.kind}`)}</span>
-        <blockquote className="ue-quote" dir="auto">{quote}</blockquote>
+      <section className="psect-communication-preview">
+        <span className="psect-communication-badge">{t(`projects.communication.kind.${anchor.kind}`)}</span>
+        <blockquote className="psect-communication-quote" dir="auto">{quote}</blockquote>
       </section>
       <p>{t("projects.communication.privacy")}</p>
       {error && <p role="alert">{error}</p>}
@@ -78,7 +96,7 @@ export function AddCommunication({ target, close }: { target: DecisionEvidenceMe
             </SelectControl>
           </label>
           <div className="psect-tools">
-            <button type="button" disabled={busy} onClick={close}>{t("projects.useAsEvidence.cancel")}</button>
+            <button type="button" disabled={busy} onClick={close}>{t("workspace.cancel")}</button>
             <button type="button" disabled={busy || !project} className="psect-primary" onClick={() => void add()}>
               {t("projects.communication.add")}
             </button>

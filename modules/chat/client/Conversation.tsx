@@ -9,10 +9,10 @@ import type { useChatCalls } from "./ChatCalls";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import {
-  hasDecisionEvidencePicker,
-  openDecisionEvidencePicker,
-  subscribeDecisionEvidencePicker,
-} from "@open-workspace/client-core/decision-evidence-menu";
+  hasProjectCommunicationPicker,
+  openProjectCommunicationPicker,
+  subscribeProjectCommunicationPicker,
+} from "@open-workspace/client-core/project-communication";
 import { useProjectIdentity } from "@open-workspace/client-core/project-identity";
 import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -244,9 +244,9 @@ export function Conversation({ manageMembers, onDirectAction, calls, narrow, pop
   const reeditSeq = useRef(0);
   const [bridgeWarning, setBridgeWarning] = useState("");
   const [forwarding, setForwarding] = useState<ChatMessage>();
-  const evidencePickerReady = useSyncExternalStore(
-    subscribeDecisionEvidencePicker,
-    hasDecisionEvidencePicker,
+  const projectPickerReady = useSyncExternalStore(
+    subscribeProjectCommunicationPicker,
+    hasProjectCommunicationPicker,
   );
   const projectIdentity = useProjectIdentity({ type: ["chat", "conversation"].join("."), id });
   const projectsCoreEnabled = useFeatureSuite(FEATURE_SUITES.projectsCore) && projectIdentity.loaded && !!projectIdentity.snapshot;
@@ -1149,14 +1149,13 @@ export function Conversation({ manageMembers, onDirectAction, calls, narrow, pop
         showToast(t("chat.addedToTasks"));
       }, (failure) => setError(errorText(failure))),
     } : {}),
-    ...(evidencePickerReady && projectsCoreEnabled && projectIdentity.hasActiveCollectorIdentity
+    ...(projectPickerReady && projectsCoreEnabled && projectIdentity.hasActiveCollectorIdentity
       ? {
           useAsEvidence: (entry: ChatMessage) => {
-            openDecisionEvidencePicker(
+            openProjectCommunicationPicker(
               buildChatMessageEvidenceTarget({
                 workspace: storage.workspace,
                 conversationId: id,
-                conversationName: name,
                 message: entry,
               }),
             );

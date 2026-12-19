@@ -116,7 +116,7 @@
     "./voice": "./src/voice/VoiceInput.tsx",
     "./voice/capture": "./src/voice/capture.ts",
     "./workspace": "./src/workspace.tsx",
-    "./decision-evidence-menu": "./src/decision-evidence-menu.ts",
+    "./project-communication": "./src/project-communication.ts",
     "./project-identity": "./src/project-identity.ts",
     "./resource-links": "./src/resource-links.ts",
     "./resource-card-slot": "./src/ResourceCardSlot.tsx",

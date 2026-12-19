@@ -46,22 +46,6 @@ export interface SnapshotFocusHint {
   quoteExact?: string;
 }
 
-/**
- * Fetches the exact live Univer native collaboration revision token (`collab:<N>`) for pinning
- * evidence and comment stances, falling back cleanly to Drive's content revision.
- */
-export async function resolvePinnedFileRevision(fileId: string, fallbackRevision: string): Promise<string> {
-  try {
-    const info = await callCapability<{ nativeRevision?: number }>("office.version.current", { id: fileId });
-    if (typeof info?.nativeRevision === "number" && Number.isInteger(info.nativeRevision) && info.nativeRevision >= 1) {
-      return `collab:${info.nativeRevision}`;
-    }
-  } catch {
-    // Non-collaborative or minimal server fallback.
-  }
-  return fallbackRevision;
-}
-
 export async function fetchHistoricalSnapshot(input: {
   id: string;
   revision?: string;

@@ -1,4 +1,3 @@
-import type { DecisionEvidenceMenuTarget } from "@open-workspace/client-core/decision-evidence-menu";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { normalizeAnchorQuote } from "@open-workspace/core/knowledge";
 import {
@@ -12,8 +11,8 @@ import {
 } from "@open-workspace/mail-contracts";
 
 /*
- * Canonical "Use as evidence" target builder for Mail paragraphs & messages (BP91; Z.17 E.16, DEC-BP-116).
- * Matches `evidence-service.ts` live ACL verification (`resource.id = JSON.stringify([mailboxId, messageId])`).
+ * Canonical project communication anchor for Mail paragraphs & messages (BP91; Z.17 E.16, DEC-BP-116).
+ * Matches live ACL verification (`resource.id = JSON.stringify([mailboxId, messageId])`).
  */
 
 export function buildMailParagraphEvidenceTarget(input: {
@@ -22,7 +21,7 @@ export function buildMailParagraphEvidenceTarget(input: {
   message: Pick<MailMessage, "id" | "subject" | "from" | "receivedAt" | "text" | "html">;
   paragraph?: MailBodyParagraph;
   selectedText?: string;
-}): DecisionEvidenceMenuTarget {
+}): PinnedAnchor {
   const { parts, paragraphs } = extractMailMessageParagraphs(input.message);
   const selected = input.selectedText?.trim();
 
@@ -94,20 +93,12 @@ export function buildMailParagraphEvidenceTarget(input: {
 
   // Mail messages are immutable content-addressed snapshots; omit `revision` rather than sending
   // a client timestamp so `resolveMailPartAnchor` never falsely reports `version_not_retained`.
-  const anchor: PinnedAnchor = {
+  return {
     resource: {
       workspace: input.workspace,
       type: MAIL_MESSAGE_RESOURCE,
       id: JSON.stringify([input.mailboxId, input.message.id]),
     },
     anchor: mailAnchor,
-  };
-
-  const title = input.message.subject?.trim() || input.message.from;
-  return {
-    anchor,
-    ...(mailAnchor.quote ? { quote: mailAnchor.quote, excerpt: mailAnchor.quote.exact } : {}),
-    ...(title ? { title } : {}),
-    sourceApp: "mail",
   };
 }

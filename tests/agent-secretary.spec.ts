@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { turnOnWithDefaults } from "./support/features";
 import { firstDayInbox } from "./support/first-day-inbox";
@@ -298,6 +299,16 @@ test("a saved workbook opens in an unsent space or mail draft (COP-09, CHAT-041,
     if (ready) await expect(card.locator("img")).toBeVisible({ timeout: 60_000 });
     else await expect(card.locator(".ph-thumb-sheet")).toContainText("Sensor");
     await info.attach("workbook", { body: await card.screenshot(), contentType: "image/png" });
+    const download = card.getByRole("button", { name: "Download", exact: true });
+    await page.route("**/files/" + book.id + "/content", route => route.fulfill({ status: 503 }), { times: 1 });
+    await download.click();
+    await expect(card.getByRole("alert")).toContainText("Could not download the file");
+    const [snapshot] = await Promise.all([page.waitForEvent("download"), download.click()]);
+    await expect(card.getByRole("alert")).toHaveCount(0);
+    expect(snapshot.suggestedFilename()).toBe(name + ".univer.json");
+    const saved = JSON.parse(await readFile(await snapshot.path(), "utf8"));
+    expect(saved).toMatchObject({ kind: "sheet", name });
+    expect(JSON.stringify(saved.data)).toContain("Sensor");
     const release = Promise.withResolvers<void>();
     const self = "**/capabilities/chat.conversation.self";
     await page.route(self, async route => {
@@ -340,6 +351,7 @@ test("a saved workbook opens in an unsent space or mail draft (COP-09, CHAT-041,
     await page.goto(server.origin + "/#/chat/agent");
     await expect(card).toBeVisible();
     await expect(card.locator(".cp-output-preview")).toHaveCount(0);
+    await expect(download).toHaveCount(0);
     await info.attach("restricted-preview", { body: await card.screenshot(), contentType: "image/png" });
   } finally {
     await server.stop();

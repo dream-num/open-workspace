@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { deviceVoices, voiceFixture } from "./support/device-voices";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { fullscreenIcon } from "./support/fullscreen";
@@ -439,6 +440,14 @@ test("a workbook requested from Drive opens in Sheets and an export adds a separ
   await expect(page.getByRole("gridcell", { name: name + ".xlsx", exact: true })).toHaveAttribute("data-kind", "upload");
   const copy = (await ok(request)("drive.file.search", { query: name + ".xlsx" })).files[0];
   await expect(side.locator(".cp-turn").last().locator(".cp-text a")).toHaveAttribute("href", "#/file/" + copy.id);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    side.locator(".cp-turn").last().getByRole("button", { name: "Download", exact: true }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe(name + ".xlsx");
+  const original = await request.get("/workspace-api/files/" + copy.id + "/content");
+  expect(original.ok()).toBe(true);
+  expect(await readFile(await download.path())).toEqual(await original.body());
   const editor = await openDriveDocument(native);
   await expect(editor.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
   expect((await tool(request, "office_sheet_read", { id: book.id })).values).toEqual([["0012", 6, 350, 2100]]);

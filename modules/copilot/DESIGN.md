@@ -165,7 +165,7 @@ For COP-09 a successful Office creation or export can include `outputFile` on it
 
 Within one private answer, a creation reserves its folder, kind and trimmed name until failure or the end of the answer. A repeat after success points the model to the saved ID for corrections. Before creating a workbook the agent rejects simple range totals that include their own cell. The Office engine still owns formula evaluation.
 
-The card opens the file in another tab. Its actions start an unsent Mail or Chat draft. The destination composer owns recipient access checks and sending. Neither file bytes nor access grants are part of the handoff.
+The card supports the prepare and discuss stages. It opens the file in another tab. Download follows Drive, rechecking the viewer, current file and labels before reading the saved content. Sheets, Docs, Smart Docs, Slides, Smart Tables and Whiteboards use the portable Univer snapshot. An exported Office file or PDF keeps its original bytes. Starting an unsent Mail or Chat draft hands off a reference. The destination composer owns recipient access checks and sending. Neither file bytes nor access grants are part of the handoff.
 
 ### Interactive answers and private notices (COP-08, COP-11, WSA-025)
 

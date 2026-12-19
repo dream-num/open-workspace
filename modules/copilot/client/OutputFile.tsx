@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState } from "react";
-import { sessionScope, useSession } from "@open-workspace/client-core/account";
+import { currentSession, sessionScope, useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useCover } from "@open-workspace/client-core/covers";
@@ -8,19 +8,23 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { can, contentRevision, type WorkspaceFile } from "@open-workspace/client-core/model";
-import { fileAsNow } from "@open-workspace/client-core/storage";
+import { download } from "@open-workspace/client-core/shell";
+import { fileAsNow, readContent } from "@open-workspace/client-core/storage";
 import { UserText } from "@open-workspace/client-core/text";
 import { Button } from "@open-workspace/client-core/ui/Button";
-import { ExternalLink, Mail, MessagesSquare, ProgressActivity } from "@open-workspace/client-core/ui/icons";
+import { Download, ExternalLink, Mail, MessagesSquare, ProgressActivity } from "@open-workspace/client-core/ui/icons";
+import { coverTargetFor } from "@open-workspace/core/api";
 import type { FileLabelSummary } from "@open-workspace/core/document-management";
+import { portableSnapshot } from "@open-workspace/core/files";
 import { conversationRoute, documentRoute } from "@open-workspace/core/navigation";
 import { AttachmentIcon, attachmentMeta } from "./AttachmentCards";
 
 function Preview({ file }: { file: WorkspaceFile }) {
   const cover = useCover(file);
   const preview = file.preview;
-  return <span className="cp-output-preview" aria-hidden>
-    {cover && cover.revision === contentRevision(file) ? <img src={cover.url} alt=""/>
+  const target = coverTargetFor(file);
+  return <span className="cp-output-preview" data-whole={target?.whole} aria-hidden>
+    {cover && cover.revision === contentRevision(file) ? <img src={cover.url} alt="" style={target?.ownBackground ? { background: cover.edge } : undefined}/>
       : preview && !preview.startsWith("data:") ? <Miniature kind={file.kind} preview={preview}/>
       : <AttachmentIcon file={file} size={48}/>}
   </span>;
@@ -36,10 +40,10 @@ async function resolveOutput(id: string, scope: string) {
   if (!file.protected && can(file, "canDownload")) {
     const labels = await callCapability<FileLabelSummary[]>("drive.file.label.list", { id }).catch(() => undefined);
     if (labels && !labels.some(({ rules }) => rules?.noDownload || (rules && "noPreview" in rules && rules.noPreview))) {
-      return { scope, file, preview: true };
+      return { scope, file, downloadable: true };
     }
   }
-  return { scope, file: { ...file, preview: undefined }, preview: false };
+  return { scope, file: { ...file, preview: undefined }, downloadable: false };
 }
 
 /** Only successful file-producing steps supply IDs. Resolve titles and covers under today's access. */
@@ -50,8 +54,11 @@ export function OutputFile({ id }: { id: string }) {
   const [resolved, setResolved] = useState<Awaited<ReturnType<typeof resolveOutput>>>();
   const [version, update] = useState(0);
   const [choosing, choose] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState("");
   function refresh() {
     setResolved(undefined);
+    setFailure("");
     choose(false);
     update(n => n + 1);
   }
@@ -69,6 +76,31 @@ export function OutputFile({ id }: { id: string }) {
   if (resolved === null) return <span role="status">{t("copilot.output.unavailable")}</span>;
   if (!resolved || resolved.scope !== scope || resolved.file.id !== id) return <ProgressActivity className="cp-spin" size={18}/>;
   const { file } = resolved;
+  async function save() {
+    if (saving || !scope || scope !== sessionScope(currentSession())) return;
+    setSaving(true);
+    setFailure("");
+    try {
+      // Drive can change while the card is visible. Recheck before reading any bytes.
+      const latest = await resolveOutput(id, scope);
+      if (scope !== sessionScope(currentSession())) return;
+      if (!latest?.downloadable) {
+        refresh();
+        setFailure(t("copilot.output.denied"));
+        return;
+      }
+      const content = await readContent(id);
+      if (scope !== sessionScope(currentSession())) return;
+      const { name, kind, importName } = latest.file;
+      if (content instanceof Blob) download(content, importName ?? name);
+      else if (content == null) setFailure(t("copilot.output.empty"));
+      else download(new Blob([portableSnapshot(kind, name, content)], { type: "application/json" }), name + ".univer.json");
+    } catch {
+      setFailure(t("copilot.output.failed"));
+    } finally {
+      setSaving(false);
+    }
+  }
   const mail = appById("mail");
   const chat = appById("chat");
   const email = mail && mail.state !== "planned" && !turnedOff(mail, session?.servicesOff);
@@ -82,12 +114,17 @@ export function OutputFile({ id }: { id: string }) {
           <small>{attachmentMeta(file, t("copilot.attachments.file"))}</small></span>
         <ExternalLink size={18} aria-hidden/>
       </span>
-      {resolved.preview && <Preview file={file}/>}
+      {resolved.downloadable && <Preview file={file}/>}
     </a>
-    {(email || Picker) && <div className="cp-output-actions">
-      {email && <Button icon={Mail} variant="text" onClick={() => openFileDraft("/mail", file, resolved.scope)}>{t("copilot.output.email")}</Button>}
-      {Picker && <Button icon={MessagesSquare} variant="text" onClick={() => choose(true)}>{t("copilot.output.chat")}</Button>}
+    {(resolved.downloadable || email || Picker) && <div className="cp-output-actions">
+      {resolved.downloadable && <Button icon={saving ? ProgressActivity : Download} size="sm" disabled={saving}
+        title={file.importName ?? (file.kind === "upload" ? file.name : file.name + ".univer.json")} onClick={() => void save()}>
+        {t(saving ? "copilot.output.downloading" : "copilot.output.download")}
+      </Button>}
+      {email && <Button icon={Mail} size="sm" onClick={() => openFileDraft("/mail", file, resolved.scope)}>{t("copilot.output.email")}</Button>}
+      {Picker && <Button icon={MessagesSquare} size="sm" onClick={() => choose(true)}>{t("copilot.output.chat")}</Button>}
     </div>}
+    {failure && <div role="alert" className="cp-output-error">{failure}</div>}
     {choosing && Picker && <Suspense fallback={<ProgressActivity className="cp-spin" size={18}/>}>
       <Picker onClose={() => choose(false)} onFound={conversation => {
         choose(false);

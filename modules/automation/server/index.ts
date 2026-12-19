@@ -20,6 +20,7 @@ import {
   STAGE_METRICS_PORT,
 } from "@open-workspace/server-core/outcomes-stages";
 import { CROSS_SYSTEM_TRACES_REPOSITORY, memoryCrossSystemTraces } from "@open-workspace/server-core/trace-propagation";
+import { SHARED_COOLDOWNS } from "@open-workspace/server-core/cluster/repository";
 import { OUTSIDE_HEALTH_TELEMETRY_REPOSITORY } from "@open-workspace/server-core/outside-health-telemetry";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
@@ -301,7 +302,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT, OUTSIDE_CONNECTIONS_PORT, STAGE_METRICS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...PROJECT_RECORDS_PORT, lookup: "on-use" }, CROSS_SYSTEM_OUTCOMES_REPOSITORY, CROSS_SYSTEM_TRACES_REPOSITORY, OUTSIDE_HEALTH_TELEMETRY_REPOSITORY, PASSAGE_SOURCES, { ...AIOPS_SIGNAL_INGESTION_PORT, lookup: "on-use" }, { ...OUTCOME_LABELS_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT, OUTSIDE_CONNECTIONS_PORT, STAGE_METRICS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...PROJECT_RECORDS_PORT, lookup: "on-use" }, CROSS_SYSTEM_OUTCOMES_REPOSITORY, CROSS_SYSTEM_TRACES_REPOSITORY, OUTSIDE_HEALTH_TELEMETRY_REPOSITORY, SHARED_COOLDOWNS, PASSAGE_SOURCES, { ...AIOPS_SIGNAL_INGESTION_PORT, lookup: "on-use" }, { ...OUTCOME_LABELS_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), ...stageMetricsEvents, ...gradedOutcomesEvents, ...traceSpanEvents, ...externalReferenceEvents, ...processDriverEvents, ...outsideHealthEvents, mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -410,6 +411,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     notifications?.catalog("automation", notificationTexts);
     // Connectors to outside MCP/HTTP/Code services and the connections through them (X8, V.1-V.6), for flows, Copilot, Mail AI, and the agent.
     const connectors: Connectors | undefined = secrets ? startConnectors({
+      cooldowns: services.find(SHARED_COOLDOWNS),
       repository, secrets, events, transport, traces, outsideHealth: () => outsideHealth, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), notifications,
       fileLabels: services.find(FILE_LABELS), configuration,
       memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
@@ -884,6 +886,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       }),
     );
     return {
+      measures: connectors?.measures,
       capabilities: [
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
         ...stageMetrics.capabilities,

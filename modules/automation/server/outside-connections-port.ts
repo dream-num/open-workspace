@@ -34,7 +34,9 @@ import {
 } from "@open-workspace/server-core/trace-propagation";
 import type { Presented } from "./mcp-client.ts";
 import { enforceOutboundDlp } from "./outbound-dlp.ts";
-import { failedResponse, send, type OutsideTransport } from "./outside.ts";
+import { RetryLater } from "@open-workspace/server-core/tasks";
+import { quotaError, type SearchGuard } from "./search-guard.ts";
+import { failedResponse, OutsideTimeout, send, type OutsideTransport } from "./outside.ts";
 import type { AutomationRepository, Connector, ConnectorLink } from "./repository.ts";
 
 /*
@@ -57,6 +59,8 @@ const HTTP_TIMEOUT_MS = 15_000;
 
 
 export interface OutsideConnectionsPortDeps {
+  searchGuard?: SearchGuard;
+  grantOf?(connector: Connector, link?: ConnectorLink): string;
   repository: AutomationRepository;
   audit?: AuditRepository;
   traces?: CrossSystemTracesRepository;
@@ -386,12 +390,13 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
     const callStart = now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
+    const guard = connector.presetId && deps.grantOf ? deps.searchGuard?.operation(deps.grantOf(connector, link), HTTP_TIMEOUT_MS) : undefined;
     try {
       let status: number;
       let text: string;
       try {
         // A retry shares the original deadline. Never replay POSTs or retry a rejected credential.
-        const transport = deps.transport ?? send;
+        const transport = guard ? guard.wrap(deps.transport ?? send) : deps.transport ?? send;
         const request = {
           method: init.method, url: safeUrl, headers, rules, signal: controller.signal,
           ...(init.body !== undefined ? { body: init.body } : {}),
@@ -401,16 +406,21 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
         for (let attempt = 0; ; attempt++) {
           try {
             const answer = await transport(request);
-            if (retryable && !attempt && [502, 503, 504].includes(answer.status)) continue;
+            if (retryable && !attempt && [502, 503, 504].includes(answer.status)) {
+              guard?.retry();
+              continue;
+            }
             if (answer.truncated) throw new WorkspaceError("unavailable", "The outside response exceeded the size limit.");
             status = answer.status;
             text = answer.text;
             break;
           } catch (error) {
-            if (!retryable || attempt || controller.signal.aborted || isWorkspaceError(error)) throw error;
+            if (!retryable || attempt || controller.signal.aborted || isWorkspaceError(error)
+              || error instanceof RetryLater || error instanceof OutsideTimeout || (guard && !guard.canRetry())) throw error;
+            guard?.retry();
           }
         }
-      } catch {
+      } catch (error) {
         const callEnd = now();
         await recordCrossSystemSpan(deps.traces, undefined, context, {
           traceId: outboundTrace.traceId,
@@ -437,7 +447,8 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
             ...(link ? { linkKind: link.kind } : {}),
           },
         }).catch(() => undefined);
-        throw new WorkspaceError("unavailable", controller.signal.aborted ? "The outside request timed out." : "The outside request failed.");
+        if (error instanceof RetryLater && !error.unavailable) throw new WorkspaceError("rate_limited", "The outside service rate limited this request.");
+        throw new WorkspaceError("unavailable", controller.signal.aborted || error instanceof OutsideTimeout ? "The outside request timed out." : "The outside request failed.");
       }
       const callEnd = now();
       let payload: unknown;
@@ -475,6 +486,10 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps) {
         },
       }).catch(() => undefined);
       if (!ok) {
+        if (guard && failedResponse(payload) && quotaError(payload)) {
+          await guard.recordLimit();
+          throw new WorkspaceError("rate_limited", "The outside service rate limited this request.");
+        }
         if (status === 429) throw new WorkspaceError("rate_limited", "The outside service rate limited this request.");
         throw new WorkspaceError("unavailable", "The outside service did not return a valid result (HTTP " + status + ").");
       }

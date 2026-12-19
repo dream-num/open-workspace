@@ -3,8 +3,9 @@ import type { ExternalRecordReference } from "@open-workspace/core/resource";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { mcpProviderFor } from "@open-workspace/automation-contracts/connectors";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { retryAfter, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
+import type { AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { RetryLater } from "@open-workspace/server-core/tasks";
+import { createSearchGuard, quotaError, type SearchGuard } from "./search-guard.ts";
 import { outsideRecords } from "./outside-records.ts";
 import { send, Unreachable, type OutsideRequest, type OutsideTransport } from "./outside.ts";
 
@@ -91,6 +92,7 @@ const sdk = () => Promise.all([
 export const oauthSdk = () => import("@modelcontextprotocol/sdk/client/auth.js");
 
 export interface McpClientOptions {
+  searchGuard?: SearchGuard;
   rules(): Promise<AddressRules>;
   transport?: OutsideTransport;
   /** How long one request may take. */
@@ -111,69 +113,20 @@ const resourceTools: ListedTool[] = [
     input: { type: "object", additionalProperties: false, required: ["uri"], properties: { uri: { type: "string", minLength: 1, maxLength: 2048 } } } },
 ];
 
-function quotaError(data: unknown, text: string) {
-  function field(value: unknown, key: string) {
-    return value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
-  }
-  return [field(data, "code"), field(field(data, "error"), "code"), text].some(value =>
-    value === 429 || (typeof value === "string" && /\b(?:rate ?limit(?:ed|ing)?|too many requests|quota exceeded)\b/i.test(value.replace(/[_-]/g, " "))));
-}
-
 export function createMcpClient(options: McpClientOptions) {
   const timeoutMs = options.timeoutMs ?? 30_000;
   const now = options.now ?? Date.now;
   const sendRequest = options.transport ?? send;
-  // Only hold the grant digest and a deadline. Never share sessions, payloads
-  // or credentials. Use the same bucket ceiling as incoming webhook limits.
-  const cooldowns = new Map<string, number>();
-
-  function checkCooldown(grant: string) {
-    const until = cooldowns.get(grant);
-    if (until === undefined) return;
-    const remaining = until - now();
-    if (remaining > 0) throw new RetryLater("The search service asked to wait.", remaining);
-    cooldowns.delete(grant);
-  }
-
-  function defer(grant: string, header: string | string[] | undefined) {
-    const at = now();
-    // Follow the HTTP connector's Retry-After policy, including its bounds.
-    const wait = retryAfter(Array.isArray(header) ? header[0] : header, at);
-    const until = at + Math.min(Math.max(wait ?? 30_000, 1000), 24 * 60 * 60 * 1000);
-    if (!cooldowns.has(grant) && cooldowns.size >= 10_000) {
-      for (const [key, deadline] of cooldowns) if (deadline <= at) cooldowns.delete(key);
-      const oldest = cooldowns.keys().next().value;
-      if (oldest !== undefined && cooldowns.size >= 10_000) cooldowns.delete(oldest);
-    }
-    cooldowns.set(grant, Math.max(until, cooldowns.get(grant) ?? 0));
-  }
+  const guard = options.searchGuard ?? createSearchGuard(now);
 
   /** Scoped to one connector operation. Never share a transport or its credentials across runs. */
   async function open(address: string, presented: Presented, extraHeaders?: Record<string, string>, searchGrant?: string) {
-    if (searchGrant) checkCooldown(searchGrant);
     const [{ Client }, { StreamableHTTPClientTransport }] = await sdk();
     // A search gets one network budget across initialization, discovery
     // and invocation. Do not replay a POST on an ambiguous transport error.
-    const deadline = now() + timeoutMs;
-    // A 202 may finish the HTTP exchange while the SDK still waits for
-    // the JSON-RPC response. Bound both waits by the same deadline.
-    function budget() {
-      if (!searchGrant) return undefined;
-      checkCooldown(searchGrant);
-      const remaining = deadline - now();
-      if (remaining <= 0) throw new Unreachable("The search deadline expired.");
-      return { timeout: Math.min(timeoutMs, remaining) };
-    }
-    const search: OutsideTransport = searchGrant ? async request => {
-      const answer = await sendRequest({ ...request, timeoutMs: budget()!.timeout });
-      const header = answer.headers["retry-after"];
-      if (answer.status === 429 || (answer.status === 503 && header !== undefined)) {
-        defer(searchGrant, header);
-        checkCooldown(searchGrant);
-      }
-      if (answer.truncated || now() >= deadline) throw new Unreachable("The search did not return a complete response in time.");
-      return answer;
-    } : sendRequest;
+    const operation = searchGrant ? guard.operation(searchGrant, timeoutMs) : undefined;
+    const budget = () => operation ? { timeout: operation.remaining() } : undefined;
+    const search = operation ? operation.wrap(sendRequest) : sendRequest;
     let refused = 0;
     const network: Parameters<typeof guardedFetch>[0] = { rules: options.rules, transport: search, timeoutMs, seen: (status) => { if (status === 401 || status === 403) refused = status; } };
     const mergedHeaders: Record<string, string> = { ...(extraHeaders ?? {}), ...(presented ? { [presented.header]: presented.value } : {}) };
@@ -188,7 +141,7 @@ export function createMcpClient(options: McpClientOptions) {
         return await work();
       } catch (error) {
         if (refused) throw new SignInNeeded(refused === 401 ? "The service did not take the sign-in: it ended or was never given." : "The service refused the sign-in for this.", refused);
-        if (searchGrant && !(error instanceof WorkspaceError)) checkCooldown(searchGrant);
+        operation?.failed(error);
         if (error instanceof Unreachable || (error instanceof Error && error.cause instanceof Unreachable)) throw new RetryLater(`The MCP server could not be reached: ${error.message}`, 30_000, { unavailable: true });
         if (error instanceof WorkspaceError || error instanceof RetryLater) throw error;
         throw new WorkspaceError("unavailable", "The MCP server failed to complete the request.", { retryable: true });
@@ -248,10 +201,7 @@ export function createMcpClient(options: McpClientOptions) {
       // Some providers report a quota error inside a successful HTTP
       // exchange. Never match against a successful page or take a delay
       // from untrusted prose.
-      if (searchGrant && result.isError && quotaError(data, text)) {
-        defer(searchGrant, undefined);
-        checkCooldown(searchGrant);
-      }
+      if (operation && result.isError && quotaError(data, text)) return operation.defer();
       const records = result.isError ? [] : outsideRecords(data, result.content);
       return { data, isError: result.isError === true, ...(records.length ? { records } : {}) };
     }

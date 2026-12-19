@@ -38,6 +38,8 @@ import { connectorAudience } from "./mentionable.ts";
 import { workspaceReturn } from "./connector-return.ts";
 import { dataKinds, notAllowed } from "./kinds.ts";
 import { agentCardRules, fetchAgentCard } from "./agent-card.ts";
+import type { SharedCooldowns } from "@open-workspace/server-core/cluster/repository";
+import { createSearchGuard } from "./search-guard.ts";
 import { createMcpClient, fingerprint, oauthSdk, SignInNeeded, type ListedTool, type Presented } from "./mcp-client.ts";
 import { enforceOutboundDlp } from "./outbound-dlp.ts";
 import { failedResponse, type OutsideTransport } from "./outside.ts";
@@ -280,6 +282,7 @@ export function enrichOperationView(operation: ConnectorOperation): ConnectorOpe
 }
 
 export interface ConnectorsOptions {
+  cooldowns?: SharedCooldowns;
   questions?: Connections["questions"];
   repository: AutomationRepository;
   secrets: SecretStore;
@@ -342,7 +345,8 @@ class Held extends Error {
 export function startConnectors(options: ConnectorsOptions) {
   const { repository, secrets, events, audit, settings } = options;
   const now = options.now ?? Date.now;
-  const mcp = createMcpClient({ now, rules: options.rules, ...(options.transport ? { transport: options.transport } : {}) });
+  const searchGuard = createSearchGuard(now, options.cooldowns);
+  const mcp = createMcpClient({ now, searchGuard, rules: options.rules, ...(options.transport ? { transport: options.transport } : {}) });
 
   const administering = (context: ExecutionContext) => {
     if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators manage its connectors.", { hint: ADMIN_HINT });
@@ -2439,6 +2443,7 @@ export function startConnectors(options: ConnectorsOptions) {
   ];
 
   const outsideConnectionsPort = createOutsideConnectionsPort({
+    searchGuard, grantOf,
     repository,
     audit,
     traces: options.traces,
@@ -2456,7 +2461,7 @@ export function startConnectors(options: ConnectorsOptions) {
 
   return {
     capabilities,
-    outsideConnectionsPort, usable,
+    outsideConnectionsPort, usable, measures: searchGuard.measures,
     async probe(context: ExecutionContext, id: string) {
       const connector = await repository.connector(context.workspace, id);
       if (!connector || !connector.enabled || connector.kind === "agent") return;

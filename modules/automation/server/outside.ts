@@ -41,6 +41,7 @@ export type OutsideTransport = (request: OutsideRequest) => Promise<OutsideAnswe
 
 /** The service did not answer: it could not be reached, was refused by the address rules, or took too long. */
 export class Unreachable extends Error {}
+export class OutsideTimeout extends Unreachable {}
 
 /** Check the response envelope only. An error column in an individual record is business data. */
 export function failedResponse(data: unknown): boolean {
@@ -65,7 +66,7 @@ export const send: OutsideTransport = (outgoing) => new Promise((resolve, reject
   const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
   const refused = isIP(host) ? refusedAddress(host, outgoing.rules) : undefined;
   if (refused) { reject(new Unreachable(refused)); return; }
-  const slow = () => new Unreachable(`The service did not answer within ${Math.round(outgoing.timeoutMs / 1000)} seconds.`);
+  const slow = () => new OutsideTimeout(`The service did not answer within ${Math.round(outgoing.timeoutMs / 1000)} seconds.`);
   const userAgent = appendAgentUserAgentFromHeaders("OpenWorkspace-Flows/1.0", outgoing.headers);
   const made = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
     // Reusing a pooled socket would skip this request's address check.

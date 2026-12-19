@@ -2,10 +2,10 @@ import { useMemo, useEffect, useId, useRef, useState, type KeyboardEvent, type R
 import {
   fromDirectoryEntry, type AddressBookCard, type AddressBookEntry, type AddressBookKind, type AddressBookSource,
 } from "@open-workspace/core/address-book";
-import { SEARCH_LIMIT, type DirectoryEntry, type DirectoryKind, type DirectoryMemberState } from "@open-workspace/core/people";
-import { Avatar as PersonAvatar } from "../PersonAvatar";
+import { SEARCH_LIMIT, type DirectoryEntry, type DirectoryKind } from "@open-workspace/core/people";
+import { Avatar } from "./DirectoryAvatar";
 import { useT } from "../i18n";
-import { Tag, Users } from "../ui/icons";
+import { inspectPerson, PersonName } from "./PersonCard";
 import { sessionScope, useSession } from "../account";
 import { composing } from "../text";
 import { directoryEntries, membersForContacts, recentPeople, rememberPick, searchAddressBook, searchPeople } from "./directory";
@@ -148,24 +148,7 @@ export function usePeopleSearch(query: string | undefined, { kinds, sources, inc
   }, [answer, key, query, direct, t]);
 }
 
-/** Directory members use the workspace fallback. Departed/erased members render in grayscale (OFF2). */
-export function Avatar({ entry, size = 32 }: { entry: { id?: string; name: string; picture?: string; kind: AddressBookKind; source?: AddressBookSource; memberState?: DirectoryMemberState }; size?: number }) {
-  const departed = entry.memberState === "departed" || entry.memberState === "erased";
-  const erased = entry.memberState === "erased";
-  const first = [...(entry.name.trim() || "?")][0].toLocaleUpperCase();
-  if (entry.kind === "person" && !departed && (!entry.source || entry.source === "directory")) {
-    return <PersonAvatar user={entry} size={size} className="pp-avatar person"/>;
-  }
-  if (!erased && entry.picture) {
-    return <img className={`pp-avatar${departed ? " pp-avatar-departed" : ""}`} src={entry.picture} alt="" width={size} height={size} referrerPolicy="no-referrer" data-member-state={entry.memberState}/>;
-  }
-  return <span className={`pp-avatar ${entry.kind}${departed ? " pp-avatar-departed" : ""}`} style={{ width: size, height: size }} aria-hidden="true" data-member-state={entry.memberState}>
-    {entry.kind === "group" ? <Users size={Math.round(size * 0.6)}/>
-      : entry.kind === "label" ? <Tag size={Math.round(size * 0.55)}/>
-      : erased ? <Users size={Math.round(size * 0.52)}/>
-      : first}
-  </span>;
-}
+export { Avatar } from "./DirectoryAvatar";
 
 /** What a row says under the name: an address, a guest's mark, an agent's person, a group's or label's size. */
 function useDetail() {
@@ -212,7 +195,9 @@ export function PeopleList({ id, label, results, active, loading, failed, more, 
       const at = index++;
       rows.push(<li key={`${entry.kind}:${entry.id}`} id={`${id}-${at}`} role="option" aria-selected={at === active} className="pp-option"
         onMouseDown={(event) => { event.preventDefault(); onPick(entry); }} onMouseMove={() => { if (at !== active) onActive(at); }}>
-        <Avatar entry={entry}/>
+        {entry.kind === "person" ? <PersonName id={entry.id} entry={entry} label={entry.name} defer>
+          <Avatar entry={entry}/>
+        </PersonName> : <Avatar entry={entry}/>}
         <span className="pp-who">
           <span className="pp-name-row">
             <span className="pp-name">{entry.name}</span>
@@ -284,15 +269,19 @@ export function PeoplePicker({ label, placeholder, onPick, kinds, sources, inclu
     const needle = pending.trim().toLowerCase();
     if ([results[0].name, results[0].email].some(value => value?.toLowerCase() === needle)) pick(results[0]);
   }, [pending, visible, text, found.loading]);
-  return <div className="pp-field">
+  return <div className="pp-field" onBlur={event => {
+    if (event.currentTarget.contains(event.relatedTarget)) return;
+    setPending(undefined);
+    setOpen(false);
+  }}>
     <input id={inputId} type="text" role="combobox" aria-label={label} placeholder={placeholder} value={text} disabled={disabled} autoComplete="off"
       aria-expanded={visible} aria-controls={visible ? `${id}-list` : undefined} aria-autocomplete="list" aria-activedescendant={visible && results[active] ? `${id}-list-${active}` : undefined}
       onChange={(event) => { setPending(undefined); setText(event.target.value); setOpen(true); }}
-      onFocus={() => setOpen(true)} onBlur={() => { setPending(undefined); setOpen(false); }}
+      onFocus={() => setOpen(true)}
       onKeyDown={event => {
         if (composing(event)) return;
         if (!open && event.key === "ArrowDown") { setOpen(true); return; }
-        if (!visible) return;
+        if (!visible || inspectPerson(event)) return;
         if (event.key === "Enter" && found.loading) { event.preventDefault(); setPending(text); return; }
         if (event.key === "Escape") event.stopPropagation();
         listKeys(event, results, active, setActive, pick, () => setOpen(false));

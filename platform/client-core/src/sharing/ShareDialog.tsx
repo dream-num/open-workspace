@@ -13,7 +13,7 @@ import { useT } from "../i18n";
 import type { WorkspaceFile } from "../model";
 import { errorText, Modal } from "../shell";
 import { filesChanged } from "../storage";
-import { PersonName } from "../people/PersonCard";
+import { inspectPerson, PersonName } from "../people/PersonCard";
 import { DepartmentScope, type PickerEntry, useDirectoryEntries, usePeopleSearch } from "../people/PeoplePicker";
 import { composing, embedded } from "../text";
 import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, ShieldCheck, Tag, Users, X } from "../ui/icons";
@@ -132,8 +132,10 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
 
   function memberAvatar(id: string, name: string, small = false) {
     const member = directory.find(entry => entry.id === id) ?? addressSuggestions.find(entry => entry.id === id);
-    return <Avatar user={{ id: member && (!member.memberState || member.memberState === "active") ? id : undefined, name, picture: member?.picture }}
-      className={small ? "sh-avatar small" : "sh-avatar"} size={small ? 24 : 32}/>;
+    return <PersonName id={id} entry={{ name, picture: member?.picture }} label={name} defer>
+      <Avatar user={{ id: member && (!member.memberState || member.memberState === "active") ? id : undefined, name, picture: member?.picture }}
+        className={small ? "sh-avatar small" : "sh-avatar"} size={small ? 24 : 32}/>
+    </PersonName>;
   }
 
   async function act(change: () => Promise<AccessList>) {
@@ -264,7 +266,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
   }
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
     // Enter that confirms an input method's candidate adds nobody, and Backspace inside it removes no one.
-    if (composing(event)) return;
+    if (composing(event) || inspectPerson(event)) return;
     if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); }
     else if (suggestions.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
@@ -415,7 +417,7 @@ export default function ShareDialog({ file, files, initialRole = "editor", onClo
         {access && (() => {
           const owner = file.driveId ? { name: file.owner?.name || t("workspace.share.teamDrive"), email: undefined } : person({ kind: "user", id: access.owner });
           return <li key="owner">{file.driveId ? <span className="sh-avatar" aria-hidden>{initial(owner.name)}</span> : memberAvatar(access.owner, owner.name)}
-            <span className="sh-who"><strong>{owner.name}{!file.driveId && access.owner === me ? ` ${t("workspace.share.you")}` : ""}</strong>{owner.email && <small>{owner.email}</small>}</span>
+            <span className="sh-who"><strong>{file.driveId ? owner.name : <PersonName id={access.owner} entry={owner} defer/>}{!file.driveId && access.owner === me ? ` ${t("workspace.share.you")}` : ""}</strong>{owner.email && <small>{owner.email}</small>}</span>
             <span className="sh-fixed">{t("workspace.share.owner")}</span></li>;
         })()}
         {people.map((entry) => {

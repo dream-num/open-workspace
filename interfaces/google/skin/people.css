@@ -38,6 +38,7 @@
 .pp-avatar.agent { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .pp-avatar-departed { filter: grayscale(1); opacity: 0.72; background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
 
+.pc-popup[popover] { margin: 0; padding: 0; border: 0; background: transparent; overflow: visible; }
 .pc-holder { position: relative; display: inline; }
 .pc-trigger { cursor: pointer; border-radius: var(--ow-radius-4); }
 .pc-trigger:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 1px; }
@@ -111,10 +112,12 @@ p.pc-line { margin: 12px 0 0; }
   color: inherit; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); cursor: pointer;
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .pc-chip > .pc-trigger:hover { background: var(--ow-color-state-hover); }
-.pc-chip .pp-avatar { width: var(--pc-avatar-size, var(--ow-control-height-24)); height: var(--pc-avatar-size, var(--ow-control-height-24)); font-size: var(--ow-font-size-12); }
+.pc-chip > .pc-trigger > .pp-avatar { width: var(--pc-avatar-size, var(--ow-control-height-24)); height: var(--pc-avatar-size, var(--ow-control-height-24)); font-size: var(--ow-font-size-12); }
+.pc-face { flex: none; }
+.pc-face > .pc-trigger { padding: 0; min-height: 0; border-radius: var(--ow-radius-pill); }
 .pc-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.pc-mention > .pc-trigger { display: inline-block; height: var(--ow-control-height-18); padding: 0 4px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface);
+.pc-mention > .pc-trigger { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; height: var(--ow-control-height-18); padding: 0 4px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface);
   color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-18) var(--ow-font-family-display); vertical-align: baseline; }
 .pc-mention.me > .pc-trigger { padding-block: 0; padding-inline: 2px 4px; background: var(--ow-color-secondary); color: var(--ow-color-on-secondary); font-weight: var(--ow-font-weight-bold); }
 

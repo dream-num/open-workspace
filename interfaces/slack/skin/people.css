@@ -29,6 +29,7 @@
 .pp-avatar.agent { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .pp-avatar-departed { filter: grayscale(1); opacity: 0.72; background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
 
+.pc-popup[popover] { margin: 0; padding: 0; border: 0; background: transparent; overflow: visible; }
 .pc-holder { position: relative; display: inline; }
 .pc-trigger { cursor: pointer; border-radius: var(--ow-radius-xs); }
 .pc-trigger:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 1px; }
@@ -90,10 +91,12 @@ p.pc-line { margin: 10px 0 0; }
 .pc-chip { display: inline-flex; align-items: center; vertical-align: middle; max-width: 100%; }
 .pc-chip > .pc-trigger { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: var(--ow-control-height-24); padding-block: 2px; padding-inline: 2px 8px; border-radius: var(--ow-radius-sm); color: inherit; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); cursor: pointer; }
 .pc-chip > .pc-trigger:hover { background: var(--ow-color-state-hover); }
-.pc-chip .pp-avatar { width: var(--pc-avatar-size, var(--ow-control-height-22)); height: var(--pc-avatar-size, var(--ow-control-height-22)); font-size: var(--ow-font-size-11); }
+.pc-chip > .pc-trigger > .pp-avatar { width: var(--pc-avatar-size, var(--ow-control-height-22)); height: var(--pc-avatar-size, var(--ow-control-height-22)); font-size: var(--ow-font-size-11); }
+.pc-face { flex: none; }
+.pc-face > .pc-trigger { padding: 0; min-height: 0; border-radius: var(--ow-radius-pill); }
 .pc-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.pc-mention > .pc-trigger { display: inline-block; height: var(--ow-control-height-18); padding: 0 4px; border-radius: var(--ow-radius-xs); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-18) var(--ow-font-family-body); vertical-align: baseline; }
+.pc-mention > .pc-trigger { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; height: var(--ow-control-height-18); padding: 0 4px; border-radius: var(--ow-radius-xs); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-18) var(--ow-font-family-body); vertical-align: baseline; }
 .pc-mention.me > .pc-trigger { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-weight: var(--ow-font-weight-bold); }
 
 .gc-description { white-space: pre-line; }

@@ -1,3 +1,4 @@
+import { inspectPerson, PersonChip } from "./PersonCard";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useSession } from "../account";
 import {
@@ -9,7 +10,6 @@ import { useT } from "../i18n";
 import { Globe, Users, X } from "../ui/icons";
 import { useComponent } from "../ui/useComponent";
 import { conversationAvatar, type ConversationAvatarComponent } from "./actions";
-import { Avatar } from "./PeoplePicker";
 import { loadSkinPart } from "../interface";
 
 void loadSkinPart("people");
@@ -121,8 +121,9 @@ function RecipientAvatar({ recipient, name, size = 32, ConversationAvatar }: {
       : <span className="pp-avatar group" aria-hidden="true"><Users size={20}/></span>;
   }
   if (recipient.kind === "target") return <span className="pp-avatar group" aria-hidden="true"><Globe size={20}/></span>;
-  if (recipient.kind === "me" && self) return <Avatar entry={{ ...self, kind: "person" }}/>;
-  return <Avatar entry={{ id: recipient.kind === "member" ? recipient.id : undefined, name, picture: recipient.picture, kind: "person" }}/>;
+  const person = recipient.kind === "me" ? self : recipient;
+  const id = recipient.kind === "me" ? self?.id : recipient.kind === "member" ? recipient.id : undefined;
+  return <PersonChip id={id} name={name} picture={person?.picture} size={size} avatarOnly defer/>;
 }
 
 /** The list, a listbox in the picker's sections whose active option the field names. Disabled options are not in `order`. */
@@ -185,7 +186,7 @@ export function RecipientPicker({ label, placeholder, onPick, chosen = [], onRem
   function keys(event: KeyboardEvent) {
     if (!open && event.key === "ArrowDown") { setOpen(true); return; }
     if (event.key === "Backspace" && !query && chosen.length && onRemove) { onRemove(chosen[chosen.length - 1]); return; }
-    if (!open) return;
+    if (!open || inspectPerson(event)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (!results.length) return;
       event.preventDefault();
@@ -205,7 +206,9 @@ export function RecipientPicker({ label, placeholder, onPick, chosen = [], onRem
     }
     if (event.key === "Escape") { event.preventDefault(); setOpen(false); }
   }
-  return <div className="pp-field rp-field">
+  return <div className="pp-field rp-field" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }}>
     <div className="rp-box">
       {chosen.map((recipient) => <span key={recipientKey(recipient)} className="rp-chip">
         <RecipientAvatar recipient={recipient} name={text.name(recipient)} size={24} ConversationAvatar={ConversationAvatar}/>
@@ -214,7 +217,7 @@ export function RecipientPicker({ label, placeholder, onPick, chosen = [], onRem
       </span>)}
       <input type="text" role="combobox" aria-label={label} placeholder={chosen.length ? undefined : placeholder} value={query} disabled={disabled} autoComplete="off" autoFocus={autoFocus}
         aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={open && results[active] ? `${id}-list-${active}` : undefined}
-        onChange={(event) => { setQuery(event.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={keys}/>
+        onChange={(event) => { setQuery(event.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={keys}/>
     </div>
     {open && <div className="pp-popup"><RecipientList id={`${id}-list`} label={label} results={results} active={active} loading={found.loading} failed={found.failed} more={found.more}
       onPick={pick} onActive={setActive}/></div>}

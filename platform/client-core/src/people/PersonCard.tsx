@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, ty
 import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import type { AddressBookCard } from "@open-workspace/core/address-book";
 import type { DirectoryCard, DirectoryEntry } from "@open-workspace/core/people";
-import { currentSession, useSession } from "../account";
+import { currentSession, sessionScope, useSession } from "../account";
 import { AgentAvatar } from "../AgentAvatar";
 import { callCapability } from "../capabilities";
 import { translateParts, useLocale, useT } from "../i18n";
@@ -13,7 +13,7 @@ import { useComponent } from "../ui/useComponent";
 import { personActions, personSections } from "./actions";
 import { forgetCards, readCard } from "./directory";
 import { GroupCard, groupDisplayName } from "./GroupCard";
-import { Avatar } from "./PeoplePicker";
+import { Avatar } from "./DirectoryAvatar";
 import { loadSkinPart } from "../interface";
 
 void loadSkinPart("people");
@@ -33,7 +33,7 @@ const DepartmentDetails = lazy(() => import("./DepartmentDetails"));
 type Detail = { id: string; title: string; department?: string };
 
 /** The card's content, for a directory or address-book card already read. */
-export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpenPerson?: (id: string) => void }) {
+export function PersonCard({ card, onOpenPerson, limited }: { limited?: boolean; card: RichPersonCard; onOpenPerson?: (id: string) => void }) {
   const t = useT();
   const locale = useLocale();
   // Use the confirmed session on first paint so an extra row cannot move a hovered name.
@@ -88,7 +88,7 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
   const email = !isErased ? card.email : undefined;
   const contactId = "contactId" in card ? card.contactId : undefined;
   const inPersonalContacts = "inPersonalContacts" in card ? card.inPersonalContacts : undefined;
-  const offered = card.kind === "label" ? [] : personActions(card as DirectoryCard, servicesOff);
+  const offered = limited || card.kind === "label" ? [] : personActions(card as DirectoryCard, servicesOff);
   const asyncKey = offered.filter((action) => action.available).map((action) => action.id).join(",");
   useEffect(() => {
     if (card.kind === "label" || !asyncKey) { setAvailable({}); return; }
@@ -104,10 +104,10 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [card.id, card.kind, card.memberState, asyncKey]);
   const visibleActions = offered.filter((action) => !action.available || available[action.id] === true);
-  const sections = card.kind === "label" ? [] : personSections(card as DirectoryCard, servicesOff);
+  const sections = limited || card.kind === "label" ? [] : personSections(card as DirectoryCard, servicesOff);
 
   const inline = sections.filter(section => !section.detail);
-  const directory = card.kind === "person" && (!source || source === "directory");
+  const directory = !limited && card.kind === "person" && (!source || source === "directory");
   const links = directory && session?.principal && session.principal.user.id !== card.id
     ? sections.flatMap(({ id, detail }) => detail ? [{ id, ...detail }] : []) : [];
   const selected = links.find(section => section.id === detail?.id);
@@ -210,7 +210,7 @@ export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpe
         </button>
       </li>)}
       {time && <li className="pc-time"><Clock3 size={16}/>{t("workspace.people.localTime", { time })}</li>}
-      {!isFormer && (!source || source === "directory") && <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>}
+      {!limited && !isFormer && (!source || source === "directory") && <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>}
     </ul>}
     {inline.length > 0 && <div className="pc-sections">
       {inline.map((section) => <section.Component key={section.id} card={card as DirectoryCard}/>)}
@@ -284,11 +284,24 @@ function CardOf({ card }: { card: RichPersonCard }) {
     : <PersonCard card={active} onOpenPerson={openPerson}/>;
 }
 
+/** Inspect the active option without consuming the Enter or Tab used to select it. */
+export function inspectPerson(event: React.KeyboardEvent) {
+  if (!event.altKey || event.key !== "Enter" || event.nativeEvent.isComposing) return false;
+  const id = event.currentTarget.getAttribute("aria-activedescendant");
+  const trigger = id && document.getElementById(id)?.querySelector<HTMLElement>(".pc-trigger");
+  if (!trigger) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  trigger.focus();
+  return true;
+}
+
 const OPEN_AFTER = 400;
 const CARD_WIDTH = 320;
 
 function placeUnder(trigger: HTMLElement, popup?: HTMLElement | null): CSSProperties {
-  const name = trigger.getBoundingClientRect();
+  const name = (trigger.firstElementChild?.matches(".pp-avatar, .ch-avatar, .sh-avatar, .ct-avatar, .m-avatar") && trigger.childElementCount === 1
+    ? trigger.firstElementChild : trigger).getBoundingClientRect();
   const width = Math.min(CARD_WIDTH, window.innerWidth - 16);
   const start = getComputedStyle(trigger).direction === "rtl" ? name.right - width : name.left;
   let left = Math.min(Math.max(8, start), window.innerWidth - width - 8);
@@ -301,6 +314,7 @@ function placeUnder(trigger: HTMLElement, popup?: HTMLElement | null): CSSProper
       top = above >= 8 ? Math.min(above, bottomLimit) : bottomLimit;
     }
   }
+  if (popup && typeof popup.showPopover === "function" && popup.matches(":popover-open")) return { left, top, width };
   return fixedPosition(trigger, left, top, width);
 }
 
@@ -366,11 +380,27 @@ const CLOSE_AFTER = 200;
  * A name that shows its card on click, hover, and focus. `entry` is what the place already knows, drawn as it is until the
  * card is read; without it, the name is drawn from the id when read.
  */
-export function PersonName({ id, entry, fallbackCard, className = "", style, children, fitViewport = true, defer }: {
+interface PersonNameProps {
+  /** A surrounding row owns focus and activation, for example a picker option. */
+  embedded?: boolean;
   fitViewport?: boolean;
   defer?: boolean;
-  id: string; entry?: Pick<DirectoryEntry, "name">; fallbackCard?: RichPersonCard; className?: string; style?: CSSProperties; children?: ReactNode;
-}) {
+  id: string;
+  label?: string;
+  entry?: Pick<DirectoryEntry, "name" | "picture" | "email">;
+  fallbackCard?: RichPersonCard;
+  className?: string;
+  style?: CSSProperties;
+  children?: ReactNode;
+  chip?: { size: number; avatarOnly?: boolean };
+}
+
+export function PersonName(props: PersonNameProps) {
+  const scope = sessionScope(useSession() ?? currentSession());
+  return <PersonTrigger key={JSON.stringify([scope, props.id])} {...props}/>;
+}
+
+function PersonTrigger({ id, entry, label, embedded, fallbackCard, className = "", style, children, fitViewport = true, defer, chip }: PersonNameProps) {
   const t = useT();
   const popup = useId();
   const [card, setCard] = useState<RichPersonCard | null | undefined>();
@@ -381,31 +411,53 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
   const pinned = useRef(false);
   const pointerDown = useRef(false);
   const [place, setPlace] = useState<CSSProperties>();
-  const resolvedCard = card ?? fallbackCard;
+  const profile = card === undefined ? fallbackCard : card;
+  // An address or a snapshot is enough for a preview, never for directory actions.
+  const resolvedCard = profile ?? (open && entry ? { kind: "person" as const, id, name: entry.name, picture: entry.picture, email: entry.email } : undefined);
   const panel = useRef<HTMLSpanElement>(null);
   const shown = open && Boolean(resolvedCard);
   useLayoutEffect(() => {
     if (!shown || !trigger.current) return;
-    const measure = () => { if (trigger.current) setPlace(placeUnder(trigger.current, fitViewport ? panel.current : null)); };
+    // The top layer escapes clipped rows and transformed dialogs while retaining
+    // focus containment and the DOM relationship to the trigger.
+    const element = panel.current;
+    if (fitViewport && element?.isConnected && typeof element.showPopover === "function" && !element.matches(":popover-open")) element.showPopover();
+    const measure = () => { if (trigger.current) setPlace(placeUnder(trigger.current, fitViewport ? element : null)); };
     const resize = fitViewport && panel.current ? new ResizeObserver(measure) : undefined;
     if (panel.current) resize?.observe(panel.current);
     measure();
     window.addEventListener("scroll", measure, true);
     window.addEventListener("resize", measure);
     return () => {
+      if (element?.isConnected && element.hidePopover && element.matches(":popover-open")) element.hidePopover();
       resize?.disconnect();
       window.removeEventListener("scroll", measure, true);
       window.removeEventListener("resize", measure);
     };
   }, [shown, fitViewport]);
+  useEffect(() => {
+    if (!embedded) return;
+    const action = holder.current?.closest<HTMLElement>("button, a, [role=option], [role=button]");
+    if (!action) return;
+    const focus = () => {
+      if (action.matches(":focus-visible")) timer.current = setTimeout(() => setOpen(true), OPEN_AFTER);
+    };
+    const blur = () => { clearTimeout(timer.current); setOpen(false); };
+    action.addEventListener("focus", focus);
+    action.addEventListener("blur", blur);
+    return () => {
+      action.removeEventListener("focus", focus);
+      action.removeEventListener("blur", blur);
+    };
+  }, [embedded]);
   const shouldRead = !defer || !entry || open;
   useEffect(() => () => clearTimeout(timer.current), [id]);
   useEffect(() => {
-    if (!shouldRead) return;
+    if (!shouldRead || !id) return;
     let live = true;
     void readCard(id).then((found) => { if (live) setCard(found ?? null); });
     return () => { live = false; };
-  }, [id, shouldRead]);
+  }, [id, shouldRead, open]);
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -415,8 +467,26 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
         setOpen(false);
       }
     };
+    // A hovered card does not own focus. Dismiss it before a combobox or
+    // enclosing dialog processes Escape, even when the input still has focus.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || panel.current?.querySelector(".pc-popup, .pc-detail:focus-within")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      clearTimeout(timer.current);
+      pinned.current = false;
+      setOpen(false);
+      if (holder.current?.contains(document.activeElement)) {
+        holder.current.closest('[role="listbox"]')?.parentElement?.closest(".pp-field, .sh-add, .ss-add-people")
+          ?.querySelector<HTMLInputElement>('[role="combobox"]')?.focus();
+      }
+    };
     document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", escape, true);
+    };
   }, [open]);
   const later = (next: boolean, wait: number) => { clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(next), wait); };
   const close = (event: { key: string; stopPropagation(): void }) => {
@@ -433,13 +503,21 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
     later(false, CLOSE_AFTER);
   };
   const cardName = resolvedCard?.kind === "group" ? groupDisplayName(resolvedCard, t) : resolvedCard?.name;
-  const name = cardName ?? entry?.name ?? (card === null ? t("workspace.people.unknown") : "…");
+  const name = cardName ?? entry?.name ?? (card === null || !id ? t("workspace.people.unknown") : "…");
   return <span ref={holder} className={`pc-holder${className ? ` ${className}` : ""}`} style={style}
     onMouseEnter={() => { if (!pinned.current) later(true, OPEN_AFTER); }}
     onMouseLeave={() => { if (!pinned.current) later(false, CLOSE_AFTER); }}>
-    <span ref={trigger} role="button" className="pc-trigger" tabIndex={0} aria-haspopup="dialog" aria-expanded={open && Boolean(resolvedCard)} aria-controls={open && resolvedCard ? popup : undefined}
+    <span ref={trigger} role={embedded ? "img" : "button"} className="pc-trigger" aria-label={label ?? (chip?.avatarOnly ? name : undefined)} tabIndex={embedded ? undefined : 0} aria-haspopup={embedded ? undefined : "dialog"} aria-expanded={embedded ? undefined : shown} aria-controls={open && resolvedCard ? popup : undefined}
+      onMouseDown={(event) => {
+        if (trigger.current?.closest('[role="option"]')) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       onPointerDown={() => { pointerDown.current = true; }}
       onClick={(event) => {
+        if (embedded && !chip?.avatarOnly && trigger.current?.closest("button")) return;
+        event.preventDefault();
         event.stopPropagation();
         pointerDown.current = false;
         clearTimeout(timer.current);
@@ -457,6 +535,7 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
+          event.stopPropagation();
           clearTimeout(timer.current);
           setOpen((was) => {
             const next = !was;
@@ -467,20 +546,31 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
         }
         close(event);
       }}>
-      {children ?? name}
+      {chip ? <>
+        <Avatar entry={profile ?? { ...entry, kind: "person", id, name }} size={chip.size}/>
+        {!chip.avatarOnly && <span className="pc-chip-name" dir="auto">{name}</span>}
+      </> : children ?? name}
     </span>
-    {open && resolvedCard && <span ref={panel} id={popup} role="dialog" aria-label={cardName || t("workspace.people.deletedUser")} className={`pc-popup${place ? " placed" : ""}`} style={place ?? { visibility: "hidden" }}
+    {open && resolvedCard && <span ref={panel} popover={fitViewport ? "manual" : undefined} id={popup} role="dialog" aria-label={cardName || t("workspace.people.deletedUser")} className={`pc-popup${place ? " placed" : ""}`} style={place ?? { visibility: "hidden" }}
+      onMouseDown={(event) => {
+        event.stopPropagation();
+        if (!(event.target as Element).closest("button, a, input, [tabindex]")) event.preventDefault();
+      }}
       onPointerDownCapture={() => {
         // Opening a detail can move the card out from under the pointer on narrow screens.
         clearTimeout(timer.current);
         pinned.current = true;
       }}
-      onClick={(event) => event.stopPropagation()}
+      onClick={event => {
+        event.stopPropagation();
+        const link = (event.target as Element).closest("a");
+        if (link && !event.currentTarget.contains(link)) event.preventDefault();
+      }}
       onMouseEnter={() => clearTimeout(timer.current)}
       onFocus={() => clearTimeout(timer.current)}
       onBlur={(event) => leaveBlur(event.relatedTarget)}
       onKeyDown={(event) => close(event)}>
-      <CardOf card={resolvedCard}/>
+      {profile ? <CardOf card={profile}/> : <PersonCard card={resolvedCard} limited/>}
     </span>}
   </span>;
 }
@@ -488,21 +578,13 @@ export function PersonName({ id, entry, fallbackCard, className = "", style, chi
 /**
  * A compact inline avatar + name trigger that opens the person's full card on click, hover, or keyboard activation.
  */
-export function PersonChip({ id, name, size = 24, className = "" }: { id: string; name?: string; size?: number; className?: string }) {
-  const t = useT();
-  const [card, setCard] = useState<RichPersonCard | null | undefined>();
-  useEffect(() => {
-    if (!id) { setCard(null); return; }
-    let live = true;
-    void readCard(id).then((found) => { if (live) setCard(found ?? null); });
-    return () => { live = false; };
-  }, [id]);
-  const displayName = card?.name ?? name ?? (card === null ? t("workspace.people.unknown") : "…");
+export function PersonChip({ id = "", name, picture, email, size = 24, className = "", avatarOnly, defer, embedded }: {
+  id?: string; name?: string; picture?: string; email?: string; size?: number; className?: string; avatarOnly?: boolean; defer?: boolean; embedded?: boolean;
+}) {
+  const entry = name || email ? { name: name || email!, picture, email } : undefined;
   const chipStyle = size !== 24 ? ({ "--pc-avatar-size": `${size}px` } as CSSProperties) : undefined;
-  return <PersonName id={id} entry={name ? { name } : undefined} className={`pc-chip${className ? ` ${className}` : ""}`} style={chipStyle}>
-    <Avatar entry={card ?? { kind: "person", id, name: name ?? "" }} size={size}/>
-    <span className="pc-chip-name">{displayName}</span>
-  </PersonName>;
+  return <PersonName id={id} entry={entry} defer={defer} embedded={embedded} chip={{ size, avatarOnly }}
+    className={["pc-chip", avatarOnly && "pc-face", className].filter(Boolean).join(" ")} style={chipStyle}/>;
 }
 
 /**
@@ -514,5 +596,7 @@ export function MentionChip({ id, me }: { id: string; me?: boolean }) {
   const [card, setCard] = useState<RichPersonCard | null | undefined>();
   useEffect(() => { let live = true; void readCard(id).then((found) => { if (live) setCard(found ?? null); }); return () => { live = false; }; }, [id]);
   const name = card?.kind === "group" ? groupDisplayName(card, t) : card?.name ?? (card === null ? t("workspace.people.unknown") : "…");
-  return <PersonName id={id} fitViewport className={`pc-mention${me ? " me" : ""}`}>@{name}</PersonName>;
+  return <PersonName id={id} fitViewport className={`pc-mention${me ? " me" : ""}`}>
+    <Avatar entry={card ?? { kind: "person", id, name }} size={16}/>@{name}
+  </PersonName>;
 }

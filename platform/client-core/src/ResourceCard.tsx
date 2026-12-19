@@ -1,5 +1,5 @@
 import { AgentEntryMark } from "./AgentEntryMark";
-import { Avatar } from "./PersonAvatar";
+import { PersonChip } from "./people/PersonCard";
 import type { ResolvedCard, ResolvedCardOk } from "@open-workspace/core/resource-links";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { appById } from "./apps";
@@ -265,7 +265,7 @@ export function ResourceCard({
       )}
       <div className="ow-rc-meta">
         <div className="ow-rc-row ow-rc-owner">
-          <Avatar user={{ ...card.owner, picture: card.owner.avatar }} className="ow-rc-avatar" size={20}/>
+          <PersonChip id={card.owner.id} name={card.owner.name} picture={card.owner.avatar} avatarOnly size={20} defer/>
           <span className="ow-rc-owner-text" title={ownerLine}>{ownerLine}</span>
           {accessControl && (
             <div className="ow-rc-access" onClick={(event) => event.stopPropagation()}>

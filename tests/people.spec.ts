@@ -23,6 +23,11 @@ test("the group page finds people as one types, by name and by reading, and name
     // An administrator gives the reading of Grace's name on the Users page; Grace may give it herself too (over HTTP here).
     await visit(hedy, "#/admin/p/organization.users");
     await expect(hedy.getByRole("row", { name: /Grace Hopper/ })).toBeVisible();
+    const person = hedy.getByRole("row", { name: /Grace Hopper/ }).locator(".og-person .pc-face");
+    await person.locator(".pp-avatar").hover();
+    await expect(person.getByRole("dialog")).toContainText("grace@example.com");
+    await hedy.mouse.move(1, 1);
+    await expect(person.getByRole("dialog")).toBeHidden();
     await hedy.setViewportSize({ width: 390, height: 844 });
     const users = hedy.getByRole("table", { name: "Users" });
     expect(await users.evaluate(table => table.scrollWidth - table.clientWidth)).toBeLessThanOrEqual(1);
@@ -44,7 +49,22 @@ test("the group page finds people as one types, by name and by reading, and name
     const list = hedy.getByRole("listbox", { name: "Who to add" });
     await expect(list.getByRole("option")).toHaveCount(1);
     await expect(list.getByRole("option", { name: /Grace Hopper/ })).toContainText("grace@example.com");
-    await list.getByRole("option", { name: /Grace Hopper/ }).click();
+    const match = list.getByRole("option", { name: /Grace Hopper/ });
+    await match.locator(".pp-avatar").hover();
+    await expect(match.locator(".pc-popup")).toBeInViewport();
+    await expect(picker).toHaveValue("gls");
+    await hedy.mouse.move(1, 1);
+    await expect(match.locator(".pc-popup")).toBeHidden();
+    await picker.press("Alt+Enter");
+    await expect(match.locator(".pc-popup")).toBeVisible();
+    await hedy.keyboard.press("Escape");
+    await expect(picker).toBeFocused();
+    await match.locator(".pp-avatar").click();
+    await expect(match.locator(".pc-popup")).toBeVisible();
+    await expect(picker).toHaveValue("gls");
+    await hedy.keyboard.press("Escape");
+    await expect(match.locator(".pc-popup")).toBeHidden();
+    await match.click();
     const members = hedy.getByRole("table", { name: "Members" });
     await expect(members.getByRole("row", { name: /Grace Hopper/ })).toBeVisible();
 

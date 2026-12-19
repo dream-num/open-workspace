@@ -248,6 +248,14 @@ Not measured in this pass: the 390×844 width, since the Chrome window cannot be
 
 ## People
 
+**Person identity is a workspace-wide interaction (PEO-002).** Every UI element that represents an identifiable person must show their avatar and open the shared person card on hover, keyboard focus and tap. This includes stakeholders, task owners, organizers, selected invitees and attendees in both quick and full editors. Use `PersonChip` for an avatar and name, or `PersonName` around the shared avatar and any custom label or response badge. Use the workspace avatar fallback when a picture is missing. Give an avatar-only trigger an accessible name.
+
+Keep the card trigger separate from selection, removal, editing and navigation. Inspecting a person must leave the selection and draft intact. Escape dismisses the card first. Resolve cards through the shared directory with the viewer's access. For an unavailable profile, show only identity details already visible to the viewer. Verify pointer, keyboard and touch access, including inside scrolling dialogs and with long names.
+
+In a people or recipient picker, hover or tap the picture to inspect a result. With the text field focused, use Alt+Enter to inspect the active match. Escape returns to the same search. Activate the name or press Enter in the field to select the person. A name inside a history sentence uses the same chip. Keep an aggregate control such as the editor's presence button available to open the roster, where each person has their own card.
+
+The project invitation editor was checked in Chrome at 1440 × 1060 and 390 × 844. Its card measured 320 × 288 px in both layouts. Every corner remained inside the viewport and above the dialog. Compact bylines use 20 px avatars, selected people use 24 px and directory rows use 32–36 px. Both skins use their existing card, spacing, elevation and theme tokens.
+
 The shared people picker, the @ menu, the mention pill, the person card (PE1) and the group card (PE2) of `platform/client-core/src/people/` ( [requirements-people-and-mentions.md](../requirements-people-and-mentions.md)). They were built on 2026-11-24 from measures already recorded; nothing new was measured, and the comparison side by side with Google's is still to be made.
 
 | Part | Built after | Measures |

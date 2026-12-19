@@ -1,3 +1,4 @@
+import { PersonChip } from "../people/PersonCard";
 import { openedPartnerPlace } from "../account";
 import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
@@ -929,7 +930,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
     actions={<>
       {people.length > 0 && !lost && <Popover label={translate("workspace.editor.peopleHere", locale, { count: people.length })} icon={<Avatar user={people[0]} size={32}/>}>
         <ul className="editor-people" aria-label={t("workspace.editor.otherPeople")}>
-          {people.map(person => <li key={person.id}><Avatar user={person} size={24}/><bdi>{person.name}</bdi></li>)}
+          {people.map(person => <li key={person.id}><PersonChip id={person.id} name={person.name}/></li>)}
         </ul>
       </Popover>}
       {context && phoneActions.length > 0 && <Popover label={t("workspace.editorActions")} icon={<EllipsisVertical size={20}/>}>

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { DirectoryCard, GroupCardMember } from "@open-workspace/core/people";
 import { useT } from "../i18n";
 import { Copy, ShieldCheck } from "../ui/icons";
-import { Avatar } from "./PeoplePicker";
+import { Avatar } from "./DirectoryAvatar";
 import { useComponent } from "../ui/useComponent";
 import { conversationAvatar, personActions } from "./actions";
 import { loadSkinPart } from "../interface";

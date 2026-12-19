@@ -341,7 +341,8 @@ select.ad-input { min-height: var(--ow-control-height-default); height: auto; pa
     .ad-records td[data-label]:has(> :is(input, select))::before { display: block; margin-bottom: 4px; }
     .ad-records td > :is(input, select) { min-width: 0; max-width: 100%; }
     .ad-records .ad-code { overflow-wrap: anywhere; }
-    .ad-records td[data-label]::before { content: attr(data-label); margin-inline-end: 12px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
+    /* The column header already labels the cell for assistive technology. */
+    .ad-records td[data-label]::before { content: attr(data-label); content: attr(data-label) / ""; margin-inline-end: 12px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
     .ad-audit-table .ad-actor-cell { flex-flow: row wrap; align-items: center; gap: 8px; }
     .ad-audit-table .ad-audit-ids { max-width: none; }
     .ad-audit-table .ad-audit-ids .ad-link { display: flex; gap: 8px; align-items: center; min-height: var(--ow-control-height-32); }

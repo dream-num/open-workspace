@@ -285,7 +285,7 @@ function SettingsList({ settings, policy, ...row }: Omit<ComponentProps<typeof S
         <TextField inputRef={input} type="search" aria-label={prompt} placeholder={prompt} value={filter}
           onChange={event => setFilter(event.target.value)}/>
       </div>
-      <span className="ad-hint" role="status">{t("admin.settingCount", { count: matching.size })}</span>
+      <span className="ad-hint" aria-live="polite" aria-atomic="true">{t("admin.settingCount", { count: matching.size })}</span>
     </div>}
     {!matching.size && <div className="ad-filter-empty">
       {t("admin.noSettings")}

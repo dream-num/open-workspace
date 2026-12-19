@@ -15,12 +15,15 @@ test("filtering settings and searching the console preserve a draft until Escape
   const upload = page.getByRole("region", { name: "Largest upload", exact: true });
   const change = upload.getByRole("button", { name: "Change", exact: true });
   const field = upload.getByRole("spinbutton", { name: "Largest upload" });
+  const count = page.locator('.ad-setting-filter [aria-live="polite"]');
   await filter.fill("files.maxUploadMegabytes");
+  await expect(count).toHaveText("1 setting");
   await expect(page.locator(".ad-setting:visible")).toHaveCount(1);
   await change.click();
   await expect(field).toBeFocused();
   await field.fill("25");
   await filter.fill("no-such-setting");
+  await expect(count).toHaveText("0 settings");
   await expect(upload).toBeHidden();
   await page.getByRole("button", { name: "Clear filter" }).click();
   await expect(filter).toBeFocused();

@@ -1,13 +1,13 @@
-import { lazy, Suspense, useId, type ReactNode } from "react";
+import { lazy, Suspense, useId, type ReactNode, type RefObject } from "react";
 import { X } from "../ui/icons";
 import { useT } from "../i18n";
 import { Modal } from "../shell";
 
 /** A modal dialog with a title; the dialogs of Drive and of the product home pages share it. */
-export function Dialog({ title, className, onClose, children }: {
-  title: string; className?: string; onClose: () => void; children: ReactNode;
+export function Dialog({ title, className, focus, onClose, children }: {
+  title: string; className?: string; focus?: RefObject<HTMLElement | null>; onClose: () => void; children: ReactNode;
 }) {
-  return <Modal className={className} labelledBy="ph-dialog-title" onClose={onClose}>
+  return <Modal className={className} labelledBy="ph-dialog-title" focus={focus} onClose={onClose}>
     <h2 id="ph-dialog-title">{title}</h2>
     {children}
   </Modal>;

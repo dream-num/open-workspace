@@ -154,6 +154,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
   const shell = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
+  const roster = useRef<HTMLUListElement>(null);
   const initial = useRef(file);
   const flushRef = useRef<(options?: { allowOffline?: boolean }) => Promise<void>>(async () => {});
   const [loaded, setLoaded] = useState<Loaded>();
@@ -928,8 +929,8 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
         else if (host.current) host.current.inert = active;
       }}/>}
     actions={<>
-      {people.length > 0 && !lost && <Popover label={translate("workspace.editor.peopleHere", locale, { count: people.length })} icon={<Avatar user={people[0]} size={32}/>}>
-        <ul className="editor-people" aria-label={t("workspace.editor.otherPeople")}>
+      {people.length > 0 && !lost && <Popover focus={roster} label={translate("workspace.editor.peopleHere", locale, { count: people.length })} icon={<Avatar user={people[0]} size={32}/>}>
+        <ul ref={roster} tabIndex={-1} className="editor-people" aria-label={t("workspace.editor.otherPeople")}>
           {people.map(person => <li key={person.id}><PersonChip id={person.id} name={person.name}/></li>)}
         </ul>
       </Popover>}

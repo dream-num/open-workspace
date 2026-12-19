@@ -270,7 +270,7 @@ function AgentOwnerReference({ ownerId, ownerName, former, onOpenPerson }: {
 }
 
 /** A card read for a name: the group card for a group, the person card for everyone else; names in it show their own. */
-function CardOf({ card }: { card: RichPersonCard }) {
+function CardOf({ card, limited }: { card: RichPersonCard; limited?: boolean }) {
   const [override, setOverride] = useState<RichPersonCard | null>(null);
   useEffect(() => { setOverride(null); }, [card.id]);
   const active = override ?? card;
@@ -282,7 +282,7 @@ function CardOf({ card }: { card: RichPersonCard }) {
   return active.kind === "group"
     ? <GroupCard card={active as DirectoryCard} name={(member, identity) =>
       <PersonName id={member.id} entry={member} className="pc-member" defer>{identity}</PersonName>}/>
-    : <PersonCard card={active} onOpenPerson={openPerson}/>;
+    : <PersonCard card={active} limited={limited && !override} onOpenPerson={openPerson}/>;
 }
 
 /** Inspect the active option without consuming the Enter or Tab used to select it. */
@@ -414,7 +414,9 @@ function PersonTrigger({ id, entry, label, embedded, fallbackCard, className = "
   const pinned = useRef(false);
   const pointerDown = useRef(false);
   const [place, setPlace] = useState<CSSProperties>();
-  const profile = card === undefined ? fallbackCard : card;
+  // A chat agent can be absent from the directory. Its message already identifies
+  // the owner, whose full profile still requires a separate authorized lookup.
+  const profile = card === undefined || (!card && fallbackCard?.kind === "agent") ? fallbackCard : card;
   // An address or a snapshot is enough for a preview, never for directory actions.
   const resolvedCard = profile ?? (open && entry ? { kind: "person" as const, id, name: entry.name, picture: entry.picture, email: entry.email } : undefined);
   const panel = useRef<HTMLSpanElement>(null);
@@ -519,7 +521,10 @@ function PersonTrigger({ id, entry, label, embedded, fallbackCard, className = "
       }}
       onPointerDown={() => { pointerDown.current = true; }}
       onClick={(event) => {
-        if (embedded && !chip?.avatarOnly && trigger.current?.closest("button")) return;
+        // Keep the row's default action on its text. A tap on the picture
+        // inspects the person without activating the surrounding link.
+        if (embedded && !chip?.avatarOnly && trigger.current?.closest("button, a") &&
+          !(event.target as Element).closest(".pp-avatar")) return;
         event.preventDefault();
         event.stopPropagation();
         pointerDown.current = false;
@@ -573,7 +578,7 @@ function PersonTrigger({ id, entry, label, embedded, fallbackCard, className = "
       onFocus={() => clearTimeout(timer.current)}
       onBlur={(event) => leaveBlur(event.relatedTarget)}
       onKeyDown={(event) => close(event)}>
-      {profile ? <CardOf card={profile}/> : <PersonCard card={resolvedCard} limited/>}
+      {profile ? <CardOf card={profile} limited={!card && profile.kind === "agent"}/> : <PersonCard card={resolvedCard} limited/>}
     </span>}
   </span>;
 }

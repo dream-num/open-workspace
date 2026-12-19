@@ -13,6 +13,7 @@ import { usePopoverPlacement } from "./placement";
 export interface PopoverProps {
   icon: ReactNode;
   label: string;
+  focus?: RefObject<HTMLElement | null>;
   children: ReactNode;
   className?: string;
   title?: string;
@@ -42,7 +43,7 @@ export interface PopoverProps {
 }
 
 export function PopoverMenu({
-  icon, label, children, className = "", title, customTooltip, tooltip, describedBy, onOpenChange,
+  icon, label, focus, children, className = "", title, customTooltip, tooltip, describedBy, onOpenChange,
   onTriggerPointerEnter, onTriggerPointerLeave, onTriggerPointerDown, onTriggerFocus, onTriggerBlur,
   align = "end", offset = 5, inset = 0, startOpen, retainContents,
 }: PopoverProps) {
@@ -95,6 +96,7 @@ export function PopoverMenu({
         >
           <Base.Popup
             className="popover-items"
+            initialFocus={focus}
             aria-label={open ? label : undefined}
             inert={!open}
             onClick={(event) => {

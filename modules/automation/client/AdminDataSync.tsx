@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -366,7 +367,7 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
           </thead>
           <tbody>
             {personalConnections.map((conn) => <tr key={conn.id} className={conn.enabled ? undefined : "fl-conn-off"}>
-              <td>{conn.ownerName ?? conn.ownerUserId}</td>
+              <td><PersonChip id={conn.ownerUserId} name={conn.ownerName} size={22}/></td>
               <td>
                 <strong>{conn.name}</strong>
                 <span className="fl-conn-sub">{conn.address}</span>

@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
@@ -338,7 +339,7 @@ export default function Regions() {
           items: move.inventory.map((entry) => `${move.copied?.[entry.kind] ?? 0}/${entry.items} ${entry.kind}`).join(", "),
         })}</p>}
         <ol className="rg-trail" aria-label={t("admin.regions.trail")}>{move.history.map((entry, index) => <li key={index}>
-          <span>{when(entry.at)}</span> {t(`admin.regions.state.${entry.state}`)}{entry.by && <> · {entry.by.name}</>}{entry.note && <> · {entry.note}</>}
+          <span>{when(entry.at)}</span> {t(`admin.regions.state.${entry.state}`)}{entry.by && <> · <PersonChip name={entry.by.name} size={22}/></>}{entry.note && <> · {entry.note}</>}
         </li>)}</ol>
         <div className="ad-actions">
           {move.state === "planned" && (deployment

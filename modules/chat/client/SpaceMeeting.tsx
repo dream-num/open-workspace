@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import type { ChatPerson, ConversationView, SharedRole } from "@open-workspace/chat-contracts";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
@@ -85,7 +86,7 @@ export function ArrangeMeetingDialog({ conversation, thread, me, onClose, onProp
         <legend>{t("chat.meeting.invitees")}</legend>
         {members.map((person) => <label key={person.id} className="ch-check">
           <input type="checkbox" checked={selected.includes(person.id)} disabled={busy || person.id === me} onChange={() => togglePerson(person.id)}/>
-          <span>{person.name}{person.id === me ? ` (${t("chat.you")})` : ""}</span>
+          <span><PersonChip id={person.id} name={person.name} size={22}/>{person.id === me ? ` (${t("chat.you")})` : ""}</span>
         </label>)}
       </fieldset>
       <label className="ch-label">

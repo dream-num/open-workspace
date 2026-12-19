@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -154,7 +155,7 @@ export default function KnowledgeConflicts({ workspace }: { workspace: string })
                   <dd>{formatDate(conflict.overlapStart, openEnded)} → {formatDate(conflict.overlapEnd, openEnded)}</dd>
                   {conflict.assignedToOwnerId && <>
                     <dt>{t("admin.conflicts.owner")}</dt>
-                    <dd className="ad-code">{conflict.assignedToOwnerId}</dd>
+                    <dd><PersonChip id={conflict.assignedToOwnerId} size={22}/></dd>
                   </>}
                   {conflict.resolvedAt !== undefined && <>
                     <dt>{t("admin.conflicts.resolvedAt")}</dt>

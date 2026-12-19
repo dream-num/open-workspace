@@ -125,7 +125,7 @@ export function SpaceTasksPanel({ conversation, me, adding, onAdding, onClose, o
           {dateFormat.format(Date.parse(item.due.date))} {item.due.time}
         </time>}</div>
         <PersonName fitViewport defer id={owner.id} entry={{ name }} fallbackCard={personCardOf(assignee)} className="ch-task-person">
-          <Avatar person={assignee} size={24}/>
+          <Avatar plain person={assignee} size={24}/>
           <span className="ch-task-person-name">{owner.id === me ? t("chat.tasks.mine") : name}</span>
         </PersonName>
         <div className="ch-task-actions">

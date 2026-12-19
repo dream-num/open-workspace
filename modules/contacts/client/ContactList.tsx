@@ -1,3 +1,4 @@
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useState } from "react";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { usePreference, writePreference } from "@open-workspace/client-core/home/preferences";
@@ -87,7 +88,7 @@ export function ContactList({ rows, chosen, labels, onSelect, onAll, onOpen, onE
         <div className="ct-book-row">
           <label className="ct-check-target ct-row-select"><ContactAvatar contact={row}/><input type="checkbox" aria-label={t("contacts.selectPerson", { name: row.name.full })}
             checked={ids.has(row.id)} onChange={event => onSelect(event.target.checked ? [...chosen, row] : chosen.filter(person => person.id !== row.id))}/></label>
-          <button className="ct-open" onClick={() => onOpen(row)}><span>{row.name.full}</span>{columns.map(key => <span key={key} data-column={key}>{cell(row, key)}</span>)}</button>
+          <button className="ct-open" onClick={() => onOpen(row)}><PersonName id={`contact:${row.id}`} entry={{ name: row.name.full, picture: row.photo }} label={row.name.full} embedded defer>{row.name.full}</PersonName>{columns.map(key => <span key={key} data-column={key}>{cell(row, key)}</span>)}</button>
           <div className="ct-row-tools">
             {row.emails[0] && <button title={t("contacts.copyEmail")} aria-label={t("contacts.copyEmail")} onClick={() => void navigator.clipboard.writeText(row.emails[0]).catch(onError)}><Copy size={20}/></button>}
             <button title={t("contacts.star")} aria-label={t("contacts.star")} aria-pressed={!!row.starred} onClick={() => onStar(row)}><Star size={20} filled={row.starred}/></button>

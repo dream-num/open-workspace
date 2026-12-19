@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useId, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -152,7 +153,7 @@ export default function DataExport() {
             {exports.map((job) => <tr key={job.id}>
               <td className="ad-record-title">
                 <div>{formatDate(job.createdAt)}</div>
-                <div className="ad-hint">{job.requestedBy.name} · {t(job.scope === "personal" ? "admin.audit.takeoutScope.personal" : "admin.audit.takeoutScope.organization")}</div>
+                <div className="ad-hint"><PersonChip id={job.requestedBy.id} name={job.requestedBy.name} size={22}/> · {t(job.scope === "personal" ? "admin.audit.takeoutScope.personal" : "admin.audit.takeoutScope.organization")}</div>
               </td>
               <td data-label={t("admin.dataExport.apps")}>{job.apps.map((appId) => sourceNames.get(appId) ?? appId).join(", ")}</td>
               <td className="ad-record-status">

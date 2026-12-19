@@ -1,6 +1,7 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import type { Subject } from "@open-workspace/core/access";
 import { useT } from "@open-workspace/client-core/i18n";
-import { Avatar, PeoplePicker, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
+import { PeoplePicker, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { Users, X } from "@open-workspace/client-core/ui/icons";
 import "./parts.css";
 
@@ -30,7 +31,7 @@ export function PartPeople({ named, among, maker, disabled, onAdd, onRemove }: {
       exclude={named.flatMap(({ subject }) => "id" in subject ? [subject.id] : [])} onPick={(entry) => onAdd({ subject: pickedSubject(entry), name: entry.name, picture: entry.picture })}/>}
     {named.length > 0
       ? <ul aria-label={t("office.parts.named")}>{named.map((entry) => <li key={keyOf(entry.subject)}>
-        {entry.subject.kind === "user" ? <Avatar entry={{ id: entry.subject.id, name: entry.name, picture: entry.picture, kind: "person" }} size={24}/> : <span className="part-people-set" aria-hidden="true"><Users size={16}/></span>}
+        {entry.subject.kind === "user" ? <PersonChip id={entry.subject.id} name={entry.name} picture={entry.picture} size={24} avatarOnly defer/> : <span className="part-people-set" aria-hidden="true"><Users size={16}/></span>}
         <span className="part-people-name">{entry.subject.kind === "members" ? t("office.parts.everyone") : entry.name}</span>
         {onRemove && !(entry.subject.kind === "user" && entry.subject.id === maker) && <button type="button" className="icon-button" disabled={disabled} aria-label={t("office.parts.removePerson", { name: entry.name })} onClick={() => onRemove(entry)}><X size={16}/></button>}
       </li>)}</ul>

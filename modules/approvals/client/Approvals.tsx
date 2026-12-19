@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { capabilityText } from "@open-workspace/client-core/capabilities";
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { displayDate } from "@open-workspace/client-core/model";
@@ -382,7 +383,7 @@ export function ApprovalInbox({ app, base, route }: EmbeddedPageProps & { app?: 
                     <span>{t("approvals.filter.person")}</span>
                     {personFilter ? (
                       <span className="ap-pill">
-                        {personFilter.name}
+                        <PersonChip id={personFilter.id} name={personFilter.name} size={22}/>
                         <button
                           type="button"
                           aria-label={t("approvals.filter.clearPerson")}

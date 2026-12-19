@@ -8,11 +8,10 @@ import {
   type PasswordReportRow,
 } from "@open-workspace/core/accounts";
 import { useSession } from "@open-workspace/client-core/account";
-import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Chip } from "@open-workspace/client-core/ui/Chip";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
@@ -398,7 +397,7 @@ export default function Users() {
         }
 
         return <tr key={member.userId} className={member.state === "suspended" ? "og-suspended" : undefined}>
-          <td className="ad-record-title"><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
+          <td className="ad-record-title"><span className="og-person"><PersonChip id={member.userId} name={member.name} picture={member.picture} size={32} avatarOnly defer/>
             <span><PersonName id={member.userId} entry={member}/>{self && <em>{t("organization.you")}</em>}
               {member.hiddenFromDirectory && <span className="ad-status og-suspended">{t("organization.users.hiddenBadge")}</span>}
               {member.reading && <small className="og-reading">{member.reading}</small>}
@@ -415,7 +414,7 @@ export default function Users() {
             : roleName(member.role)}</td>
           <td data-label={t("organization.departments.manager")}>
             <div className="og-manager-cell">
-              {manager ? <PersonName id={manager.userId} entry={{ name: manager.name }}/>
+              {manager ? <PersonChip id={manager.userId} name={manager.name} size={22}/>
                 : member.role === "guest" ? "—" : <span className="ad-hint">{t("organization.departments.noManager")}</span>}
               {reader.administers && member.state === "active" && member.role !== "guest" && !locked &&
                 <IconButton size="sm" icon={manager ? PenLine : UserPlus} label={t("organization.users.assignManager")} onClick={() => setAssigningManager(member)}/>}

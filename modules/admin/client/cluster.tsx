@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import type { ClusterRole, ClusterView, NodeView, TokenView } from "@open-workspace/core/cluster";
@@ -109,7 +110,7 @@ export default function Cluster() {
           </tr></thead>
           <tbody>{tokens.map((token) => <tr key={token.id}>
             <td>{token.roles.join(", ")}</td>
-            <td>{token.createdBy.name}</td>
+            <td><PersonChip id={token.createdBy.id} name={token.createdBy.name} size={22}/></td>
             <td>{when(token.expiresAt)}</td>
             <td>{token.usesLeft}</td>
             <td><span className={`ad-status${token.state === "usable" ? "" : " rg-degraded"}`}>{t(`admin.cluster.token.${token.state}`)}</span></td>

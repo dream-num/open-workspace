@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayMoney, displayTimeZone } from "@open-workspace/client-core/localization";
 import { activityCalendar } from "@open-workspace/client-core/model";
 import { addDays, createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
@@ -188,7 +189,7 @@ export function DelegationModal({ templates, onClose }: DelegationModalProps) {
               kinds={["person"]}
               onPick={(entry) => setDelegatePick({ id: entry.id, name: entry.name })}
             />
-            {delegatePick && <span className="ap-pill ap-pill-delegate">{delegatePick.name}</span>}
+            {delegatePick && <span className="ap-pill ap-pill-delegate"><PersonChip id={delegatePick.id} name={delegatePick.name} size={22}/></span>}
           </div>
           <div className="ap-row">
             <label className="ap-field" style={{ flex: 1 }}>

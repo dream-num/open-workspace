@@ -4,7 +4,7 @@ import { GroupAvatar } from "@open-workspace/client-core/people/GroupCard";
 import { readCard } from "@open-workspace/client-core/people/directory";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Avatar, useDirectoryEntries } from "@open-workspace/client-core/people/PeoplePicker";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { Chip } from "@open-workspace/client-core/ui/Chip";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { UserMinus } from "@open-workspace/client-core/ui/icons";
@@ -21,7 +21,7 @@ export function useGroupPictures(ids: string[]) {
 export function GroupPerson({ id, name, picture, size = 32 }: { id: string; name: string; picture?: string; size?: number }) {
   const entry = { id, name, picture, kind: "person" as const };
   if (id.startsWith("external:")) {
-    return <span className="og-external-author"><Avatar entry={{ ...entry, source: "external" }} size={size}/>{name}</span>;
+    return <PersonChip name={name} picture={picture} size={size} className="og-external-author"/>;
   }
   return <PersonName key={id} id={id} entry={entry} defer className="og-group-person">
     <Avatar entry={entry} size={size}/>{name}

@@ -1,5 +1,5 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayDate } from "@open-workspace/client-core/model";
-import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { holdsPrivilege, isSuperAdministrator, useAdminGrants } from "@open-workspace/client-core/admin";
@@ -47,7 +47,7 @@ export function HeadsDialog({ title, lead, headIds, members, onClose, save }: {
       {!visible.length && <span role="status">{t("organization.groups.noMatchingMembers")}</span>}
       {visible.map(member => <label key={member.userId} className="og-check">
         <input type="checkbox" checked={selected.includes(member.userId)} onChange={() => toggle(member.userId)}/>
-        <Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
+        <PersonChip id={member.userId} name={member.name} picture={member.picture} size={32} avatarOnly defer/>
         <span><bdi>{member.name}</bdi>{member.email && <small>{member.email}</small>}</span>
       </label>)}
     </div>

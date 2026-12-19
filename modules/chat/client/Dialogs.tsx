@@ -112,7 +112,7 @@ export function PeopleField({ chosen, onChange, exclude = [], label, allowExtern
 
   return <div className="ch-people">
     <div className="ch-people-chosen">
-      {chosen.map((person) => <span key={person.id} className="ch-chip person"><Avatar person={person} size={20}/>{person.name}{person.external && <External/>}
+      {chosen.map((person) => <span key={person.id} className="ch-chip person"><Avatar embedded={false} person={person} size={20}/>{person.name}{person.external && <External/>}
         <button type="button" aria-label={t("chat.removePerson", { name: person.name })} onClick={() => onChange(chosen.filter((entry) => entry.id !== person.id))}><X size={14}/></button></span>)}
       <input disabled={expanding} aria-label={label} placeholder={label} value={query} onChange={(event) => { setQuery(event.target.value); setExternalNotice(""); }} onKeyDown={onKeyDown} autoFocus/>
     </div>
@@ -323,7 +323,7 @@ export function MembersDialog({ conversation, me, onClose, onChanged, onAgent }:
     <ul className="ch-members" aria-label={t("chat.people")}>
       {(members ?? []).map((member) => <li key={member.id}>
         <PersonName fitViewport defer id={member.id} entry={member} fallbackCard={personCardOf(member)} className="ch-member-person">
-          <Avatar person={member} size={32}/>
+          <Avatar plain person={member} size={32}/>
           <span className="ch-member-name"><strong>{member.name}{member.id === me ? ` ${t("chat.youMark")}` : ""}</strong>{member.email && <small>{member.email}</small>}
             <MemberSources sources={member.sources}/>
           </span>

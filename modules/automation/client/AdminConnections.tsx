@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ApprovalView, ConnectionOperation, ConnectionView, ConnectionWithSecret } from "@open-workspace/automation-contracts/connections";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -102,7 +103,7 @@ export default function AdminConnections() {
         <thead><tr><th>{t("flows.connections.flow")}</th><th>{t("flows.admin.owner")}</th><th>{t("flows.connections.connection")}</th><th>{t("flows.connections.asksFor")}</th><th>{t("flows.connections.asked")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th></tr></thead>
         <tbody>{approvals.value.map((approval) => <tr key={approval.id}>
           <td className="ad-record-title"><strong>{approval.flow.name}</strong></td>
-          <td data-label={t("flows.admin.owner")}>{approval.owner.name}</td>
+          <td data-label={t("flows.admin.owner")}><PersonChip id={approval.owner.id} name={approval.owner.name} size={22}/></td>
           <td data-label={t("flows.connections.connection")}>{approval.connection.name}</td>
           <td data-label={t("flows.connections.asksFor")}>{approval.scope === "flow" ? t("flows.connections.forFlow") : t("flows.connections.forRun", { kinds: (approval.kinds ?? []).join(", ") })}</td>
           <td data-label={t("flows.connections.asked")}>{formatWhen(approval.requestedAt, locale)}</td>
@@ -307,7 +308,7 @@ function ConnectionForm({ connection, onClose, onDone }: { connection?: Connecti
       <label className="fl-conn-check"><input type="checkbox" checked={everyone} onChange={(event) => setEveryone(event.target.checked)}/>{t("flows.connections.everyoneChoice")}</label>
       {!everyone && (members.length + allGroups.length === 0 ? <p className="fl-conn-hint">{t("flows.connections.noDirectory")}</p> : <div className="fl-conn-choices">
         {allGroups.map((group) => <label key={`g:${group.id}`} className="fl-conn-check"><input type="checkbox" checked={groups.includes(group.id)} onChange={() => setGroups(toggle(groups, group.id))}/>{t("flows.connections.groupNamed", { name: group.name })}</label>)}
-        {members.map((member) => <label key={`u:${member.userId}`} className="fl-conn-check"><input type="checkbox" checked={people.includes(member.userId)} onChange={() => setPeople(toggle(people, member.userId))}/>{member.name}</label>)}
+        {members.map((member) => <div key={`u:${member.userId}`} className="fl-conn-check"><input aria-label={member.name} type="checkbox" checked={people.includes(member.userId)} onChange={() => setPeople(toggle(people, member.userId))}/><PersonChip id={member.userId} name={member.name} size={22}/></div>)}
       </div>)}
     </fieldset>
 

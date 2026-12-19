@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { TransferPreview } from "./MemberPolicies";
-import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { Modal } from "@open-workspace/client-core/shell";
 import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import {
@@ -549,7 +548,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                           {managerOptions.map(({ memberId, name }) => <label className="og-check" key={memberId}>
                             <input type="checkbox" disabled={spaceBusy} checked={spaceManagers.includes(memberId)} onChange={() =>
                               setSpaceManagers(current => current.includes(memberId) ? current.filter(id => id !== memberId) : [...current, memberId])}/>
-                            <span><bdi>{name}</bdi> <small>{membersById.get(memberId)?.email}</small></span>
+                            <span><PersonChip id={memberId} name={name}/> <small>{membersById.get(memberId)?.email}</small></span>
                           </label>)}
                         </fieldset>
                         {selected.chatSpaceId && spaceOwner && <p className="og-hint">{t("organization.departments.changeOwner")}</p>}
@@ -582,8 +581,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                     {selected.heads && selected.heads.length > 0
                       ? <ul className="og-dept-heads">
                           {selected.heads.map((head) => <li key={head.memberId} className="og-dept-head-chip">
-                            <Avatar user={{ id: head.memberId, name: head.name ?? head.memberId, picture: head.picture }} size={24}/>
-                            <span>{head.name ?? head.memberId}</span>
+                            <PersonChip id={head.memberId} name={head.name} picture={head.picture} size={24}/>
                             {head.email && <small>{head.email}</small>}
                           </li>)}
                         </ul>
@@ -604,7 +602,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                         ? <ul className="og-dept-heads">
                             {coveringAdmins.map(({ assignment, scopePath, inherited }) => (
                               <li key={assignment.id} className="og-dept-head-chip">
-                                <strong>{assignment.principalName ?? assignment.principalId}</strong>
+                                {assignment.principalKind === "user" ? <PersonChip id={assignment.principalId} name={assignment.principalName}/> : <strong>{assignment.principalName ?? assignment.principalId}</strong>}
                                 <span className="og-dept-badge primary">{assignment.roleName ?? assignment.roleId}</span>
                                 <small>{inherited ? t("organization.departments.adminInheritedFrom", { path: scopePath }) : scopePath}</small>
                               </li>
@@ -650,7 +648,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                             const manager = entry.managerId ? membersById.get(entry.managerId) : undefined;
                             return <tr key={`${entry.departmentId}:${entry.memberId}`}>
                               <td className="ad-record-title"><span className="og-person">
-                                <Avatar user={{ id: entry.memberId, name: entry.name, picture: entry.picture }} size={28}/>
+                                <PersonChip id={entry.memberId} name={entry.name} picture={entry.picture} size={28} avatarOnly defer/>
                                 <span>
                                   <PersonName id={entry.memberId} entry={{ name: entry.name }}/>
                                   {entry.email && <small className="og-reading" title={entry.email}>{entry.email}</small>}
@@ -663,7 +661,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
                                 <small className="og-reading">{entry.departmentPath ?? entry.departmentName ?? ""}</small>
                               </td>
                               <td data-label={t("organization.departments.memberTitle")}>{entry.title ?? "—"}</td>
-                              <td data-label={t("organization.departments.manager")}>{manager ? <PersonName id={manager.userId} entry={{ name: manager.name }}/> : <span className="og-dept-badge">{t("organization.departments.noManager")}</span>}</td>
+                              <td data-label={t("organization.departments.manager")}>{manager ? <PersonChip id={manager.userId} name={manager.name} size={22}/> : <span className="og-dept-badge">{t("organization.departments.noManager")}</span>}</td>
                               {(canManageMembership || canManagePeople) && <td className="og-row-actions">
                                 {fullMember && <div className="og-users-actions">
                                   {canManageMembership && <button type="button" className="ad-button"

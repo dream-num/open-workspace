@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useMemo, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -185,7 +186,7 @@ export default function AdminSkills() {
         return <tr key={skill.id}>
           <td>{skill.name}{skill.role && <span className="cp-role-badge">{roleLabel(skill.role)}{skill.roleDefault ? ` · ${t("copilot.adminSkills.defaultBadge")}` : ""}</span>}</td>
           <td>{skill.description}</td>
-          <td>{skill.owner.name}</td>
+          <td><PersonChip id={skill.owner.id} name={skill.owner.name}/></td>
           <td>
             <input
               type="checkbox"

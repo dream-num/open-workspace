@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useCallback, useEffect, useState } from "react";
 import type { Subject } from "@open-workspace/core/access";
 import type { Part } from "@open-workspace/core/parts";
@@ -7,7 +8,6 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { AskForPart } from "@open-workspace/client-core/PartsRefused";
 import { readCard } from "@open-workspace/client-core/people/directory";
-import { Avatar } from "@open-workspace/client-core/people/PeoplePicker";
 import { can } from "@open-workspace/client-core/model";
 import { PartPeople, type NamedSubject } from "./parts-people";
 import "./settings.css";
@@ -36,7 +36,7 @@ function Maker({ id }: { id: string }) {
     void readCard(id).then((card) => { if (live) setName(card?.name ?? t("workspace.people.unknown")); });
     return () => { live = false; };
   }, [id, t]);
-  return name === undefined ? <>…</> : <><Avatar entry={{ kind: "person", id, name }} size={20}/> {name}</>;
+  return name === undefined ? <>…</> : <PersonChip id={id} name={name} size={20}/>;
 }
 
 export function ProtectedPartsDialog({ file, flush, onClose }: EditorDialogProps) {

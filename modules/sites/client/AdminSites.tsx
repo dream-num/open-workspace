@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayDateTime } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -106,7 +107,7 @@ function SiteRow({ settings, onSaved }: { settings: CompanyHomeSettings | null; 
       {found && !found.length && <p className="ad-message">{t("sites.admin.noSites")}</p>}
       {found && found.length > 0 && <ul className="ss-admin-list" aria-label={t("sites.admin.sitesFound")}>
         {found.map((file) => <li key={file.id}>
-          <span><strong>{file.name}</strong><small>{file.owner.name ?? file.owner.id}</small></span>
+          <span><strong>{file.name}</strong><small><PersonChip id={file.owner.id} name={file.owner.name} size={22}/></small></span>
           {file.id === settings?.site && settings.available ? <span className="ad-hint">{t("sites.admin.current")}</span>
             : <button type="button" className="ad-button" disabled={busy} aria-label={t("sites.admin.designateNamed", { name: file.name })}
               onClick={() => void save(() => callCapability<CompanyHomeSettings>("sites.home.designate", { site: file.id }))}>{t("sites.admin.designate")}</button>}

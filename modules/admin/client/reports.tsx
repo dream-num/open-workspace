@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { activityCalendar, displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
@@ -482,7 +483,7 @@ export function Audit({ route }: { route?: string } = {}) {
         <td>
           <div className="ad-actor-cell">
             <span>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name })
-              : record.actor.agent ? t("admin.audit.byApp", { person: record.actor.name, app: record.actor.agent.name }) : record.actor.name}</span>
+              : record.actor.agent ? t("admin.audit.byApp", { person: record.actor.name, app: record.actor.agent.name }) : record.actor.kind === "person" ? <PersonChip id={record.actor.id} name={record.actor.name}/> : record.actor.name}</span>
             <div className="ad-actor-badges">
               {attr.actedBy === "agent" ? (
                 <span className="ad-actor-badge agent">
@@ -524,14 +525,14 @@ export function Audit({ route }: { route?: string } = {}) {
       <Dialog title={inspecting.capability} onClose={() => setInspecting(undefined)}>
         <dl className="ad-detail-list">
           <dt>{t("admin.audit.when")}</dt><dd>{when(inspecting.at)}</dd>
-          <dt>{t("admin.audit.who")}</dt><dd>{inspecting.actor.name} (<code className="ad-code">{inspecting.actor.id}</code> · {inspecting.actor.kind})</dd>
+          <dt>{t("admin.audit.who")}</dt><dd>{inspecting.actor.kind === "person" ? <PersonChip id={inspecting.actor.id} name={inspecting.actor.name}/> : inspecting.actor.name} (<code className="ad-code">{inspecting.actor.id}</code> · {inspecting.actor.kind})</dd>
           {(() => {
             const attr = auditAttributionOf(inspecting);
             const knownKind = attr.agentKind && (AGENT_KINDS as readonly string[]).includes(attr.agentKind) ? attr.agentKind : undefined;
             return <>
               <dt>{t("admin.audit.actedBy")}</dt>
               <dd>{attr.actedBy === "agent" ? t("admin.audit.actedBy.agent") : attr.actedBy === "person" ? t("admin.audit.actedBy.person") : t("admin.audit.system")}{knownKind ? ` · ${t(`admin.audit.agentKind.${knownKind}`)}` : ""}</dd>
-              {attr.onBehalfOfUserId && <><dt>{t("admin.audit.detail.onBehalfOf")}</dt><dd><code className="ad-code">{attr.onBehalfOfUserId}</code></dd></>}
+              {attr.onBehalfOfUserId && <><dt>{t("admin.audit.detail.onBehalfOf")}</dt><dd><PersonChip id={attr.onBehalfOfUserId}/> <code className="ad-code">{attr.onBehalfOfUserId}</code></dd></>}
               {attr.externalService && <><dt>{t("admin.audit.detail.externalService")}</dt><dd><code className="ad-code">{attr.externalService}</code></dd></>}
             </>;
           })()}
@@ -625,7 +626,7 @@ export function Tasks() {
         <td className="ad-record-status"><span className={`ad-status task-${task.state}`}>{t(`admin.task.state.${task.state}`)}</span>
           {task.position !== undefined && <div className="ad-hint">{t("admin.tasks.position", { position: task.position + 1 })}</div>}
           {task.waitingFor && <div className="ad-hint">{task.waitingFor}</div>}</td>
-        <td data-label={t("admin.audit.who")}>{task.actor.kind === "system" ? t("admin.audit.system") : task.actor.name}</td>
+        <td data-label={t("admin.audit.who")}>{task.actor.kind === "system" ? t("admin.audit.system") : task.actor.kind === "person" ? <PersonChip id={task.actor.id} name={task.actor.name}/> : task.actor.name}</td>
         <td data-label={t("admin.tasks.asked")}>{when(task.createdAt)}</td>
         <td data-label={t("admin.tasks.attempts")}>{t("admin.tasks.attemptsOf", { attempts: task.attempts, most: task.maxAttempts })}</td>
         <td className="ad-row-actions">

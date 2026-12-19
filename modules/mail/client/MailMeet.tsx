@@ -1,8 +1,8 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { displayDateFormatter } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
@@ -165,11 +165,11 @@ function MeetingDetails({ meeting, zone }: { meeting: Scheduled; zone: string })
       </section>
       <aside>
         <h2>{t("mail.meet.organizer")}</h2>
-        <div className="ml-meeting-person"><Avatar user={host} size={36}/><strong>{host.name}</strong></div>
+        <div className="ml-meeting-person"><PersonChip id={host.id} name={host.name} picture={host.picture} size={36}/></div>
         {guests.length > 0 && <>
           <h2>{t("mail.meet.invited", { count: guests.length })}</h2>
           {guests.map(person => <div key={person.id} className="ml-meeting-person">
-            <Avatar user={person} size={32}/><span>{person.name}</span>
+            <PersonChip id={person.id} name={person.name} picture={person.picture} size={32}/>
           </div>)}
         </>}
       </aside>

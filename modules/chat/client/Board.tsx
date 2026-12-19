@@ -45,7 +45,7 @@ export function MemberPanel({ conversation, onAdd, addReason, onManage, onClose 
     {error && <p role="alert" className="ch-error">{error}</p>}
     <ul>{members?.map(member => <li className="ch-person" key={member.id}>
       <PersonName fitViewport defer id={member.id} entry={member} fallbackCard={personCardOf(member)} className="ch-person-card">
-        <Avatar person={member} size={32}/>
+        <Avatar plain person={member} size={32}/>
         <span className="ch-side-info">
           <strong>{member.name}{member.external && <External/>}</strong>
           <small>{member.email}</small>

@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { imageEmojiUrl, type ChatPerson } from "@open-workspace/chat-contracts";
 import { blocks, textColors, type Inline, type Mention } from "@open-workspace/chat-contracts/text";
 import type { ReactNode } from "react";
@@ -23,7 +24,7 @@ function inline(nodes: Inline[], people: Map<string, ChatPerson>, me: string, ke
       case "mention": {
         const user = node.ref.kind === "person" ? node.ref.id : undefined;
         const person = user ? people.get(user) : undefined;
-        return <span key={id} className={`ch-mention ${user === me ? "me" : ""}`} data-user={user}>@{person?.name ?? node.text.replace(/^@/, "")}</span>;
+        return <span key={id} className={`ch-mention ${user === me ? "me" : ""}`} data-user={user}>{user && <PersonChip id={user} name={person?.name} picture={person?.picture} size={16} avatarOnly defer/>}@{person?.name ?? node.text.replace(/^@/, "")}</span>;
       }
       case "everyone": return <span key={id} className="ch-mention all">{node.text}</span>;
     }

@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { activityCalendar } from "@open-workspace/client-core/model";
 import { UndoSend, pendingSends, type PendingSend } from "./UndoSend";
@@ -374,7 +375,7 @@ function Row({ message, mailbox, href, view, locale, labels, accountBadge, chang
     <label className="ml-select-hit"><input type="checkbox" aria-label={t("mail.files.select", { subject })} disabled={!actions.length} checked={selected} onChange={onSelect}/></label>
     <MessageStar message={message} change={changeStar}/>
     <a className="ml-message-link" href={href} onClick={onOpen ? (event) => { event.preventDefault(); onOpen(); } : undefined}>
-      <span className="ml-row-who">{view === "drafts" && <span className="ml-draft-mark">{t("mail.web.draftMark")} </span>}{who}</span>
+      <span className="ml-row-who">{view === "drafts" && <span className="ml-draft-mark">{t("mail.web.draftMark")} </span>}{view === "sent" || view === "drafts" ? who : <PersonChip name={who} size={20} embedded/>}</span>
       <span className="ml-row-what">{accountBadge && <span className="ml-account-pill">{accountBadge}</span>}{named.map((name) => <span key={name} className="ml-chip">{name}</span>)}<span className="ml-row-subject">{subject}</span>
         {message.preview && <span className="ml-row-preview"> – {message.preview}</span>}</span>
       {message.hasAttachment && !files && <Paperclip className="ml-row-clip" size={16} aria-label={t("mail.web.withAttachment")}/>}
@@ -565,7 +566,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
       onReplyWithText={onReplyWithText} onDraftSaved={onDraftSaved}/>}
     {thread.messages.map((message) => <section key={message.id} className="ml-message" aria-label={t("mail.web.messageFrom", { from: message.from })}>
       <header>
-        <span className="ml-avatar large" aria-hidden="true">{initial(message.from)}</span>
+        <PersonChip name={message.from} size={40} avatarOnly/>
         <div className="ml-message-who">
           <strong>{message.from}</strong>
           <span className="ml-muted">{t("mail.web.toWhom", { to: [...message.to, ...message.cc].join(", ") || t("mail.web.noRecipients") })}</span>

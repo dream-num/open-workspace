@@ -1,8 +1,8 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useState } from "react";
 import { chatRoute, type ConversationView } from "@open-workspace/chat-contracts";
 import { useSession } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
-import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { chatApi } from "./api";
 import { nameOf } from "./conversation-name";
 import { ConversationAvatar } from "./GroupAvatar";
@@ -45,7 +45,7 @@ export default function RecentConversations() {
     const title = nameOf(chat, me, t);
     const peer = chat.kind === "direct" && chat.people.find(person => person.id !== me);
     return <a key={chat.id} href={"#" + chatRoute({ conversation: chat.id })} title={title}>
-      {peer ? <Avatar user={peer} size={24}/> : <ConversationAvatar conversation={chat} size={24}/>}
+      {peer ? <PersonChip id={peer.id} name={peer.name} picture={peer.picture} size={24} avatarOnly defer embedded/> : <ConversationAvatar conversation={chat} size={24}/>}
       <span>{title}</span>{chat.unread > 0 && <strong>{chat.unread}</strong>}
     </a>;
   };

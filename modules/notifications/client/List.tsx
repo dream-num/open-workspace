@@ -1,6 +1,6 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { Fragment, useEffect, useRef, useState, type MouseEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
-import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appFor, appName, StaticIdentity, type AppIdentity } from "@open-workspace/client-core/apps";
 import { attentionText, openAttentionDetail } from "@open-workspace/client-core/attention";
@@ -183,7 +183,7 @@ function Rows({ status, kind, limit, variant, identity }: ListProps & { identity
                   size={40}
                   owner={entry.personalAgent.owner ?? sessionOwner}
                 />
-              ) : entry.actor ? <Avatar user={entry.actor} size={40} className="nt-initial"/> : <ProductIcon kind={entry.app} size={40}/>}
+              ) : entry.actor ? <PersonChip id={entry.actor.id} name={entry.actor.name} picture={entry.actor.picture} size={40} avatarOnly defer embedded/> : <ProductIcon kind={entry.app} size={40}/>}
             </span>
             <span className="nt-text">
               <span className="nt-title-row">

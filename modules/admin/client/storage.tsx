@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -380,7 +381,7 @@ export default function Storage() {
                 {users.map((user) => (
                   <tr key={user.userId}>
                     <td className="ad-record-title">
-                      <div>{user.name}</div>
+                      <div><PersonChip id={user.userId} name={user.name} size={22}/></div>
                       {user.email && <div className="stg-muted">{user.email}</div>}
                     </td>
                     <td data-label={t("admin.storage.app.drive")}>{formatStorageBytes(user.byApp.drive)}</td>
@@ -476,7 +477,7 @@ export default function Storage() {
                 {overview.cleanup.largestFiles.map((item) => (
                   <tr key={item.id}>
                     <td className="ad-record-title">{item.name}</td>
-                    <td data-label={t("admin.storage.col.owner")}>{item.ownerName ?? item.ownerId ?? "—"}</td>
+                    <td data-label={t("admin.storage.col.owner")}>{item.ownerId ? <PersonChip id={item.ownerId} name={item.ownerName} size={22}/> : "—"}</td>
                     <td data-label={t("admin.storage.col.size")}><strong>{formatStorageBytes(item.bytes)}</strong></td>
                     <td className="stg-muted">{item.recommendation}</td>
                   </tr>

@@ -58,7 +58,7 @@ interface Occurrence {
 interface Run { id: string; name?: string; at: number }
 interface Room {
   id: string; name: string; lastActivityAt: number; unread: number; mentions: number; threadUnread: number; markedUnread?: boolean;
-  last?: { sender: { name?: string } }; people: { id?: string; name?: string; state?: string }[];
+  last?: { sender: { id?: string; name?: string } }; people: { id?: string; name?: string; state?: string }[];
 }
 interface Mailbox { state?: string; kind: string; address: string; rights: { read: boolean; sendAs?: boolean } }
 interface Message { id: string; subject: string; receivedAt: number; from: string; to: string[]; unread: boolean }
@@ -282,7 +282,7 @@ export function readers(window: WorkWindow, me: string | undefined, locale: stri
       const history: Activity[] = rooms.map(room => ({
         kind: "chat", action: "conversation", resource: "chat.conversation/" + room.id,
         title: room.name || room.people.filter(p => p.state !== "erased" && (!me || p.id !== me)).map(p => p.name).filter(Boolean).join(", ") || t("workbench.untitled"),
-        href: "#" + conversationRoute(room.id), at: room.lastActivityAt, person: room.last?.sender?.name,
+        href: "#" + conversationRoute(room.id), at: room.lastActivityAt, person: room.last?.sender?.name, personId: room.last?.sender?.id,
         unread: room.unread > 0 || room.threadUnread > 0 || !!room.markedUnread || room.mentions > 0, mentions: room.mentions,
       }));
       return {

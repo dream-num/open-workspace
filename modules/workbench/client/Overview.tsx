@@ -1,9 +1,9 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { describe } from "@open-workspace/client-core/apps";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats, displayNumber } from "@open-workspace/client-core/localization";
 import { displayDate, formatWhen } from "@open-workspace/client-core/model";
-import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { Modal, ProductIcon } from "@open-workspace/client-core/shell";
 import { CalendarDays, Check, ChevronRight, ClipboardList, FileText, FolderKanban, Mail, MessagesSquare, X } from "@open-workspace/client-core/ui/icons";
 import { activityByDay, categories, linkedWork, monthlyBuckets, workDates, type Activity, type Category, type WorkWindow } from "./activity";
@@ -271,7 +271,7 @@ export function ActivityFeed({ summary, enabled, data, selected, choose, project
       const subtitle = [t(`workbench.action.${entry.action}`), entry.person].filter(Boolean).join(" · ");
       return <a key={entry.action + entry.href + entry.at} className={"wb-row wb-activity-item wb-tone-" + entry.kind} href={entry.href}>
         {entry.fileKind ? <ProductIcon kind={entry.fileKind} size={30}/> : entry.person
-          ? <Avatar user={{ name: entry.person }} size={32}/> : <span className="wb-mark"><Icon size={18}/></span>}
+          ? <PersonChip id={entry.personId} name={entry.person} size={32} avatarOnly embedded/> : <span className="wb-mark"><Icon size={18}/></span>}
         <span className="wb-copy"><bdi>{entry.unread && <i className="wb-dot"/>}{entry.title}</bdi><small>{subtitle}</small></span>
         {linked && <span className="wb-context"><FolderKanban size={14}/><bdi>{linked.project.title}</bdi></span>}
         <small>{formatWhen(entry.at, locale)}</small>
@@ -310,7 +310,7 @@ export function Communications({ summary, data, channels }: {
     {messages.slice(0, 5).map(item => {
       const sender = item.person || t(`workbench.action.${item.action}`);
       return <a key={item.action + item.href} href={item.href} className={"wb-row wb-tone-" + item.kind}>
-        <Avatar user={{ name: sender }} size={32}/>
+        <PersonChip id={item.personId} name={sender} size={32} avatarOnly embedded/>
         <span className="wb-copy"><bdi>{item.kind === "mail" ? sender : item.title}</bdi>
           <small>{item.kind === "mail" ? item.title : sender}</small></span>
         <small className="wb-stamp">{formatWhen(item.at, locale)}

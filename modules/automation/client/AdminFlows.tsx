@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
@@ -32,7 +33,7 @@ export default function AdminFlows() {
         <thead><tr><th>{t("flows.mine.name")}</th><th>{t("flows.admin.owner")}</th><th>{t("flows.admin.status")}</th><th>{t("flows.admin.builtFrom")}</th><th>{t("flows.admin.lastRuns")}</th><th>{t("flows.admin.actions")}</th></tr></thead>
         <tbody>{flows.value.map((flow) => <tr key={flow.id}>
           <td>{flow.name}<span className="fl-field-hint">{t("flows.admin.steps", { count: String(flow.steps) })}</span></td>
-          <td>{flow.owner.name}{flow.enabledBy && flow.enabledBy.id !== flow.owner.id && <span className="fl-field-hint">{t("flows.run.as", { name: flow.enabledBy.name })}</span>}</td>
+          <td><PersonChip id={flow.owner.id} name={flow.owner.name} size={22}/>{flow.enabledBy && flow.enabledBy.id !== flow.owner.id && <span className="fl-field-hint">{t("flows.run.as", { name: flow.enabledBy.name })}</span>}</td>
           <td>{flow.enabled ? <span className="fl-badge done">{t("flows.editor.on")}</span> : flow.paused ? <span className="fl-badge failed" title={flow.paused.reason}>{t("flows.admin.paused")}</span> : <span className="fl-badge">{t("flows.editor.off")}</span>}
             {flow.paused && <span className="fl-field-hint">{flow.paused.reason}</span>}</td>
           <td>{[flow.starter, ...flow.functions].filter(Boolean).join(", ")}</td>

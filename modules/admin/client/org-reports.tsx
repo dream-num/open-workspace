@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -319,7 +320,7 @@ export default function OrganizationReports() {
                 {activity.rows.map((row) => (
                   <tr key={row.actorId}>
                     <td className="ad-record-title">
-                      <div>{row.actorName}</div>
+                      <div><PersonChip id={row.actorId} name={row.actorName} size={22}/></div>
                       <code className="ad-code">{row.actorId}</code>
                     </td>
                     <td className="ad-record-status"><span className="rp-chip">{row.role}</span></td>

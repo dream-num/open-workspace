@@ -3,6 +3,7 @@
  * and outside agents, their review, audience and places (AGP-081 to AGP-083). The Agent access management
  * comparison is in docs/ui/admin.md. Agent claims are rendered as text, and no picture is loaded from their address.
  */
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import type { ConnectorConnectionView, ConnectorOperation, ConnectorView, OrganizationUsers } from "@open-workspace/automation-contracts/connectors";
@@ -274,7 +275,7 @@ function ConnectorList({ returning }: { returning: string | null }) {
         <thead><tr><th>{t("flows.mine.name")}</th><th>{t("flows.admin.owner")}</th><th>{t("flows.connections.operations")}</th><th>{t("flows.admin.status")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th></tr></thead>
         <tbody>{added.map((connector) => <tr key={connector.id} className={connector.enabled ? undefined : "fl-conn-off"}>
           <td className="ad-record-title"><strong>{connector.name}</strong><span className="fl-conn-sub">{connector.address}</span></td>
-          <td data-label={t("flows.admin.owner")}>{connector.addedBy?.name}</td>
+          <td data-label={t("flows.admin.owner")}>{connector.addedBy && <PersonChip id={connector.addedBy.id} name={connector.addedBy.name} size={22}/>}</td>
           <td data-label={t("flows.connections.operations")}>{connector.operations.filter((operation) => operation.state === "allowed").map((operation) => <code key={operation.name} className="ad-code fl-conn-operation">{operation.name}</code>)}</td>
           <td data-label={t("flows.admin.status")}>{connector.enabled ? t("flows.connections.working") : t("flows.editor.off")}</td>
           <td className="fl-conn-actions"><button type="button" className="ad-button fl-conn-icon-button" aria-label={t(connector.enabled ? "flows.connectors.turnOffNamed" : "flows.connectors.turnOnNamed", { name: connector.name })}
@@ -541,7 +542,7 @@ function ConnectorForm({ connector, preset, onClose, onDone, onAuthorize }: { co
       <label className="fl-conn-check"><input type="checkbox" checked={everyone} onChange={(event) => setEveryone(event.target.checked)}/>{t("flows.connections.everyoneChoice")}</label>
       {!everyone && <div className="cn-choices">
         {groups.map((group) => <label key={`g:${group.id}`} className="fl-conn-check"><input type="checkbox" checked={chosenGroups.includes(group.id)} onChange={() => setChosenGroups(toggle(chosenGroups, group.id))}/>{t("flows.connections.groupNamed", { name: group.name })}</label>)}
-        {members.map((member) => <label key={`u:${member.userId}`} className="fl-conn-check"><input type="checkbox" checked={chosenPeople.includes(member.userId)} onChange={() => setChosenPeople(toggle(chosenPeople, member.userId))}/>{member.name}</label>)}
+        {members.map((member) => <div key={`u:${member.userId}`} className="fl-conn-check"><input aria-label={member.name} type="checkbox" checked={chosenPeople.includes(member.userId)} onChange={() => setChosenPeople(toggle(chosenPeople, member.userId))}/><PersonChip id={member.userId} name={member.name} size={22}/></div>)}
       </div>}
     </fieldset>
     {connector && <fieldset className="fl-conn-group">
@@ -610,7 +611,7 @@ function ConnectionsDialog({ connector, onClose }: { connector: ConnectorView; o
     {listed.error ? <p role="alert">{errorText(listed.error)}</p> : !listed.value ? <p role="status">{t("flows.loading")}</p> : !listed.value.length ? <p>{t("flows.connectors.nobodyConnected")}</p>
       : <table className="ad-table fl-conn-table ad-records" aria-label={t("flows.connectors.peopleTitle", { name: connector.name })}>
         <tbody>{listed.value.map((connection) => <tr key={connection.id}>
-          <td className="ad-record-title">{connection.kind === "personal" ? connection.person?.name : organizationName(connection)}<span className="fl-conn-sub">{connection.kind === "personal" ? t("flows.connectors.personal") : t("flows.connectors.organization")}{connection.account ? ` · ${connection.account}` : ""}</span></td>
+          <td className="ad-record-title">{connection.kind === "personal" ? connection.person && <PersonChip id={connection.person.id} name={connection.person.name} size={22}/> : organizationName(connection)}<span className="fl-conn-sub">{connection.kind === "personal" ? t("flows.connectors.personal") : t("flows.connectors.organization")}{connection.account ? ` · ${connection.account}` : ""}</span></td>
           <td data-label={t("flows.connectors.state")}>{t(`flows.connectors.state.${connection.state}`)}
             {connection.reason && <span className="fl-conn-sub">{connection.reason}</span>}
             {connection.users && <span className="fl-conn-sub">{connection.users.everyone ? t("flows.connections.everyone")

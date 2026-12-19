@@ -2,7 +2,7 @@ import { useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
 import { Pencil } from "@open-workspace/client-core/ui/icons";
@@ -27,7 +27,7 @@ export function TranscriptPassage({ transcript, revision, segment, writable, ref
   if (editing && writable) return <div>
     <label>{t("meet.transcript.words")}<textarea value={text} disabled={pending} onChange={event => setText(event.target.value)}/></label>
     <PeoplePicker kinds={["person"]} label={t("meet.transcript.chooseSpeaker")} disabled={pending} onPick={person => setSpeaker(person.id)}/>
-    {speaker && <><PersonName id={speaker}/> <Button disabled={pending} onClick={() => setSpeaker(undefined)}>{t("meet.transcript.clearSpeaker")}</Button></>}
+    {speaker && <><PersonChip id={speaker}/> <Button disabled={pending} onClick={() => setSpeaker(undefined)}>{t("meet.transcript.clearSpeaker")}</Button></>}
     {error && <p role="alert">{error}</p>}
     <Button variant="tonal" disabled={pending || (wordsChanged ? !text.trim() : !speakerChanged)} onClick={() => void save()}>{t("meet.minutes.save")}</Button>
     <Button disabled={pending} onClick={() => edit(false)}>{t("meet.minutes.cancel")}</Button>
@@ -44,7 +44,7 @@ export function TranscriptPassage({ transcript, revision, segment, writable, ref
       </details> : <p>{t("meet.transcript.recognitionSource", { model: segment.evidence.model })}</p>}
     </div>}
     {segment.speaker.label && <p>{t("meet.transcript.estimatedVoice", { voice: segment.speaker.label })}</p>}
-    {segment.speaker.confirmedUserId && <p>{t("meet.transcript.confirmedSpeaker")} <PersonName id={segment.speaker.confirmedUserId}/></p>}
+    {segment.speaker.confirmedUserId && <p>{t("meet.transcript.confirmedSpeaker")} <PersonChip id={segment.speaker.confirmedUserId}/></p>}
     {writable && <Button icon={Pencil} onClick={() => { setText(segment.text); setSpeaker(segment.speaker.confirmedUserId); setError(undefined); edit(true); }}>{t("meet.transcript.correct")}</Button>}
   </>;
 }

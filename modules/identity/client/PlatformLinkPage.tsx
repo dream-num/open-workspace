@@ -1,9 +1,9 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useState } from "react";
 import { routes, type User } from "@open-workspace/core/api";
 import type { PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import type { GrantDuration } from "@open-workspace/core/grant";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
-import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ConsentItems, ConsentPrimaryAction } from "@open-workspace/client-core/ConsentItems";
 import { WorkspaceMark } from "@open-workspace/client-core/shell";
@@ -65,7 +65,7 @@ function Confirmation({ route }: { route: string }) {
     <header><WorkspaceMark size={20}/>{t("workspace.signIn")}</header>
     <div><h1>{t("identity.platformLink.title")}</h1>
       {ready && <>
-        <p className="sign-in-person" aria-label={t("workspace.consentAccount", { account: preview.account.email ?? preview.account.name })}><Avatar user={preview.account} size={24}/><UserText>{preview.account.name}</UserText></p>
+        <p className="sign-in-person" aria-label={t("workspace.consentAccount", { account: preview.account.email ?? preview.account.name })}><PersonChip name={preview.account.name} email={preview.account.email} size={24}/></p>
         <p><UserText>{preview.account.email ?? preview.account.id}</UserText></p>
         <p>{t("identity.platformLink.organization", { organization: embedded(preview.organization.name) })}</p>
         <div className="consent-organization"><strong>{t("identity.platformLink.speaker")}</strong>

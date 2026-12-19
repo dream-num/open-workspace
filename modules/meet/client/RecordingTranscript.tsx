@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText, ShareDialog } from "@open-workspace/client-core/shell";
 import { Button } from "@open-workspace/client-core/ui/Button";
@@ -135,7 +135,7 @@ export function RecordingTranscript({ recording, clocks, media, play, compact }:
         : t(`meet.transcript.state.${result.state}`)}</p>
       {result.state === "ready" && result.originalRevision !== undefined && result.latestRevision !== undefined && <>
         <p>{result.revision === result.originalRevision ? t("meet.transcript.original") : t("meet.transcript.version", { revision: result.revision })}
-          {result.edited && <> · {t("meet.transcript.editedBy")} <PersonName id={result.edited.by}/></>}</p>
+          {result.edited && <> · {t("meet.transcript.editedBy")} <PersonChip id={result.edited.by}/></>}</p>
         {result.revision < result.latestRevision && <p role="status">{t("meet.transcript.older")}</p>}
         {result.revision > result.originalRevision && <Button disabled={pending} onClick={() => setRevision(result.revision - 1)}>{t("meet.transcript.previous")}</Button>}
         {result.revision < result.latestRevision && <Button disabled={pending} onClick={() => setRevision(result.revision + 1 === result.latestRevision ? undefined : result.revision + 1)}>{t("meet.transcript.next")}</Button>}

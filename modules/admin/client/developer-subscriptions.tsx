@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useCallback, useEffect, useState } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -57,7 +58,7 @@ function SubscriptionList({ root }: { root: string }) {
         <tbody>{rows.map((subscription) => <tr key={subscription.id}>
           <td className="ad-record-title"><a href={`${root}/${subscription.id}`}>{subscription.description || subscription.address}</a>
             {subscription.description && <p className="ad-hint">{subscription.address}</p>}</td>
-          <td data-label={t("admin.developer.owner")}>{subscription.owner.user.name}{subscription.owner.app && <p className="ad-hint">{subscription.owner.app.name}</p>}</td>
+          <td data-label={t("admin.developer.owner")}><PersonChip id={subscription.owner.user.id} name={subscription.owner.user.name} size={22}/>{subscription.owner.app && <p className="ad-hint">{subscription.owner.app.name}</p>}</td>
           <td data-label={t("admin.developer.eventTypes")}><code className="ad-code">{subscription.types.join(", ")}</code></td>
           <td className="ad-record-status"><SubscriptionState subscription={subscription}/></td>
         </tr>)}</tbody>

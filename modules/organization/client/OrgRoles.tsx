@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useMemo, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
@@ -173,7 +174,7 @@ export default function OrgRoles({ roleAssignments }: AdminPageProps) {
             <tbody>{holders.answer.holders.map((holder) => <tr key={holder.id}>
               <td><strong>{holder.roleName ?? holder.roleId}</strong></td>
               <td>
-                <strong>{holder.userName ?? holder.userId}</strong>
+                <strong><PersonChip id={holder.userId} name={holder.userName} size={22}/></strong>
                 {holder.userEmail && <span className="og-reading">{holder.userEmail}</span>}
               </td>
               <td>

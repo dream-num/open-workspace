@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -134,7 +135,7 @@ export default function Notices() {
           <td className="ad-record-title">{notice.title}{notice.urgency === "high" && <p className="ad-hint">{t("admin.notices.urgent")}</p>}</td>
           <td data-label={t("admin.notices.to")}>{audience(notice)}</td>
           <td data-label={t("admin.notices.where")}>{notice.channels.map((channel) => t(`admin.notices.channel.${channel}`)).join(", ")}</td>
-          <td data-label={t("admin.notices.by")}>{notice.author.name}</td>
+          <td data-label={t("admin.notices.by")}><PersonChip id={notice.author.id} name={notice.author.name} size={22}/></td>
           <td data-label={t("admin.notices.when")}>{when(notice.createdAt)}</td>
           <td className="ad-record-status">
             <span className={`ad-status${notice.state === "sent" ? "" : notice.state === "failed" ? " refused" : " task-running"}`}>

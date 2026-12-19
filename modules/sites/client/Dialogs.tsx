@@ -1,3 +1,4 @@
+import { inspectPerson, PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { attribute } from "./html";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Role, Subject } from "@open-workspace/core/access";
@@ -8,7 +9,6 @@ import {
 import { interfaceLanguages } from "@open-workspace/core/localization";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { useSession } from "@open-workspace/client-core/account";
-import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
@@ -55,20 +55,22 @@ function AddPeople({ placeholder, except, disabled, roles, onAdd }: {
   const t = useT();
   const directory = useDirectory();
   const [query, setQuery] = useState("");
+  const list = useId();
   const [picked, setPicked] = useState<Person[]>([]);
   const [role, setRole] = useState<Role>(roles[0].value);
   const suggestions = directory.find(query, new Set([...except, ...picked.map(keyOf)]));
   return <div className="ss-add-people">
     <div className="ss-field">
-      {picked.map((entry) => <span key={keyOf(entry)} className="ss-chip-person">{entry.name}
+      {picked.map((entry) => <span key={keyOf(entry)} className="ss-chip-person">
+        {entry.kind === "user" ? <PersonChip id={entry.id} name={entry.name} picture={entry.picture} size={22}/> : entry.name}
         <button type="button" aria-label={t("sites.share.removeName", { name: entry.name })} onClick={() => setPicked(picked.filter((other) => other !== entry))}><X size={16}/></button></span>)}
-      <input value={query} disabled={disabled} placeholder={placeholder} aria-label={placeholder} role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list"
+      <input value={query} disabled={disabled} placeholder={placeholder} aria-label={placeholder} role="combobox" aria-controls={suggestions.length ? list : undefined} aria-activedescendant={suggestions.length ? list + "-0" : undefined} aria-expanded={suggestions.length > 0} aria-autocomplete="list"
         onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Enter" && suggestions[0]) { event.preventDefault(); setPicked([...picked, suggestions[0]]); setQuery(""); } }}/>
+        onKeyDown={(event) => { if (!inspectPerson(event) && event.key === "Enter" && suggestions[0]) { event.preventDefault(); setPicked([...picked, suggestions[0]]); setQuery(""); } }}/>
     </div>
-    {suggestions.length > 0 && <ul className="ss-suggestions" role="listbox">
-      {suggestions.map((entry) => <li key={keyOf(entry)} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); setPicked([...picked, entry]); setQuery(""); }}>
-        {entry.kind === "user" ? <Avatar user={entry} className="ss-avatar" size={32}/> : <span className="ss-avatar" aria-hidden><Users size={18}/></span>}
+    {suggestions.length > 0 && <ul id={list} className="ss-suggestions" role="listbox">
+      {suggestions.map((entry, index) => <li id={list + "-" + index} key={keyOf(entry)} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); setPicked([...picked, entry]); setQuery(""); }}>
+        {entry.kind === "user" ? <PersonChip id={entry.id} name={entry.name} picture={entry.picture} size={32} avatarOnly defer/> : <span className="ss-avatar" aria-hidden><Users size={18}/></span>}
         <span className="ss-who"><strong>{entry.name}</strong>{entry.email && <small>{entry.email}</small>}</span>
       </li>)}
     </ul>}
@@ -124,7 +126,7 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
   const person = (subject: Subject, fixed: string | undefined, roleSelect?: { role: Role; choices: Role[]; onChange: (role: Role | "remove") => void }) => {
     const name = directory.name(subject);
     const member = subject.kind === "user" ? directory.members.find(entry => entry.userId === subject.id) : undefined;
-    return <li key={keyOf(subject)}>{member ? <Avatar user={{ ...member, id: member.state === "active" ? member.userId : undefined }} className="ss-avatar" size={32}/>
+    return <li key={keyOf(subject)}>{member ? <PersonChip id={member.userId} name={name} picture={member.picture} size={32} avatarOnly defer/>
       : <span className="ss-avatar" aria-hidden>{subject.kind === "group" ? <Users size={18}/> : initial(name)}</span>}
       <span className="ss-who"><strong>{name}{subject.kind === "user" && subject.id === me ? ` ${t("sites.share.you")}` : ""}</strong>{directory.email(subject) && <small>{directory.email(subject)}</small>}</span>
       {roleSelect ? <SelectControl className="ss-role" value={roleSelect.role} disabled={busy} aria-label={t("sites.share.roleOf", { name })} onChange={(event) => roleSelect.onChange(event.target.value as Role | "remove")}>

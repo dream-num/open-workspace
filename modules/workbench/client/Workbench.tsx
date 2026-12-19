@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import { isSuiteEnabled, sessionScope, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
@@ -14,7 +15,6 @@ import { uploadIcon } from "@open-workspace/client-core/uploads";
 import { ArrowUp, CalendarDays, ChevronRight, ClipboardList, Clock3, FileText, FolderKanban, Plus, RefreshCw, Users, Video, Workflow } from "@open-workspace/client-core/ui/icons";
 import { EVENT_STORAGE_DAYS, type EventStorageDays } from "@open-workspace/core/event";
 import { addDays, calendarDays } from "@open-workspace/intl/time";
-import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { categories, earliestDate, workWindow, type Category, type Period, type Recorded, type WorkWindow } from "./activity";
 import { ActivityFeed, Communications, Metrics, ProjectWork, TimeSummary, useOverview } from "./Overview";
 import { PeriodControl } from "./Periods";
@@ -394,7 +394,7 @@ function Agenda({ row, first }: { row: Row; first: boolean }) {
     </a>
     <div>
       {row.guests?.length ? <span className="wb-guests">
-        {row.guests.slice(0, 3).map(guest => <Avatar key={guest.id} user={{ ...guest, name: guest.name! }} size={24}/>)}
+        {row.guests.slice(0, 3).map(guest => <PersonChip key={guest.id} id={guest.id} name={guest.name} size={24} avatarOnly/>)}
         <small>{t("workbench.guests", { count: row.guests.length })}</small>
       </span> : <small>{row.detail}</small>}
       {row.meeting ? <a href={row.meeting} target="_blank" rel="noopener noreferrer">

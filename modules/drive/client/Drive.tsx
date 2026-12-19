@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import type { FileSentRecord } from "@open-workspace/core/file-sending";
 import {
   Archive, ArrowDown, ArrowUp, Bell, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Cloud, CloudUpload, Copy, Download,
@@ -10,7 +11,6 @@ import {
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Overview, useSearchSources } from "./SearchSources";
-import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { CatalogThumbnail, coverMargins } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
@@ -966,7 +966,7 @@ export function Drive({ app, route, files }: AppPageProps) {
           ? <span className="dr-card-glyph"><FileMark file={file} size={40}/></span>
           : uploadGlyph(file)}</CatalogThumbnail>}
     </div>
-    {home && <div id={`dr-foot-${file.id}`} className="dr-card-foot"><Avatar user={me} size={24}/><span>{reason(file)}</span></div>}
+    {home && <div id={`dr-foot-${file.id}`} className="dr-card-foot"><PersonChip id={me.id} name={me.name} picture={me.picture} size={24} avatarOnly defer embedded/><span>{reason(file)}</span></div>}
   </div>;
   const columns = driveList ? ["drive.column.name", "drive.teamDrives.members"] : home ? ["drive.column.name", "drive.column.reason", "drive.column.owner", "drive.column.location"]
     // Search results say where each file is, as the reference product's do: a file found is a file to go to.
@@ -977,7 +977,7 @@ export function Drive({ app, route, files }: AppPageProps) {
     <td><span className="dr-row-name">{driveList ? <SharedDrivePicture file={file}/> : <FileMark file={file}/>}<FileName file={file}/>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
     {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td>
-      <td><span className="dr-row-place"><Avatar user={isMine(file) ? me : { id: file.owner?.id, name: owner(file) }} size={24}/><span><UserText>{owner(file)}</UserText></span></span></td>
+      <td><span className="dr-row-place"><PersonChip id={isMine(file) ? me.id : file.owner?.id} name={owner(file)} size={24}/></span></td>
       <td><span className="dr-row-place">{place(file)}</span></td></>
       : searching ? <><td>{formatWhen(file.modifiedAt, locale)}</td><td>{owner(file)}</td>
         <td><span className="dr-row-place">{place(file)}</span></td></>

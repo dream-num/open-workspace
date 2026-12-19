@@ -27,6 +27,7 @@ export interface Activity {
   calendar?: string;
   fileKind?: string;
   person?: string;
+  personId?: string;
   unread?: boolean;
   mentions?: number;
 }

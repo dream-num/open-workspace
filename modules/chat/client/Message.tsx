@@ -14,9 +14,8 @@ import { firstFace, type AgentFace, type AgentOwnerBadge, type FaceState } from 
 import type { DirectoryCard } from "@open-workspace/core/people";
 import { Avatar as PersonAvatar } from "@open-workspace/client-core/PersonAvatar";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
-import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
@@ -53,12 +52,19 @@ export function agentPortrait(agent: ConversationAgent) {
   return { face: agent.face, personalAgent: true, owner };
 }
 
-export function Avatar({ person, size = 32, state }: {
+export function Avatar({ person, size = 32, state, plain, embedded = true }: {
+  plain?: boolean;
+  embedded?: boolean;
   person: ChatPerson & { kind?: string; face?: AgentFace; owner?: AgentOwnerBadge; personalAgent?: boolean; organizationAgent?: boolean; of?: string };
   size?: number;
   state?: FaceState;
 }) {
   const isAgentKind = person.kind === "app" || person.kind === "agent" || person.kind === "organizationAgent";
+  if (!plain && !isAgentKind) {
+    return <PersonName id={person.id} entry={person} label={person.name} fallbackCard={personCardOf(person)} defer embedded={embedded}>
+      <Avatar plain person={person} size={size} state={state}/>
+    </PersonName>;
+  }
   if (isAgentKind && (person.face || person.personalAgent || person.organizationAgent || person.owner)) {
     const resolvedOwner: AgentOwnerBadge | undefined = person.owner
       ?? (person.organizationAgent || person.kind === "organizationAgent"
@@ -440,7 +446,7 @@ function TodoReminderCardView({ card }: { card: TodoReminderCard }) {
   return <div className={`ch-todo-reminder ${state}`} role="group" aria-label={t("chat.todoReminder.card")} data-todo={card.todo} data-state={state}>
     <div className="ch-todo-reminder-info">
       <strong>{card.title}</strong>
-      <small>{card.owner.name ?? card.owner.id}{card.due ? ` · ${card.due}` : ""}</small>
+      <small><PersonChip id={card.owner.id} name={card.owner.name} size={20}/>{card.due ? ` · ${card.due}` : ""}</small>
     </div>
     {state === "done"
       ? <span className="ch-chip ch-todo-done" role="status"><Check size={14} aria-hidden/>{t("chat.tasks.done")}</span>
@@ -473,7 +479,7 @@ function ApprovalCardView({ card, conversationId, messageId }: { card: ChatAppro
   return <div className={`ch-todo-reminder ${live.status}`} role="group" aria-label={t("chat.approvalCard.card")} data-approval-card={live.requestId} data-state={live.status}>
     <div className="ch-todo-reminder-info">
       <strong>{live.title}</strong>
-      <small>{live.requesterName} · {live.summary}</small>
+      <small><PersonChip name={live.requesterName} size={20}/> · {live.summary}</small>
     </div>
     {live.canDecide
       ? <span style={{ display: "inline-flex", gap: 8 }}>
@@ -608,7 +614,7 @@ export type DisplayMessage = ChatMessage & { delivery?: "sending" | { retry(): v
 interface MessageProps {
   message: DisplayMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   compact?: boolean; highlighted?: boolean; meetReady: boolean; takeBack?: TakeBackPolicy; canReedit?: boolean; onReedit?: (message: ChatMessage) => void;
-  stanceTarget?: DecisionStanceProposalTarget; children?: ReactNode;
+  children?: ReactNode;
 }
 
 /** Live per-message countdown badge shown on messages inside an ephemeral conversation (CHAT-158, CHAT-159). */
@@ -709,7 +715,7 @@ function positionMoreMenu(menu: HTMLDivElement, trigger: HTMLButtonElement, clos
   };
 }
 
-function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, takeBack, canReedit, onReedit, stanceTarget, children, locale }: MessageProps & { locale: string }) {
+function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, takeBack, canReedit, onReedit, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
   const inHome = useHomePane();
   // A3's action and A5's automatic translation show their result the same way: in place of the text, with the
@@ -1070,7 +1076,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       setSheetOpen(true);
     }}>
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : clickableSender
-      ? <PersonName id={message.sender.id} entry={{ name: senderDisplayName }} fallbackCard={senderCard}><Avatar person={message.sender}/></PersonName>
+      ? <PersonName id={message.sender.id} entry={{ name: senderDisplayName }} fallbackCard={senderCard}><Avatar plain person={message.sender}/></PersonName>
       : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
@@ -1119,7 +1125,6 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
             title={names(reaction.people)} aria-label={t("chat.reaction", { emoji: reaction.emoji, count: reaction.count })}
             onClick={() => actions.react(message, reaction.emoji, !reaction.mine)}><EmojiGlyph value={reaction.emoji}/> <span>{reaction.count}</span></button>)}
         </div>}
-        {stanceTarget && <DecisionStanceSlot target={stanceTarget}/>}
       </>}
       {children}
     </div>

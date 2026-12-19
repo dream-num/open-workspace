@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ArrowUp, Building, ChevronDown, ChevronRight, Users as UsersIcon } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
@@ -166,7 +165,7 @@ export default function OrgChart({ route }: AdminPageProps) {
                   <li key={manager.userId} className="og-orgchart-chain-item">
                     <button type="button" className="og-orgchart-chain-btn" onClick={() => selectPerson(manager.userId)}>
                       <ArrowUp size={14}/>
-                      <Avatar user={{ id: manager.userId, name: manager.name, picture: manager.picture }} size={28}/>
+                      <PersonChip id={manager.userId} name={manager.name} picture={manager.picture} size={28} avatarOnly defer embedded/>
                       <span className="og-orgchart-chain-text">
                         <strong>{manager.name}</strong>
                         {manager.title && <small>{manager.title}</small>}
@@ -243,7 +242,7 @@ function OrgFocusCard({ person }: { person: OrgChartPerson }) {
   const t = useT();
   return <article className="og-orgchart-focus" aria-label={person.name}>
     <div className="og-orgchart-focus-head">
-      <Avatar user={{ id: person.userId, name: person.name, picture: person.picture }} size={56}/>
+      <PersonChip id={person.userId} name={person.name} picture={person.picture} size={56} avatarOnly defer/>
       <div className="og-orgchart-focus-info">
         <div className="og-orgchart-focus-name">
           <PersonName id={person.userId} entry={{ name: person.name }}/>
@@ -282,7 +281,7 @@ function OrgPersonTile({ person, onFocus, compact = false }: { person: OrgChartP
   const t = useT();
   return <div className={`og-orgchart-tile${compact ? " compact" : ""}`}>
     <div className="og-orgchart-tile-head">
-      <Avatar user={{ id: person.userId, name: person.name, picture: person.picture }} size={36}/>
+      <PersonChip id={person.userId} name={person.name} picture={person.picture} size={36} avatarOnly defer/>
       <div className="og-orgchart-tile-body">
         <div className="og-orgchart-tile-name">
           <PersonName id={person.userId} entry={{ name: person.name }}/>

@@ -72,7 +72,9 @@ function CommentAuthor({ user, part, context }: IUserInfoProps) {
     void readCard(id).then((card) => { if (shown) setPicture(card?.picture); });
     return () => { shown = false; };
   }, [id, part]);
-  if (part === "avatar") return <Avatar user={{ id, name: user.name ?? "", picture: picture ?? user.avatar }} size={32}/>;
+  if (part === "avatar") return <PersonName id={id ?? ""} entry={{ name: user.name ?? "", picture: picture ?? user.avatar }} label={user.name} defer>
+    <Avatar user={{ id, name: user.name ?? "", picture: picture ?? user.avatar }} size={32}/>
+  </PersonName>;
   const written = context.unitId && context.subUnitId && context.commentId
     ? model.getComment(context.unitId, context.subUnitId, context.commentId)?.dT : undefined;
   return <>

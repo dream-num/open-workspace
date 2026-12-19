@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { holdsPrivilege, useAdminGrants } from "@open-workspace/client-core/admin";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -57,7 +58,7 @@ function ConversationMembers({ entry }: { entry: Listed }) {
       {error && <p role="alert" className="ad-error">{error}</p>}
       {busy ? <p role="status">{t("chat.admin.loadingMembers")}</p> : <>
         <ul className="ch-admin-members">{members.map((member) => <li key={member.id}>
-          {member.name}{member.role === "manager" ? ` (${t("chat.manager")})` : ""}{member.external ? ` · ${t("chat.external")}` : ""}
+          <PersonChip id={member.id} name={member.name} size={22}/>{member.role === "manager" ? ` (${t("chat.manager")})` : ""}{member.external ? ` · ${t("chat.external")}` : ""}
           {entry.kind === "space" && member.role !== "manager" && !member.external && <button type="button" className="ad-button" onClick={() => update(callCapability("chat.admin.manager.add", { conversation: entry.id, user: member.id }))}>{t("chat.makeManager")}</button>}
           {entry.kind !== "direct" && entry.kind !== "self" && <button type="button" className="ad-button" onClick={() => update(callCapability("chat.admin.member.remove", { conversation: entry.id, user: member.id }))}>{t("chat.removeFromSpace")}</button>}
         </li>)}</ul>

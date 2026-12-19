@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useMemo, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
@@ -269,7 +270,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
             </tr></thead>
             <tbody>{roleGrants.map((entry) => <tr key={entry.id}>
               <td>
-                <strong>{entry.principalName ?? entry.principalId}</strong>
+                {entry.principalKind === "user" ? <PersonChip id={entry.principalId} name={entry.principalName}/> : <strong>{entry.principalName ?? entry.principalId}</strong>}
                 {entry.principalEmail && <span className="og-reading">{entry.principalEmail}</span>}
                 <span className="og-dept-badge">{t(`organization.groups.kind.${entry.principalKind}`)}</span>
               </td>
@@ -328,7 +329,7 @@ function RoleDirectory({ route, delegatedScopes, roleAssignments }: AdminPagePro
             </tr></thead>
             <tbody>{scopes.answer.scopes.map((scope) => <tr key={scope.id}>
               <td>
-                <strong>{scope.principalName ?? scope.principalId}</strong>
+                {scope.principalKind === "user" ? <PersonChip id={scope.principalId} name={scope.principalName}/> : <strong>{scope.principalName ?? scope.principalId}</strong>}
                 {scope.principalEmail && <span className="og-reading">{scope.principalEmail}</span>}
                 <span className="og-dept-badge">{t(`organization.groups.kind.${scope.principalKind}`)}</span>
               </td>

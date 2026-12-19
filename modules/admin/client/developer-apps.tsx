@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
@@ -50,7 +51,7 @@ function AppGrants({ client, workspace, refresh }: { client: Client; workspace: 
       <table className="ad-table" aria-label={t("admin.developer.grantsFor", { app: client.name })}>
         <thead><tr><th>{t("admin.developer.grantee")}</th><th>{t("admin.developer.scopes")}</th><th>{t("admin.developer.grantedAt")}</th><th>{t("admin.developer.lastUsed")}</th><th>{t("admin.developer.access")}</th></tr></thead>
         <tbody>{rows.map(grant => <tr key={grant.id}>
-          <td>{grant.user.name}</td><td>{grant.scopes.join(", ")}</td><td>{when(grant.grantedAt)}</td><td>{grant.usedAt === undefined ? "—" : when(grant.usedAt)}</td>
+          <td><PersonChip id={grant.user.id} name={grant.user.name} size={22}/></td><td>{grant.scopes.join(", ")}</td><td>{when(grant.grantedAt)}</td><td>{grant.usedAt === undefined ? "—" : when(grant.usedAt)}</td>
           <td><button type="button" className="ad-button" disabled={busy} onClick={() => { setFailure(undefined); setConfirm(grant); }}>{t("admin.developer.revoke")}</button></td>
         </tr>)}</tbody>
       </table>

@@ -94,6 +94,14 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await identity.getByRole("combobox", { name: "Shape" }).selectOption("ghost");
   // The swatches are Open Bot Avatar's eleven colors, each read by its name.
   await expect(identity.getByRole("radiogroup", { name: "Color" }).getByRole("radio")).toHaveCount(11);
+  const customColors = identity.locator(".cp-color-dot");
+  await expect(customColors).toHaveCount(2);
+  for (const dot of await customColors.all()) {
+    await expect(dot).toHaveCSS("width", "14px");
+    await expect(dot).toHaveCSS("height", "14px");
+  }
+  await identity.getByLabel("Other color", { exact: true }).fill("#117744");
+  await expect(customColors.first()).toHaveCSS("background-color", "rgb(17, 119, 68)");
   const preview = identity.getByRole("img").first();
   await expect(preview).toHaveAttribute("data-shape", "ghost");
   // A draw at random gives a face of the set, and a reset gives the first face back.

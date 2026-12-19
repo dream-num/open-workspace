@@ -825,8 +825,12 @@
 .cal-attachments .cal-fields { overflow-wrap: anywhere; }
 .cal-notes { cursor: pointer; font: inherit; border-radius: var(--ow-radius-pill); color: var(--ow-color-on-surface); background: transparent; border: 1px dashed var(--ow-color-outline); padding: 2px 10px; }
 .cal-notes:hover { background: var(--ow-color-state-hover); }
-.cal-fields input.cal-event-color[type=color] { width: 56px; padding: 5px 14px; cursor: pointer; }
-.cal-event-color::-webkit-color-swatch { border: 0; border-radius: 50%; }
+/* Native color inputs pad their swatches differently. Keep the picker over a fixed, round preview. */
+.cal-event-color { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; width: 56px; height: var(--ow-control-height-36); border-radius: var(--ow-radius-4); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
+.cal-event-color:hover { background: var(--ow-color-state-hover-variant); }
+.cal-event-color:focus-within { box-shadow: inset 0 0 0 2px var(--ow-color-primary); }
+.cal-event-color .cal-swatch-mini { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent); }
+.cal-event-color input[type="color"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .cal-availability.cs-preview { max-width: none; }
 .cal-availability header { flex-wrap: wrap; height: auto; min-height: 56px; }
 .cal-availability header strong { font-family: var(--ow-font-family-display); }

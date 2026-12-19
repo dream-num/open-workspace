@@ -182,6 +182,8 @@ A Google-originated meeting contributes availability. Google displays the event 
 
 ### Calendar controls and expanded editing
 
+Event color uses the same 56 × 36 px control in the project editor, docked draft and expanded Calendar form. An 18 × 18 px circular preview and a 16 px chevron sit 4 px apart. The native color picker covers the whole control, with a visible focus ring. Its internal padding cannot change the preview's proportions.
+
 In the Google skin, the external-calendar account, token and provider fields measured 56 px high. The shared checkbox measured 18 × 18 px in the form and the sidebar. The previous external-calendar checkbox measured 22 × 16 px because a text-input padding rule also applied to checkboxes. The whole label toggles the checkbox and Space toggles it with keyboard focus.
 
 The grid composer shows a date and time summary followed by time zone and recurrence. Activating the summary opens the editable fields. The guest picker carries people into the full editor, including the organization's default conferencing choice.

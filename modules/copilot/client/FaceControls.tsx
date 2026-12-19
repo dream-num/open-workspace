@@ -20,6 +20,16 @@ export function FaceShuffleButton({ onShuffle, disabled }: { onShuffle(): void; 
   </button>;
 }
 
+function CustomColor({ label, value, disabled, onChange }: {
+  label: string; value: string; disabled?: boolean; onChange(value: string): void;
+}) {
+  return <label className="cp-color-trigger" data-disabled={disabled || undefined}>
+    <span className="cp-color-dot" style={{ background: value }} aria-hidden/>
+    <span>{label}</span>
+    <input type="color" disabled={disabled} aria-label={label} value={value} onChange={event => onChange(event.target.value)}/>
+  </label>;
+}
+
 export function FaceControls({ face, first, onChange, disabled, showShuffle = true, compact = false }: {
   face: AgentFace;
   first: AgentFace;
@@ -43,14 +53,12 @@ export function FaceControls({ face, first, onChange, disabled, showShuffle = tr
       <div className="cp-swatches" role="radiogroup" aria-label={t("copilot.agent.color")}>
         {agentColors.map(({ value: color, name }) => <button key={color} type="button" role="radio" className="cp-swatch" style={{ background: color }} aria-checked={face.color.toLowerCase() === color.toLowerCase()}
           aria-label={t(`copilot.color.${name}`)} title={t(`copilot.color.${name}`)} onClick={() => onChange({ ...face, color })}/>)}
-        <label className="cp-other-color">{t("copilot.agent.otherColor")}
-          <input type="color" value={bodyColorValue} onChange={(event) => onChange({ ...face, color: event.target.value })}/></label>
+        <CustomColor label={t("copilot.agent.otherColor")} value={bodyColorValue} disabled={disabled} onChange={color => onChange({ ...face, color })}/>
       </div>
       <div className="cp-swatches" role="radiogroup" aria-label={t("copilot.agent.eyes")}>
         {agentEyes.map((color) => <button key={color} type="button" role="radio" className="cp-swatch" style={{ background: color }} aria-checked={face.eyes.toLowerCase() === color.toLowerCase()}
           aria-label={t(color === agentEyes[0] ? "copilot.agent.eyesDark" : "copilot.agent.eyesLight")} onClick={() => onChange({ ...face, eyes: color })}/>)}
-        <label className="cp-other-color">{t("copilot.agent.otherEyes")}
-          <input type="color" value={eyesColorValue} onChange={(event) => onChange({ ...face, eyes: event.target.value })}/></label>
+        <CustomColor label={t("copilot.agent.otherEyes")} value={eyesColorValue} disabled={disabled} onChange={eyes => onChange({ ...face, eyes })}/>
       </div>
       <div className="cp-face-actions">
         <button type="button" className="secondary" onClick={() => onChange(randomFace())}>{t("copilot.agent.random")}</button>
@@ -115,17 +123,7 @@ export function FaceControls({ face, first, onChange, disabled, showShuffle = tr
               title={t(`copilot.color.${name}`)}
               onClick={() => onChange({ ...face, color })}
             />)}
-            <label className="cp-color-trigger" data-disabled={disabled || undefined}>
-              <span className="cp-color-dot" style={{ background: bodyColorValue }} aria-hidden="true"/>
-              <span>{t("copilot.agent.otherColor")}</span>
-              <input
-                type="color"
-                disabled={disabled}
-                aria-label={t("copilot.agent.otherColor")}
-                value={bodyColorValue}
-                onChange={(event) => onChange({ ...face, color: event.target.value })}
-              />
-            </label>
+            <CustomColor label={t("copilot.agent.otherColor")} value={bodyColorValue} disabled={disabled} onChange={color => onChange({ ...face, color })}/>
           </div>
         </div>
 
@@ -144,17 +142,7 @@ export function FaceControls({ face, first, onChange, disabled, showShuffle = tr
               title={t(color === agentEyes[0] ? "copilot.agent.eyesDark" : "copilot.agent.eyesLight")}
               onClick={() => onChange({ ...face, eyes: color })}
             />)}
-            <label className="cp-color-trigger" data-disabled={disabled || undefined}>
-              <span className="cp-color-dot" style={{ background: eyesColorValue }} aria-hidden="true"/>
-              <span>{t("copilot.agent.otherEyes")}</span>
-              <input
-                type="color"
-                disabled={disabled}
-                aria-label={t("copilot.agent.otherEyes")}
-                value={eyesColorValue}
-                onChange={(event) => onChange({ ...face, eyes: event.target.value })}
-              />
-            </label>
+            <CustomColor label={t("copilot.agent.otherEyes")} value={eyesColorValue} disabled={disabled} onChange={eyes => onChange({ ...face, eyes })}/>
           </div>
         </div>
 

@@ -194,7 +194,15 @@ test("dock, undock and More options keep one draft and save the expanded event s
   await form.locator(".cs-column").click({ position: { x: 20, y: 12 * 48 } });
   await form.getByLabel("Show as").selectOption("free");
   await form.getByLabel("Visibility", { exact: true }).selectOption("private");
-  await form.getByLabel("Select event color").fill("#0b8043");
+  const color = form.getByLabel("Select event color");
+  const swatch = form.locator(".cal-event-color .cal-swatch-mini");
+  await expect(swatch).toHaveCSS("width", "18px");
+  await expect(swatch).toHaveCSS("height", "18px");
+  await expect(swatch).toHaveCSS("border-radius", "50%");
+  await color.focus();
+  await expect(form.locator(".cal-event-color")).not.toHaveCSS("box-shadow", "none");
+  await color.fill("#0b8043");
+  await expect(swatch).toHaveCSS("background-color", "rgb(11, 128, 67)");
   await form.getByRole("button", { name: "Undock sidebar" }).click();
   await expect(title).toHaveValue("Project review");
   await expect(form.locator("summary")).toContainText("12:00");
@@ -205,6 +213,7 @@ test("dock, undock and More options keep one draft and save the expanded event s
   await expect(form).toHaveCSS("height", "900px");
   await expect(form.getByLabel("Add location")).toHaveValue("Studio");
   await expect(form.getByLabel("Start time")).toHaveValue("12:00");
+  await expect(swatch).toHaveCSS("background-color", "rgb(11, 128, 67)");
   await form.getByRole("tab", { name: "Find a time" }).click();
   await expect(form.locator(".cal-selected-time")).toBeVisible();
   await form.getByRole("tab", { name: "Event details" }).click();

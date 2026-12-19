@@ -7,7 +7,7 @@ import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useT } from "@open-workspace/client-core/i18n";
 import { createFile } from "@open-workspace/client-core/storage";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
-import { Bell, CalendarDays, Lock, Paperclip, X } from "@open-workspace/client-core/ui/icons";
+import { Bell, CalendarDays, ChevronDown, Lock, Paperclip, X } from "@open-workspace/client-core/ui/icons";
 import { eventCapabilities, type CalendarView, type EventView, type Visibility } from "./api";
 
 export function useEventServices(open: boolean) {
@@ -56,14 +56,19 @@ export function EventSettings({ calendars, calendar, changeCalendar, locked, def
 }) {
   const t = useT();
   const selected = calendars.find(entry => entry.id === calendar);
+  const color = options.color ?? selected?.color;
   return <>
     <div className="cal-row"><CalendarDays size={20} aria-hidden/>
       <div className="cal-fields">
         <SelectControl aria-label={t("calendar.calendar")} value={calendar} onChange={e => changeCalendar(e.target.value)} disabled={locked}>
           {calendars.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </SelectControl>
-        <input type="color" className="cal-event-color" aria-label={t("calendar.eventColor")} title={t("calendar.eventColor")}
-          value={options.color ?? selected?.color} onChange={e => change({ ...options, color: e.target.value })}/>
+        <label className="cal-event-color" title={t("calendar.eventColor")}>
+          <span className="cal-swatch-mini" style={{ backgroundColor: color }} aria-hidden/>
+          <ChevronDown size={16} aria-hidden/>
+          <input type="color" aria-label={t("calendar.eventColor")} value={color}
+            onChange={e => change({ ...options, color: e.target.value })}/>
+        </label>
         {options.color && <button type="button" className="cal-round small" aria-label={t("calendar.useCalendarColor")} title={t("calendar.useCalendarColor")}
           onClick={() => change({ ...options, color: undefined })}><X size={16}/></button>}
       </div>

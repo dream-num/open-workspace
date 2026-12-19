@@ -3,6 +3,8 @@
 export default {
   "notifications.fileShared": "{actor} shared a file or folder with you",
   "notifications.commentReply": "{actor} replied to your comment",
+  "notifications.commentAdded": "{actor} added a comment to a file you follow",
+  "notifications.documentEdited": "{actor} edited a file you follow",
   "notifications.delegateNeedsAccess": "Choose a colleague who has permission to handle this item.",
   "notifications.unavailable": "Notification details are unavailable.",
   "notifications.someone": "Someone",

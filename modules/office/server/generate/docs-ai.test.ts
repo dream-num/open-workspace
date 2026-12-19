@@ -35,6 +35,17 @@ test("compact passages share a bounded first read and still recover a missed edi
   assert.equal(result.correctedText, text.replace("shiping", "shipping"));
 });
 
+test("a run crossing chunk boundaries is folded once while its distinct tail remains reviewable", async () => {
+  const text = "A shiping fee. " + "\u9500\u552e\u548c\u9879\u76ee\u8fdb\u5ea6\u3002".repeat(1300) + "Latest ordr.";
+  const reads: string[] = [];
+  const result = await proofreadDocument(text, async sample => {
+    reads.push(sample);
+    return { suggestions: [{ original: "shiping", replacement: "shipping" }, { original: "ordr", replacement: "order" }] };
+  });
+  assert.equal(reads[0], "A shiping fee. \u9500\u552e\u548c\u9879\u76ee\u8fdb\u5ea6\u3002Latest ordr.");
+  assert.equal(result.correctedText, text.replace("shiping", "shipping").replace("ordr", "order"));
+});
+
 test("shared snippets in a packed response require a separate contextual check", async () => {
   const text = "She reads Polish well. " + "A complete sentence. ".repeat(800) + "We should Polish the car.";
   const result = await proofreadDocument(text, async part => ({

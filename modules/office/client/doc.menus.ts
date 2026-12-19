@@ -1,8 +1,11 @@
+import { createElement } from "react";
 import { session as readAccountSession } from "@open-workspace/client-core/account";
 import {
   hasDecisionEvidencePicker,
   openDecisionEvidencePicker,
 } from "@open-workspace/client-core/decision-evidence-menu";
+import { can } from "@open-workspace/client-core/model";
+import { sharingHere } from "@open-workspace/client-core/storage";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { contentRevision } from "@open-workspace/core/files";
 import { translateEntry } from "./translation-entry";
@@ -16,7 +19,7 @@ import {
 import { NamedStyleType, PresetListType, SectionType } from "@univerjs/core";
 import {
   AlignCenterCommand, AlignJustifyCommand, AlignLeftCommand, AlignRightCommand, BulletListCommand, CheckListCommand,
-  CreateDocTableCommand, DeleteLeftCommand, DocCopyCommand, DocCreateTableOperation, DocCutCommand,
+  CreateDocTableCommand, DeleteLeftCommand, DocCopyCommand, DocCutCommand,
   DocPasteCommand, DocSelectAllCommand, DocTableDeleteColumnsCommand, DocTableDeleteRowsCommand,
   DocTableDeleteTableCommand, DocTableInsertColumnLeftCommand, DocTableInsertColumnRightCommand,
   DocTableInsertRowAboveCommand, DocTableInsertRowBellowCommand, HorizontalLineCommand,
@@ -27,14 +30,16 @@ import {
   SetInlineFormatUnderlineCommand, SetParagraphNamedStyleCommand,
 } from "@univerjs/docs-ui";
 import { DocumentEditArea } from "@univerjs/engine-render";
-import { translate } from "@open-workspace/client-core/i18n";
 import type { MenuEntry, MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { DocSession } from "./doc";
 import type { EditorContext } from "./session";
-import { shapes } from "./shapes";
+import { ShapeGallery } from "./ShapeGallery";
+import { TableGridPicker } from "./TableGridPicker";
+import { createWordCountDialog } from "./WordCountDialog";
 import {
-  commandEntry, driveImageEntry, exportEntry, noExport, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
+  accessibilityEntry, commandEntry, driveImageEntry, exportEntry, noExport, notificationSettingsEntry, commandRun,
+  fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, unavailable,
   undoRedo, watermarkMenu, zoomTool, type CommandRef,
 } from "./shared";
 
@@ -84,7 +89,7 @@ const alignIcons = {
   justify: AlignJustify,
 } as const;
 const sameSpacing = (current: number | undefined, target: number) => current !== undefined && Math.abs(current - target) < 0.02;
-// Content controls of the SDK, the counterpart of Google's dropdown and date chips.
+// Content controls of the SDK, disabled until the SDK provides full inline editing support.
 const controls = [
   { kind: "text", label: "Plain text" }, { kind: "richText", label: "Rich text" }, { kind: "checkbox", label: "Checkbox" },
   { kind: "dropDownList", label: "Dropdown" }, { kind: "date", label: "Date" }, { kind: "picture", label: "Picture" },
@@ -103,7 +108,6 @@ const commands = {
   shape: "doc.command.menu-insert-shape",
   chart: "doc.operation.open-doc-chart-insert-dialog",
   equation: "docs-latex.operation.open-formula-popup",
-  formula: "docs-formula.operation.open-editor",
   sectionBreak: "docs.operation.insert-section-break",
   columnBreak: "docs.operation.insert-column-break",
   headerFooter: "doc.command.open-header-footer-panel",
@@ -111,13 +115,16 @@ const commands = {
   pasteSpecial: "doc.command.paste-special",
   paragraphSetting: "doc-paragraph-setting.command",
   tableOfContents: "doc.operation.insert-table-of-contents",
+  tableOfContentsDialog: "doc.operation.open-table-of-contents-dialog",
+  referenceDialog: "docs.operation.open-reference-dialog",
+  bibliography: "docs.operation.insert-bibliography",
+  updateReference: "docs.operation.update-reference",
   footnote: "docs.operation.insert-footnote",
   endnote: "docs.operation.insert-endnote",
   callout: "docs-callout.command.insert",
   code: "docs-code.command.insert",
   quote: "docs-quote.command.insert",
   columns: "doc.command.menu-insert-column-group",
-  control: "doc.command.insert-sdt",
   comment: "docs.operation.start-add-comment",
   commentPanel: "docs.operation.toggle-comment-panel",
   paragraph: "sidebar.operation.doc-paragraph-setting-panel",
@@ -126,25 +133,14 @@ const commands = {
 } as const;
 
 const execute = (command: { id: string }, params?: object) => ({ session }: Context) => session.commands.execute(command.id, params);
-// Univer offers page features (notes, breaks, headers) only with pages, and column blocks only without them.
+// Univer offers page features (notes, breaks, headers, references) only with pages, and column blocks only without them.
 const needsPages = { blocked: ({ session }: Context) => session.pageless() && "pages" as const };
 const needsPageless = { blocked: ({ session }: Context) => !session.pageless() && "pageless" as const };
+const needsTable = { blocked: ({ session }: Context) => !session.inTable() && "selection" as const };
 
 /** The document as text: one line per paragraph, without the control characters that mark tables and embedded objects. */
 function plainText(session: DocSession) {
   return (session.document.getBody().dataStream ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f]/g, "").trimEnd() + "\n";
-}
-
-/** Counts like Google Docs: words are separated by white space, and each CJK character is a word. */
-function wordCount({ session, locale }: Context) {
-  // Control characters mark paragraphs, tables and embedded objects in the stream.
-  const text = (session.document.getBody().dataStream ?? "").replace(/[\u0000-\u001f]/g, " ");
-  const ideographs = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/g;
-  const words = (text.match(ideographs)?.length ?? 0) + text.replace(ideographs, " ").split(/\s+/).filter(Boolean).length;
-  const characters = Array.from(text.replace(/\s/g, "")).length;
-  return session.api.showMessage({
-    content: translate("office.wordCount", locale, { words, characters }),
-  });
 }
 
 /**
@@ -172,6 +168,7 @@ export function menus(session: DocSession): MenuGroup<Context>[] {
 function allMenus(session: DocSession): MenuGroup<Context>[] {
   const command = (id: string, label: string, target: CommandRef, extra?: Parameters<typeof commandEntry<DocSession>>[4]) =>
     commandEntry(session, id, label, target, extra);
+  const canPageNumbers = session.commands.has(commands.headerFooter) && session.commands.has(commands.headerFooterField);
 
   return [
     fileMenu<DocSession>({
@@ -215,29 +212,49 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       fullScreen<DocSession>(),
     ] },
     { id: "insert", label: "Insert", entries: [
-      command("insert.image", "Image", commands.image),
-      driveImageEntry<DocSession>((session, part) => session.document.insertImage({ source: part, imageSourceType: session.api.Enum.ImageSourceType.UUID })),
-      { id: "insert.table", label: "Table", children: [
-        ...[2, 3, 4, 5].map((size) =>
-          ({ ...command(`insert.table.${size}`, `${size} × ${size}`, CreateDocTableCommand, { params: { rowCount: size, colCount: size } }), literal: true })),
-        "separator",
-        command("insert.table.custom", "Custom table…", DocCreateTableOperation),
+      { id: "insert.image", label: "Image", children: [
+        command("insert.image.upload", "Upload from computer", commands.image),
+        driveImageEntry<DocSession>((current, part) => current.document.insertImage({ source: part, imageSourceType: current.api.Enum.ImageSourceType.UUID })),
       ] },
+      {
+        id: "insert.table", label: "Table", reason: "plugin",
+        panel: session.commands.has(CreateDocTableCommand.id)
+          ? ({ session: current }, close) => createElement(TableGridPicker, {
+            onClose: close,
+            onSelect: (rowCount, colCount) => void current.commands.execute(CreateDocTableCommand.id, { rowCount, colCount }),
+          })
+          : undefined,
+      },
       // Univer's block types stand in for Google's building blocks.
       { id: "insert.blocks", label: "Building blocks", children: [
         command("insert.blocks.callout", "Callout", commands.callout),
         command("insert.blocks.code", "Code block", commands.code),
         command("insert.blocks.quote", "Quote", commands.quote),
       ] },
-      { id: "insert.controls", label: "Content controls", children: controls.map(({ kind, label }) =>
-        command(`insert.controls.${kind}`, label, commands.control, { params: { kind } })) },
+      { id: "insert.controls", label: "Content controls", reason: "unsupported", children: controls.map(({ kind, label }) =>
+        unavailable<Context>(`insert.controls.${kind}`, label, "unsupported")) },
       command("insert.link", "Link", commands.link, { shortcut: "Mod+K" }),
-      // Google's drawing editor has no counterpart; the SDK's shapes cover the same need.
-      { id: "insert.drawing", label: "Drawing", children: shapes.map(({ type, label }) =>
-        command(`insert.drawing.${type}`, label, commands.shape, { params: { value: type } })) },
+      // Univer's categorized shape gallery covers Google Docs' drawing insertion.
+      {
+        id: "insert.drawing", label: "Drawing", reason: "plugin",
+        panel: session.commands.has(commands.shape)
+          ? ({ session: current }, close) => createElement(ShapeGallery, {
+            injector: current.injector,
+            onClose: close,
+            onSelect: (shape) => void current.commands.execute(commands.shape, {
+              value: shape.type,
+              enhanceParams: {
+                endArrow: shape.endArrow,
+                startArrow: shape.startArrow,
+                horizontal: shape.horizontal,
+                vertical: shape.vertical,
+              },
+            }),
+          })
+          : undefined,
+      },
       command("insert.chart", "Chart", commands.chart),
       command("insert.equation", "Equation", commands.equation),
-      command("insert.formula", "Formula", commands.formula),
       "separator",
       command("insert.line", "Horizontal line", HorizontalLineCommand),
       { id: "insert.break", label: "Break", children: [
@@ -248,16 +265,29 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       ] },
       unavailable("insert.bookmark", "Bookmark", "unsupported"),
       { id: "insert.page-elements", label: "Page elements", children: [
+        { id: "insert.page-elements.toc", label: "Table of contents", ...needsPages, children: [
+          command("insert.page-elements.toc.auto", "Automatic table of contents", commands.tableOfContents, { params: { mode: "automatic" }, ...needsPages }),
+          command("insert.page-elements.toc.custom", "Custom table of contents…", commands.tableOfContentsDialog, needsPages),
+        ] },
         command("insert.page-elements.header", "Header", commands.headerFooter, { params: { editArea: DocumentEditArea.HEADER }, ...needsPages }),
         command("insert.page-elements.footer", "Footer", commands.headerFooter, { params: { editArea: DocumentEditArea.FOOTER }, ...needsPages }),
-        {
-          id: "insert.page-elements.number", label: "Page number", reason: "plugin", ...needsPages,
-          run: session.commands.has(commands.headerFooterField) ? ({ session: current }) => current.insertPageNumber() : undefined,
-        },
+        command("insert.page-elements.caption", "Inline caption", commands.referenceDialog, { params: { kind: "caption" }, ...needsPages }),
+        command("insert.page-elements.cross-reference", "Cross-reference", commands.referenceDialog, { params: { kind: "crossReference" }, ...needsPages }),
+        command("insert.page-elements.table-of-captions", "Table of captions", commands.referenceDialog, { params: { kind: "figures" }, ...needsPages }),
+        { ...unavailable<Context>("insert.page-elements.watermark", "Watermark", "unsupported"), ...needsPages },
+        { id: "insert.page-elements.number", label: "Page numbers", reason: "plugin", ...needsPages, children: [
+          {
+            id: "insert.page-elements.number.header", label: "Top of page (header)", reason: "plugin", ...needsPages,
+            run: canPageNumbers ? ({ session: current }) => current.insertPageNumber(DocumentEditArea.HEADER) : undefined,
+          },
+          {
+            id: "insert.page-elements.number.footer", label: "Bottom of page (footer)", reason: "plugin", ...needsPages,
+            run: canPageNumbers ? ({ session: current }) => current.insertPageNumber(DocumentEditArea.FOOTER) : undefined,
+          },
+        ] },
+        command("insert.page-elements.footnote", "Footnote", commands.footnote, { shortcut: "Mod+Alt+F", ...needsPages }),
+        command("insert.page-elements.endnote", "Endnote", commands.endnote, needsPages),
       ] },
-      command("insert.toc", "Table of contents", commands.tableOfContents, { params: { mode: "automatic" }, ...needsPages }),
-      command("insert.footnote", "Footnote", commands.footnote, { shortcut: "Mod+Alt+F", ...needsPages }),
-      command("insert.endnote", "Endnote", commands.endnote, needsPages),
       "separator",
       command("insert.comment", "Comment", commands.comment, { shortcut: "Mod+Alt+M" }),
     ] },
@@ -367,13 +397,19 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       ] },
       "separator",
       command("format.headers", "Headers & footers", commands.headerFooter, { params: { editArea: DocumentEditArea.HEADER }, ...needsPages }),
-      {
-        id: "format.page-numbers", label: "Page numbers", reason: "plugin", ...needsPages,
-        run: session.commands.has(commands.headerFooterField) ? ({ session: current }) => current.insertPageNumber() : undefined,
-      },
+      { id: "format.page-numbers", label: "Page numbers", reason: "plugin", ...needsPages, children: [
+        {
+          id: "format.page-numbers.header", label: "Top of page (header)", reason: "plugin", ...needsPages,
+          run: canPageNumbers ? ({ session: current }) => current.insertPageNumber(DocumentEditArea.HEADER) : undefined,
+        },
+        {
+          id: "format.page-numbers.footer", label: "Bottom of page (footer)", reason: "plugin", ...needsPages,
+          run: canPageNumbers ? ({ session: current }) => current.insertPageNumber(DocumentEditArea.FOOTER) : undefined,
+        },
+      ] },
       command("format.orientation", "Page orientation", commands.pageSetup, needsPages),
       "separator",
-      { id: "format.table", label: "Table", children: [
+      { id: "format.table", label: "Table", ...needsTable, children: [
         command("format.table.row-above", "Insert row above", DocTableInsertRowAboveCommand),
         command("format.table.row-below", "Insert row below", DocTableInsertRowBellowCommand),
         command("format.table.column-left", "Insert column left", DocTableInsertColumnLeftCommand),
@@ -389,8 +425,25 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       command("format.clear", "Clear formatting", commands.clearFormatting, { shortcut: "Mod+\\" }),
     ] },
     { id: "tools", label: "Tools", entries: [
-      unavailable("tools.spelling", "Spelling and grammar", "unsupported"),
-      { id: "tools.word-count", label: "Word count", shortcut: "Mod+Shift+C", run: wordCount },
+      {
+        id: "tools.spelling", label: "Spelling and grammar", phone: true,
+        blocked: ({ file, server }) => !server || !sharingHere() ? "offline" : !can(file, "canEdit") && "access",
+        run: ({ session: current }) => current.proofread.open(),
+      },
+      {
+        id: "tools.word-count", label: "Word count", shortcut: "Mod+Shift+C",
+        run: ({ app, session: current }) => app.openDialog(createWordCountDialog(current.wordCount)),
+      },
+      { id: "tools.citations", label: "Citations", ...needsPages, children: [
+        command("tools.citations.insert", "Insert citation…", commands.referenceDialog, { params: { kind: "citation" }, ...needsPages }),
+        command("tools.citations.sources", "Manage sources…", commands.referenceDialog, { params: { kind: "sources" }, ...needsPages }),
+        command("tools.citations.bibliography", "Insert bibliography", commands.bibliography, needsPages),
+        "separator",
+        command("tools.citations.mark-index", "Mark index entry…", commands.referenceDialog, { params: { kind: "markIndex" }, ...needsPages }),
+        command("tools.citations.index", "Insert index…", commands.referenceDialog, { params: { kind: "index" }, ...needsPages }),
+        "separator",
+        command("tools.citations.update", "Update references", commands.updateReference, needsPages),
+      ] },
       "separator",
       translateEntry("doc", "Translate document"),
       // A paragraph is protected from its own menu, an object from its toolbar (PP1).
@@ -420,15 +473,15 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
           );
         },
       }] : []),
-      unavailable("tools.notifications", "Notification settings", "server"),
-      unavailable("tools.accessibility", "Accessibility", "unsupported"),
+      notificationSettingsEntry<DocSession>(),
+      accessibilityEntry<DocSession>(),
     ] },
     helpMenu(session),
   ];
 }
 
 // The order and the entries follow the Google Docs toolbar: one Align button for the four alignments, and
-// Strikethrough in the Format menu only. Spelling and grammar check is not there: the SDK has none.
+// Strikethrough in the Format menu only. Spelling and grammar check is in Tools › Spelling and grammar.
 export function toolbar(session: DocSession): ToolEntry<Context>[] {
   const run = (target: CommandRef, params?: object) => commandRun(session, target, params);
   const canSpace = session.commands.has(commands.paragraphSetting);

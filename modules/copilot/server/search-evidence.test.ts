@@ -23,10 +23,30 @@ test("only plain multi-source lookups can return quotes and a plan cannot introd
 test("a missing response cannot be presented as an empty search and quoted records retain their wording", () => {
   assert.equal(sourceQuotes("mail.message.search", { error: "failed" }), undefined);
   assert.equal(sourceQuotes("drive.file.search", { files: [] }), "");
+  for (const status of [{ error: "failed" }, { injectionFlagged: true }, { requiresDetailReview: true }, { truncated: true }]) {
+    assert.equal(sourceQuotes("drive.file.search", { files: [{ name: "A" }], ...status }), undefined);
+    const files = Array.from({ length: 5 }, (_, i) => ({ name: "Item " + i }));
+    assert.equal(sourceQuotes("drive.file.search", { files: [...files, { name: "B", ...status }] }), undefined);
+  }
   assert.equal(sourceQuotes("drive.file.search", { files: [{ id: "unknown" }] }), undefined);
   assert.equal(sourceQuotes("mail.message.search", {
     messages: [{ subject: "Forecast", preview: "Report\n**delayed**", private: "internal" }],
   }), "    Forecast — Report **delayed**");
+});
+
+test("a single lookup code must match the connector and exact outbound selector", () => {
+  const ask = "What project code does Atlas report for South? Only the code.";
+  const row = { outsideOrg: true, operation: "project_lookup", data: "AT4d229a", connector: "Atlas", sentArguments: { region: "South" } };
+  const read = (change: object, description = "Read one project code.") =>
+    exactResult(ask, "automation.connection.read", { ...row, ...change }, undefined, undefined, description);
+  assert.equal(read({ operation: "postal_lookup", data: "ZIP98765" }, "Read one postal code."), undefined);
+  assert.equal(read({}, ""), undefined);
+  assert.equal(read({}), row.data);
+  for (const change of [
+    { connector: "Other" }, { failed: true }, { injectionFlagged: true }, { operation: "list" }, { data: "Error404" },
+    { operation: "postal_lookup", data: "ZIP98765" }, { data: "NotFound404" }, { data: "Unauthorized401" }, { data: "ERR40312" },
+    { sentArguments: { region: "North" } }, { sentArguments: { region: "South", page: 1 } }, { data: "AT4 AT5" },
+  ]) assert.equal(read(change), undefined);
 });
 
 test("literal search answers require a matching query, source and safe value", () => {

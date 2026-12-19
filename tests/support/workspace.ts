@@ -21,7 +21,7 @@ export async function openDriveDocument(target: Locator) {
 export const actions = (page: Page, name: string) => page.getByLabel(`Actions for ${name}`, { exact: true });
 export const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
 // The end-to-end tests run with the workspace server, which is where the files are then kept.
-export const SERVER = "http://127.0.0.1:3010";
+export const SERVER = `http://127.0.0.1:${process.env.PLAYWRIGHT_SERVER_PORT ?? 3010}`;
 export const saved = (page: Page, timeout?: number) => expect(page.locator(".save-status")).toContainText("Saved to Drive", { timeout });
 /** Removes leftover notifications and floating attention cards so prior specs in a shard cannot cover page controls. */
 export async function clearAttention(request: APIRequestContext, server = SERVER) {

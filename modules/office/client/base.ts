@@ -31,7 +31,7 @@ import { watchPermissionAlerts } from "./permission-alerts";
 import { createProUniver } from "./pro";
 import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
-import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
+import { accessibilityEntry, commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, notificationSettingsEntry, undoRedo, watermarkMenu } from "./shared";
 import { session as readAccountSession } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -340,6 +340,9 @@ export function menus(session: BaseSession): MenuGroup<Context>[] {
             );
           },
         }] : []),
+        ...((session.openForm || session.createForm || hasDecisionEvidencePicker()) ? ["separator" as const] : []),
+        notificationSettingsEntry<BaseSession>(),
+        accessibilityEntry<BaseSession>(),
       ],
     },
     helpMenu(session),

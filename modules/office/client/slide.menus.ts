@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import { translateEntry } from "./translation-entry";
 import {
   Baseline, Bold, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Square, TransitionSlide, Type,
@@ -10,9 +11,10 @@ import { PasteCommand } from "@univerjs/ui";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext } from "./session";
-import { shapes } from "./shapes";
+import { ShapeGallery } from "./ShapeGallery";
+import { TableGridPicker } from "./TableGridPicker";
 import {
-  commandEntry, driveImageEntry, exportEntry, noExport, commandRun, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, pickImage, sizeOptions, unavailable, undoRedo,
+  accessibilityEntry, commandEntry, driveImageEntry, exportEntry, noExport, notificationSettingsEntry, commandRun, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, pickImage, sizeOptions, unavailable, undoRedo,
   watermarkMenu, zoomMenu, zoomTool, type CommandRef,
 } from "./shared";
 import { SlidePageLayoutTypeEnum, type PageEdge, type SlideSession, type TextFormat } from "./slide";
@@ -127,14 +129,27 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       fullScreen<SlideSession>(),
     ] },
     { id: "insert", label: "Insert", entries: [
-      { id: "insert.image", label: "Image", run: insertImage },
-      driveImageEntry<SlideSession>((session, part) => session.addImage(part, true)),
+      { id: "insert.image", label: "Image", children: [
+        { id: "insert.image.upload", label: "Upload from computer", run: insertImage },
+        driveImageEntry<SlideSession>((current, part) => current.addImage(part, true)),
+      ] },
       { id: "insert.text", label: "Text box", run: ({ session }) => session.addText() },
-      { id: "insert.shape", label: "Shape", children: shapes.map(({ type, label }) => (
-        { id: `insert.shape.${type}`, label, run: ({ session }) => session.addShape(type) })) },
+      {
+        id: "insert.shape", label: "Shape",
+        panel: ({ session: current }, close) => createElement(ShapeGallery, {
+          injector: current.injector,
+          onClose: close,
+          onSelect: (shape) => void current.addShape(shape.type),
+        }),
+      },
       unavailable("insert.diagram", "Diagram", "planned"),
-      { id: "insert.table", label: "Table", children: [2, 3, 4, 5].map((size) => (
-        { id: `insert.table.${size}`, label: `${size} × ${size}`, literal: true, run: ({ session }: Context) => session.addTable(size, size) })) },
+      {
+        id: "insert.table", label: "Table",
+        panel: ({ session: current }, close) => createElement(TableGridPicker, {
+          onClose: close,
+          onSelect: (rows, cols) => void current.addTable(rows, cols),
+        }),
+      },
       command("insert.chart", "Chart", commands.chart),
       unavailable("insert.word-art", "Word art", "unsupported"),
       "separator",
@@ -234,11 +249,11 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
     ] },
     { id: "tools", label: "Tools", entries: [
       unavailable("tools.spelling", "Spelling", "unsupported"),
-      unavailable("tools.notifications", "Notification settings", "server"),
+      notificationSettingsEntry<SlideSession>(),
       translateEntry("slide", "Translate presentation"),
       // A slide and an object are protected from their own menus (PP1).
       command("tools.protect.slide", "Protect masters and layouts", commands.protection),
-      unavailable("tools.accessibility", "Accessibility", "unsupported"),
+      accessibilityEntry<SlideSession>(),
     ] },
     helpMenu(session),
   ];

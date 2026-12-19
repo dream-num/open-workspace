@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import { session as readAccountSession } from "@open-workspace/client-core/account";
 import {
   hasDecisionEvidencePicker,
@@ -25,9 +26,9 @@ import {
 import type { MenuAction, MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext } from "./session";
-import { shapes } from "./shapes";
+import { ShapeGallery } from "./ShapeGallery";
 import {
-  commandEntry, driveImageEntry, exportEntry, noExport, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
+  accessibilityEntry, commandEntry, driveImageEntry, exportEntry, noExport, notificationSettingsEntry, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
   undoRedo, watermarkMenu, zoomMenu, zoomTool, type CommandRef,
 } from "./shared";
 import type { SheetSession } from "./sheet";
@@ -289,9 +290,25 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
         return sheet.insertImages([image]);
       }),
     ] },
-    // Google's drawing editor has no counterpart; the SDK's shapes cover the same need.
-    { id: "insert.drawing", label: "Drawing", children: shapes.map(({ type, label }) =>
-      command(`insert.drawing.${type}`, label, commands.shape, { params: { value: type } })) },
+    // Univer's categorized shape gallery covers Google Sheets' drawing insertion.
+    {
+      id: "insert.drawing", label: "Drawing", reason: "plugin",
+      panel: session.commands.has(commands.shape)
+        ? ({ session: current }, close) => createElement(ShapeGallery, {
+          injector: current.injector,
+          onClose: close,
+          onSelect: (shape) => void current.commands.execute(commands.shape, {
+            value: shape.type,
+            enhanceParams: {
+              endArrow: shape.endArrow,
+              startArrow: shape.startArrow,
+              horizontal: shape.horizontal,
+              vertical: shape.vertical,
+            },
+          }),
+        })
+        : undefined,
+    },
     "separator",
     { id: "insert.function", label: "Function", children: [
       ...functions.map((name): Action => ({ id: `insert.function.${name}`, label: name, literal: true, run: insertFunction(name) })),
@@ -384,7 +401,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
 
   const tools: MenuGroup<Context> = { id: "tools", label: "Tools", entries: [
     unavailable("tools.spelling", "Spelling", "unsupported"),
-    unavailable("tools.notifications", "Notification settings", "server"),
+    notificationSettingsEntry<SheetSession>(),
     translateEntry("sheet", "Translate spreadsheet"),
     ...(hasDecisionEvidencePicker() ? [{
       id: "tools.use-as-evidence.cell",
@@ -418,7 +435,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
         );
       },
     }] : []),
-    unavailable("tools.accessibility", "Accessibility", "unsupported"),
+    accessibilityEntry<SheetSession>(),
   ] };
 
   const downloads: Action[] = [

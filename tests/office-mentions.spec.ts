@@ -368,7 +368,8 @@ test("Slides: @ in a table's cell mentions someone, and Undo takes it out of the
   await visit(ada, `#/file/${deck.id}`);
   await saved(ada, 120_000);
   const stage = await stageOf(ada);
-  await menu(ada, "Insert", "Table", "2 \u00d7 2");
+  await menu(ada, "Insert", "Table");
+  await ada.locator('.office-table-cell[data-row="2"][data-col="2"]').click();
   type Deck = { width: number; height: number; slides: { elements: { id: string; type: string; left: number; top: number }[] }[] };
   const read = () => call<Deck>(ada, "office.slide.read", { id: deck.id });
   await expect.poll(async () => (await read()).slides[0].elements.length, { timeout: 20_000 }).toBe(1);
@@ -402,7 +403,8 @@ for (const kind of ["doc", "sheet"] as const) test(`${kind === "doc" ? "Docs" : 
   await saved(ada, 120_000);
   const stage = await stageOf(ada);
   const shape = kind === "doc" ? { x: 475, y: 157 } : { x: 155, y: 130 };
-  await menu(ada, "Insert", "Drawing", "Rectangle");
+  await menu(ada, "Insert", "Drawing");
+  await ada.locator(".office-shape-gallery").getByRole("button", { name: "Rectangle", exact: true }).click();
   await ada.waitForTimeout(1000);
   async function pick() {
     await ada.mouse.dblclick(stage.x + shape.x, stage.y + shape.y);

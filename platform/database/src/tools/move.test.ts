@@ -1401,6 +1401,7 @@ async function seeded() {
     actor: { id: "u-ada", name: "Ada" }, urgency: "normal", at: now,
   });
   await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
+  await notifications.putResourceSubscription({ workspace: "default", user: "u-ada", resourceType: "drive.file", resourceId: "f1", comments: "all", edits: "all", updatedAt: now });
   await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
   await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
   // A mention of hers whose person is not told yet: it is still held, and still due, after the move (MN1).
@@ -1794,6 +1795,7 @@ function expectedTables() {
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 },
     { table: "notification_pending_mentions", rows: 1 },
+    { table: "notification_resource_subscriptions", rows: 1 },
     { table: "notifications_attention_items", rows: 1 }, { table: "notifications_attention_history", rows: 1 },
     { table: "notifications_attention_preferences", rows: 1 }, { table: "notifications_attention_metrics_events", rows: 1 },
     { table: "notifications_p0_cap_alerts", rows: 1 },
@@ -2380,6 +2382,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
   assert.deepEqual(await toldMoved.pendingMentions("default", "u-ada"), await toldBefore.pendingMentions("default", "u-ada"));
   assert.equal((await toldMoved.pendingMention("default", "pm1"))?.dueAt, now + 5_000);
+  assert.deepEqual(
+    await toldMoved.resourceSubscription("default", "u-ada", { type: "drive.file", id: "f1" }),
+    await toldBefore.resourceSubscription("default", "u-ada", { type: "drive.file", id: "f1" }),
+  );
   assert.deepEqual(await toldMoved.getAttentionItem("default", "n1"), await toldBefore.getAttentionItem("default", "n1"));
   assert.deepEqual(await toldMoved.listAttentionHistory("default", "n1"), await toldBefore.listAttentionHistory("default", "n1"));
   assert.deepEqual(await toldMoved.getAttentionPreferences("default", "u-ada"), await toldBefore.getAttentionPreferences("default", "u-ada"));

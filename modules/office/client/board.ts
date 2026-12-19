@@ -52,7 +52,7 @@ import { watchPermissionAlerts } from "./permission-alerts";
 import { createProUniver } from "./pro";
 import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
-import { commandEntry, commandRun, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo } from "./shared";
+import { accessibilityEntry, commandEntry, commandRun, exportEntry, fileMenu, fullScreen, helpMenu, notificationSettingsEntry, undoRedo } from "./shared";
 import { translate } from "@open-workspace/client-core/i18n";
 import { routes } from "@open-workspace/client-core/server";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
@@ -344,6 +344,10 @@ export function menus(session: BoardSession): MenuGroup<Context>[] {
       { id: "insert.chart", label: "Chart", reason: "plugin",
         run: session.commands.has(commands.chart) ? ({ session }) => session.insertChart() : undefined },
       command("insert.comment", "Comment", commands.comment, "Mod+Alt+M"),
+    ] },
+    { id: "tools", label: "Tools", entries: [
+      notificationSettingsEntry<BoardSession>(),
+      accessibilityEntry<BoardSession>(),
     ] },
     helpMenu(session),
   ];

@@ -184,8 +184,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "todos_item_list", "todos_item_get", "todos_item_create", "todos_item_update", "todos_item_schedule", "todos_item_unschedule",
     "todos_item_complete", "todos_item_reopen", "todos_item_confirm", "todos_item_dismiss", "todos_item_assign", "todos_item_delete", "todos_item_delegate", "todos_item_review",
     "todos_rules_settings", "todos_rules_configure", "todos_rules_suggest", "todos_rules_accept", "todos_rules_undo",
-    // Automatic translation in Chat: whether it serves the caller, and the caller's own choice (A5).
-    "translation_status_get", "translation_automatic_set",
+    // Automatic translation in Chat and glossary lookup for document translation (A5, AI-07).
+    "translation_status_get", "translation_automatic_set", "translation_glossary_list",
     // Where the organization's data lives and may go (G9, BP38); planning a move and registering regions are administration.
     "region_region_list", "region_assignment_get", "region_residency_check", "region_compliance_report", "region_department_list",
     "regionfixture_data_handle", "regionfixture_data_count", "regiontarget_transport_set", "regiontarget_organization_return", "regiontarget_transport_get",
@@ -268,6 +268,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",
     "notifications_notification_count", "notifications_notification_list", "notifications_notification_read", "notifications_notification_remove",
     "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
+    "notifications_subscription_get", "notifications_subscription_list", "notifications_subscription_set",
     // A person's own held mentions, listed and undone before the organization's delay ends (MN1).
     "notifications_mention_pending", "notifications_mention_undo",
     // Administrators' notices are refused to anyone else; how the organization's own mail leaves is administration (K3).

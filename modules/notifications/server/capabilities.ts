@@ -2,7 +2,7 @@ import { agentFaceSchema, agentOwnerBadgeSchema } from "@open-workspace/core/age
 import { attentionLevels, attentionStates } from "@open-workspace/core/attention";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { mentionHoldCapabilities, pendingMentionSchema } from "@open-workspace/core/mention";
-import { PUSH_PAYLOAD_VERSION, pushServices, type DeviceRegistration } from "@open-workspace/core/notification";
+import { PUSH_PAYLOAD_VERSION, commentNotificationLevels, editNotificationLevels, pushServices, type CommentNotificationLevel, type DeviceRegistration, type EditNotificationLevel } from "@open-workspace/core/notification";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { MentionHolds } from "./mentions.ts";
 import type { NotificationsService } from "./service.ts";
@@ -37,6 +37,12 @@ const preferences = answer({
   apps: { type: "array", items: answer({ app: { type: "string" }, inApp: { type: "boolean", description: "Shown in the list." }, push: { type: "boolean", description: "Sent to the person's phones." } }) },
   pushAllowed: { type: "boolean", description: "Whether the organization sends notifications to phones at all." },
 });
+const resourceSubscription = answer({
+  resource: answer({ type: { type: "string" }, id: { type: "string" } }),
+  comments: { type: "string", enum: [...commentNotificationLevels], description: "Comment notifications: all, yours (mentions and replies), or none." },
+  edits: { type: "string", enum: [...editNotificationLevels], description: "Content edit notifications: all (added or removed content) or none." },
+  updatedAt: { type: "integer" },
+}, ["resource", "comments", "edits"]);
 const device = answer({
   id: { type: "string" }, service: { type: "string", enum: [...pushServices] }, appId: { type: "string" }, name: { type: "string" }, voip: { type: "boolean", description: "Whether calls ring through CallKit on it." },
   client: answer({ id: { type: "string" }, name: { type: "string" } }), createdAt: { type: "integer" }, seenAt: { type: "integer" },
@@ -95,6 +101,29 @@ const definitions = {
     description: "Changes what one app may tell the caller: in their list (inApp), on their phones (push). An app turned off for the list reaches no phone either. Answers every app's choice, as notifications.preference.get does.",
     input: object({ app: { type: "string", minLength: 1, maxLength: 64, description: "The app, as notifications.preference.get lists it." }, inApp: { type: "boolean" }, push: { type: "boolean" } }, ["app"]),
     output: preferences,
+  },
+  subscriptionGet: {
+    ...query, id: "notifications.subscription.get", acts: [{ act: "read", resource: "notifications.preference" }],
+    description: "Reads the caller's comment and edit notification settings for one workspace resource (for example a Drive file). Defaults to comments='yours' and edits='none' when not customized.",
+    input: object({ resourceType: { type: "string", minLength: 1, maxLength: 64 }, resourceId: { type: "string", minLength: 1, maxLength: 256 } }, ["resourceType", "resourceId"]),
+    output: resourceSubscription,
+  },
+  subscriptionSet: {
+    ...command, id: "notifications.subscription.set", acts: [{ act: "edit", resource: "notifications.preference" }], idempotent: true,
+    description: "Sets the caller's comment (all, yours, none) and content edit (all, none) notification levels for a workspace resource such as a Drive file.",
+    input: object({
+      resourceType: { type: "string", minLength: 1, maxLength: 64 },
+      resourceId: { type: "string", minLength: 1, maxLength: 256 },
+      comments: { type: "string", enum: [...commentNotificationLevels] },
+      edits: { type: "string", enum: [...editNotificationLevels] },
+    }, ["resourceType", "resourceId"]),
+    output: resourceSubscription,
+  },
+  subscriptionList: {
+    ...query, id: "notifications.subscription.list", acts: [{ act: "read", resource: "notifications.preference" }],
+    description: "Lists the workspace resources for which the caller has customized comment or edit notification settings.",
+    input: object({ resourceType: { type: "string", minLength: 1, maxLength: 64, description: "Optional resource kind filter, such as drive.file." } }),
+    output: answer({ subscriptions: { type: "array", items: resourceSubscription } }),
   },
   devices: {
     ...query, id: "notifications.device.list", acts: [{ act: "read", resource: "notifications.device" }],
@@ -179,6 +208,26 @@ export function notificationCapabilities(service: NotificationsService, pushAllo
     },
     { definition: definitions.preferences, run: (_input, context) => service.preferences(context) },
     { definition: definitions.prefer, run: (input, context) => service.prefer(context, input as { app: string; inApp?: boolean; push?: boolean }) },
+    {
+      definition: definitions.subscriptionGet,
+      run: (input, context) => {
+        const { resourceType, resourceId } = input as { resourceType: string; resourceId: string };
+        return service.getResourceSubscription(context, { type: resourceType, id: resourceId });
+      },
+    },
+    {
+      definition: definitions.subscriptionSet,
+      run: (input, context) => {
+        const { resourceType, resourceId, comments, edits } = input as { resourceType: string; resourceId: string; comments?: CommentNotificationLevel; edits?: EditNotificationLevel };
+        return service.setResourceSubscription(context, { resource: { type: resourceType, id: resourceId }, comments, edits });
+      },
+    },
+    {
+      definition: definitions.subscriptionList,
+      run: async (input, context) => ({
+        subscriptions: await service.listResourceSubscriptions(context, (input as { resourceType?: string }).resourceType),
+      }),
+    },
     { definition: definitions.devices, run: (_input, context) => service.devices(context) },
     { definition: definitions.register, run: (input, context) => service.register(context, input as unknown as DeviceRegistration) },
     { definition: { ...definitions.revoke, id: "notifications.device.unregister" }, run: (input, context) => service.revoke(context, (input as { device: string }).device) },

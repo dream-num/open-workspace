@@ -1,4 +1,4 @@
-import { HorizontalAlign, IUniverInstanceService, mergeLocales, VerticalAlign, WrapStrategy, type IWorkbookData, type Workbook as WorkbookModel } from "@univerjs/core";
+import { HorizontalAlign, IUniverInstanceService, mergeLocales, VerticalAlign, WrapStrategy, type Injector, type IWorkbookData, type Workbook as WorkbookModel } from "@univerjs/core";
 import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { dressComments } from "./comment-look";
@@ -35,6 +35,7 @@ function scrollToCell(sheet: ReturnType<Workbook["getActiveSheet"]>, row: number
 
 export interface SheetSession extends EditorSession {
   workbook: Workbook;
+  injector: Injector;
 }
 
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
@@ -117,7 +118,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     if (options.readOnly) workbook.setEditable(false);
 
     return {
-      api: univerAPI, workbook, commands: commandBridge(univer),
+      api: univerAPI, workbook, injector: univer.__getInjector(), commands: commandBridge(univer),
       readOnly: (locked) => workbook.setEditable(!locked),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       async focusPassage({ anchor }) {

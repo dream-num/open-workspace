@@ -19,26 +19,27 @@ Compared with Google Docs, whose menu structure was read from the live product o
 | Edit | Find and replace | Available | `ui.operation.open-replace-dialog` | The command succeeds ⚠ The dialog's content was not checked |
 | Edit | Paste without formatting | Available | `DocPasteSpecialCommand` with `{ value: "text" }` (`Mod+Shift+V`) | Verified |
 | View | Comments | Available | `docs.operation.toggle-comment-panel` | The comment panel opens |
-| View | Watermark | Added | Univer's watermark plugin, saved with the file | The command succeeds |
+| View | Watermark | Disabled | Univer Docs does not support document-level page watermarks yet (removed from Docs plugin registration) | |
 | View | Mode, Show print layout, Show ruler, Show non-printing characters | Disabled | Not in the SDK | |
 | View | Full screen | Available | The browser's full screen | |
-| Insert | Image | Available | `doc.command.insert-float-image` | After a file is chosen there are 2 picture objects (with the shape inserted before) |
-| Insert | Table | Available | `CreateDocTableCommand` (2×2 to 5×5) plus Custom table… (`DocCreateTableOperation`) | `tables` is 1 |
+| Insert | Image | Available | Two-level submenu: Upload from computer (`doc.command.insert-float-image`, stored as a file part) and Image from Drive (`DriveImage` / `FilePicker`) | Verified |
+| Insert | Table | Available | Interactive Google Docs-style table grid selector (11×5 expandable up to 20×20) calling `CreateDocTableCommand` | `tables` is 1 |
 | Insert | Building blocks | Adapted | Univer's three blocks in place of Google's templates: callout, code block, quote | `blockRanges` is 1, 2, 3 in turn |
-| Insert | Smart chips | Adapted | Becomes "Content controls": plain text, rich text, checkbox, dropdown, date, picture, `doc.command.insert-sdt` | Four kinds verified, `customRanges` growing each time. Rich text and picture ⚠ |
+| Insert | Smart chips | Disabled | Shown as disabled "Content controls" submenu until the SDK provides full inline editing support | |
 | Insert | Link | Available | `doc.operation.show-hyper-link-edit-popup`. Text has to be selected first; the SDK does not insert a link at the cursor | With 5 characters selected, `url: https://example.com` is written |
-| Insert | Drawing | Adapted | Becomes a shape submenu, `doc.command.menu-insert-shape` | 1 picture object |
+| Insert | Drawing | Adapted | Univer Pro's full categorized shape gallery (`ShapePickerPanel`) calling `doc.command.menu-insert-shape` | Verified |
 | Insert | Chart | Available | `doc.operation.open-doc-chart-insert-dialog` | The chart editor dialog opens |
 | Insert | Equation | Available | `docs-latex.operation.open-formula-popup` | The LaTeX input opens |
-| Insert | Formula | Added | `docs-formula.operation.open-editor`; can refer to data in a sheet or a smart table | The formula editor opens |
 | Insert | Horizontal line | Available | `HorizontalLineCommand` | One more paragraph |
 | Insert | Break › Column break | Available | `docs.operation.insert-column-break`, paged format only | Written |
 | Insert | Break › Section break (next page, continuous) | Available | `docs.operation.insert-section-break`, paged format only | `sectionBreaks` goes from 1 to 3 |
 | Insert | Break › Page break | Disabled | Not in the SDK | |
+| Insert | Page elements › Table of contents | Available | Automatic (`doc.operation.insert-table-of-contents`) and Custom (`doc.operation.open-table-of-contents-dialog`), paged format only | Verified |
 | Insert | Page elements › Header, Footer | Available | `doc.command.open-header-footer-panel`, paged format only | `headers` and `footers` are 1 each |
-| Insert | Page elements › Page number | Available | Opens the footer when editing the body and inserts a `PAGE` field via `InsertHeaderFooterFieldCommand`, paged format only | Verified |
-| Insert | Table of contents | Available | `doc.operation.insert-table-of-contents`. The SDK inserts nothing when the document has no heading | Written when there is a level-one heading |
-| Insert | Footnote, Endnote | Available | `docs.operation.insert-footnote`, `insert-endnote`, paged format only | `customRanges` grows by 1 each |
+| Insert | Page elements › Inline caption, Cross-reference, Table of captions | Available | `docs.operation.open-reference-dialog` (`caption`, `crossReference`, `figures`), paged format only | Verified |
+| Insert | Page elements › Watermark | Disabled | Univer Docs does not support document-level page watermarks yet | |
+| Insert | Page elements › Page numbers | Available | Top of page (header) and Bottom of page (footer): opens header/footer and executes `doc.command.insert-header-footer-field` (`PAGE`), paged format only | Verified |
+| Insert | Page elements › Footnote, Endnote | Available | `docs.operation.insert-footnote`, `insert-endnote`, paged format only | `customRanges` grows by 1 each |
 | Insert | Comment | Available | `docs.operation.start-add-comment`. Text has to be selected first | The comment "Looks good" is in the comment resource |
 | Insert | Bookmark | Disabled | Not in the SDK | |
 | Insert | Audio buttons, eSignature, Symbols, Tab | Absent | Google's own, or nothing to map to | |
@@ -54,16 +55,18 @@ Compared with Google Docs, whose menu structure was read from the live product o
 | Format | Page numbers | Available | Same as "Insert › Page elements › Page number", paged format only | Verified |
 | Format | Page orientation | Available | Opens the page setup dialog | |
 | Format | Switch to pageless format | Not offered | The two formats are two products, Docs and Smart Docs. The SDK's switch command drops headers, footers and other paged content | A new file's `documentFlavor` is 2 in Smart Docs and 1 in Docs |
-| Format | Table › insert rows and columns, delete rows and columns, delete table | Available | `DocTable*Command` | Verified |
+| Format | Table › insert rows and columns, delete rows and columns, delete table | Available (when cursor is inside a table) | `DocTable*Command`; disabled with `selection` reason when the cursor is outside a table | Verified |
 | Format | Image | Available | `sidebar.operation.doc-image` | The picture panel opens |
 | Format | Clear formatting | Available | `ui.command.clear-formatting` | The command succeeds ⚠ The format was not read back |
 | Format | Borders & lines | Disabled | Not in the SDK | |
-| Tools | Word count | Available | The application's own: words split at white space, and each Chinese, Japanese or Korean character counts as a word | The message reads "Words: 5 · Characters: 26" |
-| Tools | Spelling and grammar, Accessibility | Disabled | Not in the SDK | |
-| Tools | Notification settings | Disabled | Waits for notifications | |
-| Tools | Translate document | Available when the organization offers translation and the caller may duplicate the document | A task creates a translated copy through the organization’s translator. Its result opens in Drive | See [Translate](../editor.md#translate) |
+| Tools | Word count | Available | Google Docs-style modal dialog (`Mod+Shift+C`) showing Pages, Words, Characters, Characters excluding spaces (with selection breakdown) and a live floating word count pill while typing | Verified |
+| Tools | Spelling and grammar | Available (needs workspace server and edit access) | Opens non-modal right-side `ProofreadPanel` backed by `office.doc.proofread`, drawing red/blue wavy underlines and active highlights on the Univer Docs canvas with per-item Accept/Ignore and Accept all | Verified |
+| Tools | Citations | Available (paged format only) | Submenu for Univer Docs references: insert citation, manage sources, insert bibliography, mark index entry, insert index and update references | Verified |
+| Tools | Notification settings | Available (needs workspace server) | Opens Google Docs-aligned `FileNotificationDialog` backed by `notifications.subscription.get`/`set` (per-file Comments: All / For you / None; Edits: Added or removed content / None), shared across all seven editors and Drive | Verified |
+| Tools | Accessibility | Disabled | Univer Docs canvas does not expose screen-reader, braille or magnifier modes | |
+| Tools | Translate document | Available when the organization offers translation and the caller may duplicate the document | Target language dropdown, optional searchable organization glossary dropdown (hidden when no glossaries exist) and admin-only AI model settings link; queues a translated copy in Drive | See [Translate](../editor.md#translate) |
 | Tools | Protect sections | Available | `doc.operation.open-permission-panel` opens the list of sections, each with who may change it. A paragraph is protected from its own menu | Not in Google Docs' menus; ours (PP1, [protected parts](../editor.md#protected-parts-pp1)) |
-| Tools | Compare documents, Citations, Voice typing and others | Absent | Google's own, or nothing to map to | |
+| Tools | Compare documents, Voice typing and others | Absent | Google's own, or nothing to map to | |
 
 ## Toolbar
 

@@ -23,8 +23,8 @@ import {
 } from "../schema/attention.ts";
 import {
   activeNotification, sourceCondition, deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
-  notificationRow, notificationValues, pendingMentionColumnCount, pendingMentionColumns, pendingMentionRow, pendingMentionValues, preferenceRow, preferenceValues,
-  type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PendingMentionRow, type PreferenceRow,
+  notificationRow, notificationValues, pendingMentionColumnCount, pendingMentionColumns, pendingMentionRow, pendingMentionValues, preferenceRow, preferenceValues, resourceSubscriptionRow, resourceSubscriptionValues,
+  type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PendingMentionRow, type PreferenceRow, type ResourceSubscriptionRow,
 } from "../schema/notifications.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -107,6 +107,36 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       await on.query(`INSERT INTO notification_preferences (workspace_id, user_id, app, in_app, push, changed_at) VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT (workspace_id, user_id, app) DO UPDATE SET in_app = excluded.in_app, push = excluded.push, changed_at = excluded.changed_at`, preferenceValues(entry));
     },
+    resourceSubscription: async (on, workspace, user, resource) => {
+      const row = (await on.query<ResourceSubscriptionRow>(
+        "SELECT * FROM notification_resource_subscriptions WHERE workspace_id = $1 AND user_id = $2 AND resource_type = $3 AND resource_id = $4",
+        [workspace, user, resource.type, resource.id],
+      )).rows[0];
+      return row && resourceSubscriptionRow(row);
+    },
+    async putResourceSubscription(on, entry) {
+      await on.query(
+        `INSERT INTO notification_resource_subscriptions (workspace_id, user_id, resource_type, resource_id, comments_level, edits_level, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (workspace_id, user_id, resource_type, resource_id) DO UPDATE SET comments_level = excluded.comments_level, edits_level = excluded.edits_level, updated_at = excluded.updated_at`,
+        resourceSubscriptionValues(entry),
+      );
+    },
+    async deleteResourceSubscription(on, workspace, user, resource) {
+      await on.query(
+        "DELETE FROM notification_resource_subscriptions WHERE workspace_id = $1 AND user_id = $2 AND resource_type = $3 AND resource_id = $4",
+        [workspace, user, resource.type, resource.id],
+      );
+    },
+    listUserResourceSubscriptions: async (on, workspace, user, resourceType) => (await on.query<ResourceSubscriptionRow>(
+      "SELECT * FROM notification_resource_subscriptions WHERE workspace_id = $1 AND user_id = $2 AND ($3::text IS NULL OR resource_type = $3::text) ORDER BY updated_at DESC, resource_id COLLATE \"C\" ASC",
+      [workspace, user, resourceType ?? null],
+    )).rows.map(resourceSubscriptionRow),
+    listResourceSubscribers: async (on, workspace, resource, kind) => (await on.query<{ user_id: string }>(
+      kind === "comments"
+        ? "SELECT user_id FROM notification_resource_subscriptions WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = $3 AND comments_level = 'all' ORDER BY user_id COLLATE \"C\" ASC"
+        : "SELECT user_id FROM notification_resource_subscriptions WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = $3 AND edits_level = 'all' ORDER BY user_id COLLATE \"C\" ASC",
+      [workspace, resource.type, resource.id],
+    )).rows.map((row) => row.user_id),
     devices: async (on, workspace, user) => (await on.query<DeviceRow>("SELECT * FROM notification_devices WHERE workspace_id = $1 AND user_id = $2 ORDER BY created_at, id", [workspace, user])).rows.map(deviceRow),
     device: async (on, workspace, id) => { const row = (await on.query<DeviceRow>("SELECT * FROM notification_devices WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && deviceRow(row); },
     deviceByToken: async (on, workspace, service, token) => {

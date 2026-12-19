@@ -785,7 +785,7 @@ const conversationOwners = `
 `;
 
 export const chatMigrations: Migration[] = [
-  { id: 870, name: "chat: separate room ownership from creation", sqlite: conversationOwners, postgres: conversationOwners },
+  { id: 873, name: "chat: separate room ownership from creation", sqlite: conversationOwners, postgres: conversationOwners },
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
   { id: 112, name: "chat: index visible broadcasts for unread counts", sqlite: broadcastIndex, postgres: broadcastIndex },

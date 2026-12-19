@@ -125,7 +125,8 @@
 .ow-step-value:hover { border-color: var(--ow-color-outline-variant); }
 .ow-step-value:focus { border-color: var(--ow-color-primary); outline: 0; background: var(--ow-color-surface); }
 
-.ow-layer { z-index: 1001; outline: 0; }
+.ow-layer { z-index: 1025; outline: 0; }
+.ow-menu-panel { padding: 0; overflow: visible; min-width: 0; }
 .ow-popup { background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-md); box-shadow: var(--ow-elevation-menu); outline: 0; }
 .ow-list { min-width: max(120px, var(--anchor-width)); max-height: min(420px, var(--available-height)); padding: 6px 0; overflow-y: auto; }
 .ow-list-item { display: flex; align-items: center; height: var(--ow-control-height-30); padding-inline: 12px 20px; font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); color: var(--ow-color-on-surface); white-space: nowrap; outline: 0; cursor: pointer; }

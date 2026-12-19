@@ -20,6 +20,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.route(`**/workspace-api/capabilities?availability=*${id}*`, route => route.fulfill({ json: [{
       id, availability: configured ? { state: "ready" } : { state: "not_configured", reason: "Choose a translator in Admin." },
     }] }));
+    await page.route("**/workspace-api/capabilities/translation.glossary.list", route => {
+      const body = route.request().postDataJSON() as { to?: string; query?: string } | null;
+      const all = [{ id: "travel", from: "en", to: "fr", termCount: 3, version: 1 }];
+      const glossaries = all.filter((entry) =>
+        (!body?.to || entry.to === body.to)
+        && (!body?.query || entry.id.toLowerCase().includes(body.query.toLowerCase())));
+      return route.fulfill({ json: { glossaries } });
+    });
     await page.route("**/workspace-api/capabilities/translation.document.create", route => {
       calls.push(route.request().postDataJSON());
       const key = route.request().headers()["idempotency-key"];
@@ -46,8 +54,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     configured = true;
     await dialog.getByRole("button", { name: "Check again" }).click();
     await dialog.getByLabel("New file name").fill("Notes de voyage");
-    await dialog.getByLabel("Target language").fill("FR");
-    await dialog.getByLabel("Organization glossary ID (optional)").fill("travel");
+    await dialog.getByLabel("Target language").selectOption("fr");
+    await dialog.getByRole("combobox", { name: "Organization glossary (optional)" }).selectOption("travel");
     const layout = await dialog.evaluate(element => {
       const rectangle = element.getBoundingClientRect();
       const style = getComputedStyle(element);

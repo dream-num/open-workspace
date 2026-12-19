@@ -1135,6 +1135,20 @@ test("only a receipt for the dispatched linked flow ends its turn without anothe
   }
 });
 
+test("a numeric lookup suppresses unverified streamed values and rechecks access", async () => {
+  for (const answer of ["4", "24", "denied"]) {
+    const { models } = scriptedModels([{ text: answer === "denied" ? "4" : answer }]);
+    const { hooks, events } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "How many?", use: "copilot.chat", maxTurns: 2, context,
+      verifyNumber: value => value === "4" ? value : undefined,
+      authorizeSources: async () => { if (answer === "denied") throw new Error("Revoked"); },
+    }, [], hooks).done;
+    assert.equal(result.answer, answer === "4" ? "4" : "");
+    assert.equal(events.filter(event => event.type === "text.done").length, Number(answer === "4"));
+  }
+});
+
 test("a verified page is published once and only after the last access check", async () => {
   const url = "https://atlas.example/maps";
   for (const allowed of [true, false]) {
@@ -1165,6 +1179,34 @@ test("a common history quote does not stream or publish details invented around 
     assert.equal(result.answer, selected ? historyTopic : "");
     assert.equal(result.state, selected ? "done" : "failed");
     assert.doesNotMatch(JSON.stringify(events), /doubled/);
+  }
+});
+
+test("bound inspection arguments stay in the gate and conflicting revisions cannot dispatch", async () => {
+  for (const revision of [5, 6]) {
+    const get: AgentTool = {
+      ...sheetRead, name: "automation_flow_get", capability: "automation.flow.get",
+      input: { type: "object", properties: { id: { type: "string" }, revision: { type: "number" } } },
+      execute: async () => ({ text: "definition", isError: false }),
+    };
+    const run: AgentTool = {
+      ...get, name: "automation_flow_run", capability: "automation.flow.run",
+      input: { type: "object", additionalProperties: false, properties: {
+        mode: { type: "string" }, id: { type: "string" }, manualRevision: { type: "integer" },
+      } },
+    };
+    const { models, asked } = scriptedModels([
+      { toolCalls: [{ id: "inspect", name: get.name, input: {} }] },
+      { toolCalls: [{ id: "dispatch", name: run.name, input: { mode: "live", revision } }] },
+    ]);
+    const seen: unknown[] = [];
+    const { hooks } = recorder((_tool, input) => { seen.push(input); return { allow: true }; });
+    await piProvider(models).start({
+      system: "S", history: [], prompt: "Send now.", use: "copilot.chat", maxTurns: 3, context,
+      linkedFlow: { id: "digest", revision: 5, dispatch: true }, flowQueued: () => true,
+    }, [get, run], hooks).done;
+    assert.doesNotMatch(JSON.stringify(asked[1].messages), /digest|revision/);
+    assert.deepEqual(seen, [{ id: "digest", revision: 5 }, ...(revision === 5 ? [{ id: "digest", mode: "live", manualRevision: 5 }] : [])]);
   }
 });
 

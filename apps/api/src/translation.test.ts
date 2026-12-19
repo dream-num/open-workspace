@@ -41,6 +41,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an author
     }
   }
   await http("localization.glossary.save", { id: "names", from: "en", to: "fr", expectedVersion: 0, terms: [{ source: "Rocket", target: "Fusée" }] });
+  // Members can search and list organization glossaries by target language or keyword.
+  const listedFr = await http("translation.glossary.list", { to: "fr", query: "nam" }, other) as { glossaries: { id: string; from: string; to: string; termCount: number }[] };
+  assert.deepEqual(listedFr.glossaries.map(({ id, from, to, termCount }) => ({ id, from, to, termCount })), [{ id: "names", from: "en", to: "fr", termCount: 1 }]);
+  const listedDe = await http("translation.glossary.list", { to: "de" }, other) as { glossaries: unknown[] };
+  assert.deepEqual(listedDe.glossaries, []);
   const source = await http("office.document.create", { kind: "doc", name: "Original", text: "# Rocket" });
   await http("office.doc.write", { id: source.id, mode: "append", text: "Next Rocket" });
   const before = await http("office.doc.read", { id: source.id });

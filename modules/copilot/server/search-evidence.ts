@@ -22,14 +22,15 @@ export function lookupSources(prompt: string) {
 export function sourceQuotes(capability: string, material: unknown) {
   const source = projections[capability];
   if (!source || !material || typeof material !== "object") return;
+  if (incompleteEvidence(material as Row)) return;
   const rows = (material as Row)[source.key];
   if (!Array.isArray(rows)) return;
   const quotes = new Set<string>();
   for (const row of rows) {
-    if (!row || typeof row !== "object") continue;
+    if (!row || typeof row !== "object" || incompleteEvidence(row)) return;
+    if (quotes.size === 5) continue;
     const parts = source.fields.map(key => row[key]).filter((text): text is string => typeof text === "string" && !!text.trim());
     if (parts.length) quotes.add(parts.join(" — "));
-    if (quotes.size === 5) break;
   }
   if (rows.length && !quotes.size) return;
   return [...quotes].map(text => {
@@ -122,7 +123,7 @@ export function skillLookup(prompt: string) {
   };
 }
 
-export function exactResult(prompt: string, capability: string, result: unknown, filename?: string, input?: unknown) {
+export function exactResult(prompt: string, capability: string, result: unknown, filename?: string, input?: unknown, operationDescription?: string) {
   if (!result || typeof result !== "object") return;
   const source = result as Row;
   if (incompleteEvidence(source)) return;
@@ -143,6 +144,19 @@ export function exactResult(prompt: string, capability: string, result: unknown,
   }
   if (capability !== "automation.connection.read" || !source.outsideOrg) return;
   const data = source.data;
+  // Only copy a single opaque code from a lookup explicitly described as
+  // returning that kind of code. Do not infer a field from the connector name.
+  if (typeof data === "string" && /^[A-Z]{2,4}[0-9][A-Za-z0-9]{4,59}$/.test(data)
+    && !/^(?:ERR|FAIL|HTTP|DENY|AUTH|WARN|NULL|NONE|NAN|BAD|STOP)\d/.test(data)) {
+    const code = /^(?:what|which) ([a-z -]{1,48}) code does (?:the )?([\w -]{1,48}) report for ([\w -]{1,64})\?\s*(?:just|only) (?:the )?code[.!]?$/i.exec(prompt.trim());
+    const declared = /^(?:read|get|look up) (?:one|a|an) ([a-z -]{1,48}) code\.?$/i.exec(operationDescription?.trim() ?? "");
+    const selectors = Object.values(source.sentArguments ?? {});
+    const operation = typeof source.operation === "string" && source.operation.toLowerCase().replace(/[._-]/g, " ");
+    if (code && declared && code[1].toLowerCase() === declared[1].toLowerCase()
+      && (operation === "lookup" || operation === "item lookup" || operation === code[1].toLowerCase() + " lookup")
+      && typeof source.connector === "string" && source.connector.toLowerCase() === code[2].toLowerCase()
+      && selectors.length === 1 && selectors[0] === code[3]) return data;
+  }
   const title = /^what is the (?:exact )?title of the first (.+?) search result from ([\w -]+)\?\s*(?:just|only) (?:the )?title[.!]?$/i.exec(prompt.trim());
   if (title && Array.isArray(data) && !data[0]?.injectionFlagged && typeof source.connector === "string"
     && source.connector.toLowerCase() === title[2].toLowerCase()) {

@@ -209,4 +209,10 @@ export default {
   "notifications.admin.colEscalationRate": "Escalated",
   "notifications.admin.orgUnassigned": "Organization",
   "notifications.admin.suppressedCohort": "Fewer than {count} people",
+  "notifications.files.title": "Files with custom notifications",
+  "notifications.files.note": "Documents, spreadsheets and other files where you customized comment or edit notifications.",
+  "notifications.files.none": "No files use custom notification settings yet.",
+  "notifications.files.summary": "Comments: {comments} · Edits: {edits}",
+  "notifications.files.reset": "Reset to default",
+  "notifications.files.resetDone": "File notification settings reset to default.",
 } satisfies Record<string, string>;

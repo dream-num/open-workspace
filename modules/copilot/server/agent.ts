@@ -79,12 +79,14 @@ export interface AgentTask {
   use: string;
   /** Reopen the sources of earlier tool results before the model receives them again. */
   authorizeSources?(): Promise<void>;
-  /** A direct spreadsheet lookup can only publish values from the authorized tool. */
-  requireReadback?: boolean;
+  /** A direct lookup can only publish values from the authorized tool. */
+  requireReadback?: boolean | "publication";
   /** Bound only for a direct lookup in the active worksheet. */
   selectedSheet?: { id: string; sheet: string; sheetId?: string };
   /** Available only after an outside read for a single verbatim link. */
   linkEvidence?: ReadonlySet<string>;
+  /** For a numeric answer from a specific page, verify the model's chosen literal before publishing. */
+  verifyNumber?(answer: string): string | undefined;
   /** A plain multi-source lookup can publish quotes once every requested search succeeded. */
   searchReadback?(): string | undefined;
   /** Only a uniquely linked, explicitly selected Studio skill can supply these identifiers. */

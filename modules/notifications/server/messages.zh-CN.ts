@@ -2,6 +2,8 @@
 export default {
   "notifications.fileShared": "{actor}与你共享了文件或文件夹",
   "notifications.commentReply": "{actor}回复了你的评论",
+  "notifications.commentAdded": "{actor}在你关注的文件中添加了评论",
+  "notifications.documentEdited": "{actor}修改了你关注的文件内容",
   "notifications.delegateNeedsAccess": "无法转交。请选择有权处理此事项的同事。",
   "notifications.unavailable": "暂时无法显示通知详情。",
   "notifications.someone": "有人",

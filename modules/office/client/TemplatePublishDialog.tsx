@@ -170,7 +170,7 @@ export function TemplatePublishDialog({ library, initialType, editing, onSaved, 
         </div>
         {audience && <span className="odm-muted">{t("office.admin.library.audience")} · <UserText>{audience.name}</UserText></span>}
         {!uploads.length ? <label className="odm-drop">
-          <FileUp size={26}/>
+          <FileUp size={24}/>
           <strong>{t(editing ? "office.admin.library.replace" : "office.admin.library.upload")}</strong>
           <span className="odm-muted">{acceptedFiles(kind).replaceAll(",", "  ")}</span>
           <input type="file" disabled={!!source.trim() || !!content.trim()} accept={acceptedFiles(kind)} multiple={!editing || kind === "site"}

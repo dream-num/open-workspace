@@ -15,7 +15,7 @@ Compared with Google Slides, whose menu structure was read from the live product
 | File | Download › odp, jpg, png, svg | Disabled | The SDK cannot write these formats | |
 | Edit | Undo, Redo | Available | Facade `undo`, `redo` | See "Slide" |
 | Edit | Cut, Copy, Paste | Available | `SlideCutSelectionOperation`, `SlideCopySelectionOperation`, `PasteCommand`; Cut and Copy activate when an object or text is selected | ⚠ A headless browser has no clipboard permission |
-| Edit | Select all, Delete, Duplicate | Available | `slide.operation.select-all` (or `DocSelectAllCommand` while editing text); Delete and Duplicate activate when an object is selected | Verified |
+| Edit | Select all, Delete, Duplicate | Available | The selection bridge (top-level elements on the active slide, or `DocSelectAllCommand` while editing text); Delete and Duplicate activate when an object is selected | Verified |
 | Edit | Paste without formatting, Find and replace | Disabled | Not in the SDK | |
 | View | Slideshow | Available | Submenu offering all four SDK playback modes (`slide.operation.presentation.start` and `start-dual-screen`, from beginning or current slide); mirrored by the header Slideshow split button | End-to-end test |
 | View | Presenter view | Available | `slide.operation.presentation.start-dual-screen`; the audience window hides editor chrome when opened with `?playMode=1` | Verified |

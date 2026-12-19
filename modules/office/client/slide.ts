@@ -697,7 +697,18 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       selectionFormat: readSelectionFormat,
       selectAll: () => {
         if (isEditingText()) return api.executeCommand(DocSelectAllCommand.id);
-        return api.executeCommand("slide.operation.select-all");
+        const slide = deck.getActiveSlide();
+        if (!slide) return false;
+        const groupedChildren = new Set<string>();
+        for (const element of Object.values(slide.getData().elements ?? {})) {
+          if (element?.type === PageElementTypeEnum.Group) {
+            for (const childId of element.children ?? []) groupedChildren.add(childId);
+          }
+        }
+        const ids = slide.getElements()
+          .map((element) => element.getId())
+          .filter((id) => !groupedChildren.has(id));
+        return drawings.selectDrawings({ unitId: file.id, subUnitId: slide.getId() }, ids);
       },
       deleteSelected: () => {
         if (isEditingText()) return api.executeCommand(DeleteLeftCommand.id);

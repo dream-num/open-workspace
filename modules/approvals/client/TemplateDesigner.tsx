@@ -1,6 +1,7 @@
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { displayMoney } from "@open-workspace/client-core/localization";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -8,7 +9,6 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { Archive, Check, GitBranch, Layers, Plus, RefreshCw, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
-  APPROVAL_TIMEOUT_DEFAULT_SOURCE,
   approvalFormFieldsOf,
   defaultSpecialCases,
   formQuestionTypes,
@@ -48,7 +48,8 @@ const FIELD_TYPES: readonly ApprovalFieldType[] = formQuestionTypes;
 function ApproverPicker({ ids, onChange }: { ids: string[]; onChange: (ids: string[]) => void }) {
   const t = useT();
   return <div className="ap-field">
-    <PeoplePicker label={t("approvals.target.users")} kinds={["person"]} exclude={ids}
+    <PeoplePicker label={t("approvals.target.users")} placeholder={t("approvals.detail.pickApproverPlaceholder")}
+      kinds={["person"]} exclude={ids}
       onPick={person => { if (!ids.includes(person.id)) onChange([...ids, person.id]); }}/>
     {ids.length === 0 ? <p className="ap-muted">{t("approvals.designer.chooseUser")}</p>
       : <div className="ap-chip-row">{ids.map(id => <span className="ap-pill" key={id}>
@@ -965,7 +966,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                   {node.target.kind === "users" && <ApproverPicker ids={node.target.userIds}
                     onChange={userIds => updateTarget(idx, { kind: "users", userIds })}/>}
                   {node.target.kind === "group" && <div className="ap-field">
-                    <PeoplePicker kinds={["group"]} label={t("approvals.target.group")}
+                    <PeoplePicker kinds={["group"]} label={t("approvals.target.group")} placeholder={t("approvals.target.group")}
                       onPick={entry => updateTarget(idx, { kind: "group", groupId: entry.id })}/>
                     {node.target.groupId && <span>{groups.find(group => node.target.kind === "group" && group.id === node.target.groupId)?.name ?? node.target.groupId}</span>}
                   </div>}
@@ -1209,8 +1210,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                 />
               </label>
               <label className="ap-check">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={draft.specialCases.awayDelegate.enabled}
                   onChange={(e) =>
                     updateSpecialCases({ awayDelegate: { ...draft.specialCases.awayDelegate, enabled: e.target.checked } })
@@ -1219,8 +1219,7 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                 <span>{t("approvals.special.awayDelegate")}</span>
               </label>
               <label className="ap-check">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={draft.specialCases.separationOfDuties.enforceRoleConflicts}
                   onChange={(e) =>
                     updateSpecialCases({
@@ -1231,7 +1230,6 @@ export function TemplateDesigner({ templates, starters: originals, canManage, in
                 <span>{t("approvals.special.enforceSod")}</span>
               </label>
             </div>
-            <small className="ap-muted">{APPROVAL_TIMEOUT_DEFAULT_SOURCE}</small>
           </div>
 
           {/* Read-only Smart Table Reporting Sync (B.4) */}

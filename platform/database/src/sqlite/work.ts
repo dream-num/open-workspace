@@ -19,7 +19,11 @@ const WAITING = "'queued', 'waiting', 'retrying'";
 
 export function sqliteTasks(database: SqliteDatabase): TaskRepository {
   const sql = (text: string) => database.prepare(text);
-  const add = sql(`INSERT INTO tasks (${taskColumns}) VALUES (${taskColumns.split(",").map(() => "?").join(", ")}) ON CONFLICT DO NOTHING`);
+  const insert = `INSERT INTO tasks (${taskColumns}) VALUES (${taskColumns.split(",").map(() => "?").join(", ")})`;
+  const add = sql(insert + " ON CONFLICT DO NOTHING");
+  const deliver = sql(insert + " ON CONFLICT (workspace_id, kind, idempotency_key) DO NOTHING");
+  const capacity = sql(`SELECT SUM(n) AS total, MAX(n) FILTER (WHERE workspace_id IN (SELECT value FROM json_each(?))) AS largest
+    FROM (SELECT workspace_id, COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING}) GROUP BY workspace_id)`);
   const byKey = sql("SELECT * FROM tasks WHERE workspace_id = ? AND kind = ? AND idempotency_key = ?");
   const get = sql("SELECT * FROM tasks WHERE id = ?");
   const waiting = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING})`);
@@ -27,6 +31,10 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
   // and scans historical done/failed/cancelled rows (100x faster at 60k+ completed tasks; BP64 Step S.2).
   const waitingOf = sql(`SELECT COALESCE(SUM(CASE WHEN workspace_id = ? THEN 1 ELSE 0 END), 0) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING})`);
   const ahead = sql(taskPositionCountsSql("?", "?"));
+  // With one organization at its limit there may be tens of thousands of rows
+  // to reject on every worker pass. Two range seeks on tasks_workspace tell us
+  // if any other organization could have work, including an expired lease.
+  const outside = sql("SELECT 1 FROM tasks WHERE workspace_id < ? OR workspace_id > ? LIMIT 1");
   // Use per-state UNION ALL branches so SQLite seeks tasks_due (queue, state, priority, created_at)
   // in priority/created_at order and skips historical done/failed/cancelled rows (BP64 Step S.2).
   const due = sql(`SELECT * FROM (
@@ -54,7 +62,25 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
   const counts = sql("SELECT queue, state, COUNT(*) AS count FROM tasks GROUP BY queue, state ORDER BY queue, state");
   const one = (row: unknown) => row ? taskRow(row as TaskRow) : undefined;
 
-  return repositoryOf<TaskRepository>(database, {
+  return repositoryOf<TaskRepository & Required<Pick<TaskRepository, "addDeliveries">>>(database, {
+    // The outbox already holds the SQLite writer. Charge only new deliveries,
+    // once per page, without calculating a user-facing position for each one.
+    addDeliveries(queue, records) {
+      if (records.some(task => task.queue !== queue || !task.idempotencyKey || task.state !== "queued")) {
+        throw new Error("A delivery batch requires one queue and a key for every task.");
+      }
+      const changed = new Set<string>();
+      let inserted = 0;
+      for (const task of records) {
+        if (deliver.run(...taskValues(task)).changes) {
+          inserted++;
+          changed.add(task.workspace);
+        }
+      }
+      if (!inserted) return;
+      const { total, largest } = capacity.get(JSON.stringify([...changed]), queue) as { total: number; largest: number };
+      return { total, largest, inserted };
+    },
     add: (task) => {
       add.run(...taskValues(task));
       return one(task.idempotencyKey === undefined ? get.get(task.id) : byKey.get(task.workspace, task.kind, task.idempotencyKey))!;
@@ -77,6 +103,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
     waiting: (queue, workspace) => ((workspace === undefined ? waiting.get(queue) : waitingOf.get(workspace, queue)) as { n: number }).n,
     ahead: (task, at, share) => positionFromCounts(task.workspace, share, ahead.all(at, task.id) as unknown as TaskPositionCounts[]),
     due: (queue, now, limit, saturated = []) => {
+      if (saturated.length === 1 && !outside.get(saturated[0], saturated[0])) return [];
       const sat = JSON.stringify(saturated);
       return (due.all(queue, now, sat, queue, now, sat, queue, now, sat, queue, now, sat, limit) as TaskRow[]).map(taskRow);
     },

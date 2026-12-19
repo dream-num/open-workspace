@@ -139,6 +139,8 @@ A person's own agent is asked here like an app (AP3 step 6, #480): its request n
 
 ## Queue capacity and committed events (W7, W14, RT1)
 
+When SQLite and the API share an embedded worker, active requests and a short grace period bound automatic dispatch to 8 events, with one new lease slot per database-sharing queue. A single fixed 128 ms wake-up batches completions for those queues. The periodic poll still runs under sustained traffic. Retention waits for a quiet turn for up to one minute. In-flight work completes normally, and explicit rounds, dedicated workers and PostgreSQL retain their own scheduling.
+
 An internal producer can submit keyed work in a page when its repository supports bulk admission. Every item goes through task preparation with the caller's authority. One queue transaction checks quotas. Backfills receive previously failed keys for retry. An interactive replay keeps the prior result. Refusing admission rolls back the page. A local worker already using a fixed organization share wakes the queue on completion. Other organizations, dynamic shares and the full recovery poll continue independently.
 
 A page collector groups pending internal calls by scope and returns one result per input in order. It admits the next page only after the preceding one settles. A rollback rejects its callers and leaves later arrivals eligible. Event subscribers keep separate replay keys, actors and traces when their index admissions share a transaction. Opted-in queues can complete successful system tasks together. Each lease remains independent. Errors, cancellations, retries and tasks owned by people follow the individual completion path.

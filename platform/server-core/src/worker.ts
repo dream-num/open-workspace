@@ -23,6 +23,8 @@ export interface Worker {
 export function startWorker(options: {
   tasks: Tasks; events: Events; idempotency?: IdempotencyRepository;
   databasePool?(): { waiting: number } | undefined;
+  /** A page is loading on the same event loop as our synchronous database. */
+  foreground?(): boolean;
   /** Forgets what is old, once an hour: tasks that ended, events handed on. */
   purge?(now: number): Promise<void>;
   /** A standalone worker has no listening server to keep its event loop alive. */
@@ -33,6 +35,7 @@ export function startWorker(options: {
   const now = options.now ?? Date.now;
   let stopped = false;
   let swept = 0;
+  let deferredSweep: number | undefined;
   async function round() {
     // Handing on can hand on more than one batch: what is left goes in the next round.
     await events.dispatch();
@@ -51,8 +54,10 @@ export function startWorker(options: {
       // Catch up only while pages are full. Yield to foreground I/O and leave a bounded
       // turn even if producers never stop. Explicit rounds still dispatch one page.
       for (let page = 0; page < 4 && !stopped; page++) {
-        const count = await events.dispatch();
-        if (!count || stopped) break;
+        // Keep handing off events under steady traffic, but bound each turn.
+        const busy = options.foreground?.();
+        const count = await events.dispatch(busy ? 8 : DISPATCH_PAGE);
+        if (!count || stopped || busy || options.foreground?.()) break;
         // An embedded worker has its own task timer. Give waiting foreground
         // checkouts the next turn, but keep dispatching one page per interval.
         if (options.databasePool?.()?.waiting) break;
@@ -61,6 +66,13 @@ export function startWorker(options: {
         await yieldTurn();
       }
       if (now() - swept > 3_600_000) {
+        // The first retention scan may touch the entire backlog. Let the
+        // page finish loading first, but bound the delay under steady traffic.
+        if (options.foreground?.()) {
+          deferredSweep ??= now();
+          if (now() - deferredSweep < 60_000) return;
+        }
+        deferredSweep = undefined;
         swept = now();
         await options.idempotency?.sweep(now());
         await options.purge?.(now());

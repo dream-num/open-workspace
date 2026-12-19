@@ -57,6 +57,34 @@ test("W14: draining stops independent task polls while the outbox is still dispa
   assert.equal((await tasks.get(task.id))?.attempts, 0);
 });
 
+test("W14: foreground reads bound automatic handoff without stopping delivery or explicit rounds", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let busy = true;
+  const foreground = () => busy;
+  const tasks = createTasks({ repository: memoryTasks(), foreground });
+  const events = createEvents({ tasks, outbox: memoryOutbox() });
+  const sizes: number[] = [];
+  let sweeps = 0;
+  const worker = startWorker({ tasks, intervalMs: 100, foreground, async purge() { sweeps++; },
+    events: { ...events, async dispatch(limit = DISPATCH_PAGE) { sizes.push(limit); return limit; } } });
+  try {
+    t.mock.timers.tick(100);
+    await flush();
+    assert.equal(sizes.length, 1);
+    assert.equal(sweeps, 0);
+    assert.ok(sizes[0] > 0 && sizes[0] < DISPATCH_PAGE);
+    await worker.round();
+    assert.equal(sizes[1], DISPATCH_PAGE);
+    busy = false;
+    t.mock.timers.tick(100);
+    for (let i = 0; i < 8; i++) await flush();
+    assert.deepEqual(sizes.slice(2), Array(4).fill(DISPATCH_PAGE));
+    assert.equal(sweeps, 1);
+  } finally {
+    await worker.stop();
+  }
+});
+
 test("W14: a busy pool still hands off one page and catches up once pressure clears", async t => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const tasks = createTasks({ repository: memoryTasks() });

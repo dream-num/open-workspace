@@ -201,6 +201,7 @@ export interface TaskOptions {
   repository: TaskRepository;
   /** Only embedded workers share the interactive connection pool. */
   databasePool?(): { max: number; open: number; idle: number; waiting: number } | undefined;
+  foreground?(): boolean;
   localize?: LocalizationResolver;
   /**
    * The context a task runs in now, or `undefined` when its actor no longer belongs to the organization (or is
@@ -476,6 +477,7 @@ export function createTasks(options: TaskOptions): Tasks {
       if (state.restingUntil) { state.restingUntil = undefined; state.failures = 0; }
       const active = runningHere.get(queue.name) ?? 0;
       let free = queue.concurrency - active;
+      if (queue.sharesDatabase && options.foreground?.()) free = Math.min(free, 1 - active);
       const pool = queue.sharesDatabase && options.databasePool?.();
       if (pool) {
         // Event delivery and indexing borrow from the same foreground pool. Count their
@@ -609,6 +611,13 @@ export function createTasks(options: TaskOptions): Tasks {
   const outside = AsyncResource.bind((work: () => void) => work());
   // One pass fills every free slot. A callback per enqueue or completion can monopolize the event loop on SQLite.
   let scheduled = false;
+  const deferred = new Set<string>();
+  let resume: ReturnType<typeof setTimeout> | undefined;
+  function cancelDeferred() {
+    clearTimeout(resume);
+    resume = undefined;
+    deferred.clear();
+  }
   function soon(queue?: string, workspace?: string) {
     // A local completion always wakes this queue. A new task for an already
     // saturated organization cannot use a slot sooner. Keep full polls and
@@ -617,6 +626,18 @@ export function createTasks(options: TaskOptions): Tasks {
       const definition = queues.get(queue);
       if (definition && !definition.organizationShareFor
         && (localShares.get(queue)?.get(workspace) ?? 0) >= definition.organizationShare) return;
+    }
+    // Coalesce completion wakeups while the page is loading. A fixed timer
+    // (never reset by new traffic) and the independent poll both guarantee progress.
+    if (queue && queues.get(queue)?.sharesDatabase && options.foreground?.()) {
+      deferred.add(queue);
+      resume ??= setTimeout(() => {
+        resume = undefined;
+        for (const name of deferred) pending.add(name);
+        deferred.clear();
+        if (timer) outside(() => void runPending().catch(() => undefined));
+      }, 128);
+      return;
     }
     if (queue === undefined) requestAll();
     else pending.add(queue);
@@ -893,12 +914,14 @@ export function createTasks(options: TaskOptions): Tasks {
     async stop() {
       if (timer) clearInterval(timer);
       timer = undefined;
+      cancelDeferred();
       await Promise.all([...inFlight]);
     },
     async drain(graceMs) {
       draining ??= "waiting";
       if (timer) clearInterval(timer);
       timer = undefined;
+      cancelDeferred();
       await passing?.catch(() => undefined);
       let wait: NodeJS.Timeout | undefined;
       const finished = await Promise.race([

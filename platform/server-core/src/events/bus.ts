@@ -124,7 +124,7 @@ export interface Events {
    */
   missed?(listener: (since: number) => void): () => void;
   /** Hands what was published to its subscribers, as tasks. Answers how many events it handed on. */
-  dispatch(): Promise<number>;
+  dispatch(limit?: number): Promise<number>;
   get(id: string): Promise<EventEnvelope | undefined>;
   /** A stable ordering for consent and event-driven work across machines. */
   position(workspace: string, id: string): Promise<string | undefined>;
@@ -514,10 +514,10 @@ export function createEvents(options: {
       if (relay) gaps.add(listener);
       return () => { gaps.delete(listener); };
     },
-    async dispatch() {
+    async dispatch(limit = DISPATCH_PAGE) {
       // Who wants what is asked first, outside the transaction, since a subscriber may look in its own store. Two
       // processes handing on the same events make each delivery once: its key is the event and the subscriber.
-      const events = await outbox.undispatched(DISPATCH_PAGE);
+      const events = await outbox.undispatched(Math.min(DISPATCH_PAGE, Math.max(1, limit)));
       if (!events.length) return 0;
       const deliveries: { event: EventEnvelope; subscriber: string; projection?: Projection }[] = [];
       // A subscriber whose module the event's organization turned off is not handed it.

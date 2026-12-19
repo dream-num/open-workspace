@@ -59,6 +59,25 @@ test("only an internal refresh awaiting its first lease can cover a later change
   await tasks.idle();
 });
 
+test("foreground SQLite activity leaves one slot for indexing and restores capacity when idle", async () => {
+  let foreground = true;
+  let indexed = 0;
+  const tasks = createTasks({ repository: memoryTasks(), foreground: () => foreground });
+  tasks.defineQueue(queue({ concurrency: 4, sharesDatabase: true }));
+  tasks.define(kind(async () => { indexed++; }));
+  for (let i = 0; i < 6; i++) await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(indexed, 1);
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(indexed, 2);
+  foreground = false;
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(indexed, 6);
+});
+
 test("database pressure reduces only shared queue leases and recovers on the next pass", async () => {
   const pool = { max: 8, open: 8, idle: 0, waiting: 1 };
   const tasks = createTasks({ repository: memoryTasks(), databasePool: () => pool });

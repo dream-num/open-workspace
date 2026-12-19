@@ -13,6 +13,7 @@ export interface Connection { from: string; to: string; kind: RelationKind; evid
 export interface Path {
   key: string;
   category: Category;
+  personId?: string;
   project: ProjectRecord;
   title: string;
   added: string;
@@ -131,7 +132,7 @@ export async function projectPaths(project: ProjectRecord, signal: AbortSignal) 
   for (const person of project.participants) {
     const title = person.name || person.email;
     if (title) paths.push({ project, key: JSON.stringify(["person", person.userId]), title, added: person.addedAt,
-      category: "person", href: projectUrl(project.id) + "?section=people", role: person.role, note: person.responsibility });
+      category: "person", personId: person.userId, href: projectUrl(project.id) + "?section=people", role: person.role, note: person.responsibility });
   }
   // Look only for whole, unambiguous object titles in readable excerpts.
   // Index prefixes to avoid comparing every quote with every project node.

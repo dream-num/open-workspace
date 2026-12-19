@@ -463,6 +463,24 @@ test("project references, traceable relationships, scoped follow-ups and revocat
     await page.keyboard.press("Escape");
     await admin("drive.access.grant", { id: review.resource.id, subject, role: "viewer" });
     expect((await mine("projects.project.list", { suggest: true, query: "\u5ba2\u6237" })).suggestions).toEqual([]);
+
+    // Inspecting a search result must neither select the reader nor restore access.
+    await page.getByTestId("goal-share-btn").click();
+    const sharing = page.getByTestId("goal-share-modal");
+    const shareSearch = sharing.locator("input[role=combobox]");
+    await shareSearch.fill("lan@example.test");
+    const candidate = sharing.getByRole("option").filter({ hasText: "lan@example.test" });
+    await candidate.locator(".pp-avatar").hover();
+    await expect(candidate.locator(".pc-popup")).toBeInViewport({ ratio: 1 });
+    await expect(sharing.getByTestId("goal-share-add-btn")).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(shareSearch).toHaveValue("lan@example.test");
+    await candidate.locator(".pp-name").click();
+    await expect(sharing.locator("form .pc-chip")).toContainText("\u6797\u5c9a");
+    await expect(sharing.getByTestId("goal-share-add-btn")).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(sharing).toBeHidden();
+    expect((await mine("projects.project.list", { suggest: true, query: "\u5ba2\u6237" })).suggestions).toEqual([]);
   } catch (reason) {
     await capture("owner-failure", page).catch(() => undefined);
     await capture("failure").catch(() => undefined);

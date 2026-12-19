@@ -58,8 +58,8 @@
 .pg-node i { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; flex: none; color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
 .pg-node[data-kind="task"] i, .pg-node[data-kind="approval"] i { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
 .pg-node[data-kind="person"] i, .pg-node[data-kind="chat"] i { background: var(--ow-color-secondary-container); color: var(--ow-color-on-surface-variant); }
-.pg-node span { min-width: 0; flex: 1; }
-.pg-node small, .pg-node strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pg-node > span:not(.pc-holder) { min-width: 0; flex: 1; }
+.pg-node > span > small, .pg-node > span > strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pg small { font-size: 12px; font-weight: 400; color: var(--ow-color-on-surface-variant); }
 .pg-list { display: grid; gap: 10px; padding: 16px; max-height: 500px; overflow: auto; }
 .pg-pages { justify-content: center; padding-bottom: 12px; font-size: 13px; }

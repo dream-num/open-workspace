@@ -4,7 +4,7 @@ import { scheduleProjectId } from "@open-workspace/core/projects";
 import { addDays, daysBetween } from "@open-workspace/intl/time";
 import { ScheduleHistory } from "./ScheduleHistory";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { translateParts, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { mentionMade } from "@open-workspace/client-core/people/MentionNotice";
 import { PeoplePicker, useMentions } from "@open-workspace/client-core/people/PeoplePicker";
@@ -186,7 +186,11 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
       {pending && <div className="cal-todo-pending" role="status">
         {todo?.acceptedInMeeting && <span className="cal-date-chip cal-accepted-chip" data-testid="accepted-in-meeting">{t("calendar.tasks.acceptedInMeeting")}</span>}
         {todo?.sourceChanged && <span>{t("calendar.tasks.minutesChanged")}</span>}
-        <span>{waitsForMe ? (todo?.assignedBy ? t("calendar.tasks.assignedBy", { name: todo.assignedBy.name ?? todo.assignedBy.id }) : t("calendar.tasks.waitsForYou")) : t("calendar.tasks.waitsFor", { name: todo?.assignedTo?.name ?? todo?.assignedTo?.id ?? "" })}</span>
+        <span>{waitsForMe ? (todo?.assignedBy ? translateParts("calendar.tasks.assignedBy", {
+          name: <PersonChip key={todo.assignedBy.id} id={todo.assignedBy.id} name={todo.assignedBy.name} size={20}/>,
+        }) : t("calendar.tasks.waitsForYou")) : translateParts("calendar.tasks.waitsFor", {
+          name: todo?.assignedTo ? <PersonChip key={todo.assignedTo.id} id={todo.assignedTo.id} name={todo.assignedTo.name} size={20}/> : "",
+        })}</span>
         {waitsForMe && todo && <span>
           <button type="button" className="cal-text-button" onClick={act(() => todosApi.dismiss(todo.id), t("calendar.tasks.dismissed"))}>{t("calendar.tasks.dismiss")}</button>
           <button type="button" className="cal-tonal" disabled={!title.trim()} onClick={act(() => todosApi.confirm(todo.id, {
@@ -284,7 +288,9 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
       <ScheduleHistory changes={todo?.scheduleChanges ?? history}/>
       {todo && managing && !todo.parent && todo.state !== "done" && <div className="cal-row"><UserPlus size={20} aria-hidden/>
         <div className="cal-fields">
-          {todo.assignedTo ? <span>{t("calendar.tasks.waitsFor", { name: todo.assignedTo.name ?? todo.assignedTo.id })}</span>
+          {todo.assignedTo ? <span>{translateParts("calendar.tasks.waitsFor", {
+            name: <PersonChip key={todo.assignedTo.id} id={todo.assignedTo.id} name={todo.assignedTo.name} size={20}/>,
+          })}</span>
             : <PeoplePicker searchOnFocus={false} label={t("calendar.tasks.assign")} placeholder={t("calendar.tasks.assign")} kinds={["person"]} exclude={[todo.owner.id]}
               onPick={(entry) => void act(() => todosApi.assign(todo.id, entry.id), t("calendar.tasks.assigned", { name: entry.name }))()}/>}
         </div>

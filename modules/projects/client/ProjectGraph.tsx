@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
@@ -57,7 +58,7 @@ function Evidence({ group, projects, since, related, jump }: {
   const date = (value: number) => displayDate(value, locale, { dateStyle: "medium", timeStyle: "short" });
   return <aside className="pg-evidence" aria-label={t("projects.graph.record")} aria-live="polite">
     <div className="pg-kind"><Icon size={18}/>{t(`projects.graph.${item.category}`)}</div>
-    <h3>{item.title}</h3>
+    <h3>{item.personId ? <PersonChip id={item.personId} name={item.title} size={32}/> : item.title}</h3>
     {(group.different || group.shared) && <p className="pg-fact">{t(group.different ? "projects.graph.diff" : "projects.graph.same")}</p>}
     {item.category === "booking" && group.shared && <div className="pg-simulation">
       <label>{t("projects.graph.simulate", { name: projects[0].title })}
@@ -76,7 +77,7 @@ function Evidence({ group, projects, since, related, jump }: {
         <div key={i} data-kind={edge.kind}>
           <button type="button" onClick={() => jump(path.key)}>
             <small>{edge.from === item.key ? "→ " : "← "}{t(`projects.graph.${edge.kind}`)}</small>
-            <bdi>{path.title}</bdi>
+            {path.personId ? <PersonChip id={path.personId} name={path.title} size={20} embedded defer/> : <bdi>{path.title}</bdi>}
           </button>
           {edge.quote && <q>{edge.quote}</q>}
           <a href={edge.evidence} title={t("projects.graph.evidence")} aria-label={t("projects.graph.evidence")}><LinkIcon size={15}/></a>
@@ -338,7 +339,7 @@ export function ProjectGraph({ goal, refresh }: { goal: ProjectRecord; refresh()
               style={list ? undefined : { left: positions[index].x + "%", top: positions[index].y + "%" }}
               data-muted={!list && mode === "focus" && focus !== group && !related.some(row => row.path.key === item.key)}
               aria-pressed={focus === group} onClick={() => choose(item.key)}>
-              <i><Icon size={19}/></i>
+              {item.personId ? <PersonChip id={item.personId} name={item.title} size={34} avatarOnly embedded defer/> : <i><Icon size={19}/></i>}
               <span><small>{t(`projects.graph.${item.category}`)}{(other || list) && " · " + (group.shared ? t("projects.graph.both") : item.project.title)}</small>
                 <strong title={item.title}>{item.title}</strong></span>
               {list && <ChevronRight size={16}/>}

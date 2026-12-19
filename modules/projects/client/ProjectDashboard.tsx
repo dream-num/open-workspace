@@ -7,6 +7,7 @@ import { useProjectIdentity } from "@open-workspace/client-core/project-identity
 import { useT } from "@open-workspace/client-core/i18n";
 import { reminderInstant, sourceKind } from "./project-sources";
 import { displayDate } from "@open-workspace/client-core/model";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import {
@@ -67,12 +68,6 @@ const moreTabs = ["related", "reference", "review", "automation"] as const;
 const tabs = [...mainTabs, ...moreTabs] as const;
 const DEPARTMENT_SUBJECT_KIND = ["organization", "department"].join(".") as `${string}.${string}`;
 
-interface DirectoryPerson {
-  id: string;
-  name: string;
-  email?: string;
-}
-
 interface DirectoryGroup {
   id: string;
   name: string;
@@ -124,30 +119,16 @@ function ReportFormatIcon({ format }: { format: GoalReportFormat }) {
 }
 
 async function fetchDirectoryCatalog(): Promise<{
-  people: DirectoryPerson[];
   groups: DirectoryGroup[];
   departments: DirectoryDepartment[];
 }> {
-  const [rawMembers, rawGroups, rawDepts] = await Promise.all([
-    callCapability<
-      | { user?: { id: string; name: string; email?: string }; id?: string; userId?: string; name?: string; email?: string }[]
-      | { members?: { user?: { id: string; name: string; email?: string }; id?: string; userId?: string; name?: string; email?: string }[] }
-    >("organization.member.list", {}).catch(() => []),
+  const [rawGroups, rawDepts] = await Promise.all([
     callCapability<DirectoryGroup[]>("organization.group.list", {}).catch(() => []),
     callCapability<{ departments?: DirectoryDepartment[] }>("organization.department.list", { includeArchived: false }).catch(() => ({ departments: [] })),
   ]);
-  const memberList = Array.isArray(rawMembers) ? rawMembers : (rawMembers?.members ?? []);
-  const people = memberList
-    .map((m) => ({
-      id: m.user?.id ?? m.id ?? m.userId ?? "",
-      name: m.user?.name ?? m.name ?? m.id ?? m.userId ?? "",
-      email: m.user?.email ?? m.email,
-    }))
-    .filter((m) => Boolean(m.id))
-    .sort((a, b) => a.name.localeCompare(b.name));
   const groups = (Array.isArray(rawGroups) ? rawGroups : []).sort((a, b) => a.name.localeCompare(b.name));
   const departments = (rawDepts?.departments ?? []).sort((a, b) => (a.displayPath || a.name).localeCompare(b.displayPath || b.name));
-  return { people, groups, departments };
+  return { groups, departments };
 }
 
 function GoalDialog({ id, title, icon, onClose, children }: {
@@ -196,10 +177,9 @@ function ShareGoalModal({
   const t = useT();
   const [tab, setTab] = useState<"user" | "group" | "department" | "members">("user");
   const [catalog, setCatalog] = useState<{
-    people: DirectoryPerson[];
     groups: DirectoryGroup[];
     departments: DirectoryDepartment[];
-  }>({ people: [], groups: [], departments: [] });
+  }>({ groups: [], departments: [] });
   const [selectedId, setSelectedId] = useState("");
   const [selectedRole, setSelectedRole] = useState<Role>("viewer");
 
@@ -209,8 +189,6 @@ function ShareGoalModal({
 
   const groupNameById = new Map(catalog.groups.map((g) => [g.id, g.name]));
   const deptNameById = new Map(catalog.departments.map((d) => [d.id, d.displayPath || d.name]));
-  const existingUsers = new Set([goal.ownerId]);
-  const userCandidates = catalog.people.filter((p) => !existingUsers.has(p.id));
 
   async function handleGrant(event: FormEvent) {
     event.preventDefault();
@@ -262,31 +240,13 @@ function ShareGoalModal({
 
           {tab === "members" ? <p>{t("projects.workspace.allNotice")}</p> : <div className="dg-inline-form-row">
             {tab === "user" ? (
-              userCandidates.length > 0 ? (
-                <SelectControl
-                  className="dg-select"
-                  value={selectedId}
-                  aria-label={t("projects.workspace.sharePersonLabel")}
-                  data-testid="goal-share-person-select"
-                  onChange={(e) => setSelectedId(e.target.value)}
-                >
-                  <option value="">{t("projects.workspace.shareSelectPerson")}</option>
-                  {userCandidates.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}{c.email ? ` (${c.email})` : ""}
-                    </option>
-                  ))}
-                </SelectControl>
-              ) : (
-                <input
-                  type="text"
-                  className="dg-input"
-                  value={selectedId}
-                  placeholder={t("projects.workspace.addParticipantPlaceholder")}
-                  data-testid="goal-share-person-input"
-                  onChange={(e) => setSelectedId(e.target.value)}
-                />
-              )
+              selectedId ? <div className="dg-person-meta">
+                <PersonChip id={selectedId}/>
+                <button type="button" className="dc-icon-btn" disabled={busy} aria-label={t("projects.workspace.cancel")}
+                  onClick={() => setSelectedId("")}><X size={16}/></button>
+              </div> : <PeoplePicker kinds={["person"]} exclude={[goal.ownerId]} disabled={busy}
+                label={t("projects.workspace.sharePersonLabel")} placeholder={t("projects.workspace.shareSelectPerson")}
+                onPick={person => setSelectedId(person.id)}/>
             ) : tab === "group" ? (
               <SelectControl
                 className="dg-select"
@@ -362,8 +322,10 @@ function ShareGoalModal({
               return (
                 <div key={`${g.subject.kind}-${idx}`} className="dg-person-row" data-testid={`goal-share-grant-${g.subject.kind}`}>
                   <div className="dg-person-meta">
-                    {g.subject.kind === DEPARTMENT_SUBJECT_KIND ? <Building size={16} aria-hidden /> : <Users size={16} aria-hidden />}
-                    <strong style={{ fontSize: "13px" }}>{display}</strong>
+                    {g.subject.kind === "user" ? <PersonChip id={g.subject.id} name={g.label}/> : <>
+                      {g.subject.kind === DEPARTMENT_SUBJECT_KIND ? <Building size={16} aria-hidden /> : <Users size={16} aria-hidden />}
+                      <strong style={{ fontSize: "13px" }}>{display}</strong>
+                    </>}
                     <span className="dg-badge dg-badge-primary">{coreRoleLabel(g.role)}</span>
                   </div>
                   {isOwner && (

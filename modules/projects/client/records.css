@@ -1070,10 +1070,16 @@ a.dg-item-title:hover {
   border: 1px solid var(--ow-color-outline-variant);
 }
 .dg-inline-form-row {
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: center;
   gap: 8px;
 }
+/* Let results span both columns without extending beyond the dialog. */
+.dg-inline-form-row .pp-field { position: static; min-width: 0; }
+.dg-inline-form-row .pp-field > input { height: 38px; border-radius: var(--ow-radius-8); }
+.dg-inline-form-row .pp-popup { width: 100%; }
 .dg-report-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1171,6 +1177,7 @@ a.dg-item-title:hover {
 .dg-modal .dc-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 520px) {
   .dg-modal .dc-grid-2, .dg-modal .dg-inline-form-row { grid-template-columns: minmax(0, 1fr); }
+  .dg-inline-form-row .pp-field { position: relative; }
   .dg-modal .dg-segmented { border-radius: var(--ow-radius-16); }
 }
 .dg-modal-footer {

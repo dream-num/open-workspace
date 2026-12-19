@@ -63,8 +63,8 @@ export function OrganizationSwitcher() {
   }
 
   return <details className="ad-org">
-    <summary aria-label={t("admin.scope.switch", { name: current.name })} title={t("workspace.switchOrganization")}>
-      {identity}<ChevronDown size={18}/>
+    <summary title={t("workspace.switchOrganization")}>
+      {identity}<span className="sr-only">{t("workspace.switchOrganization")}</span><ChevronDown size={18}/>
     </summary>
     <div className="ad-org-choices" role="group" aria-label={t("workspace.switchOrganization")}>
       {others.map(org => <button key={org.id} type="button" disabled={!!pending} onClick={() => void change(org.id)}>

@@ -435,7 +435,6 @@ export default {
   "admin.scope.deployment": "部署管理员",
   "admin.scope.organization": "组织管理员",
   "admin.scope.delegated": "委派管理员",
-  "admin.scope.switch": "当前组织为{name}，切换组织",
   "admin.scope.manage": "管理所有组织",
   "admin.scope.failed": "无法切换组织。请刷新页面，确认您仍有访问权限。",
   "admin.lead": "按类别管理工作区，或直接搜索管理页面和设置。",

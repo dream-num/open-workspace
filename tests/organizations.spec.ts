@@ -118,6 +118,7 @@ test("a deployment's administrator makes an organization, and its owner runs it 
       await hedyPage.setViewportSize({ width: 390, height: 844 });
       await hedyPage.getByRole("button", { name: "Main menu" }).click();
       await expect(switcher.locator("summary")).toContainText(name);
+      await expect(switcher.locator("summary")).toHaveAccessibleName(/Deployment administrator.*Switch organization/);
       await switcher.locator("summary").click();
       await switcher.getByRole("button", { name: /My organization/ }).click();
       await expect.poll(async () => (await session(hedyPage)).principal.workspace.id).toBe("default");

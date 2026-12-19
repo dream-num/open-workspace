@@ -419,7 +419,6 @@ export default {
   "admin.scope.deployment": "Deployment administrator",
   "admin.scope.organization": "Organization administrator",
   "admin.scope.delegated": "Delegated administrator",
-  "admin.scope.switch": "Current organization: {name}. Switch organization",
   "admin.scope.manage": "Manage all organizations",
   "admin.scope.failed": "Couldn’t switch organizations. Refresh the page to check your access.",
   "admin.lead": "Manage your workspace by area or search for a page or setting.",

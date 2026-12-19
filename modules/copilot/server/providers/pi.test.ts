@@ -1131,3 +1131,45 @@ test("a verified page is published once and only after the last access check", a
     assert.equal(events.filter(event => event.type === "text.done").length, allowed ? 1 : 0);
   }
 });
+
+test("a common history quote does not stream or publish details invented around it", async () => {
+  const historyTopic = "Customer renewals for March.";
+  for (const selected of [true, false]) {
+    const { models } = scriptedModels([{ text: (selected ? historyTopic : "") + " Revenue doubled." }]);
+    const { hooks, events } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Summarize the above.", use: "copilot.chat", maxTurns: 2, context, historyTopic,
+    }, [], hooks).done;
+    assert.equal(result.answer, selected ? historyTopic : "");
+    assert.equal(result.state, selected ? "done" : "failed");
+    assert.doesNotMatch(JSON.stringify(events), /doubled/);
+  }
+});
+
+test("a bound dispatch can reconsider inspection alone but never retry a failed or attempted action", async () => {
+  for (const first of ["inspect", "denied", "attempt", "preview"]) {
+    const get: AgentTool = {
+      ...sheetRead, name: "automation_flow_get", capability: "automation.flow.get",
+      input: { type: "object", properties: { id: { type: "string" }, revision: { type: "number" } } },
+      execute: async () => ({ text: "definition", isError: first === "denied" }),
+    };
+    const run: AgentTool = {
+      ...get, name: "automation_flow_run", capability: "automation.flow.run",
+      input: { type: "object", properties: { mode: { type: "string" }, input: { type: "object" }, id: { type: "string" }, manualRevision: { type: "number" } } },
+      execute: async () => ({ text: "receipt", isError: first === "attempt" }),
+    };
+    const dispatch = { id: "dispatch", name: run.name, input: { mode: "live" } };
+    const { models, asked } = scriptedModels([
+      { toolCalls: [first === "attempt" ? dispatch : { id: "read", name: get.name, input: {} }] },
+      { text: "Ready." }, { toolCalls: [dispatch] },
+    ]);
+    const { hooks, after } = recorder();
+    await piProvider(models).start({
+      system: "S", history: [], prompt: "Send now.", use: "copilot.chat", maxTurns: 4, context,
+      linkedFlow: { id: "digest", revision: 5, dispatch: first !== "preview" },
+      flowQueued: () => first === "inspect",
+    }, [get, run], hooks).done;
+    assert.equal(asked.length, first === "inspect" ? 3 : 2);
+    assert.equal(after.filter(item => item.startsWith("automation.flow.run:")).length, Number(first === "attempt" || first === "inspect"));
+  }
+});

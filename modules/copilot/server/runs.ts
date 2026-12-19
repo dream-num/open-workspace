@@ -1,4 +1,5 @@
 import { contextRecords, pageBudget, readPage, READ_CONTEXT, skillRecords, type ContextSources } from "@open-workspace/server-core/agent-access";
+import { recapRequest, repeatedTopic } from "./recap.ts";
 import { matchingPage, pageIntent } from "./search-pages.ts";
 import { evidenceLinks, exactResult, lookupSources, requestsExactLink, sourceQuotes } from "./search-evidence.ts";
 import { compactEvidence, excerpts, materialBudget, textCost } from "@open-workspace/server-core/models";
@@ -283,12 +284,20 @@ function namedSkill(choice: Choice, id: string) {
   return choice?.used.some(skill => skill.id === id && skill.how === "named") ?? false;
 }
 
+function immediateDispatch(prompt: string, skill: string) {
+  const mention = "@" + skill;
+  if (!prompt.startsWith(mention + " ")) return false;
+  const request = prompt.slice(mention.length).trim();
+  return /^(?:please )?(?:run|send|dispatch|execute|start)\b[^?!.\n]*\bnow\b/i.test(request)
+    && !/\b(?:if|unless|except|not|never|preview|draft|simulate|test|dry.run|before|after|without|don.t)\b|\?/i.test(request);
+}
+
 function linkedFlows(choice: Choice) {
   const linked = choice?.applied.filter(skill => skill.flows?.length) ?? [];
   const selected = linked.filter(skill => namedSkill(choice, skill.id));
   const single = selected.length === 1 && selected[0].flows?.length === 1 ? selected[0] : undefined;
   return {
-    ...(single && { binding: { skill: single.id, flow: single.flows![0] } }),
+    ...(single && { binding: { skill: single.id, name: single.name, flow: single.flows![0] } }),
     skillFlows: linked.flatMap(skill => skill.flows ?? []),
     namedFlow: selected.length > 0,
   };
@@ -306,7 +315,7 @@ interface Live {
   lookupSheet?: { name: string; id?: string };
   skillFlows?: SkillFlow[];
   namedFlow?: boolean;
-  binding?: { skill: string; flow: SkillFlow };
+  binding?: { skill: string; name: string; flow: SkillFlow };
   queuedFlows?: Set<string>;
   base: ExecutionContext;
   mention?: AgentRunRequest;
@@ -1889,7 +1898,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     if (!sources && !live.shared && !live.stopping && result.state !== "cancelled") {
       const calls = record.steps.filter(step => step.capability === "automation.flow.run");
       const failedLookup = live.skillFlows?.length && record.steps.some(step => step.capability === "automation.flow.get" && step.outcome !== "done");
-      if (calls.length || failedLookup) {
+      const missingDispatch = live.binding && immediateDispatch(record.prompt, live.binding.name) && !calls.length && result.state === "done";
+      if (calls.length || failedLookup || missingDispatch) {
         const t = await copilotMessages(live.base);
         const queued = calls.filter(step => live.queuedFlows?.has(step.call)).length;
         if (queued) {
@@ -2394,8 +2404,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         const previous = bounded || discard ? [] : live.mailReview ? mailHistory : recent;
         let history = previous;
-        const recap = !resolved && !meeting && !storedAttachments?.length && previous.length > 0 &&
-          /^(?:looking back,?\s+)?(?:please\s+)?(?:(?:summari[sz]e|recap) (?:the above|our conversation|this conversation|our discussion|the previous messages|the main (?:subject|topic) of (?:the |our )?[\w -]+ (?:entries|messages)(?: in one (?:short )?sentence)?)|(?:\u8bf7|\u5e2e\u6211)*(?:\u603b\u7ed3|\u6982\u62ec)(?:\u4e00\u4e0b)?(?:\u4e0a\u6587|\u4ee5\u4e0a|\u524d\u9762\u7684\u5bf9\u8bdd))[.!\u3002\uff01]?$/iu.test(prompt.trim());
+        const recap = !resolved && !meeting && !storedAttachments?.length && previous.length > 0 && recapRequest.test(prompt.trim());
         if (pages) {
           live.contextSources = pages;
           const selected = resolved?.selection as { sheet?: unknown; sheetId?: unknown } | undefined;
@@ -2447,6 +2456,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // unbound examples that ask the model to fill those identifiers again.
         const sheetTarget = live.lookupSheet && target?.resource.type === FILE_RESOURCE
           ? { id: target.resource.id, sheet: live.lookupSheet.name, sheetId: live.lookupSheet.id } : undefined;
+        const historyTopic = recap && pages?.history && !live.shared && !live.background ? repeatedTopic(previous) : undefined;
         const purpose = lookup || page || live.lookupSheet ? "lookup" : linkedDiscovery && live.binding ? "linked" : recap && pages?.history ? "recap" : "general";
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT, purpose),
@@ -2472,7 +2482,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             ? "The person is writing in Chinese. Answer in Chinese, including tool follow-ups, unless explicitly asked for another language. Preserve literal values and names." : "",
           pages ? "" : serverSkillsBlock(serverSkills, discover),
           lookup ? "Select the sources and query in a single tool call without any accompanying text. The application displays the verified results." : "",
-          purpose === "lookup" ? "" : purpose === "linked" ? "The selected skill's flow and revision are already bound. Inspect its fields. For a requested dispatch use the supplied values once. Ask for missing inputs. Never substitute another operation." : linkedDiscovery ? "The person selected a Studio skill with a linked flow. Read the skills directory, then read the matching linkedFlow entry by its exact source for the flow ID and revision. Inspect the linked flow for its input fields. For a requested dispatch use the linked flow with the supplied values. Never substitute another operation. Ask for missing inputs." :
+          purpose === "lookup" ? "" : purpose === "linked" ? "The selected skill's flow and revision are already bound. Inspect its fields. For a requested dispatch issue the tool call once with the supplied values. The application handles approval and renders the receipt. Ask for missing inputs. Never substitute another operation." : linkedDiscovery ? "The person selected a Studio skill with a linked flow. Read the skills directory, then read the matching linkedFlow entry by its exact source for the flow ID and revision. Inspect the linked flow for its input fields. For a requested dispatch use the linked flow with the supplied values. Never substitute another operation. Ask for missing inputs." :
           discover ? `Answer self-contained questions directly. Skip preambles before calls. Ask for missing details in one short question. The open app is background context only. Use tools only when the request needs workspace data or actions. If the required tool is missing, call ${FIND_TOOLS} with its exact name or English keywords to load matching tools for the next step.` : "",
           interactive && purpose === "general" ? answerFormat(storedAttachments, loadedImages?.inlineIds) : "",
         ].filter(Boolean).join("\n\n");
@@ -2562,7 +2572,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               dates: timing.time?.mentions.flatMap(m => m.state === "resolved" || m.state === "clarified" ? [{ text: m.text, meaning: m.meaning }] : []),
             } }),
           system, ...(sourceRead && { sourceRead }), ...(linkedDiscovery && live.binding && {
-            linkedFlow: live.binding.flow, flowQueued: (call: string) => live.queuedFlows?.has(call) === true,
+            linkedFlow: { ...live.binding.flow, dispatch: immediateDispatch(prompt, live.binding.name) },
+            flowQueued: (call: string) => live.queuedFlows?.has(call) === true,
           }),
           ...(reviewedAddress && { initialRead: { name: toolName("mail.external.get"), input: { scope: "address", id: reviewedAddress } } }),
           // A normal conversation acquires evidence only after the first successful search.
@@ -2582,8 +2593,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               }).join("\n\n");
             },
           }),
-          contextSources: pages, history: history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
-          prompt: recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses."
+          historyTopic, contextSources: pages, history: history.map((run) => ({ prompt: run.prompt, answer: run.answer })),
+          prompt: historyTopic ? prompt + "\nQuote the common sentence verbatim, without adding details." : recap && pages?.history ? prompt + "\nGive just the shared topic and any distinct facts in one sentence. Omit greetings, counts and guesses."
             : (setup || meeting) && provider.toolDiscovery && !search ? prompt + "\nIf details are missing, ask one short question naming the task and essential inputs only. Omit greetings, examples and defaults." : prompt,
           ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
           onModelSource: (src) => { live.modelSource = src; },

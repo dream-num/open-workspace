@@ -58,6 +58,8 @@ export interface AgentTask {
   /** The conversation so far, as text. */
   history: { prompt: string; answer: string }[];
   prompt: string;
+  /** A single source sentence shared by the entire series of records. */
+  historyTopic?: string;
   /** A self-contained chat request eligible for a final, tool-free factual edit. */
   answerReview?: { question: string; policy?: string; dates?: { text: string; meaning: string }[] };
   /** Saved Drive files by ID. A null name marks an existing reference, never a new deliverable. */
@@ -82,7 +84,7 @@ export interface AgentTask {
   /** A plain multi-source lookup can publish quotes once every requested search succeeded. */
   searchReadback?(): string | undefined;
   /** Only a uniquely linked, explicitly selected Studio skill can supply these identifiers. */
-  linkedFlow?: { id: string; revision: number };
+  linkedFlow?: { id: string; revision: number; dispatch?: boolean };
   /** The run owns the authoritative queue receipt and its localized response. */
   flowQueued?(call: string): boolean;
   /** An explicit app shortcut needs this authorized read before publishing an answer. */

@@ -167,6 +167,8 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
+  let reconsidered = false;
+  let attemptedDispatch = false;
   let modelCalls = 0;
   const usedToolCallIds = new Set<string>();
   return (model, transcript, options) => {
@@ -332,6 +334,22 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
             ...(proposal && { output: proposal === "slideTitle" ? slideTitle : proposal === "slideText" ? slideText : replyBody }),
             ...(!review && !office && !needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: forward }),
           }, task.context);
+          // A read is not a dispatch. Give the model one chance to correct a prose-only stop
+          // after inspection. Never replay an attempted write, refusal or failed tool call.
+          if (task.linkedFlow?.dispatch && !attemptedDispatch && !reconsidered && !answer.toolCalls.length && answer.finish === "stop"
+            && modelCalls < task.maxTurns && offered.some(tool => tool.name === "automation_flow_run")) {
+            const results = transcript.messages.filter(entry => entry.role === "toolResult");
+            if (results.some(entry => entry.toolName === "automation_flow_get") && results.every(entry => !entry.isError
+              && [READ_CONTEXT, FIND_TOOLS, "automation_flow_get"].includes(entry.toolName))) {
+              reconsidered = true;
+              modelCalls++;
+              const choices = offered.filter(tool => ["automation_flow_get", "automation_flow_run", READ_CONTEXT].includes(tool.name));
+              answer = await models.generate({ ...request, tools: choices, messages: [...messages, {
+                role: "system", content: "Only inspection has occurred. Check the original request against the required fields and all policies. Choose the next authorized action or ask for missing information. Do not claim dispatch.",
+              }] }, task.context);
+              if (text) block().text = answerBody(answer.text);
+            }
+          }
           // A chat provider can stop after a reasoning preface alone. Retry the first empty
           // answer once within the existing budget, without any tools or side effects.
           if (task.use === "copilot.chat" && modelCalls === 1 && !source && !task.authorizeSources && !office && !task.linkedFlow &&
@@ -425,6 +443,11 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
           add(answer.text);
         } else if (!needsSource && !compose && !text && answer.text) add(answerBody(answer.text));
         let calls = answer.toolCalls;
+        if (task.linkedFlow?.dispatch) {
+          const dispatches = calls.filter(call => call.name === "automation_flow_run");
+          if (dispatches.length > 1 || (dispatches.length && attemptedDispatch)) throw new Error("Repeated linked dispatch.");
+          if (dispatches.length) attemptedDispatch = true;
+        }
         if (plan && calls.some(call => call.name === plan.name)) {
           if (calls.length !== 1) throw new Error("Expected one search selection.");
           calls = searchCalls(calls[0].input, plan.input.properties.sources.items.enum)
@@ -698,7 +721,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
       agent.subscribe((event) => {
         // Tool selection can include plausible-looking speculation before any
         // data has been read. Only finishTurn may publish a direct lookup.
-        if ((cell || task.requireReadback || task.searchReadback || task.linkEvidence) && (event.type === "message_update" || event.type === "message_end")) return;
+        if ((task.historyTopic || cell || task.requireReadback || task.searchReadback || task.linkEvidence) && (event.type === "message_update" || event.type === "message_end")) return;
         if (event.type === "message_start" && event.message.role === "assistant") message = randomUUID();
         else if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
           // Wait for the stop reason before showing text that could precede an outside call.
@@ -728,6 +751,18 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (incompleteSource) return { answer: "", state: "failed" as const, error: incompleteSource };
         if (last?.stopReason === "error") return { answer: required.size ? "" : answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
+        if (task.historyTopic) {
+          // The common topic must be selected from the source. Never publish speculative details around it.
+          const topic = task.historyTopic;
+          if (limited || last?.stopReason !== "stop" || !textOf(last.content).toLowerCase().includes(topic.slice(0, -1).toLowerCase())) {
+            return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
+          }
+          try { await task.authorizeSources?.(); } catch {
+            return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };
+          }
+          hooks.event({ type: "text.done", message: randomUUID(), text: topic });
+          return { answer: topic, state: "done" as const };
+        }
         if (task.linkEvidence && !publishedRead) {
           const link = last?.stopReason === "stop" && verifiedLink(textOf(last.content), task.linkEvidence);
           if (!link || limited) return { answer: "", state: "failed" as const, error: (await copilotMessages(task.context))("copilot.lookup.sources") };

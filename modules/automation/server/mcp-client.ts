@@ -111,6 +111,14 @@ const resourceTools: ListedTool[] = [
     input: { type: "object", additionalProperties: false, required: ["uri"], properties: { uri: { type: "string", minLength: 1, maxLength: 2048 } } } },
 ];
 
+function quotaError(data: unknown, text: string) {
+  function field(value: unknown, key: string) {
+    return value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
+  }
+  return [field(data, "code"), field(field(data, "error"), "code"), text].some(value =>
+    value === 429 || (typeof value === "string" && /\b(?:rate ?limit(?:ed|ing)?|too many requests|quota exceeded)\b/i.test(value.replace(/[_-]/g, " "))));
+}
+
 export function createMcpClient(options: McpClientOptions) {
   const timeoutMs = options.timeoutMs ?? 30_000;
   const now = options.now ?? Date.now;
@@ -147,11 +155,17 @@ export function createMcpClient(options: McpClientOptions) {
     // A search gets one network budget across initialization, discovery
     // and invocation. Do not replay a POST on an ambiguous transport error.
     const deadline = now() + timeoutMs;
-    const search: OutsideTransport = searchGrant ? async request => {
+    // A 202 may finish the HTTP exchange while the SDK still waits for
+    // the JSON-RPC response. Bound both waits by the same deadline.
+    function budget() {
+      if (!searchGrant) return undefined;
       checkCooldown(searchGrant);
       const remaining = deadline - now();
       if (remaining <= 0) throw new Unreachable("The search deadline expired.");
-      const answer = await sendRequest({ ...request, timeoutMs: Math.min(timeoutMs, remaining) });
+      return { timeout: Math.min(timeoutMs, remaining) };
+    }
+    const search: OutsideTransport = searchGrant ? async request => {
+      const answer = await sendRequest({ ...request, timeoutMs: budget()!.timeout });
       const header = answer.headers["retry-after"];
       if (answer.status === 429 || (answer.status === 503 && header !== undefined)) {
         defer(searchGrant, header);
@@ -185,7 +199,7 @@ export function createMcpClient(options: McpClientOptions) {
 
     const close = () => client.close().catch(() => undefined);
     try {
-      await request(() => client.connect(transport));
+      await request(() => client.connect(transport, budget()));
     } catch (error) {
       await close();
       throw error;
@@ -197,7 +211,7 @@ export function createMcpClient(options: McpClientOptions) {
       if (!capabilities?.tools) return listed;
       let cursor: string | undefined;
       do {
-        const page = await client.listTools(cursor ? { cursor } : undefined);
+        const page = await client.listTools(cursor ? { cursor } : undefined, budget());
         for (const tool of page.tools) {
           if (tool.name === listResources || tool.name === readResource) continue;
           listed.push({
@@ -212,20 +226,20 @@ export function createMcpClient(options: McpClientOptions) {
 
     async function invoke(name: string, args: Record<string, unknown>, metadata?: Record<string, unknown>): Promise<ToolAnswer> {
       if (name === listResources) {
-        const page = await client.listResources(typeof args.cursor === "string" ? { cursor: args.cursor } : undefined);
+        const page = await client.listResources(typeof args.cursor === "string" ? { cursor: args.cursor } : undefined, budget());
         const records = outsideRecords(undefined, page.resources.map(resource => ({ ...resource, type: "resource_link" })));
         return { data: page, records, isError: false };
       }
       if (name === readResource) {
         if (typeof args.uri !== "string" || !args.uri || args.uri.length > 2048) throw new WorkspaceError("invalid_input", "Choose a resource URI from this service.");
-        const result = await client.readResource({ uri: args.uri });
+        const result = await client.readResource({ uri: args.uri }, budget());
         const contents = result.contents.flatMap(resource => "text" in resource ? [{ uri: resource.uri, mimeType: resource.mimeType, text: resource.text }] : []);
         if (!contents.length) throw new WorkspaceError("invalid_input", "This resource has no text the secretary can read.");
         const records = outsideRecords(undefined, contents.map(resource => ({ type: "resource", resource })));
         return { data: { contents }, records, isError: false };
       }
       const meta = metadata && Object.keys(metadata).length ? metadata : undefined;
-      const result = await client.callTool({ name, arguments: args, ...(meta ? { _meta: meta } : {}) }) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
+      const result = await client.callTool({ name, arguments: args, ...(meta ? { _meta: meta } : {}) }, undefined, budget()) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
       const text = (result.content ?? []).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
       let data: unknown = result.structuredContent;
       if (data === undefined) {
@@ -234,7 +248,7 @@ export function createMcpClient(options: McpClientOptions) {
       // Some providers report a quota error inside a successful HTTP
       // exchange. Never match against a successful page or take a delay
       // from untrusted prose.
-      if (searchGrant && result.isError && /\b(?:rate[ _-]?limit(?:ed|ing)?|too many requests|quota exceeded)\b/i.test(text)) {
+      if (searchGrant && result.isError && quotaError(data, text)) {
         defer(searchGrant, undefined);
         checkCooldown(searchGrant);
       }

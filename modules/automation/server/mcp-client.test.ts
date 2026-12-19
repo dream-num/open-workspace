@@ -149,7 +149,9 @@ test("search cooldown is per grant and stops requests before another handshake",
       if (method === "notifications/initialized") return { status: 202, headers: {}, text: "", truncated: false };
       assert.equal(method, "tools/call");
       if (status === 200) {
-        const result = { isError: !!header, content: [{ type: "text", text: "Rate limit exceeded. Wait 24 hours." }] };
+        const result = header === "structured"
+          ? { isError: true, content: [], structuredContent: { error: { code: "RATE_LIMIT_EXCEEDED" } } }
+          : { isError: !!header, content: [{ type: "text", text: "Rate limit exceeded. Wait 24 hours." }] };
         return { status, headers: { "content-type": "application/json" }, text: JSON.stringify({ jsonrpc: "2.0", id, result }), truncated: false };
       }
       return { status, headers: { "retry-after": header }, text: "not evidence", truncated: false };
@@ -180,6 +182,25 @@ test("search cooldown is per grant and stops requests before another handshake",
   await lookup("four");
   await lookup("four");
   assert.equal(methods.length, 18);
+  header = "structured";
+  await assert.rejects(lookup("five"), limited(30_000));
+  await assert.rejects(open("five"), limited(30_000));
+  assert.equal(methods.length, 21);
+});
+
+test("a search cannot wait beyond its budget for a JSON-RPC reply after HTTP acceptance", { timeout: 3000 }, async () => {
+  const client = createMcpClient({
+    timeoutMs: 200,
+    rules: async () => ({ privateNetworks: false, loopback: false }),
+    transport: async request => {
+      const { method, params, id } = JSON.parse(request.body!);
+      if (method !== "initialize") return { status: 202, headers: {}, text: "", truncated: false };
+      const result = { protocolVersion: params.protocolVersion, serverInfo: { name: "Index", version: "1" }, capabilities: { tools: {} } };
+      return { status: 200, text: JSON.stringify({ jsonrpc: "2.0", id, result }), headers: { "content-type": "application/json" }, truncated: false };
+    },
+  });
+  const session = await client.open("https://search.example/mcp", undefined, undefined, "grant");
+  try { await assert.rejects(session.tools(), { code: "unavailable" }); } finally { await session.close(); }
 });
 
 test("search initialization and discovery spend the same timeout and never publish a partial response", async () => {

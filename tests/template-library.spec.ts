@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { call, closeAccounts, prepareAccounts, sessionUserId, visit, workTogetherInNewOrganization } from "./support/accounts";
 
 test("a library type can publish an upload that a member finds, previews and copies", async ({ browser }) => {
   test.slow();
@@ -9,15 +9,15 @@ test("a library type can publish an upload that a member finds, previews and cop
   const title = `Autumn report ${Date.now()}`;
   try {
     await visit(admin, "#/admin/p/office.document-management");
-    await admin.getByText(/Manage types/).click();
-    await admin.getByLabel("Type name").fill(type);
+    await admin.getByRole("button", { name: "Template categories" }).click();
+    await admin.getByLabel("Category name").fill(type);
     await admin.getByLabel("Visible to", { exact: true }).selectOption("organization");
     await admin.getByLabel("Target editor").selectOption("doc");
-    await admin.getByRole("button", { name: "Create type" }).click();
-    await expect(admin.getByText("Template type saved.")).toBeVisible();
+    await admin.getByRole("button", { name: "Create category" }).click();
+    await expect(admin.getByText("Template category saved.")).toBeVisible();
     await admin.getByRole("button", { name: "Templates", exact: true }).click();
     await admin.getByRole("button", { name: "Add templates" }).click();
-    const typeId = await admin.getByLabel("Library type").inputValue();
+    const typeId = await admin.getByLabel("Template category").inputValue();
     expect(typeId).toBeTruthy();
     await admin.getByLabel("Template title").fill(title);
     await admin.getByLabel("Description", { exact: true }).fill("Use after a field visit.");
@@ -149,6 +149,29 @@ test("a mixed upload keeps successful files exactly once and supports replacemen
       await dialog.getByRole("button", { name: "Delete", exact: true }).click();
       await expect(rows.filter({ hasText: title })).toHaveCount(0);
     }
+  } finally {
+    await closeAccounts(pages);
+  }
+});
+
+test("a delegated template manager can open the library but cannot enter document branding", async ({ browser }) => {
+  test.slow();
+  const pages = await prepareAccounts(browser, "Grace Hopper");
+  const [owner, manager] = pages;
+  try {
+    await workTogetherInNewOrganization(owner, manager, `Templates ${Date.now()}`);
+    const role = await call<{ id: string }>(owner, "admin.role.create", {
+      name: "Template manager", description: "Manage shared templates", privileges: ["office.library.manage"],
+    });
+    await call(owner, "admin.role.assignment.assign", {
+      roleId: role.id, principalKind: "user", principalId: await sessionUserId(manager), scopeKind: "organization",
+    });
+    await visit(manager, "#/admin/p/office.document-management");
+    await expect(manager.getByRole("heading", { name: "Template library", level: 1 })).toBeVisible();
+    await expect(manager.getByRole("button", { name: "Add templates" })).toBeEnabled();
+    await expect(manager.getByRole("link", { name: "Document branding" })).toHaveCount(0);
+    await visit(manager, "#/admin/p/office.document-branding");
+    await expect(manager.getByRole("alert")).toHaveText("You do not have permission to open this Admin page.");
   } finally {
     await closeAccounts(pages);
   }

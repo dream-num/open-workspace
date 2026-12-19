@@ -108,7 +108,8 @@
 .odm-pages span { margin-inline-end: 10px; }
 .odm-empty { text-align: center; padding-block: 42px; color: var(--ow-color-on-surface-variant); }
 .odm-types .odm-card, .odm-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.odm-section:not(.odm-types) .odm-card .odm-row { max-inline-size: 680px; }
+.odm-branding .odm-card { margin-block-start: 20px; }
+.odm-branding .odm-row { align-content: start; }
 .odm-publish.app-dialog { width: min(630px, calc(100vw - 32px)); }
 .odm-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; display: grid; gap: 14px; }
 .odm-fields .odm-muted { overflow-wrap: anywhere; }

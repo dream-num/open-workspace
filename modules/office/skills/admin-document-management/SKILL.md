@@ -10,7 +10,10 @@ metadata:
 
 Open Workspace {{version}}. Use this when an administrator wants newly created Docs, Smart Docs, Sheets and Slides to inherit organization branding automatically, or wants to manage reusable templates in the organization template gallery.
 
-Where things are in Admin: Admin › Apps › Document templates & branding (`#/admin/p/office.document-management`).
+In Admin, open Apps › Files & documents. The two pages have separate navigation links and permission checks.
+
+- **Template library** (`#/admin/p/office.document-management`) manages built-in and shared entries. **Template categories** sets the editor and audience for a group of uploads. Each managed category is a template type in the API.
+- **Document branding** (`#/admin/p/office.document-branding`) sets the defaults for new files. A template library grant alone does not give access to this page.
 
 ## Rules
 

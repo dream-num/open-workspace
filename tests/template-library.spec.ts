@@ -65,6 +65,18 @@ test("removing a built-in from the organization gallery leaves existing files in
     const original = await call<string>(member, "office.doc.read", { id });
     expect(original.length).toBeGreaterThan(50);
     await visit(admin, "#/admin/p/office.document-management");
+    const pane = admin.locator(".ad-main");
+    const table = pane.getByRole("table", { name: "Organization template gallery" });
+    for (const width of [1920, 768, 390]) {
+      await admin.setViewportSize({ width, height: 844 });
+      await expect(table).toBeVisible();
+      await expect.poll(() => pane.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      const available = await pane.evaluate(node => {
+        const style = getComputedStyle(node);
+        return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      });
+      await expect.poll(() => table.evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThan(available - 4);
+    }
     await admin.getByRole("searchbox", { name: "Search templates" }).fill("Annual report");
     const row = admin.getByRole("row").filter({ hasText: "Operations and outlook" });
     async function toggle(name: string) {

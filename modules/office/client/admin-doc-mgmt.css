@@ -10,7 +10,7 @@
 .odm-card .ad-input { inline-size: 100%; max-inline-size: 100%; }
 .odm-row { display: grid; gap: 6px; min-width: 0; }
 .odm-row label { font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
-.odm-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.odm-inline { min-width: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .odm-inline .ad-input { flex: 1 1 200px; min-width: 0; }
 .odm-swatch { flex: none; display: inline-block; inline-size: 24px; block-size: var(--ow-control-height-24); border-radius: var(--ow-radius-6); border: 1px solid var(--ow-color-outline-variant); }
 .odm-preview {
@@ -21,7 +21,7 @@
 }
 .odm-muted { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18); }
 .odm-textarea { min-block-size: 84px; height: auto; padding-block: 8px; padding-inline: 12px; font-family: inherit; resize: vertical; }
-.odm-type-item { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between;
+.odm-type-item { overflow-wrap: anywhere; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between;
   padding-block: 12px; border-block-end: 1px solid var(--ow-color-outline-variant); }
 .odm-picture { aspect-ratio: 144/185; overflow: hidden; border: 1px solid var(--ow-color-outline-variant); }
 .odm-picture[data-frame="sheet"] { aspect-ratio: 4/3; }
@@ -29,7 +29,7 @@
 .odm-importer { position: fixed; inset-inline-start: -1200px; inline-size: 960px; block-size: 640px; visibility: hidden; }
 
 /* A single catalog shares the Admin page's scroll area and its compact controls. */
-.odm-library { max-inline-size: 1240px; }
+.odm-library { min-width: 0; }
 .odm-heading, .odm-list-head, .odm-views, .odm-views button, .odm-title, .odm-product, .odm-icon,
 .odm-actions, .odm-text-action, .odm-pages, .odm-search, .odm-tools { display: flex; align-items: center; gap: 8px; }
 .odm-heading, .odm-list-head { justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -108,9 +108,12 @@
 .odm-pages span { margin-inline-end: 10px; }
 .odm-empty { text-align: center; padding-block: 42px; color: var(--ow-color-on-surface-variant); }
 .odm-types .odm-card, .odm-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.odm-section > form { max-inline-size: 784px; }
+.odm-section:not(.odm-types) .odm-card .odm-row { max-inline-size: 680px; }
 .odm-publish.app-dialog { width: min(630px, calc(100vw - 32px)); }
 .odm-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; display: grid; gap: 14px; }
+.odm-fields .odm-muted { overflow-wrap: anywhere; }
+.odm-fields .odm-inline { flex-wrap: nowrap; align-items: flex-start; }
+.odm-fields .odm-inline input { flex: none; }
 .odm-fields .ad-input { max-inline-size: 100%; inline-size: 100%; min-inline-size: 0; }
 .odm-fields label { font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); }
 .odm-drop {
@@ -123,7 +126,7 @@
 .odm-drop:has(input:disabled) { opacity: .5; }
 .odm-publish .dialog-actions { position: sticky; bottom: -24px; background: var(--ow-color-surface); padding-block: 14px; margin-block-end: -12px; }
 .odm-batch { max-block-size: 30vh; overflow-y: auto; }
-.odm-queue-item { display: grid; gap: 6px 16px; grid-template-columns: 1fr auto; align-items: center; padding-block: 8px; border-block-end: 1px solid var(--ow-color-outline-variant); overflow-wrap: anywhere; }
+.odm-queue-item { display: grid; gap: 6px 16px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: 8px; border-block-end: 1px solid var(--ow-color-outline-variant); overflow-wrap: anywhere; }
 .odm-queue-item .ad-error { grid-column: 1 / -1; }
 @container admin-content (max-width: 850px) {
   .odm-title .odm-audience { display: block; }
@@ -132,7 +135,7 @@
   .odm-list.ad-table th:nth-child(3), .odm-list.ad-table td:nth-child(3) { display: none; }
   .odm-list.ad-table th, .odm-list.ad-table td { padding-inline: 8px; }
 }
-@container admin-content (max-width: 660px) {
+@container admin-content (max-width: 760px) {
   .odm-heading { align-items: start; }
   .odm-section .odm-list-head h2 { flex: 1 1 100%; }
   .odm-list.ad-table { display: block; }
@@ -146,6 +149,10 @@
   .odm-tools .ad-input { flex: 1 1 110px; }
   .odm-search { flex-basis: 100%; }
   .odm-title { gap: 8px; }
+  .odm-search input, .odm-text-action, .odm-icon, .odm-actions .popover-trigger {
+    min-block-size: var(--ow-control-height-44);
+  }
+  .odm-icon, .odm-actions .popover-trigger { min-inline-size: 44px; }
   .odm-cover { flex-basis: 48px; }
   .odm-types .odm-card, .odm-pair { grid-template-columns: minmax(0, 1fr); }
   .odm-views { gap: 8px; }

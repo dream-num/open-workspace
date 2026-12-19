@@ -35,6 +35,9 @@ export function TemplatePublishDialog({ library, initialType, editing, onSaved, 
   const selected = types.find(type => type.id === initialType) ?? (!library.organization ? types[0] : undefined);
   const [typeId, setTypeId] = useState(editing ? editing.typeId ?? "" : selected?.id ?? "");
   const [kind, setKind] = useState<OrgTemplateKind>(editing?.kind ?? selected?.kind ?? "doc");
+  const chosen = types.find(type => type.id === typeId);
+  const target = chosen?.departmentId ? `department/${chosen.departmentId}` : chosen?.scope;
+  const audience = destinations.find(place => place.id === target);
   const [title, setTitle] = useState(editing?.title ?? "");
   const [category, setCategory] = useState(editing?.category ?? "General");
   const [description, setDescription] = useState(editing?.description ?? "");
@@ -165,6 +168,7 @@ export function TemplatePublishDialog({ library, initialType, editing, onSaved, 
             </SelectControl>
           </label>
         </div>
+        {audience && <span className="odm-muted">{t("office.admin.library.audience")} · <UserText>{audience.name}</UserText></span>}
         {!uploads.length ? <label className="odm-drop">
           <FileUp size={26}/>
           <strong>{t(editing ? "office.admin.library.replace" : "office.admin.library.upload")}</strong>

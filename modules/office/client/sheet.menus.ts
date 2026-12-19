@@ -1,12 +1,14 @@
 import { createElement } from "react";
+import { can } from "@open-workspace/client-core/model";
+import { sharingHere } from "@open-workspace/client-core/storage";
 import { translateEntry } from "./translation-entry";
 import {
-  AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
-  Baseline, Bold, ChartColumn, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Grid2X2, Italic, Link, ListFilter,
-  Merge, MessageSquarePlus, PaintBucket, PaintRoller, Percent, Printer, RotateCw, Sigma, Strikethrough, WrapText,
+  AlignCenter, AlignHorizontalJustifyCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
+  Baseline, Bold, CalendarDays, ChartColumn, Clock3, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Grid2X2, Hash, Italic, Link, ListFilter,
+  Merge, MessageSquarePlus, PaintBucket, PaintRoller, Percent, Pi, Printer, RemoveFormatting, Rotate90Ccw, Rotate90Cw, RotateCw, Sigma, Strikethrough,
+  TextClip, TextOverflow, TextRotateUp, TextRotationDown, TextRotationNone, Type, WrapText,
 } from "@open-workspace/client-core/ui/icons";
-import { BorderStyleTypes, BorderType, DataValidationType, WrapStrategy } from "@univerjs/core";
-import { ChartTypeBits } from "@univerjs/preset-sheets-advanced";
+import { BorderStyleTypes, BorderType, WrapStrategy } from "@univerjs/core";
 import {
   ClearSelectionContentCommand, ClearSelectionFormatCommand, CutCommand, DeleteRangeMoveLeftConfirmCommand,
   DeleteRangeMoveUpConfirmCommand, InsertColAfterCommand, InsertColBeforeCommand,
@@ -18,6 +20,8 @@ import type { MenuAction, MenuGroup } from "@open-workspace/client-core/ui/menu"
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext } from "./session";
 import { ShapeGallery } from "./ShapeGallery";
+import { SheetChartDialog } from "./SheetChartDialog";
+import { checkboxValidationRule, defaultDropdownValidationRule } from "./sheet-validation";
 import {
   accessibilityEntry, commandEntry, driveImageEntry, exportEntry, noExport, notificationSettingsEntry, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
   undoRedo, watermarkMenu, zoomMenu, zoomTool, type CommandRef,
@@ -35,39 +39,28 @@ const range = ({ session }: Context) => session.workbook.getActiveRange();
 const sheet = ({ session }: Context) => session.workbook.getActiveSheet();
 
 const numberFormats = [
-  { id: "automatic", label: "Automatic", pattern: "General" },
-  { id: "text", label: "Plain text", pattern: "@" },
-  { id: "number", label: "Number", pattern: "#,##0.00" },
-  { id: "percent", label: "Percent", pattern: "0.00%" },
-  { id: "scientific", label: "Scientific", pattern: "0.00E+00" },
-  { id: "currency", label: "Currency", pattern: "$#,##0.00" },
-  { id: "date", label: "Date", pattern: "yyyy-mm-dd" },
-  { id: "time", label: "Time", pattern: "hh:mm:ss" },
-  { id: "datetime", label: "Date time", pattern: "yyyy-mm-dd hh:mm:ss" },
+  { id: "automatic", label: "Automatic", pattern: "General", icon: Hash },
+  { id: "text", label: "Plain text", pattern: "@", icon: Type },
+  { id: "number", label: "Number", pattern: "#,##0.00", icon: Hash },
+  { id: "percent", label: "Percent", pattern: "0.00%", icon: Percent },
+  { id: "scientific", label: "Scientific", pattern: "0.00E+00", icon: Pi },
+  { id: "currency", label: "Currency", pattern: "$#,##0.00", icon: DollarSign },
+  { id: "date", label: "Date", pattern: "yyyy-mm-dd", icon: CalendarDays },
+  { id: "time", label: "Time", pattern: "hh:mm:ss", icon: Clock3 },
+  { id: "datetime", label: "Date time", pattern: "yyyy-mm-dd hh:mm:ss", icon: CalendarDays },
 ];
 const functions = ["SUM", "AVERAGE", "COUNT", "MAX", "MIN"];
 const borders = [
-  { type: BorderType.ALL, label: "All borders" }, { type: BorderType.INSIDE, label: "Inner borders" },
-  { type: BorderType.HORIZONTAL, label: "Horizontal borders" }, { type: BorderType.VERTICAL, label: "Vertical borders" },
-  { type: BorderType.OUTSIDE, label: "Outer borders" }, { type: BorderType.LEFT, label: "Left border" },
-  { type: BorderType.TOP, label: "Top border" }, { type: BorderType.RIGHT, label: "Right border" },
-  { type: BorderType.BOTTOM, label: "Bottom border" }, { type: BorderType.NONE, label: "Clear borders" },
-];
-const charts = [
-  { type: ChartTypeBits.Column, label: "Column chart" }, { type: ChartTypeBits.Bar, label: "Bar chart" },
-  { type: ChartTypeBits.Line, label: "Line chart" }, { type: ChartTypeBits.Area, label: "Area chart" },
-  { type: ChartTypeBits.Pie, label: "Pie chart" }, { type: ChartTypeBits.Scatter, label: "Scatter chart" },
-  { type: ChartTypeBits.Radar, label: "Radar chart" }, { type: ChartTypeBits.Combination, label: "Combo chart" },
-];
-const alternatingColors = [
-  { theme: "default", label: "Default" }, { theme: "light-grey", label: "Light gray" }, { theme: "light-blue", label: "Light blue" },
-  { theme: "light-green", label: "Light green" }, { theme: "light-yellow", label: "Light yellow" }, { theme: "light-orange", label: "Light orange" },
-  { theme: "light-red", label: "Light red" }, { theme: "light-purple", label: "Light purple" }, { theme: "light-azure", label: "Light cyan" },
-  { theme: "light-indigo", label: "Light indigo" }, { theme: "light-magenta", label: "Light magenta" },
+  { type: BorderType.ALL, label: "All borders", icon: Grid2X2 }, { type: BorderType.INSIDE, label: "Inner borders", icon: Grid2X2 },
+  { type: BorderType.HORIZONTAL, label: "Horizontal borders", icon: Grid2X2 }, { type: BorderType.VERTICAL, label: "Vertical borders", icon: Grid2X2 },
+  { type: BorderType.OUTSIDE, label: "Outer borders", icon: Grid2X2 }, { type: BorderType.LEFT, label: "Left border", icon: Grid2X2 },
+  { type: BorderType.TOP, label: "Top border", icon: Grid2X2 }, { type: BorderType.RIGHT, label: "Right border", icon: Grid2X2 },
+  { type: BorderType.BOTTOM, label: "Bottom border", icon: Grid2X2 }, { type: BorderType.NONE, label: "Clear borders", icon: RemoveFormatting },
 ];
 const rotations = [
-  { id: "none", label: "None", angle: 0 }, { id: "up", label: "Tilt up", angle: 45 }, { id: "down", label: "Tilt down", angle: -45 },
-  { id: "rotate-up", label: "Rotate up", angle: 90 }, { id: "rotate-down", label: "Rotate down", angle: -90 },
+  { id: "none", label: "None", angle: 0, icon: TextRotationNone }, { id: "up", label: "Tilt up", angle: 45, icon: TextRotateUp },
+  { id: "down", label: "Tilt down", angle: -45, icon: TextRotationDown },
+  { id: "rotate-up", label: "Rotate up", angle: 90, icon: Rotate90Ccw }, { id: "rotate-down", label: "Rotate down", angle: -90, icon: Rotate90Cw },
 ];
 
 // Commands of the feature plugins, by ID.
@@ -156,12 +149,14 @@ const wrap = (strategy: WrapStrategy) => (context: Context) => range(context)?.s
 const rotate = (angle: number) => (context: Context) => range(context)?.setTextRotation(angle) ?? false;
 const freezeRows = (rows: number) => (context: Context) => sheet(context).setFrozenRows(rows);
 const freezeColumns = (columns: number) => (context: Context) => sheet(context).setFrozenColumns(columns);
-// `useThemeStyle` returns nothing, so success is reported from whether there was a range to act on.
-const alternate = (theme: string | undefined) => (context: Context) => {
-  const active = range(context);
-  active?.useThemeStyle(theme);
-  return Boolean(active);
-};
+/**
+ * Runs an SDK range-selector dialog command and treats user dismissal (`false`) as a benign cancel
+ * instead of surfacing an "action unavailable for selection" error banner.
+ */
+const openSelector = (session: SheetSession, target: string) =>
+  session.commands.has(target)
+    ? async ({ session: current }: Context) => { await current.commands.execute(target); }
+    : undefined;
 /**
  * Splits the first column of the selection on the separator its text uses, like Google's automatic detection,
  * and writes the parts into the cells to the right. The SDK's own `splitTextToColumns` skips the last row of a
@@ -179,18 +174,15 @@ const splitText = (context: Context) => {
     .setValues(parts.map((row) => [...row, ...Array<string>(width - row.length).fill("")]));
 };
 const merges = [
-  { id: "all", label: "Merge all", run: (context: Context) => range(context)?.merge() ?? false },
-  { id: "vertical", label: "Merge vertically", run: (context: Context) => range(context)?.mergeVertically() ?? false },
-  { id: "horizontal", label: "Merge horizontally", run: (context: Context) => range(context)?.mergeAcross() ?? false },
-  { id: "none", label: "Unmerge", run: (context: Context) => range(context)?.breakApart() ?? false },
+  { id: "all", label: "Merge all", icon: Merge, run: (context: Context) => range(context)?.merge() ?? false },
+  { id: "vertical", label: "Merge vertically", icon: AlignVerticalJustifyCenter, run: (context: Context) => range(context)?.mergeVertically() ?? false },
+  { id: "horizontal", label: "Merge horizontally", icon: AlignHorizontalJustifyCenter, run: (context: Context) => range(context)?.mergeAcross() ?? false },
+  { id: "none", label: "Unmerge", icon: Grid2X2, run: (context: Context) => range(context)?.breakApart() ?? false },
 ];
 
 export function menus(session: SheetSession): MenuGroup<Context>[] {
   const command = (id: string, label: string, target: CommandRef, extra?: Parameters<typeof commandEntry<SheetSession>>[4]) =>
     commandEntry(session, id, label, target, extra);
-  // Range themes are the SDK's banded-row styles, the counterpart of Google's alternating colors.
-  const registered = new Set(session.workbook.getRegisteredRangeThemes());
-  const themes = alternatingColors.filter(({ theme }) => registered.has(theme));
 
   const edit: MenuGroup<Context> = { id: "edit", label: "Edit", entries: [
     ...undoRedo<SheetSession>(),
@@ -264,12 +256,16 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     ] },
     command("insert.sheet", "Sheet", InsertSheetCommand, { shortcut: "Shift+F11" }),
     "separator",
-    command("insert.table", "Tables", commands.table),
+    { id: "insert.table", label: "Tables", reason: "plugin", run: openSelector(session, commands.table) },
     "separator",
-    { id: "insert.chart", label: "Chart", children: charts.map(({ type, label }) =>
-      command(`insert.chart.${type}`, label, commands.chart, { params: { value: type } })) },
-    command("insert.pivot", "Pivot table", commands.pivot),
-    command("insert.sparkline", "Sparkline", commands.sparkline),
+    {
+      id: "insert.chart", label: "Chart", reason: "plugin",
+      run: session.commands.has(commands.chart)
+        ? ({ app, session: current }) => app.openDialog((props) => createElement(SheetChartDialog, { ...props, session: current }))
+        : undefined,
+    },
+    { id: "insert.pivot", label: "Pivot table", reason: "plugin", run: openSelector(session, commands.pivot) },
+    { id: "insert.sparkline", label: "Sparkline", reason: "plugin", run: openSelector(session, commands.sparkline) },
     { id: "insert.image", label: "Image", children: [
       command("insert.image.cell", "Insert image in cell", commands.cellImage),
       command("insert.image.float", "Insert image over cells", commands.floatImage),
@@ -309,8 +305,13 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     ] },
     command("insert.link", "Link", commands.link, { shortcut: "Mod+K" }),
     "separator",
-    command("insert.checkbox", "Checkbox", commands.quickValidation, { params: { rule: { type: DataValidationType.CHECKBOX } } }),
-    command("insert.dropdown", "Dropdown", commands.addValidation, { params: { rule: { type: DataValidationType.LIST } } }),
+    command("insert.checkbox", "Checkbox", commands.quickValidation, { params: { rule: checkboxValidationRule() } }),
+    {
+      id: "insert.dropdown", label: "Dropdown", reason: "plugin",
+      run: session.commands.has(commands.addValidation)
+        ? ({ session: current }) => current.commands.execute(commands.addValidation, { rule: defaultDropdownValidationRule(current.injector) })
+        : undefined,
+    },
     "separator",
     command("insert.comment", "Comment", commands.comment, { shortcut: "Mod+Alt+M" }),
     command("insert.note", "Note", commands.note, { shortcut: "Shift+F2" }),
@@ -355,13 +356,16 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     })) },
     { id: "format.merge", label: "Merge cells", children: merges.map(({ id, label, run }) => ({ id: `format.merge.${id}`, label, run })) },
     "separator",
-    command("format.table", "Convert to table", commands.table, { shortcut: "Mod+Alt+T" }),
+    {
+      id: "format.convert-to-table", label: "Convert to table", shortcut: "Mod+Alt+T", reason: "plugin",
+      blocked: ({ session: current }) => !current.canConvertToTable() ? "selection" : false,
+      run: openSelector(session, commands.table),
+    },
     command("format.conditional", "Conditional formatting", commands.conditionalFormatting, { params: conditionalFormattingRules }),
-    { id: "format.alternating", label: "Alternating colors", reason: "unsupported", children: [
-      ...themes.map(({ theme, label }): Action => ({ id: `format.alternating.${theme}`, label, run: alternate(theme) })),
-      "separator" as const,
-      { id: "format.alternating.none", label: "Remove alternating colors", run: alternate(undefined) },
-    ] },
+    {
+      id: "format.alternating", label: "Alternating colors", reason: "unsupported",
+      run: ({ session: current }) => { current.alternatingColors.open(); },
+    },
     "separator",
     command("format.clear", "Clear formatting", ClearSelectionFormatCommand, { shortcut: "Mod+\\" }),
   ] };
@@ -391,7 +395,11 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
   ] };
 
   const tools: MenuGroup<Context> = { id: "tools", label: "Tools", entries: [
-    unavailable("tools.spelling", "Spelling", "unsupported"),
+    {
+      id: "tools.spelling", label: "Spelling", phone: true,
+      blocked: ({ file, server }) => !server || !sharingHere() ? "offline" : !can(file, "canEdit") && "access",
+      run: ({ session: current }) => current.proofread.open(),
+    },
     notificationSettingsEntry<SheetSession>(),
     translateEntry("sheet", "Translate spreadsheet"),
     accessibilityEntry<SheetSession>(),
@@ -407,7 +415,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     { id: "file.download.csv", label: "Comma Separated Values (.csv)", run: delimited(",", "csv", "text/csv") },
     { id: "file.download.tsv", label: "Tab Separated Values (.tsv)", run: delimited("\t", "tsv", "text/tab-separated-values") },
   ];
-  return [fileMenu<SheetSession>({ downloads, print: commandRun(session, commands.print) }), edit, view, insert, format, data, tools, helpMenu(session)];
+  return [fileMenu<SheetSession>({ kind: "sheet", downloads, print: commandRun(session, commands.print) }), edit, view, insert, format, data, tools, helpMenu(session)];
 }
 
 // The order and the entries follow the Google Sheets toolbar. Underline is in the Format menu only, as there.
@@ -423,8 +431,8 @@ export function toolbar(session: SheetSession): ToolEntry<Context>[] {
     { type: "button", id: "tool.percent", label: "Format as percent", icon: Percent, run: run(commands.percent) },
     { type: "button", id: "tool.decimal.decrease", label: "Decrease decimal places", icon: DecimalsArrowLeft, run: run(commands.subtractDecimal) },
     { type: "button", id: "tool.decimal.increase", label: "Increase decimal places", icon: DecimalsArrowRight, run: run(commands.addDecimal) },
-    { type: "menu", id: "tool.number", label: "More formats", text: "123", entries: numberFormats.map(({ label, pattern }, index) => ({
-      id: `tool.number.${index}`, label, run: (context: Context) => range(context)?.setNumberFormat(pattern) ?? false })) },
+    { type: "menu", id: "tool.number", label: "More formats", text: "123", entries: numberFormats.map(({ label, pattern, icon }, index) => ({
+      id: `tool.number.${index}`, label, icon, run: (context: Context) => range(context)?.setNumberFormat(pattern) ?? false })) },
     "separator",
     // A cell that names no font shows "Default", as in Google Sheets.
     { type: "select", id: "tool.font", label: "Font family", placeholder: "Default", options: fontOptions, width: 55,
@@ -444,11 +452,11 @@ export function toolbar(session: SheetSession): ToolEntry<Context>[] {
     { type: "color", id: "tool.fill", label: "Fill color", icon: PaintBucket,
       run: (context, color) => range(context)?.setBackground(color) ?? false,
       reset: { label: "Reset", run: ({ session }) => session.commands.execute(ResetBackgroundColorCommand.id) } },
-    { type: "menu", id: "tool.borders", label: "Borders", icon: Grid2X2, entries: borders.map(({ type, label }) => ({
-      id: `tool.borders.${type}`, label, run: (context: Context) => range(context)?.setBorder(type, BorderStyleTypes.THIN) ?? false,
+    { type: "menu", id: "tool.borders", label: "Borders", icon: Grid2X2, entries: borders.map(({ type, label, icon }) => ({
+      id: `tool.borders.${type}`, label, icon, run: (context: Context) => range(context)?.setBorder(type, BorderStyleTypes.THIN) ?? false,
     })) },
     { type: "menu", id: "tool.merge", label: "Merge cells", icon: Merge, primary: merges[0].run,
-      entries: merges.map(({ id, label, run }) => ({ id: `tool.merge.${id}`, label, run })) },
+      entries: merges.map(({ id, label, icon, run }) => ({ id: `tool.merge.${id}`, label, icon, run })) },
     "separator",
     { type: "menu", id: "tool.align", label: "Horizontal align", icon: AlignLeft, arrow: true, entries: [
       { id: "tool.align.left", label: "Left", icon: AlignLeft, run: align("left") },
@@ -461,19 +469,24 @@ export function toolbar(session: SheetSession): ToolEntry<Context>[] {
       { id: "tool.valign.bottom", label: "Bottom", icon: AlignVerticalJustifyEnd, run: valign("bottom") },
     ] },
     { type: "menu", id: "tool.wrap", label: "Text wrapping", icon: WrapText, arrow: true, entries: [
-      { id: "tool.wrap.overflow", label: "Overflow", run: wrap(WrapStrategy.OVERFLOW) },
-      { id: "tool.wrap.wrap", label: "Wrap", run: wrap(WrapStrategy.WRAP) },
-      { id: "tool.wrap.clip", label: "Clip", run: wrap(WrapStrategy.CLIP) },
+      { id: "tool.wrap.overflow", label: "Overflow", icon: TextOverflow, run: wrap(WrapStrategy.OVERFLOW) },
+      { id: "tool.wrap.wrap", label: "Wrap", icon: WrapText, run: wrap(WrapStrategy.WRAP) },
+      { id: "tool.wrap.clip", label: "Clip", icon: TextClip, run: wrap(WrapStrategy.CLIP) },
     ] },
     { type: "menu", id: "tool.rotation", label: "Text rotation", icon: RotateCw, arrow: true,
-      entries: rotations.map(({ id, label, angle }) => ({ id: `tool.rotation.${id}`, label, run: rotate(angle) })) },
+      entries: rotations.map(({ id, label, angle, icon }) => ({ id: `tool.rotation.${id}`, label, icon, run: rotate(angle) })) },
     "separator",
     { type: "button", id: "tool.link", label: "Insert link", icon: Link, run: run(commands.link) },
     { type: "button", id: "tool.comment", label: "Insert comment", icon: MessageSquarePlus, run: run(commands.comment) },
-    { type: "button", id: "tool.chart", label: "Insert chart", icon: ChartColumn, run: run(commands.chart, { value: ChartTypeBits.Column }) },
+    {
+      type: "button", id: "tool.chart", label: "Insert chart", icon: ChartColumn,
+      run: session.commands.has(commands.chart)
+        ? ({ app, session: current }) => app.openDialog((props) => createElement(SheetChartDialog, { ...props, session: current }))
+        : undefined,
+    },
     { type: "button", id: "tool.filter", label: "Create a filter", icon: ListFilter,
       active: (context) => Boolean(sheet(context).getFilter()), run: run(commands.filter) },
     { type: "menu", id: "tool.functions", label: "Functions", icon: Sigma,
-      entries: functions.map((name) => ({ id: `tool.functions.${name}`, label: name, literal: true, run: insertFunction(name) })) },
+      entries: functions.map((name) => ({ id: `tool.functions.${name}`, label: name, literal: true, icon: Sigma, run: insertFunction(name) })) },
   ];
 }

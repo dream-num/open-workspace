@@ -29,8 +29,8 @@ Compared with Google Slides, whose menu structure was read from the live product
 | View | Zoom, Full screen | Available | The zoom operation; the browser's full screen | |
 | Insert | Image | Available | Calls `insertImageAsync` with a picture chosen from the device | ⚠ |
 | Insert | Text box | Available | `insertShape` with text | End-to-end test |
-| Insert | Shape | Available | `insertShape`: rectangle, rounded rectangle, ellipse, triangle, diamond, right arrow, star, line | 4 objects after four shapes |
-| Insert | Table | Available | Facade `insertTableFromData`, 2×2 to 5×5 | `getTables()` is 1, and 0 after undo |
+| Insert | Shape | Available | Univer Pro's categorized shape gallery (`ShapeGallery`, excluding text boxes) via `insertShape`, supporting shapes, lines and arrow connectors; toolbar `Shape` is a split button (primary click inserts a rounded rectangle, dropdown opens `ShapeGallery`) | Verified |
+| Insert | Table | Available | Interactive `TableGridPicker` calling Facade `insertTableFromData` | Verified |
 | Insert | Chart | Available | `slide.operation.insert.open-chart-dialog` | The chart dialog opens |
 | Insert | Link | Available | `shape-text.operation.show-hyper-link-edit-popup`, acting on text selected inside a shape | ⚠ |
 | Insert | Comment | Available | `slide.operation.start-comment-placement`; the place is then picked on the canvas | The command succeeds |
@@ -56,9 +56,11 @@ Compared with Google Slides, whose menu structure was read from the live product
 | Arrange | Distribute › horizontally, vertically | Available | The application's own; needs at least three selected objects | The gaps between three objects become equal |
 | Arrange | Rotate › clockwise, counterclockwise, flip horizontally, flip vertically | Available | `setTransform` | Reads back a rotation of 90° and `flipX` |
 | Arrange | Group, Ungroup | Available | `group`, `ungroup` | Verified |
-| Tools | Spelling, Accessibility | Disabled | Not in the SDK | |
+| Tools | Spelling | Available (needs workspace server and edit access) | Opens non-modal right-side `SlideSpellingPanel` backed by `office.slide.proofread` with slide/notes navigation, Accept/Ignore and Accept all | Verified |
+| Tools | Notification settings | Available (needs workspace server) | Opens `FileNotificationDialog` backed by `notifications.subscription.get`/`set` | Verified |
+| Tools | Translate presentation | Available (needs workspace server and duplicate access) | Opens `TranslateDialog` | Verified |
 | Tools | Protect masters and layouts | Available | `slide.operation.open-permission-panel` opens who may change the masters and layouts. A slide and an object are protected from their own menus | Not in Google Slides; ours (PP1, [protected parts](../editor.md#protected-parts-pp1)) |
-| Tools | Notification settings | Disabled | Waits for notifications | |
+| Tools | Accessibility | Disabled | Not in the SDK | |
 | Top level | Extensions | Absent | Google's own | |
 
 ## Toolbar

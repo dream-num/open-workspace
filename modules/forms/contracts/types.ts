@@ -85,6 +85,10 @@ export type TextRole = "header" | "question" | "body";
 export interface FormTheme extends BaseFormTheme {
   /** A local illustration key. External header images take precedence. */
   headerArtwork?: string | null;
+  /** A static copy made by the author. A legacy header URL still takes precedence. */
+  headerImageData?: string | null;
+  /** Percentages of the overflow on each axis, as in CSS object-position. Defaults to the center. */
+  headerPosition?: { x: number; y: number } | null;
   header?: FormCopy;
   typography?: Partial<Record<TextRole, { font?: BaseFormTheme["fontStyle"]; size?: number }>>;
 }

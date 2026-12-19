@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { downloadSnapshot, menu, openProduct, startEmpty, tool } from "./support/workspace";
 import { resetOrganizationLanguage, resetPreferences, setLanguage } from "./support/localization";
 
@@ -14,6 +14,28 @@ test.beforeEach(startEmpty);
 test.beforeEach(resetOrganizationLanguage);
 test.beforeEach(resetPreferences);
 test.afterEach(resetPreferences);
+
+// The first form also initializes its backing smart table on a cold server.
+async function openStarter(card: Locator) {
+  const created = card.page().waitForResponse(response => response.url().endsWith("/forms.form.create"));
+  await card.click();
+  expect((await created).ok()).toBe(true);
+}
+
+// Exercise both crop directions with the gallery's own pictures.
+async function headerPicture(image: Locator, width: number, height: number) {
+  const data = await image.evaluate(async (img: HTMLImageElement, size) => {
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const scale = Math.max(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
+    const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+    canvas.getContext("2d")!.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    return canvas.toDataURL().split(",")[1];
+  }, { width, height });
+  return Buffer.from(data, "base64");
+}
 
 test("selects existing smart table fields without copying columns, then submits into the selected table", async ({ page, request }) => {
   test.setTimeout(90_000);
@@ -244,7 +266,7 @@ test("filters illustrated templates and keeps the chosen artwork through editing
   const capture = async (name: string) => test.info().attach(name, { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const covers = page.locator(".fm-template-preview img");
-  const header = page.locator(".fm-header-art");
+  const header = page.locator(".fm-builder-col .fm-header-art, .fm-canvas .fm-header-art");
   const loaded = async () => covers.evaluateAll((images) => images.every((image) => (image as HTMLImageElement).naturalWidth > 0));
   await page.goto("/#/forms");
   await expect(covers).toHaveCount(5);
@@ -252,7 +274,7 @@ test("filters illustrated templates and keeps the chosen artwork through editing
   await expect(featured).toHaveCount(6);
   expect(await featured.evaluateAll((cards) => new Set(cards.map((card) => card.getBoundingClientRect().top)).size)).toBe(1);
   const registration = page.getByRole("button", { name: /Event registration/ });
-  await expect(registration.locator(".fm-mini-question")).toHaveText(["Full name*", "Email address*"]);
+  await expect(registration.locator("canvas")).toBeVisible();
   expect(await covers.first().evaluate((image) => image.clientHeight / image.parentElement!.clientHeight)).toBeLessThan(0.4);
   await expect.poll(loaded).toBeTruthy();
   await capture("featured");
@@ -267,24 +289,66 @@ test("filters illustrated templates and keeps the chosen artwork through editing
   await expect(covers).toHaveCount(4);
   const wedding = page.getByRole("button", { name: /Wedding RSVP/ });
   const original = await wedding.locator("img").getAttribute("src");
-  await wedding.click();
+  const address = await wedding.locator("img").evaluate((img: HTMLImageElement) => img.src);
+  await openStarter(wedding);
   await expect(header).toHaveAttribute("src", original!);
   await capture("wedding-editor");
-  await button("Customize theme").click();
-  const url = page.getByLabel("Header image URL");
+  await button("Change header").click();
+  const picker = page.getByRole("dialog", { name: "Form header" });
+  const thumbnail = picker.locator(".fm-header-thumbnail");
+  await expect(thumbnail.locator("canvas")).toBeVisible();
+  await expect(thumbnail.locator("img")).toHaveAttribute("src", original!);
+  await expect(picker.locator("button[aria-pressed=true]")).toHaveAccessibleName("Wedding RSVP");
+  const more = picker.getByRole("button", { name: "More options" });
+  const fromUrl = page.getByRole("menuitem", { name: "From URL" });
+  const url = picker.getByLabel("Header image URL");
+  await expect(picker.getByText("From URL")).toHaveCount(0);
+  await expect(url).toHaveCount(0);
+  await more.click();
+  await expect(fromUrl).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(fromUrl).toBeHidden();
+  await expect(picker).toBeVisible();
+  await more.press("Enter");
+  await fromUrl.press("Enter");
+  await expect(url).toBeFocused();
   const save = () => page.waitForResponse((response) => response.url().endsWith("/forms.form.update") && response.ok());
-  await Promise.all([save(), url.fill(original!)]);
-  await expect(header).toHaveCount(0);
-  await expect(page.locator(".fm-header-img")).toHaveAttribute("src", original!);
-  await Promise.all([save(), url.clear()]);
-  await page.reload();
+  await url.fill("javascript:bad");
+  await expect(picker.getByRole("alert")).toContainText("HTTP");
+  await expect(button("Apply header")).toBeDisabled();
+  await page.route("**/missing-banner.jpg", route => route.fulfill({ status: 404 }));
+  await url.fill(await page.evaluate(() => location.origin + "/missing-banner.jpg"));
+  await picker.getByRole("button", { name: "Preview" }).click();
+  await expect(picker.getByRole("alert")).toContainText("upload the image");
+  await expect(button("Apply header")).toBeDisabled();
+  await url.fill(address);
+  await picker.getByRole("button", { name: "Preview" }).click();
+  await expect(picker.getByRole("img", { name: "Header preview" })).toHaveAttribute("src", /^data:image\//);
   await expect(header).toHaveAttribute("src", original!);
+  await Promise.all([save(), button("Apply header").click()]);
+  await page.reload();
+  await expect(header).toHaveAttribute("src", /^data:image\//);
   await button("Customize theme").click();
-  await Promise.all([save(), button("Remove artwork").click()]);
+  await capture("theme-header");
+  await Promise.all([save(), button("Remove header").click()]);
   await expect(header).toHaveCount(0);
-  await button("Choose artwork").click();
+  await page.getByRole("complementary").getByRole("button", { name: "Add header" }).click();
   await expect(page.locator(".fm-art-picker button")).toHaveCount(20);
-  await Promise.all([save(), button("Group trip").click()]);
+  await expect(thumbnail.locator("img")).toHaveCount(0);
+  await button("Group trip").click();
+  await picker.getByRole("img", { name: "Header preview" }).evaluate((img: HTMLImageElement) => img.decode());
+  await expect(thumbnail.locator("img")).toHaveAttribute("src", (await button("Group trip").locator("img").getAttribute("src"))!);
+  await capture("header-picker");
+  await more.click();
+  await fromUrl.click();
+  await url.fill("bad");
+  await expect(button("Apply header")).toBeDisabled();
+  await picker.getByRole("button", { name: "Close image URL field" }).click();
+  await expect(more).toBeFocused();
+  await expect(url).toHaveCount(0);
+  await expect(picker.getByRole("alert")).toHaveCount(0);
+  await expect(picker.locator("button[aria-pressed=true]")).toHaveAccessibleName("Group trip");
+  await Promise.all([save(), button("Apply header").click()]);
   await expect(header).not.toHaveAttribute("src", original!);
   const replacement = await header.getAttribute("src");
   await page.reload();
@@ -311,20 +375,132 @@ test("Chinese templates fit a phone and open with matching questions and artwork
   const featured = page.locator(".fm-featured .fm-template-card");
   await expect(featured).toHaveCount(6);
   expect(await featured.evaluateAll((cards) => new Set(cards.map((card) => card.getBoundingClientRect().top)).size)).toBe(1);
-  await expect(featured.nth(1).locator(".fm-mini-question")).toHaveText(["姓名*", "电子邮箱*"]);
+  await expect(featured.nth(1).locator("canvas")).toBeVisible();
   await page.getByRole("button", { name: "预订", exact: true }).click();
   const cake = page.getByRole("button", { name: /蛋糕定制/ });
   await expect(cake).toBeVisible();
   await expect(page.locator(".fm-template-card")).toHaveCount(4);
-  await expect(cake.locator(".fm-mini-question").first()).toContainText("预计几人分享？");
-  await expect(cake.locator(".fm-mini-select")).toHaveText("2 至 4 人");
   const src = await cake.locator("img").getAttribute("src");
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
   expect(await overflow()).toBe(false);
-  await cake.click();
+  await openStarter(cake);
   await expect(page.locator(".fm-header-art")).toHaveAttribute("src", src!);
   await expect(page.getByLabel("题目标题").first()).toHaveText("预计几人分享？");
+  await page.getByRole("button", { name: "更换封面" }).click();
+  const picker = page.getByRole("dialog", { name: "表单封面" });
+  await picker.getByRole("img", { name: "封面预览" }).evaluate((img: HTMLImageElement) => img.decode());
+  await picker.locator(".fm-art-picker img").evaluateAll(images =>
+    Promise.all(images.slice(0, 8).map(image => (image as HTMLImageElement).decode())));
+  await test.info().attach("mobile-header", { contentType: "image/png", body: await page.screenshot() });
+  await expect(picker.getByText("上传图片")).toBeVisible();
+  await expect(picker.getByRole("button", { name: "从云端硬盘选择" })).toBeVisible();
+  await expect(picker.getByText("通过网址添加")).toHaveCount(0);
+  await picker.getByRole("button", { name: "更多选项" }).click();
+  const fromUrl = page.getByRole("menuitem", { name: "通过网址添加" });
+  await expect(fromUrl).toBeVisible();
+  await test.info().attach("mobile-header-more", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
+  await fromUrl.click();
+  await picker.getByLabel("封面图片网址").fill("bad");
+  await expect(picker.getByRole("alert")).toContainText("请输入 HTTP");
+  await expect(picker.getByRole("button", { name: "应用封面" })).toBeDisabled();
+  expect(await picker.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(page.locator(".fm-header-art")).toHaveAttribute("src", src!);
+  const photo = await headerPicture(page.locator(".fm-header-art"), 480, 240);
+  await page.getByRole("button", { name: "更换封面" }).click();
+  await picker.locator('input[type="file"]').setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: photo });
+  await expect(picker.getByRole("img", { name: "封面预览" })).toHaveAttribute("src", /^data:image\//);
+  const vertical = picker.getByRole("slider", { name: "封面垂直位置" });
+  await vertical.press("End");
+  await expect(picker.locator(".fm-header-thumbnail img")).toHaveCSS("object-position", "50% 100%");
+  await expect(picker.locator(".fm-header-art")).toHaveCSS("object-position", "50% 100%");
+  await picker.getByRole("button", { name: "居中" }).click();
+  await expect(vertical).toHaveValue("50");
+  await vertical.press("Home");
+  await test.info().attach("mobile-header-crop", { contentType: "image/png", body: await page.screenshot() });
+  expect(await picker.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  const saved = page.waitForResponse(response => response.url().endsWith("/forms.form.update") && response.ok());
+  await picker.getByRole("button", { name: "应用封面" }).click();
+  await saved;
+  await setLanguage(request, "en-US");
+  await page.reload();
+  await expect(page.locator(".fm-header-art")).toHaveAttribute("src", /^data:image\//);
+  await expect(page.locator(".fm-header-art")).toHaveCSS("object-position", "50% 0%");
+  await expect(page.getByLabel("Question title").first()).toHaveText("预计几人分享？");
+  await page.getByRole("button", { name: "Change header" }).click();
+  await expect(page.getByRole("slider", { name: "Vertical image position" })).toHaveValue("0");
+  await page.getByRole("button", { name: "Center", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.locator(".fm-header-art")).toHaveCSS("object-position", "50% 0%");
+  await page.getByRole("button", { name: "Change header" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove header" }).click();
+  await expect(page.locator(".fm-header-art")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add header" })).toBeVisible();
   expect(await overflow()).toBe(false);
+});
+
+test("a linked header can be copied and positioned without keeping the original URL", async ({ page, request }) => {
+  await page.goto("/#/forms");
+  const body = await headerPicture(page.locator(".fm-template-preview img").first(), 600, 100);
+  const url = await page.evaluate(() => location.origin + "/panorama.png");
+  await page.route(url, route => route.fulfill({ contentType: "image/png", body }));
+  const { id } = await tool(request, "forms_form_create", {
+    title: "Registration", templateId: "event-registration", theme: { headerImageUrl: url },
+  });
+  await page.goto(`/#/forms/${id}`);
+  await page.getByRole("button", { name: "Change header" }).click();
+  const picker = page.getByRole("dialog", { name: "Form header" });
+  await expect(picker.getByLabel("Header image URL")).toHaveCount(0);
+  await picker.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("menuitem", { name: "From URL" }).click();
+  await expect(picker.getByLabel("Header image URL")).toHaveValue(url);
+  await expect(picker.locator(".fm-header-thumbnail img")).toHaveCount(0);
+  await picker.getByRole("button", { name: "Preview" }).click();
+  await picker.getByRole("slider", { name: "Horizontal image position" }).press("End");
+  await expect(picker.getByRole("slider")).toHaveCount(1);
+  await expect(picker.locator(".fm-header-thumbnail img")).toHaveCSS("object-position", "100% 50%");
+  const saved = page.waitForResponse(response => response.url().endsWith("/forms.form.update") && response.ok());
+  await picker.getByRole("button", { name: "Apply header" }).click();
+  await saved;
+  const { form } = await tool(request, "forms_form_get", { id });
+  expect(form.theme.headerImageUrl).toBe("");
+  expect(form.theme.headerPosition).toEqual({ x: 100, y: 50 });
+  await tool(request, "forms_form_publish", { id, audience: { kind: "organization" } });
+  await page.goto(`/#/forms/${id}/respond`);
+  await expect(page.locator(".fm-header-art")).toHaveAttribute("src", /^data:image\//);
+  await expect(page.locator(".fm-header-art")).toHaveCSS("object-position", "100% 50%");
+});
+
+test("the submit-another setting describes the confirmation button and respects the response limit", async ({ page, request }) => {
+  const form = await tool(request, "forms_form_create", {
+    title: "Visitor log",
+    questions: [{ id: "name", title: "Visitor", type: "short_answer", sectionId: "sec-1", order: 0, required: true }],
+  });
+  await page.goto(`/#/forms/${form.id}`);
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const another = page.getByRole("switch", { name: /Show “Submit another response”/ });
+  const limit = page.getByRole("switch", { name: "Limit to 1 response per person" });
+  await expect(another).toBeChecked();
+  await expect(another).toHaveAccessibleDescription(/blank form/);
+  await limit.check();
+  await expect(another).toBeDisabled();
+  await expect(another).not.toBeChecked();
+  await expect(another).toHaveAccessibleDescription(/one per person/);
+  await limit.uncheck();
+  await expect(another).toBeChecked();
+  await another.uncheck();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Settings saved");
+  await page.reload();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(another).not.toBeChecked();
+  await tool(request, "forms_form_publish", { id: form.id, audience: { kind: "organization" } });
+  await page.goto(`/#/forms/${form.id}/respond`);
+  await page.getByLabel("Visitor").fill("Alex");
+  await page.getByRole("button", { name: "Submit", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("recorded");
+  await expect(page.getByRole("button", { name: "Submit another response" })).toHaveCount(0);
 });
 
 test("builds a branching form, publishes, submits a response, views summary & links a spreadsheet", async ({ page }) => {
@@ -378,6 +554,9 @@ test("builds a branching form, publishes, submits a response, views summary & li
   await page.getByLabel("Dietary requirement").fill("Vegetarian");
   await page.getByRole("button", { name: "Submit" }).click();
   await expect(page.getByRole("status")).toContainText("recorded");
+  await page.getByRole("button", { name: "Submit another response" }).click();
+  await expect(page.getByLabel("Option 1")).not.toBeChecked();
+  await expect(page.getByRole("heading", { name: "Team Retreat Registration" })).toBeVisible();
 
   // Return to form workspace and inspect Responses Summary, Individual, and Link to spreadsheet
   await page.getByRole("button", { name: "Back" }).click();

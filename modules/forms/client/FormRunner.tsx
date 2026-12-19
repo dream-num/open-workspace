@@ -5,7 +5,6 @@ import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { Check, ChevronLeft, ChevronRight, Heart, Plus, Send, Star, ThumbUp, Trash2, Upload, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
-  isSafeHttpUrl,
   nextSectionFrom,
   orderedSectionsOf,
   parsePrefillQuery,
@@ -21,7 +20,7 @@ import {
 } from "@open-workspace/forms-contracts";
 import { FormText } from "./FormText";
 import { showSection, typography } from "./FormTypography";
-import { FormArtwork } from "./TemplateGallery";
+import { FormArtwork } from "./FormHeader";
 import { Attachments, Picture, FormMedia, sectionItems } from "./FormMedia";
 import { formsApi, type FormDepartmentOption, type SubmitResult } from "./api";
 import "./forms.css";
@@ -273,6 +272,7 @@ export function FormRunner({
                     setActiveResponseId(undefined);
                     setSubmitted(null);
                     setAnswers({});
+                    setRespondentEmail("");
                     setSectionStack([0]);
                     setChallengeAnswer("");
                     setShuffleSeed((s) => s + 1);
@@ -318,9 +318,6 @@ export function FormRunner({
       <div className="fm-canvas">
         <FormArtwork theme={form.theme} />
         <div className="fm-card fm-card-header fm-col">
-          {form.theme.headerImageUrl && isSafeHttpUrl(form.theme.headerImageUrl) && (
-            <img className="fm-header-img" src={form.theme.headerImageUrl} alt="" />
-          )}
           <div className="fm-row" style={{ justifyContent: "space-between" }}>
             <h1 style={{ margin: 0, fontWeight: 500 }}><FormText text={form.title} format={form.theme.header?.titleFormat} /></h1>
             {onBack && (

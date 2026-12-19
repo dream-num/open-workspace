@@ -13,6 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /workspace/services/covers
 COPY platform/core /workspace/platform/core
+COPY modules/forms/contracts /workspace/modules/forms/contracts
+COPY modules/forms/client/headers /workspace/modules/forms/client/headers
 COPY modules/media/contracts /workspace/modules/media/contracts
 COPY services/covers/package.json services/covers/pnpm-lock.yaml services/covers/pnpm-workspace.yaml ./
 RUN npm install --global "$(node -p 'require("./package.json").packageManager')"

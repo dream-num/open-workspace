@@ -404,8 +404,9 @@ test("the Forms worker persists each saved cover before it is opened and recheck
   const provider = fastify();
   const titles: string[] = [];
   const webp = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=", "base64");
-  provider.post<{ Body: { questions: { title: string }[] } }>("/cover/form", (request, reply) => {
-    assert.deepEqual(Object.keys(request.body).sort(), ["accentColor", "backgroundColor", "questions", "title"]);
+  provider.post<{ Body: { headerArtwork: string; questions: { title: string }[] } }>("/cover/form", (request, reply) => {
+    assert.deepEqual(Object.keys(request.body).sort(), ["accentColor", "backgroundColor", "headerArtwork", "questions", "title"]);
+    assert.equal(request.body.headerArtwork, "event-registration");
     assert.deepEqual(Object.keys(request.body.questions[0]).sort(), ["required", "title", "type"]);
     titles.push(request.body.questions[0].title);
     return reply.type("image/webp").send(webp);

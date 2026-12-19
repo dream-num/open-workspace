@@ -46,7 +46,6 @@ import { Popover } from "@open-workspace/client-core/ui/Popover";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
 import {
   baseFieldTypeForQuestion,
-  isSafeHttpUrl,
   questionTypesForField,
   type FormBranchTarget,
   type FormDefinition,
@@ -61,7 +60,8 @@ import { OptionSuggestions, QuestionSuggestions } from "./FormAssistant";
 import { ImportDialog, MediaDialog, useQuestionTypeLabel } from "./BuilderDialogs";
 import { TableFieldsDialog } from "./TableFieldsDialog";
 import { showSection } from "./FormTypography";
-import { FormArtwork } from "./TemplateGallery";
+import { artwork } from "./artwork";
+import { FormArtwork, HeaderDialog } from "./FormHeader";
 import { TextField } from "./FormText";
 import { AttachButton, FileField, ImageButton } from "./FieldMedia";
 import { Attachments, FormMedia, Picture, sectionItems } from "./FormMedia";
@@ -125,6 +125,8 @@ interface FormBuilderProps {
   canEdit: boolean;
   liveTheme: FormTheme;
   onThemeChange: (theme: FormTheme) => void;
+  showHeader: boolean;
+  onShowHeader: (show: boolean) => void;
   onTitlePreview?: (title: string) => void;
   onDirtyChange?: (dirty: boolean, saving: boolean) => void;
   onSaved: (form: FormDefinition, current: boolean) => void;
@@ -136,6 +138,8 @@ export function FormBuilder({
   canEdit,
   liveTheme,
   onThemeChange,
+  showHeader,
+  onShowHeader,
   onTitlePreview,
   onDirtyChange,
   onSaved,
@@ -541,12 +545,9 @@ export function FormBuilder({
         <GripVertical size={20} /><span>{dragging?.label}</span>
       </div>
       <div ref={column} className="fm-builder-col">
-        <FormArtwork theme={liveTheme} />
+        <FormArtwork theme={liveTheme} onEdit={canEdit ? () => onShowHeader(true) : undefined} />
         {/* Form header card (borderless Google Forms typography) */}
         <div className="fm-card fm-card-header fm-col">
-          {liveTheme.headerImageUrl && isSafeHttpUrl(liveTheme.headerImageUrl) && (
-            <img className="fm-header-img" src={liveTheme.headerImageUrl} alt="" />
-          )}
           <TextField
             className="fm-clean-title"
             value={title}
@@ -571,7 +572,14 @@ export function FormBuilder({
               changeHeader({ descriptionFormat: format });
             }}
           />
-          <FileField files={header?.attachments} disabled={!canEdit} onChange={(attachments) => changeHeader({ attachments })} />
+          <div className="fm-row">
+            <FileField files={header?.attachments} disabled={!canEdit} onChange={(attachments) => changeHeader({ attachments })} />
+            {canEdit && !artwork(liveTheme) && (
+              <button type="button" className="fm-btn fm-btn-sm fm-btn-ghost" aria-haspopup="dialog" onClick={() => onShowHeader(true)}>
+                <Image size={16} />{t("forms.builder.chooseArt")}
+              </button>
+            )}
+          </div>
 
           {notice && <div className="fm-banner fm-banner-success" role="status">{notice}</div>}
           {error && <div className="fm-banner fm-banner-error" role="alert">{error}</div>}
@@ -1619,6 +1627,10 @@ export function FormBuilder({
             </button>
           </div>
         </aside>
+      )}
+      {showHeader && canEdit && (
+        <HeaderDialog form={{ title: title.trim() || form.title, sections, questions, theme: liveTheme }}
+          onClose={() => onShowHeader(false)} onChange={next => { onThemeChange(next); onShowHeader(false); }} />
       )}
       {dialog === "import" && (
         <ImportDialog formId={form.id} onInsert={insertQuestions} onClose={() => setDialog(null)}

@@ -1,4 +1,8 @@
-import { HorizontalAlign, IUniverInstanceService, mergeLocales, VerticalAlign, WrapStrategy, type Injector, type IWorkbookData, type Workbook as WorkbookModel } from "@univerjs/core";
+import { createElement, Fragment } from "react";
+import { HorizontalAlign, IUniverInstanceService, mergeLocales, SheetTypes, VerticalAlign, WrapStrategy, type Injector, type IRange, type IWorkbookData, type Workbook as WorkbookModel } from "@univerjs/core";
+import { expandToContinuousRange, isSingleCellSelection, SheetsSelectionsService } from "@univerjs/sheets";
+import { TableManager } from "@univerjs/preset-sheets-table";
+import { SheetsPivotTableConfigModel } from "@univerjs/preset-sheets-advanced";
 import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { dressComments } from "./comment-look";
@@ -20,6 +24,9 @@ import { holdsMention } from "./mention-text";
 import { translateText } from "@open-workspace/client-core/i18n";
 import { IMessageService } from "@univerjs/ui";
 import { MessageType } from "@univerjs/design";
+import { AlternatingColorsPanel, type AlternatingColorsControls } from "./AlternatingColorsPanel";
+import { SheetSpellingPanel, type PanelToggleControls } from "./OfficeSpellingPanel";
+import { isRangeConvertibleToTable } from "./sheet-table-guard";
 
 export { menus, toolbar } from "./sheet.menus";
 
@@ -36,6 +43,12 @@ function scrollToCell(sheet: ReturnType<Workbook["getActiveSheet"]>, row: number
 export interface SheetSession extends EditorSession {
   workbook: Workbook;
   injector: Injector;
+  /** Whether the current selection is eligible for Format › Convert to table. */
+  canConvertToTable: () => boolean;
+  /** Non-modal Google Sheets–style Alternating colors panel controls. */
+  alternatingColors: AlternatingColorsControls;
+  /** Non-modal Google Sheets–style Spelling panel controls. */
+  proofread: PanelToggleControls;
 }
 
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
@@ -117,8 +130,118 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     }
     if (options.readOnly) workbook.setEditable(false);
 
-    return {
-      api: univerAPI, workbook, injector: univer.__getInjector(), commands: commandBridge(univer),
+    const injector = univer.__getInjector();
+    let altColorsOpen = false;
+    const altColorsListeners = new Set<() => void>();
+    let proofreadOpen = false;
+    const proofreadListeners = new Set<() => void>();
+    const alternatingColors: AlternatingColorsControls = {
+      isOpen: () => altColorsOpen,
+      open() {
+        if (proofreadOpen) {
+          proofreadOpen = false;
+          for (const listener of proofreadListeners) listener();
+        }
+        if (altColorsOpen) return;
+        altColorsOpen = true;
+        for (const listener of altColorsListeners) listener();
+      },
+      close() {
+        if (!altColorsOpen) return;
+        altColorsOpen = false;
+        for (const listener of altColorsListeners) listener();
+      },
+      subscribe(listener: () => void) {
+        altColorsListeners.add(listener);
+        return () => { altColorsListeners.delete(listener); };
+      },
+    };
+    const proofread: PanelToggleControls = {
+      isOpen: () => proofreadOpen,
+      open() {
+        if (altColorsOpen) {
+          altColorsOpen = false;
+          for (const listener of altColorsListeners) listener();
+        }
+        if (proofreadOpen) return;
+        proofreadOpen = true;
+        for (const listener of proofreadListeners) listener();
+      },
+      close() {
+        if (!proofreadOpen) return;
+        proofreadOpen = false;
+        for (const listener of proofreadListeners) listener();
+      },
+      subscribe(listener: () => void) {
+        proofreadListeners.add(listener);
+        return () => { proofreadListeners.delete(listener); };
+      },
+    };
+
+    const canConvertToTable = () => {
+      const activeSheet = model?.getActiveSheet();
+      if (!activeSheet) return false;
+      const isGridSheet = (activeSheet.getConfig().type ?? SheetTypes.GRID) === SheetTypes.GRID;
+      if (!isGridSheet) return false;
+      const last = injector.get(SheetsSelectionsService).getCurrentLastSelection();
+      if (!last?.range) return false;
+      const candidate = isSingleCellSelection(last)
+        ? expandToContinuousRange(last.range, { up: true, down: true, left: true, right: true }, activeSheet)
+        : last.range;
+      let hasAnyData = false;
+      const maxRow = Math.min(candidate.endRow, candidate.startRow + 200);
+      const maxCol = Math.min(candidate.endColumn, candidate.startColumn + 50);
+      for (let r = candidate.startRow; r <= maxRow && !hasAnyData; r++) {
+        for (let c = candidate.startColumn; c <= maxCol; c++) {
+          const cell = activeSheet.getCellRaw(r, c);
+          if (cell && ((cell.v !== undefined && cell.v !== null && cell.v !== "") || Boolean(cell.f) || Boolean(cell.p?.body?.dataStream?.trim()))) {
+            hasAnyData = true;
+            break;
+          }
+        }
+      }
+      const subUnitId = activeSheet.getSheetId();
+      const existingTableRanges: IRange[] = [];
+      try {
+        const tm = injector.get(TableManager);
+        for (const table of tm.getTablesBySubunitId(file.id, subUnitId) ?? []) existingTableRanges.push(table.getRange());
+      } catch { /* table plugin optional */ }
+      const pivotTableRanges: IRange[] = [];
+      try {
+        const pm = injector.get(SheetsPivotTableConfigModel);
+        const configs = pm.getSubUnitPivotConfigs(file.id, subUnitId);
+        if (configs) {
+          for (const [pivotId, config] of configs.entries()) {
+            const outputs = pm.getWorksheetOutputRanges(file.id, subUnitId, pivotId);
+            if (outputs?.length) pivotTableRanges.push(...outputs);
+            else if (config.targetCellInfo) {
+              const { row, col } = config.targetCellInfo;
+              pivotTableRanges.push({ startRow: row, endRow: row, startColumn: col, endColumn: col });
+            }
+          }
+        }
+      } catch { /* pivot plugin optional */ }
+      return isRangeConvertibleToTable({
+        isGridSheet,
+        range: candidate,
+        hasAnyData,
+        existingTableRanges,
+        pivotTableRanges,
+        mergedRanges: activeSheet.getMergeData(),
+      });
+    };
+
+    const session: SheetSession = {
+      api: univerAPI, workbook, injector, commands: commandBridge(univer),
+      canConvertToTable,
+      alternatingColors,
+      proofread,
+      overlay: ({ file: currentFile, flush }) => createElement(
+        Fragment,
+        null,
+        createElement(AlternatingColorsPanel, { session, controls: alternatingColors }),
+        createElement(SheetSpellingPanel, { file: currentFile, flush, session, controls: proofread }),
+      ),
       readOnly: (locked) => workbook.setEditable(!locked),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       async focusPassage({ anchor }) {
@@ -233,6 +356,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         };
       },
     };
+    return session;
   } catch (error) {
     stopTheme();
     univer.dispose();

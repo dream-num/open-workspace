@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import { UniverPdfsExchangeClientPlugin } from "@univerjs-pro/pdfs-exchange-client";
 import "@univerjs-pro/pdfs-exchange-client/facade";
 import { FilePlus2, Highlighter, ImagePlus, MousePointer2, Pencil, Printer, Strikethrough, Type, Underline } from "@open-workspace/client-core/ui/icons";
@@ -25,6 +26,7 @@ import { createProUniver } from "./pro";
 import { rebindSnapshotUnitId } from "./snapshot-unit";
 import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
+import { TableGridPicker } from "./TableGridPicker";
 import {
   accessibilityEntry, commandEntry, exportEntry, commandRun, fileMenu, fullScreen, helpMenu, historyTools, notificationSettingsEntry, pickImage, unavailable, undoRedo, zoomMenu, zoomTool, type CommandRef,
 } from "./shared";
@@ -171,6 +173,7 @@ export function menus(session: PdfSession): MenuGroup<Context>[] {
     commandEntry(session, id, label, target, { params });
   return [
     fileMenu<PdfSession>({
+      kind: "pdf",
       downloads: [exportEntry("PDF Document (.pdf)", "pdf")],
       print: commandRun(session, commands.print),
     }),
@@ -196,8 +199,15 @@ export function menus(session: PdfSession): MenuGroup<Context>[] {
       command("insert.text", "Text box", PdfInsertTextBoxCommand),
       command("insert.paragraph", "Paragraph", PdfInsertParagraphCommand),
       command("insert.list", "List", PdfInsertListCommand),
-      { id: "insert.table", label: "Table", children: [2, 3, 4, 5].map((size) =>
-        ({ ...command(`insert.table.${size}`, `${size} × ${size}`, PdfInsertTableCommand, { rows: size, columns: size }), literal: true })) },
+      {
+        id: "insert.table", label: "Table", reason: "plugin",
+        panel: session.commands.has(PdfInsertTableCommand.id)
+          ? ({ session: current }, close) => createElement(TableGridPicker, {
+            onClose: close,
+            onSelect: (rows, columns) => void current.commands.execute(PdfInsertTableCommand.id, { rows, columns }),
+          })
+          : undefined,
+      },
       command("insert.divider", "Horizontal line", PdfInsertDividerCommand),
       "separator",
       command("insert.page", "Page", PdfInsertPageCommand),

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CoverSource } from "@open-workspace/server-core/documents";
 import type { BlobStorage, StoredBlob } from "@open-workspace/server-core/storage";
+import { coverClient } from "./client.ts";
 import { createCoverQueue } from "./queue.ts";
 import { createCoverStore } from "./store.ts";
 
@@ -94,6 +95,33 @@ test("CoverStore persists covers in BlobStorage, invalidates old revisions, and 
   const remaining: string[] = [];
   for await (const item of area.list()) remaining.push(item.key);
   assert.equal(remaining.length, 1, `only latest webp should remain after sweep, got: ${remaining.join(", ")}`);
+});
+
+test("a legacy form cover refreshes once at the same revision when the renderer is available", async () => {
+  const area = memoryArea();
+  const source: CoverSource = { id: "survey", kind: "form", name: "Survey", revision: 4, protected: false, inTrash: false };
+  await createCoverStore(area).write("ws", source.id, source.revision, { bytes: WEBP_A, contentType: "image/webp" });
+  let renders = 0;
+  const start = (available: boolean, current = source) => createCoverQueue({
+    store: createCoverStore(area),
+    loadSource: async () => current,
+    renderSource: async () => {
+      if (!available) return coverClient().render("form", {});
+      renders++;
+      return { bytes: PNG_B, contentType: "image/png" };
+    },
+  });
+  assert.deepEqual((await start(false).getOrRender("ws", source.id, source)).bytes, WEBP_A);
+  await assert.rejects(start(false, { ...source, protected: true }).getOrRender("ws", source.id, source));
+  await assert.rejects(start(false, { ...source, revision: 5 }).getOrRender("ws", source.id, source));
+  const queue = start(true);
+  const cover = await queue.getOrRender("ws", source.id, source);
+  assert.equal(cover.revision, source.revision);
+  assert.deepEqual(cover.bytes, PNG_B);
+  assert.deepEqual(await start(true).getOrRender("ws", source.id, source), cover);
+  assert.equal(renders, 1);
+  await queue.remove("ws", source.id);
+  assert.equal(await createCoverStore(area).has("ws", source.id), false);
 });
 
 test("CoverQueue never persists a cover if remove() races with an in-flight render", async () => {

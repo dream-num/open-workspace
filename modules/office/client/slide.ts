@@ -1,7 +1,8 @@
+import { createElement } from "react";
 import { ArrangeTypeEnum, CommandType, CustomCommandExecutionError, HorizontalAlign, IAuthzIoService, ICommandService, IImageIoService, IMentionIOService, IPermissionService, IUndoRedoService, mergeLocales, Univer, VerticalAlign, type Injector } from "@univerjs/core";
 import { UnitAction } from "@univerjs/protocol";
 import { FUniver } from "@univerjs/core/facade";
-import { ShapeTypeEnum } from "@univerjs-pro/engine-shape";
+import { isConnectorShape, ShapeArrowTypeEnum, ShapeFillEnum, ShapeLineTypeEnum, ShapeTypeEnum } from "@univerjs-pro/engine-shape";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
 import {
   AddSlidePageCommand, createSlideByLayout, RemoveSlidePageCommand, setSlidePermissionValue, SetSlideZoomRatioOperation,
@@ -57,6 +58,8 @@ import type { EditorSession, MountEditor } from "./session";
 import { shapeTexts } from "./mention-shapes";
 import { phoneFor, registerForPhone } from "./phone";
 import { rebindSnapshotUnitId } from "./snapshot-unit";
+import type { SelectedShape } from "./ShapeGallery";
+import { SlideSpellingPanel, type PanelToggleControls } from "./OfficeSpellingPanel";
 
 export { actions, menus, toolbar } from "./slide.menus";
 
@@ -170,7 +173,7 @@ export interface SlideSession extends EditorSession {
   setBackground: (color: string) => unknown;
   setTheme: (themeId: string) => unknown;
   addText: () => unknown;
-  addShape: (type?: ShapeTypeEnum) => unknown;
+  addShape: (shape?: SelectedShape | ShapeTypeEnum) => unknown;
   addTable: (rows: number, columns: number) => unknown;
   /** Inserts an image from a URL or data URL into the active slide. */
   addImage: (source: string, part?: boolean) => Promise<unknown>;
@@ -190,6 +193,10 @@ export interface SlideSession extends EditorSession {
   reorder: (to: "front" | "back" | "forward" | "backward") => unknown;
   group: () => unknown;
   ungroup: () => unknown;
+  /** Activates a slide and optionally selects an element on it (used by Spelling review). */
+  focusSlideElement: (slideId: string, elementId?: string) => boolean;
+  /** Non-modal right-side Spelling panel controls. */
+  proofread: PanelToggleControls;
 }
 
 export interface TextFormat {
@@ -371,8 +378,41 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       });
     }
 
-    return {
+    let proofreadOpen = false;
+    const proofreadListeners = new Set<() => void>();
+    const proofread: PanelToggleControls = {
+      isOpen: () => proofreadOpen,
+      open() {
+        if (proofreadOpen) return;
+        proofreadOpen = true;
+        for (const listener of proofreadListeners) listener();
+      },
+      close() {
+        if (!proofreadOpen) return;
+        proofreadOpen = false;
+        for (const listener of proofreadListeners) listener();
+      },
+      subscribe(listener: () => void) {
+        proofreadListeners.add(listener);
+        return () => { proofreadListeners.delete(listener); };
+      },
+    };
+
+    const session: SlideSession = {
       api, injector: univer.__getInjector(), commands: commandBridge(univer),
+      proofread,
+      overlay: ({ file: currentFile, flush }) => createElement(SlideSpellingPanel, { file: currentFile, flush, session, controls: proofread }),
+      focusSlideElement(slideId, elementId) {
+        const slide = deck.getSlideById(slideId);
+        if (!slide || slide.getData().visible === false) return false;
+        deck.setActiveSlide(slide);
+        if (elementId && slide.getElementById(elementId)) {
+          drawings.selectDrawings({ unitId: file.id, subUnitId: slideId }, [elementId]);
+        } else {
+          drawings.clearSelection();
+        }
+        return true;
+      },
       readOnly: (locked) => setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       // @ in a shape, a text box, a placeholder or a table's cell, on a presentation shared through the workspace server (MN2).
@@ -502,13 +542,23 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         const slide = deck.getActiveSlide();
         return slide ? textBox(slide, "Add your text", 90, 95, 320, 25) : false;
       },
-      addShape: (type = ShapeTypeEnum.RoundRect) => {
+      addShape: (chosen = ShapeTypeEnum.RoundRect) => {
         prepareSave();
-        const line = type === ShapeTypeEnum.Line;
+        const spec: SelectedShape = typeof chosen === "object" ? chosen : { type: chosen };
+        const type = spec.type;
+        const isLine = type === ShapeTypeEnum.Line || isConnectorShape(type);
+        const arrow = (enabled?: boolean) => enabled ? { type: ShapeArrowTypeEnum.Arrow } : undefined;
+        const hasArrows = Boolean(spec.startArrow || spec.endArrow);
         return deck.getActiveSlide()?.insertShape({
-          shapeType: type, transform: { left: 130, top: 170, width: 225, height: line ? 0 : 115 },
-          // A line has no interior to fill.
-          ...(!line && { shapeData: { fill: { fillType: api.Enum.ShapeFillEnum.SolidFill, color: "#b7d9c7" } } }),
+          shapeType: type,
+          transform: { left: 130, top: 170, width: 225, height: type === ShapeTypeEnum.Line ? 0 : 115 },
+          shapeData: isLine
+            ? {
+              fill: { fillType: ShapeFillEnum.NoFill },
+              stroke: { lineStrokeType: ShapeLineTypeEnum.SolidLine, color: "#1f1f1f", width: 2 },
+              ...(hasArrows ? { ln: { startArrow: arrow(spec.startArrow), endArrow: arrow(spec.endArrow) } } : {}),
+            }
+            : { fill: { fillType: api.Enum.ShapeFillEnum.SolidFill, color: "#b7d9c7" } },
         }) ?? false;
       },
       addTable: (rows, columns) => {
@@ -632,6 +682,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         return true;
       },
     };
+    return session;
   } catch (error) {
     stopTheme?.();
     univer.dispose();

@@ -76,6 +76,7 @@ function hasReviewToolbar(file: WorkspaceFile) {
 
 function menuAllowed(id: string, file: WorkspaceFile) {
   if (id.startsWith("view.watermark.")) return can(file, "canEdit");
+  if (id === "file.rename") return can(file, "canEdit");
   if (hasReviewToolbar(file)) {
     if (id === "insert.comment") return can(file, "canComment");
     if (id === "file.move") return can(file, "canMove");
@@ -729,11 +730,15 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
   }
 
   const app: AppActions = {
-    newFile: (next) => leave(async () => {
-      const created = await createFile(next, file.parentId, { name: t(describe(next).title) });
+    newFile: (next, options) => leave(async () => {
+      const created = await createFile(next, file.parentId, {
+        ...(options?.templateId ? { templateId: options.templateId } : {}),
+        name: options?.name ?? t(describe(next).title),
+      });
       markFreshFile(created.id);
       return `#/file/${created.id}`;
     }),
+    openFile: (id) => leave(() => `#/file/${id}`),
     openFiles: () => leave(() => back),
     openDialog: (dialog) => { keepFreshFile(file.id); setProductDialog(() => dialog); },
     makeCopy: () => {

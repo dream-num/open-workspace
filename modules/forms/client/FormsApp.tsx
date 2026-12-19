@@ -38,7 +38,8 @@ import { DraftDialog } from "./FormAssistant";
 import { TableFieldsDialog } from "./TableFieldsDialog";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
 import { TextStyles, typography } from "./FormTypography";
-import { ArtworkPicker, TemplateGallery } from "./TemplateGallery";
+import { HeaderSetting, withoutHeader } from "./FormHeader";
+import { TemplateGallery } from "./TemplateGallery";
 import { FormRunner } from "./FormRunner";
 import { PublishDialog } from "./PublishDialog";
 import { ResponsesTab } from "./ResponsesTab";
@@ -299,6 +300,7 @@ export function FormWorkspace({
     }
   };
   const [showThemeDrawer, setShowThemeDrawer] = useState(false);
+  const [showHeader, setShowHeader] = useState(false);
   const themeTrigger = useRef<HTMLButtonElement>(null);
   const closeTheme = () => {
     setShowThemeDrawer(false);
@@ -320,6 +322,7 @@ export function FormWorkspace({
     setLiveTitle(null);
     setResponseCount(null);
     setShowThemeDrawer(false);
+    setShowHeader(false);
     setShowPublish(false);
     setError(null);
     void formsApi.get(formId).then(
@@ -529,6 +532,8 @@ export function FormWorkspace({
               canEdit={result.canEdit}
               liveTheme={effectiveTheme}
               onThemeChange={setLiveTheme}
+              showHeader={showHeader}
+              onShowHeader={setShowHeader}
               onTitlePreview={setLiveTitle}
               saveRef={saveRef}
               onDirtyChange={handleDirtyChange}
@@ -581,25 +586,8 @@ export function FormWorkspace({
               </div>
             </div>
 
-            <ArtworkPicker theme={effectiveTheme} onChange={setLiveTheme} />
-
+            <HeaderSetting theme={effectiveTheme} onEdit={() => setShowHeader(true)} onRemove={() => setLiveTheme(withoutHeader(effectiveTheme))} />
             <TextStyles theme={effectiveTheme} onChange={setLiveTheme} />
-
-            <div className="fm-field" style={{ flex: "none" }}>
-              <label htmlFor="fm-header-img-url">{t("forms.builder.headerImageLabel")}</label>
-              <input
-                id="fm-header-img-url"
-                className="fm-input"
-                placeholder={t("forms.builder.headerImagePlaceholder")}
-                value={effectiveTheme.headerImageUrl ?? ""}
-                onChange={(e) =>
-                  setLiveTheme((prev) => ({
-                    ...(prev ?? form.theme),
-                    headerImageUrl: e.target.value,
-                  }))
-                }
-              />
-            </div>
           </aside>
         )}
       </div>
@@ -840,12 +828,17 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           />
         </div>
         <div className="fm-setting-row">
-          <label className="fm-setting-label" htmlFor="fm-set-another">{t("forms.settings.showSubmitAnother")}</label>
+          <div className="fm-setting-copy">
+            <label className="fm-setting-label" htmlFor="fm-set-another">{t("forms.settings.showSubmitAnother")}</label>
+            <small id="fm-another-hint">{pub.limitOneResponse ? t("forms.settings.anotherLimited") : t("forms.settings.anotherHint")}</small>
+          </div>
           <input
             id="fm-set-another"
             type="checkbox"
             role="switch"
-            checked={post.showSubmitAnother}
+            aria-describedby="fm-another-hint"
+            disabled={pub.limitOneResponse}
+            checked={!pub.limitOneResponse && post.showSubmitAnother}
             onChange={(e) => setPost((prev) => ({ ...prev, showSubmitAnother: e.target.checked }))}
           />
         </div>

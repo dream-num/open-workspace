@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { IconComponent } from "./symbol";
 import { translate, translateText, type Locale } from "../i18n";
 import { filesPlace } from "../storage";
@@ -39,7 +39,7 @@ export interface MenuAction<C> {
   labelFor?: (context: C) => { key: string; label: string };
   /** Display form such as "Mod+Shift+H". The editor SDK owns the actual editing shortcuts. */
   shortcut?: string;
-  icon?: IconComponent;
+  icon?: IconComponent | ComponentType<{ size?: number }>;
   /** Absent when the action is unavailable; the entry then renders disabled with `reason`. */
   run?: (context: C) => unknown;
   checked?: (context: C) => boolean;

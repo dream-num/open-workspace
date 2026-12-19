@@ -1,10 +1,12 @@
-import { createElement } from "react";
+import { createElement, type ComponentType } from "react";
 import { DriveImage } from "./DriveImage";
 import { Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
-import { localeNames, locales, translateText } from "@open-workspace/client-core/i18n";
-import { fileKinds } from "@open-workspace/client-core/apps";
-import { can } from "@open-workspace/client-core/model";
+import { localeNames, locales, nounParams, translate, translateText } from "@open-workspace/client-core/i18n";
+import { appById, describe, kindById } from "@open-workspace/client-core/apps";
+import { can, type Kind } from "@open-workspace/client-core/model";
+import { ProductIcon } from "@open-workspace/client-core/shell";
 import { sharingHere } from "@open-workspace/client-core/storage";
+import { focusSecretaryComposer } from "@open-workspace/client-core/surface";
 import { isFileOffline, toggleFileOffline } from "@open-workspace/client-core/home/offline";
 import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
@@ -96,7 +98,19 @@ export function reviewBlocked(review: EditorSession["review"]): UnavailableReaso
   return review.limit?.code === "not_offered" ? "organization" : review.limit?.code === "kind" ? "unsupported" : false;
 }
 
+const productMenuIcons = new Map<Kind, ComponentType<{ size?: number }>>();
+function productMenuIcon(kind: Kind): ComponentType<{ size?: number }> {
+  let icon = productMenuIcons.get(kind);
+  if (!icon) {
+    icon = ({ size = 18 }) => createElement(ProductIcon, { kind, size, menu: true });
+    productMenuIcons.set(kind, icon);
+  }
+  return icon;
+}
+
 export interface FileMenuOptions<S extends EditorSession> {
+  /** This editor's own file kind, so File › New creates this product's type like Google Docs/Sheets/Slides. */
+  kind: Kind;
   /** Download formats in the order of the reference product; the Univer snapshot follows them. */
   downloads?: MenuEntry<Context<S>>[];
   /** Product entries placed above Print, such as page setup. */
@@ -105,12 +119,31 @@ export interface FileMenuOptions<S extends EditorSession> {
   print?: MenuAction<Context<S>>["run"];
 }
 
-export function fileMenu<S extends EditorSession>({ downloads = [], extras = [], print }: FileMenuOptions<S> = {}): MenuGroup<Context<S>> {
+export function fileMenu<S extends EditorSession>({ kind, downloads = [], extras = [], print }: FileMenuOptions<S>): MenuGroup<Context<S>> {
+  const own = kindById(kind);
+  const ownLabel = own?.label ?? kind;
   return {
     id: "file", label: "File", entries: [
-      // Every kind of file an installed app can start, this editor's own first among equals.
-      { id: "file.new", label: "New", children: fileKinds().filter((kind) => kind.creatable !== false).map((kind) => (
-        { id: `file.new.${kind.id}`, label: kind.label, run: ({ app }) => app.newFile(kind.id) })) },
+      // Mirrors Google Docs/Sheets/Slides: File › New offers this product's type, Help me create, and From a template.
+      { id: "file.new", label: "New", children: [
+        { id: `file.new.${kind}`, label: ownLabel, icon: productMenuIcon(kind), run: ({ app }) => app.newFile(kind) },
+        {
+          id: "file.new.help-create", label: "Help me create",
+          blocked: ({ server, session }) => session.agent ? "agent" : !appById("copilot") ? "unsupported" : !server ? "offline" : false,
+          run: ({ locale }) => {
+            const label = describe(kind, locale).label;
+            focusSecretaryComposer({ starter: translate("office.new.helpCreateStarter", locale, nounParams(label)) });
+          },
+        },
+        {
+          id: "file.new.template", label: "From a template",
+          blocked: ({ session }) => session.agent ? "agent" : false,
+          run: async ({ app }) => {
+            const { TemplatePickerDialog } = await import("./TemplatePickerDialog");
+            app.openDialog((props) => createElement(TemplatePickerDialog, { ...props, app }));
+          },
+        },
+      ] },
       { id: "file.open", label: "Open", shortcut: "Mod+O", run: ({ app }) => app.openFiles() },
       { id: "file.import", label: "Import", run: ({ app }) => app.importFile(),
         blocked: ({ session, server }) => !session.exchange?.importFile ? "unsupported" : server ? false : "offline" },

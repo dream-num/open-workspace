@@ -191,6 +191,9 @@ importers:
       '@open-workspace/core':
         specifier: link:../../platform/core
         version: link:../../platform/core
+      '@open-workspace/forms-contracts':
+        specifier: link:../../modules/forms/contracts
+        version: link:../../modules/forms/contracts
       '@open-workspace/media-contracts':
         specifier: link:../../modules/media/contracts
         version: link:../../modules/media/contracts

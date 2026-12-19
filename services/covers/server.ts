@@ -64,12 +64,12 @@ export function serveCovers(options: { pageRoot: string; license?: string; pictu
     });
   }
   app.post<{ Body: FormCoverContent }>("/" + coverServiceRoutes.render("form"), {
-    bodyLimit: 64 * 1024, schema: { body: formCoverSchema },
+    bodyLimit: (512 + 64) * 1024, schema: { body: formCoverSchema },
   }, async (request, reply) => {
     if (pending >= 2) return reply.code(429).header("retry-after", "1").send({ message: "The cover renderer is busy." });
     pending++;
     try {
-      const image = await drawFormCover(request.body);
+      const image = await drawFormCover(request.body, options.pictures);
       return reply.type("image/webp").header("cache-control", "no-store").send(image);
     } finally { pending--; }
   });

@@ -6,6 +6,7 @@ interface FocusClaim {
 }
 
 let claimed: FocusClaim | undefined;
+let clearTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Declares an intentional focus destination for a menu action (such as File › Rename focusing the file name input)
@@ -18,7 +19,14 @@ export function claimEditorFocus(element: HTMLElement | null | undefined, afterF
     if (initialValue !== undefined && (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && element.value !== initialValue) return;
     afterFocus();
   } : undefined;
-  claimed = { element, afterFocus: guarded };
+  const claim: FocusClaim = { element, afterFocus: guarded };
+  claimed = claim;
+  if (clearTimer !== undefined) clearTimeout(clearTimer);
+  // Drop an unconsumed claim on the next macrotask so non-menu invocations cannot hijack a later menu close.
+  clearTimer = setTimeout(() => {
+    if (claimed === claim) claimed = undefined;
+    clearTimer = undefined;
+  }, 0);
   element.focus();
   guarded?.();
 }
@@ -27,6 +35,7 @@ export function claimEditorFocus(element: HTMLElement | null | undefined, afterF
 export function consumeEditorFocusClaim(): HTMLElement | undefined {
   const next = claimed;
   claimed = undefined;
+  if (clearTimer !== undefined) { clearTimeout(clearTimer); clearTimer = undefined; }
   if (!next || !next.element.isConnected) return undefined;
   // Run right after Base UI applies finalFocus, before any subsequent key event is dispatched.
   if (next.afterFocus) queueMicrotask(() => next.afterFocus?.());

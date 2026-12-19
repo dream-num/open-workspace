@@ -156,6 +156,48 @@ async function imageCopy(blob: Blob) {
   }
 }
 
+export function useImageSource(title: string, onCopy: (data: string) => void) {
+  const t = useT();
+  const [drive, setDrive] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const selectImage = async (source: Blob | Promise<Blob | undefined>) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const blob = await source;
+      const copy = blob && await imageCopy(blob);
+      if (!copy) setFailed(true);
+      else onCopy(copy);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const picker = drive && (
+    <FilePicker title={title} kinds={["upload", "image"]} mediaTypes={["image/*"]}
+      onClose={() => setDrive(false)} onPick={({ files: [file] }) => {
+        setDrive(false);
+        void selectImage(readPicture(file));
+      }} />
+  );
+  const buttons = <>
+    <label className="fm-btn fm-btn-pill">{t("forms.media.upload")}
+      <input type="file" className="fm-local-image" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void selectImage(file);
+          e.target.value = "";
+        }} />
+    </label>
+    <button type="button" className="fm-btn fm-btn-pill" disabled={busy} onClick={() => setDrive(true)}>
+      {t("forms.media.drive")}
+    </button>
+  </>;
+  return { picker, buttons, busy, failed, selectImage, clearError: () => setFailed(false) };
+}
+
 interface MediaDialogProps {
   block: FormLayoutBlock;
   onSave: (block: FormLayoutBlock) => void;
@@ -168,38 +210,16 @@ export function MediaDialog({ block, onSave, onClose }: MediaDialogProps) {
   const [alt, setAlt] = useState(block.alt ?? "");
   const input = useRef<HTMLInputElement>(null);
   const [data, setData] = useState(block.data);
-  const [drive, setDrive] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const selectImage = async (source: Blob | Promise<Blob | undefined>) => {
-    setBusy(true);
-    setFailed(false);
-    try {
-      const blob = await source;
-      const copy = blob && await imageCopy(blob);
-      if (!copy) setFailed(true);
-      else {
-        setData(copy);
-        setUrl("");
-      }
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { picker, buttons, busy, failed, clearError } = useImageSource(t("forms.builder.addImage"), copy => {
+    setData(copy);
+    setUrl("");
+  });
   const valid = !busy && !failed && (isSafeHttpUrl(url) || validImageData(data));
   const image = block.kind === "image";
   const title = image ? t("forms.builder.addImage") : t("forms.builder.addVideo");
   const label = image ? t("forms.builder.imageUrl") : t("forms.builder.videoUrl");
   const next = { ...block, data, url: url.trim() || undefined, alt: alt.trim() };
-  if (drive) return (
-    <FilePicker title={title} kinds={["upload", "image"]} mediaTypes={["image/*"]}
-      onClose={() => setDrive(false)} onPick={({ files: [file] }) => {
-        setDrive(false);
-        void selectImage(readPicture(file));
-      }} />
-  );
+  if (picker) return picker;
   return (
     <Dialog open onOpenChange={onClose} title={title} closeLabel={t("forms.action.close")}
       initialFocus={input} className="fm-builder-dialog"
@@ -208,23 +228,13 @@ export function MediaDialog({ block, onSave, onClose }: MediaDialogProps) {
       <div className="fm-col">
         <label className="fm-field">{label}
           <input ref={input} className="fm-input" type="url" value={url} aria-invalid={!!url && !valid}
-            disabled={busy} onChange={(e) => { setUrl(e.target.value); setData(undefined); setFailed(false); }} />
+            disabled={busy} onChange={(e) => { setUrl(e.target.value); setData(undefined); clearError(); }} />
         </label>
         {url && !valid && <span role="alert">{t("forms.builder.invalidUrl")}</span>}
         {image && (
           <>
             <div className="fm-row">
-              <label className="fm-btn fm-btn-pill">{t("forms.media.upload")}
-                <input type="file" className="fm-local-image" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void selectImage(file);
-                    e.target.value = "";
-                  }} />
-              </label>
-              <button type="button" className="fm-btn fm-btn-pill" disabled={busy} onClick={() => setDrive(true)}>
-                {t("forms.media.drive")}
-              </button>
+              {buttons}
             </div>
             <small>{t("forms.media.copy")}</small>
             {busy && <span role="status">{t("forms.loading")}</span>}

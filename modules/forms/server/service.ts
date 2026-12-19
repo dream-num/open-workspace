@@ -43,6 +43,7 @@ import {
   type PublicChallengeSubmission,
   type RespondentFormView,
 } from "@open-workspace/forms-contracts";
+import { coverOf } from "@open-workspace/forms-contracts/cover";
 import type { Sealer } from "@open-workspace/server-core/config/sealer";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { FileLabelsPort } from "@open-workspace/server-core/data-sync";
@@ -180,18 +181,6 @@ function sanitizeUploadMediaType(raw: string | undefined): string {
     return "application/octet-stream";
   }
   return base;
-}
-
-function coverOf(form: StoredForm) {
-  const first = form.sections.reduce<FormSection | undefined>((current, section) =>
-    !current || section.order < current.order ? section : current, undefined);
-  return {
-    title: form.title.slice(0, 1024),
-    accentColor: form.theme.accentColor,
-    backgroundColor: form.theme.backgroundColor,
-    questions: form.questions.filter(q => q.sectionId === first?.id).sort((a, b) => a.order - b.order)
-      .slice(0, 2).map(({ title, type, required }) => ({ title: title.slice(0, 1024), type, required: Boolean(required) })),
-  };
 }
 
 function sanitizeFormForRespondent(

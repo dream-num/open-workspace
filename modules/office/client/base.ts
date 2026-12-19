@@ -240,7 +240,7 @@ type Context = EditorContext<BaseSession>;
 
 export function menus(session: BaseSession): MenuGroup<Context>[] {
   return [
-    fileMenu<BaseSession>({ downloads: [exportEntry("Microsoft Excel (.xlsx)", "xlsx")] }),
+    fileMenu<BaseSession>({ kind: "base", downloads: [exportEntry("Microsoft Excel (.xlsx)", "xlsx")] }),
     { id: "edit", label: "Edit", entries: undoRedo<BaseSession>() },
     { id: "view", label: "View", entries: [
       commandEntry(session, "view.comments", "Comments", "base.operation.open-comment-panel"),

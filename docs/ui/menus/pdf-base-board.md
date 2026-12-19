@@ -19,7 +19,7 @@ The menu structure follows this application's Docs and Slides, plus the SDK's PD
 | View | Zoom | Available | `pdf.operation.set-zoom-ratio` | The command succeeds |
 | View | Comments | Disabled | The SDK has no comment interface for PDF | |
 | Insert | Image | Available | Calls `insertImageAsync` with a picture chosen from the device; inserted on the first page | The snapshot grows |
-| Insert | Text box, Paragraph, List, Table, Horizontal line | Available | `PdfInsert*Command`; tables from 2×2 to 5×5 | The snapshot grows at every step |
+| Insert | Text box, Paragraph, List, Table, Horizontal line | Available | `PdfInsert*Command`; Table uses the interactive `TableGridPicker` | Verified |
 | Insert | Page | Available | `PdfInsertPageCommand` | Pages 1 → 2 |
 | Arrange | Order › bring forward, send backward | Available | `pdf.command.arrange-selection` | ⚠ |
 | Arrange | Rotate › rotate, flip | Available | `pdf.command.rotate-image-selection`, `pdf.command.flip-selection` | ⚠ |

@@ -249,8 +249,10 @@ export interface EditorDialogProps {
 
 /** Application-level actions the menus can trigger; implemented once by the editor shell. */
 export interface AppActions {
-  /** Starts a file of any kind an installed app makes, next to the open one. */
-  newFile(kind: Kind): unknown;
+  /** Starts a file of any kind an installed app makes, next to the open one, optionally from a starter template. */
+  newFile(kind: Kind, options?: { templateId?: string; name?: string }): unknown;
+  /** Saves pending edits (or discards an untouched new file) and opens another workspace file by ID. */
+  openFile(id: string): unknown;
   openFiles(): unknown;
   openDialog(dialog: ComponentType<EditorDialogProps>): void;
   makeCopy(): unknown;

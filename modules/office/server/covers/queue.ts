@@ -100,7 +100,7 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
   }
 
   async function renderAndStore(workspace: string, fileId: string, source: CoverSource, followSave = true): Promise<StoredCover> {
-    const cached = await store.read(workspace, fileId, source.revision);
+    const cached = await store.read(workspace, fileId, source.revision, source.kind);
     if (cached) return cached;
 
     const fKey = fileKey(workspace, fileId);
@@ -110,7 +110,20 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
 
     const startEpoch = epochOf(fKey);
     const work = (async (): Promise<StoredCover> => {
-      const rendered = await renderWhenReady(source, workspace);
+      let rendered: RenderedCover;
+      try {
+        rendered = await renderWhenReady(source, workspace);
+      } catch (error) {
+        // Keep an older layout readable during a renderer outage, but only for the same live form.
+        if (source.kind === "form" && error instanceof WorkspaceError && (error.code === "not_configured" || error.code === "unavailable")) {
+          const legacy = await store.read(workspace, fileId, source.revision);
+          if (legacy && epochOf(fKey) === startEpoch) {
+            const current = await loadSource(workspace, fileId);
+            if (current?.revision === source.revision && !current.inTrash && !current.protected) return legacy;
+          }
+        }
+        throw error;
+      }
       // If `remove()` / `invalidate()` was called locally while Chromium was rendering, never persist.
       if (epochOf(fKey) !== startEpoch) {
         await store.remove(workspace, fileId).catch(() => undefined);
@@ -129,7 +142,7 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
         if (followSave) return renderAndStore(workspace, fileId, current, false);
         throw new WorkspaceError("unavailable", "The file was updated while drawing its cover. Retry with the newest revision.");
       }
-      await store.write(workspace, fileId, source.revision, rendered);
+      await store.write(workspace, fileId, source.revision, rendered, source.kind);
       return { ...rendered, revision: source.revision };
     })();
     inFlight.set(rKey, work);
@@ -194,7 +207,7 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
 
   return {
     async getOrRender(workspace, fileId, source) {
-      const cached = await store.read(workspace, fileId, source.revision);
+      const cached = await store.read(workspace, fileId, source.revision, source.kind);
       if (cached) return cached;
       cancelTimer(fileKey(workspace, fileId));
       return renderAndStore(workspace, fileId, source);

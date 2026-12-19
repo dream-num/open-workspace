@@ -158,7 +158,7 @@ export function installAdminPages(pages: AdminPage[]) {
 export const adminPages = () => installed;
 
 /** Keep cross-links to organization settings in sync with the target page's grants. */
-export function useMayOpenOrganizationPage(id: string) {
+export function useOrganizationAdminLink(href: `#/admin/p/${string}`) {
   const grants = useAdminGrants();
-  return adminPages().some(page => page.id === id && !page.deployment && (!grants || mayOpenAdminPage(page, grants)));
+  return adminPages().some(page => `#/admin/p/${page.id}` === href && !page.deployment && (!grants || mayOpenAdminPage(page, grants))) ? href : undefined;
 }

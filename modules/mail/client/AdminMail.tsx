@@ -1,4 +1,4 @@
-import { useMayOpenOrganizationPage, type AdminPageProps } from "@open-workspace/client-core/admin";
+import { useOrganizationAdminLink, type AdminPageProps } from "@open-workspace/client-core/admin";
 import { MailMember } from "./MailMember";
 import { activityCalendar, displayDate } from "@open-workspace/client-core/model";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
@@ -409,7 +409,7 @@ export default function AdminMail({ panel, settingsRevision }: AdminPageProps) {
 }
 
 function MailPanel({ panel, settingsRevision }: Pick<AdminPageProps, "panel" | "settingsRevision">) {
-  const canManageDomains = useMayOpenOrganizationPage("organization.domains");
+  const domainsLink = useOrganizationAdminLink("#/admin/p/organization.domains");
   const t = useT();
   const [overview, setOverview] = useState<MailOverview>();
   const [error, setError] = useState("");
@@ -457,7 +457,7 @@ function MailPanel({ panel, settingsRevision }: Pick<AdminPageProps, "panel" | "
     </div>}
     {panel === "domains" && <>
       <ol className="ad-setup-steps">
-        <li>{canManageDomains ? <>{t("mail.admin.domainAdd")} <a className="ad-link" href="#/admin/p/organization.domains">{t("mail.admin.manageDomains")}</a></> : t("mail.admin.askForDomain")}</li>
+        <li>{domainsLink ? <>{t("mail.admin.domainAdd")} <a className="ad-link" href={domainsLink}>{t("mail.admin.manageDomains")}</a></> : t("mail.admin.askForDomain")}</li>
         <li>{t("mail.admin.domainVerify")}</li>
         <li>{t("mail.admin.domainRoute")} <a className="ad-link" href="#/admin/p/mail.settings/server">{t("mail.admin.tabs.server")}</a></li>
       </ol>
@@ -506,7 +506,7 @@ function MailPanel({ panel, settingsRevision }: Pick<AdminPageProps, "panel" | "
             </li>)}
           </ul> : overview.domains.length ? <ul className="ad-value" aria-label={t("mail.admin.domains")}>{overview.domains.map((domain) => <li key={domain}>{domain}</li>)}</ul>
             : <div className="ad-value">{t("mail.admin.none")}</div>}
-          <p className="ad-hint">{t("mail.admin.accounts", { count: overview.accounts })}{canManageDomains && <> · <a href="#/admin/p/organization.domains">{t("mail.admin.manageDomains")}</a></>}</p>
+          <p className="ad-hint">{t("mail.admin.accounts", { count: overview.accounts })}{domainsLink && <> · <a href={domainsLink}>{t("mail.admin.manageDomains")}</a></>}</p>
         </Row>}
       {!overview.ready && (panel === "mailboxes" || panel === "migration" || panel === "rules" || panel === "domains") &&
         <p className="ad-message">{t("mail.admin.requiresServer")} <a href="#/admin/p/mail.settings/server">{t("mail.admin.tabs.server")}</a></p>}

@@ -1,4 +1,4 @@
-import { useMayOpenOrganizationPage } from "@open-workspace/client-core/admin";
+import { useOrganizationAdminLink } from "@open-workspace/client-core/admin";
 import { displayDate } from "@open-workspace/client-core/model";
 import { attentionKindName } from "@open-workspace/client-core/attention";
 import { useCallback, useEffect, useState } from "react";
@@ -46,7 +46,7 @@ function formatDuration(ms: number | null): string {
 }
 
 export default function AdminNotifications({ panel }: { panel?: string }) {
-  const canViewDiagnostics = useMayOpenOrganizationPage("notifications.push");
+  const diagnosticsLink = useOrganizationAdminLink("#/admin/p/notifications.push");
   const t = useT();
   const locale = useLocale();
   const [settings, setSettings] = useState<Map<string, SettingEntry>>();
@@ -221,7 +221,7 @@ export default function AdminNotifications({ panel }: { panel?: string }) {
   </div>;
 
   return <div className="ad-stack" data-testid="admin-notifications-page">
-    {panel === "push" && canViewDiagnostics && <p className="ad-actions"><a className="ad-button" href="#/admin/p/notifications.push">{t("notifications.admin.diagnostics")}</a></p>}
+    {panel === "push" && diagnosticsLink && <p className="ad-actions"><a className="ad-button" href={diagnosticsLink}>{t("notifications.admin.diagnostics")}</a></p>}
     {error && <p className="ad-error" role="alert">{error}</p>}
     {status && <p className="ad-message" role="status">{status}</p>}
 

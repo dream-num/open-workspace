@@ -445,7 +445,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
         let calls = answer.toolCalls;
         if (task.linkedFlow?.dispatch) {
           const dispatches = calls.filter(call => call.name === "automation_flow_run");
-          if (dispatches.length > 1 || (dispatches.length && attemptedDispatch)) throw new Error("Repeated linked dispatch.");
+          if (dispatches.length > 1 || (dispatches.length && attemptedDispatch)) throw new Error((await copilotMessages(task.context))("copilot.flow.failed"));
           if (dispatches.length) attemptedDispatch = true;
         }
         if (plan && calls.some(call => call.name === plan.name)) {

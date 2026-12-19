@@ -284,6 +284,15 @@ function namedSkill(choice: Choice, id: string) {
   return choice?.used.some(skill => skill.id === id && skill.how === "named") ?? false;
 }
 
+export function requiredFlowInputs(result: unknown, link: SkillFlow) {
+  const flow = result as { id?: string; activeRevision?: number; definition?: { input?: { schema?: { document?: { required?: unknown } } } } };
+  if (flow?.id !== link.id || flow.activeRevision !== link.revision) return;
+  const fields = flow.definition?.input?.schema?.document?.required;
+  if (Array.isArray(fields) && fields.length && fields.length <= 20 && fields.every(name => typeof name === "string" && /^[\p{L}\p{N}_.-]{1,64}$/u.test(name))) {
+    return fields.join(", ");
+  }
+}
+
 function immediateDispatch(prompt: string, skill: string) {
   const mention = "@" + skill;
   if (!prompt.startsWith(mention + " ")) return false;
@@ -317,6 +326,7 @@ interface Live {
   namedFlow?: boolean;
   binding?: { skill: string; name: string; flow: SkillFlow };
   queuedFlows?: Set<string>;
+  requiredInputs?: string;
   base: ExecutionContext;
   mention?: AgentRunRequest;
   role: ExecutionContext["role"];
@@ -1191,6 +1201,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             }
             return current;
           });
+          if (entry.id === "automation.flow.get" && live.binding) live.requiredInputs = requiredFlowInputs(result, live.binding.flow);
           if (entry.id === "automation.flow.run" && result && typeof result === "object" && "run" in result && typeof result.run === "string" && result.run) {
             (live.queuedFlows ??= new Set()).add(call);
           }
@@ -1907,7 +1918,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         } else if (calls.some(step => step.outcome === "proposed")) {
           result.answer = t("copilot.flow.proposed");
         } else {
-          result = { state: "failed", answer: "", error: t("copilot.flow.failed") };
+          const error = missingDispatch && !failedLookup && live.requiredInputs
+            ? t("copilot.flow.inputs", { fields: live.requiredInputs }) : t("copilot.flow.failed");
+          result = { state: "failed", answer: "", error };
         }
       }
       if ((live.skillFlows?.length || calls.length) && result.answer) emit(live, { type: "text.done", message: randomUUID(), text: result.answer });

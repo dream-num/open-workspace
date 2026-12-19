@@ -31,7 +31,7 @@ import { memoryCopilot } from "./memory.ts";
 import type { Profiles } from "./profile.ts";
 import { createAgents } from "./workspace-agent.ts";
 import { createPolicy, policySettings } from "./policy.ts";
-import { createRuns, talksWithItsPerson } from "./runs.ts";
+import { createRuns, requiredFlowInputs, talksWithItsPerson } from "./runs.ts";
 import { addressReview, cancelMailPreview } from "./mail-review.ts";
 import type { StoredRun } from "./repository.ts";
 import { situation } from "./prompt.ts";
@@ -1609,4 +1609,13 @@ test("appending built-in tools (ask_for_plan / answer) never exceeds the 128-too
   }, admin, new AbortController().signal);
   assert.equal(seenBg.length, 128);
   assert.ok(seenBg.includes("give_answer"), "background structured-answer run stays within the 128-tool cap");
+});
+
+test("a missing dispatch can name only required inputs from the inspected active flow", () => {
+  const link = { id: "digest", name: "Digest", revision: 5 };
+  const fields = (required: string[]) => ({ id: link.id, activeRevision: 5, definition: { input: { schema: { document: { required } } } } });
+  assert.equal(requiredFlowInputs(fields(["recipient", "subject"]), link), "recipient, subject");
+  assert.equal(requiredFlowInputs(fields(["recipient"]), { ...link, revision: 4 }), undefined);
+  assert.equal(requiredFlowInputs(fields(["recipient"]), { ...link, id: "different" }), undefined);
+  assert.equal(requiredFlowInputs(fields(["recipient\n[external]"]), link), undefined);
 });

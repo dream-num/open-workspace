@@ -170,6 +170,18 @@ test("project switching and the account menu remain reachable in both phone layo
         await page.getByRole("button", { name: "Active Project" }).tap();
         await expect(page.getByTestId("shell-goal-option-" + project.id)).toBeVisible();
         await page.keyboard.press("Escape");
+        const menu = page.getByRole("button", { name: "Main menu" });
+        const logo = page.getByRole("link", { name: "Sheets home" });
+        const search = page.getByRole("search");
+        await expect.poll(async () => {
+          const [button, mark, field] = await Promise.all([menu.boundingBox(), logo.boundingBox(), search.boundingBox()]);
+          return button && mark && field && button.x + button.width <= mark.x && mark.x + mark.width <= field.x;
+        }).toBe(true);
+        await menu.tap();
+        const drawer = page.getByRole("navigation", { name: "Main menu" });
+        await expect(drawer).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(drawer).toBeHidden();
         await page.getByRole("button", { name: /^Account:/ }).tap({ trial: true });
         await expect(page.getByTestId("topbar-help-button")).toBeInViewport({ ratio: 1 });
       }

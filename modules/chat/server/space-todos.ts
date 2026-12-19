@@ -689,8 +689,8 @@ export function spaceTodosService(deps: SpaceTodosDeps) {
 
   /** A space to-do was created, confirmed, changed, or reopened: schedule its due/overdue reminders (AGH-232). */
   async function todoChanged(event: EventEnvelope) {
-    const { item, list, fields } = event.data as { item?: string; list?: string; fields?: string[] };
-    if (!item || !list || (fields?.length === 1 && fields[0] === "followers")) return;
+    const { item, list } = event.data as { item?: string; list?: string };
+    if (!item || !list) return;
     const conversation = spaceIdOfTodoList(list);
     if (!conversation) return;
     const todos = deps.todos();

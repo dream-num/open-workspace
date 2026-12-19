@@ -641,6 +641,7 @@ export default {
   "flows.event.sites.release.unpublished": "网站版本已取消发布",
   "flows.event.todos.item.assigned": "待办事项已分配",
   "flows.event.todos.item.changed": "待办事项已更改",
+  "flows.event.todos.item.following": "已将空间任务添加到或移出「我的任务」",
   "flows.event.todos.item.completed": "待办事项已完成",
   "flows.event.todos.item.confirmed": "待办事项已确认",
   "flows.event.todos.item.created": "待办事项已创建",

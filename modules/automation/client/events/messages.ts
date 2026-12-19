@@ -641,6 +641,7 @@ export default {
   "flows.event.sites.release.unpublished": "Site release unpublished",
   "flows.event.todos.item.assigned": "To-do item assigned",
   "flows.event.todos.item.changed": "To-do item changed",
+  "flows.event.todos.item.following": "Space task added to or removed from My Tasks",
   "flows.event.todos.item.completed": "To-do item completed",
   "flows.event.todos.item.confirmed": "To-do item confirmed",
   "flows.event.todos.item.created": "To-do item created",

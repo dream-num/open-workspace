@@ -38,7 +38,7 @@ interface TodoView {
 | `todos.list.access`, `.share`, `.unshare` | Whom a list is shared with: `read` (a viewer of `todos.list`) or `write` (an editor) | all |
 | `todos.item.list` | Everything the caller may see, steps included, filtered by `view` (including `starred`), `starred` boolean, or kept to what is due or planned between two instants for the calendar (pending ones left out) | all |
 | `todos.item.get`, `.create`, `.update`, `.delete` | One to-do; making one as the person, `proposed` into their pending or as a step; changing it from `expectedVersion` when given | all |
-| `todos.item.follow` | Show or hide another member's open or completed space task in My Tasks. Each reader sees only their own `following` flag and optional card reference. Following grants no access or editing rights. | all |
+| `todos.item.follow` | Show or hide another member's open or completed space task in My Tasks. Each reader sees only their own `following` flag and optional card reference. Following grants no access or editing rights. The actor-only `todos.item.following` event updates that reader's views without changing the shared task version or modification time. | all |
 | `todos.item.schedule`, `.unschedule` | The planned block, and only it | all |
 | `todos.item.complete`, `.reopen` | Done in every view; open steps refused until `steps` says `complete` or `leave`; a repeating to-do makes its next occurrence, or `skip` moves on | all |
 | `todos.item.confirm`, `.dismiss`, `.assign` | Pending: accepted, with any change of title, due date or list; declined; a to-do given to a member, who owns it once they confirm | all |

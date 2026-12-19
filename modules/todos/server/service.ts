@@ -960,7 +960,7 @@ export function todoService(options: {
       const current = await store.todo(context.workspace, record.id);
       if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
       const giveBack = record.assignedTo && (!record.meetingProposal || record.meetingProposal.confirmed);
-      const next: TodoRecord = { ...record, state: giveBack ? "open" : "dismissed", version: record.version + 1, updatedAt: stamp };
+      const next: TodoRecord = { ...current, state: giveBack ? "open" : "dismissed", version: record.version + 1, updatedAt: stamp };
       delete next.assignedTo;
       track(context, next, ["dismissed"], current);
       await store.putTodo(next);
@@ -980,7 +980,7 @@ export function todoService(options: {
     const saved = await repository.atomically(async (store) => {
       const current = await store.todo(context.workspace, record.id);
       if (!current || current.version !== record.version) throw new WorkspaceError("conflict", "This to-do changed meanwhile. Read it again.");
-      const next: TodoRecord = { ...record, state: "pending", assignedTo: input.to, assignedBy: context.actor.id, related: record.related.filter((id) => id !== input.to), version: record.version + 1, updatedAt: stamp };
+      const next: TodoRecord = { ...current, state: "pending", assignedTo: input.to, assignedBy: context.actor.id, related: record.related.filter((id) => id !== input.to), version: record.version + 1, updatedAt: stamp };
       delete next.agentWork;
       delete next.ruleChanges;
       delete next.heldRules;
@@ -1005,7 +1005,8 @@ export function todoService(options: {
     if (context.actor.kind !== "person" || context.role === "guest") throw new WorkspaceError("forbidden", "Only members can follow space tasks.");
     const conversation = spaceIdOfTodoList(record.list);
     if (!conversation || record.parent || record.owner === me) invalid("Follow another member's space task.");
-    await requireList(context, record.list, "read");
+    // A former member can still read a related task and must be able to remove their own shortcut.
+    if (input.following) await requireList(context, record.list, "read");
     const card = input.following ? await cardFor(context, record, input.message) : undefined;
     const saved = await repository.atomically(async store => {
       const current = await store.todo(context.workspace, record.id);
@@ -1013,10 +1014,11 @@ export function todoService(options: {
         (current.state !== "open" && current.state !== "done")) throw notFound();
       const followers = current.followers ?? [];
       if (followers.some(entry => entry.person === me) === input.following) return current;
-      const next = { ...current, version: current.version + 1, updatedAt: now(),
+      // This is the reader's preference. Leave the task's version and modification time alone.
+      const next = { ...current,
         followers: input.following ? [...followers, { person: me, ...(card && { card }) }] : followers.filter(entry => entry.person !== me) };
       await store.putTodo(next);
-      await publish(context, todoEvents.changed.type, next, { fields: ["followers"] });
+      await publish(context, todoEvents.following.type, next, { following: input.following });
       return next;
     });
     return one(context, saved, level);

@@ -148,7 +148,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
           assert.equal((await refused("todos.item.list", { list: initial.list, view: "all" }, lee)).code, "not_found");
 
           // Carol adds a manual to-do on the space board; Bob sees it too, and deleting the space list is refused.
-          const manual = await ok<BoardItem>("todos.item.create", {
+          const manual = await ok<BoardItem & { version: number }>("todos.item.create", {
             list: initial.list, title: "Prepare renewal deck", due: friday,
           }, carol);
           assert.equal(manual.owner.id, id("carol"));
@@ -174,6 +174,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
           assert.equal((await refused("todos.item.follow", { ...follow, message: unrelated.id }, bob)).code, "not_found");
           const followed = await ok<BoardItem & { following: boolean; version: number }>("todos.item.follow", follow, bob);
           assert.equal(followed.following, true);
+          assert.equal(followed.version, manual.version);
           assert.deepEqual(followed.source, { type: "chat.conversation", id: conversation, anchor: { kind: "message", id: message.id }, available: true });
           assert.equal((await ok<BoardItem>("todos.item.get", { item: manual.id }, carol)).source, undefined);
           assert.equal(followed.owner.id, id("carol"));
@@ -182,6 +183,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
           assert.equal((await refused("todos.item.follow", follow, lee)).code, "not_found");
           assert.equal((await refused("todos.item.complete", { item: manual.id }, bob)).code, "forbidden");
           assert.equal((await ok<{ following?: boolean }>("todos.item.follow", { ...follow, following: false }, bob)).following, undefined);
+
+          const readChanges = async (person: string) => {
+            const events = await database.work.outbox.list({
+              workspace: "default", type: "todos.item.following", limit: 100, reader: { kind: "person", id: id(person) },
+            });
+            return events.map(event => event.data as { item: string; following: boolean })
+              .filter(data => data.item === manual.id).map(data => data.following).reverse();
+          };
+          assert.deepEqual(await readChanges("bob"), [true, false]);
+          assert.deepEqual(await readChanges("carol"), []);
 
           // A regular list can also be shared with a chat.conversation subject.
           const customList = await ok<{ id: string }>("todos.list.create", { title: `Shared ${channel}` }, ada);
@@ -300,8 +311,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
           // Leaving the space immediately removes access to its shared task board and list (AGH-231).
           await ok("todos.item.follow", { item: proposed.id, following: true }, carol);
+          // The assigner remains related after a hand-off, even after losing access to the board (CAL-007).
+          await ok("todos.item.assign", { item: manual.id, to: id("bob") }, carol);
+          await ok("todos.item.confirm", { item: manual.id }, bob);
+          await ok("todos.item.follow", { item: manual.id, following: true }, carol);
           await ok("chat.member.remove", { conversation, user: id("carol") }, ada);
           assert.equal((await refused("todos.item.get", { item: proposed.id }, carol)).code, "not_found");
+          assert.equal((await ok<{ following?: boolean }>("todos.item.follow", { item: manual.id, following: false }, carol)).following, undefined);
+          assert.equal((await refused("todos.item.follow", { item: manual.id, following: true }, carol)).code, "not_found");
           assert.equal((await refused("chat.todos.board", { conversation }, carol)).code, "not_found");
           assert.equal((await refused("todos.item.list", { list: initial.list, view: "all" }, carol)).code, "not_found");
         });

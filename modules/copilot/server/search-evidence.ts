@@ -22,11 +22,12 @@ export function lookupSources(prompt: string) {
 export function sourceQuotes(capability: string, material: unknown) {
   const source = projections[capability];
   if (!source || !material || typeof material !== "object") return;
+  if (incompleteEvidence(material as Row)) return;
   const rows = (material as Row)[source.key];
   if (!Array.isArray(rows)) return;
   const quotes = new Set<string>();
   for (const row of rows) {
-    if (!row || typeof row !== "object") continue;
+    if (!row || typeof row !== "object" || incompleteEvidence(row)) return;
     const parts = source.fields.map(key => row[key]).filter((text): text is string => typeof text === "string" && !!text.trim());
     if (parts.length) quotes.add(parts.join(" — "));
     if (quotes.size === 5) break;

@@ -23,6 +23,10 @@ test("only plain multi-source lookups can return quotes and a plan cannot introd
 test("a missing response cannot be presented as an empty search and quoted records retain their wording", () => {
   assert.equal(sourceQuotes("mail.message.search", { error: "failed" }), undefined);
   assert.equal(sourceQuotes("drive.file.search", { files: [] }), "");
+  for (const status of [{ error: "failed" }, { injectionFlagged: true }, { requiresDetailReview: true }, { truncated: true }]) {
+    assert.equal(sourceQuotes("drive.file.search", { files: [{ name: "A" }], ...status }), undefined);
+    assert.equal(sourceQuotes("drive.file.search", { files: [{ name: "A" }, { name: "B", ...status }] }), undefined);
+  }
   assert.equal(sourceQuotes("drive.file.search", { files: [{ id: "unknown" }] }), undefined);
   assert.equal(sourceQuotes("mail.message.search", {
     messages: [{ subject: "Forecast", preview: "Report\n**delayed**", private: "internal" }],

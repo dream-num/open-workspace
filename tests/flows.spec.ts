@@ -154,6 +154,29 @@ test.describe("Flows in a workspace of one's own", () => {
     }
   });
 
+  test("Studio offers current site templates and preserves the choice in an older flow", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("site-templates", "Site drafts"),
+      do: [
+        { first: { call: "sites.project.create:1@default", with: { name: "Handbook", template: "project" } } },
+        { second: { call: "sites.project.create:1@default", with: { name: "Portfolio" } } },
+      ],
+    } });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    const picker = page.locator(".fl-panel-form").getByRole("combobox", { name: "Template" });
+    await page.locator('[data-pointer="/do/0/first"]').click();
+    await expect(picker).toHaveValue("project");
+    await page.locator('[data-pointer="/do/1/second"]').click();
+    await expect(picker.locator("option")).toHaveCount(22); // Choose, blank and the 20 gallery entries.
+    await expect(picker.locator('option[value="project"]')).toHaveCount(0);
+    await picker.selectOption("studio");
+    await expect.poll(async () => (await capability<Flow>(request, "automation.flow.get", { id: flow.id })).definition)
+      .toMatchObject({ do: [
+        { first: { with: { template: "project" } } },
+        { second: { with: { template: "studio" } } },
+      ] });
+  });
+
   test("Studio translates action inputs and keeps the selected API value in the draft", async ({ page, request }) => {
     const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
       document: head("inputs", "请求列表"), do: [{ list: { call: "workspace.request.list:1@default", with: {} } }],

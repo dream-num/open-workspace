@@ -23,6 +23,7 @@ import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@o
 import { INCOMING_WEBHOOK_STARTER_KEY, startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { chatMessageCreated, chatStarter, isReactionEvent, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import { useSession } from "@open-workspace/client-core/account";
+import { kindById } from "@open-workspace/client-core/apps";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
@@ -119,7 +120,12 @@ function Field({ name: key, parent, schema, value, onChange, variables, required
   const path = parent && `${parent}.${key}`;
   const name = parent === officeJobCapabilities.result.id && key === "id" ? t("flows.drive.task") : inputLabel(path, key);
   const types = typesOf(schema);
-  const choices = inputChoices(schema);
+  let choices = inputChoices(schema);
+  if (path === "sites.project.create.template" && choices) {
+    // Offer the gallery entries, but preserve the current value of a saved flow using a retired ID.
+    const starters = kindById("site")?.templates;
+    choices = choices.filter(id => id === "blank" || id === value || starters?.some(entry => entry.id === id));
+  }
   const item = schema.items as Schema | undefined;
   const itemChoices = path ? inputChoices(item) : undefined;
   const cell = item?.items as Schema | undefined;

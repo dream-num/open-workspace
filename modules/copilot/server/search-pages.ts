@@ -241,8 +241,8 @@ function articleCount(count: NonNullable<PageIntent["count"]>, excerpts: string[
   const digits = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
   const unit = count.unit.endsWith("s") ? count.unit.slice(0, -1) + "s?" : count.unit;
   const sentence = new RegExp("(?:^|[.!?]\\s+)" + count.subject + " (?:has|have) (\\d{1,16}|" + digits.join("|")
-    + ") (?:(?:small|large|known|main|natural) )?" + unit + "\\b", "gi");
-  const values = new Set<string>();
+    + ") (?:([a-z-]+) )?" + unit + "\\b", "gi");
+  let found: { amount: string; qualifier: string; list?: string } | undefined;
   for (const excerpt of excerpts) {
     for (const line of excerpt.split(/\r?\n/)) {
       const text = line.trim().replace(/\s+/g, " ");
@@ -250,7 +250,10 @@ function articleCount(count: NonNullable<PageIntent["count"]>, excerpts: string[
         const value = match[1].toLowerCase();
         const index = digits.indexOf(value);
         const amount = index < 0 ? value : String(index);
-        if (values.size && !values.has(amount)) return;
+        const qualifier = match[2]?.toLowerCase() ?? "";
+        if (qualifier && !["small", "large", "known", "main", "natural"].includes(qualifier)) return;
+        if (found && (found.amount !== amount || found.qualifier !== qualifier)) return;
+        found ??= { amount, qualifier };
         const tail = text.slice(match.index + match[0].length);
         // Require a complete statement. Items may also be explicitly
         // named in apposition. Reject comparisons, partial counts, lists
@@ -261,12 +264,14 @@ function articleCount(count: NonNullable<PageIntent["count"]>, excerpts: string[
           const names = list[1].split(/,? and |, /);
           if (names.length !== Number(amount) || new Set(names).size !== names.length
             || !names.every(name => /^[A-Z][a-z-]+$/.test(name))) return;
+          const identity = names.sort().join(" ");
+          if (found.list && found.list !== identity) return;
+          found.list = identity;
         }
-        values.add(amount);
       }
     }
   }
-  if (values.size === 1) return [...values][0];
+  return found?.amount;
 }
 
 /** Only publish evidence from a dedicated result. A search hint can never become a link. */

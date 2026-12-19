@@ -54,6 +54,8 @@ test("a count binds the subject, unit and affirmative statement to one publisher
   }
   assert.equal(find("Ferry has two engines.", "Ferry has three engines.").answer, undefined);
   assert.equal(find("Ferry has two small engines. Ferry has one large engine.").answer, undefined);
+  assert.equal(find("Ferry has two small engines.", "Ferry has two large engines.").answer, undefined);
+  assert.equal(find("Ferry has two engines, North and South.", "Ferry has two engines, East and West.").answer, undefined);
   assert.equal(resolvePage(query, { outsideOrg: true, data: [{ ...doc, url: doc.url + "?q=1", excerpts: ["Ferry has two engines."] }] }).answer, undefined);
 });
 

@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -147,7 +148,7 @@ function Available({ id }: { id: string }) {
   function close() { if (!pending) { choose(undefined); setNotice(""); } }
   return <div className="cb-public">
     <header>
-      <h2><span aria-hidden>{Array.from(host)[0]}</span>{host}</h2>
+      <h2><PersonChip name={host} size={36}/></h2>
       <h1>{info?.title ?? t("calendar.booking.page")}</h1>
       {info && <div className="cb-duration"><Clock3 size={20}/>{t("calendar.booking.duration", { count: info.durationMinutes })}</div>}
       {info && info.conferencing !== "none" && <div className="cb-duration"><Video size={20}/>{t("calendar.booking.videoHint")}</div>}

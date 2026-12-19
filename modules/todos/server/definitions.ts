@@ -1,3 +1,4 @@
+import { scheduleChangeSchema, type ScheduleChange } from "@open-workspace/core/projects";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { instantSchema, localDateTimeSchema, plainDateSchema, plainTimeSchema, timeZoneSchema, type Instant, type LocalDateTime, type PlainDate, type PlainTime, type TimeZoneId } from "@open-workspace/core/localization";
@@ -29,6 +30,7 @@ export interface PlannedView { start: LocalDateTime; end: LocalDateTime; timeZon
 export type SourceView = { type: string; id: string; anchor?: { kind: string; id: string; at?: number; thread?: string }; available: true } | { type: string; available: false };
 
 export interface TodoView {
+  scheduleChanges?: ScheduleChange[];
   id: string;
   list: string;
   owner: PersonView;
@@ -121,6 +123,7 @@ export const todoSchema: JsonSchema = {
   properties: {
     id: { type: "string" }, list: { type: "string" }, owner: person, title: { type: "string" }, notes: { type: "string" },
     state: { type: "string", enum: ["pending", "open", "done", "dismissed"], description: "pending waits for its owner, or the one it is assigned to, to confirm it." },
+    scheduleChanges: { type: "array", items: scheduleChangeSchema },
     due: dueSchema, overdue: { type: "boolean" }, planned: plannedSchema, busy: { type: "boolean", description: "Whether its planned block counts as busy in free and busy." },
     starred: { type: "boolean", description: "Whether the to-do is starred for quick access." },
     repeat: { type: "object", additionalProperties: false, required: ["rule"], properties: { rule: { type: "string" } } },
@@ -229,6 +232,8 @@ export const todoOperations = {
     input: {
       type: "object", additionalProperties: false,
       properties: {
+        ids: { type: "array", items: itemId, maxItems: 1000,
+          description: "Read these specific items with the same visibility as individual reads, including the owner's dismissed items. May be combined only with timeZone." },
         list: { ...listId, description: "Only this list's to-dos." },
         view: {
           type: "string", enum: ["all", "open", "pending", "overdue", "today", "upcoming", "undated", "assigned", "shared", "starred", "done"],
@@ -272,8 +277,9 @@ export const todoOperations = {
       type: "object", additionalProperties: false, required: ["title"],
       properties: {
         title, notes, list: { ...listId, description: "The list. Left out: the caller's \"My tasks\", or the parent's list for a step." },
+        projectAssignee: { type: "string", description: "A member responsible for a new shared project task." },
         due: dueInput, dueTimeZone, planned: plannedInput, repeat: repeatInput,
-        busy: { type: "boolean", description: "Whether its planned block makes its owner busy. Default true." },
+        busy: { type: "boolean", description: "Whether its planned block makes its owner busy. Defaults to free for a shared project task and busy otherwise." },
         starred: { type: "boolean", description: "Whether the to-do starts starred. Default false." },
         parent: { ...itemId, description: "The to-do this is a step of, one level deep." },
         related: { ...people, description: "People to add as related members, as picking them with @ does: they see it and follow it, and are told." },

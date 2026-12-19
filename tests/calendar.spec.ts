@@ -614,7 +614,9 @@ test("an event attaches Open Meet video conferencing on save, opens the meeting,
   expect(href).toMatch(/^#\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
   await openMeeting.click();
   await expect(page).toHaveURL(new RegExp(`${href.replace("/", "\\/")}$`));
-  await expect(page.getByRole("heading", { name: "Product sync" })).toBeVisible();
+  // The Calendar dialog has the same title while the Meet lobby is still loading.
+  await expect(page.getByRole("heading", { level: 1, name: "Product sync", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Join now", exact: true })).toBeVisible();
 
   // Attach a Drive file to verify removing Open Meet preserves non-meeting attachments.
   const { occurrences } = await capability<{ occurrences: Occurrence[] }>(request, "calendar.event.list", { from: "2026-11-19T00:00:00.000Z", to: "2026-11-22T00:00:00.000Z", timeZone: "UTC" });

@@ -38,6 +38,7 @@ export const calendar: AppManifest = {
   description: "Calendars, events, availability and invitations.",
   startPage: true,
   Page: CalendarPage,
+  Schedule: lazy(() => import("./Calendar").then(module => ({ default: module.InlineSchedule }))),
   publicPage: { path: "bookings", Page: lazy(() => import("./GuestBooking")) },
   resourceLinks: [
     {

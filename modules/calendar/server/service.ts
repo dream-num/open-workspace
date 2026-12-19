@@ -1,3 +1,5 @@
+import { scheduleProjectId } from "@open-workspace/core/projects";
+import { scheduleCalendar } from "./access.ts";
 import type { GuestPermissions } from "@open-workspace/calendar-contracts/event";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { syncAttachedMeetings } from "./attachments.ts";
@@ -209,7 +211,10 @@ export function eventCapabilities(options: {
       const primary = await access.calendar(context.workspace, primaryId(context.actor.id));
       if (primary) found.push({ calendar: primary, level: "manage" });
     }
-    for (const calendar of own) found.push({ calendar, level: "manage" });
+    for (const calendar of own) if (!scheduleProjectId(calendar.id)) found.push({ calendar, level: "manage" });
+    for (const scope of await access.projects?.()?.list(context) ?? []) {
+      found.push({ calendar: scheduleCalendar(context.workspace, scope), level: scope.access });
+    }
     const seen = new Set(found.map((entry) => entry.calendar.id));
     const subscribedIds = new Set(subscriptions.map((s) => s.calendar));
     const shared: { calendar: CalendarRecord; level: AccessLevel; subscribed?: boolean }[] = [];
@@ -307,7 +312,9 @@ export function eventCapabilities(options: {
     const writer = atLeast(reach.level, "write");
     const ownOnly = !writer && record.guestPermissions?.seeList === false;
     const visible = (ids: string[]) => ownOnly ? ids.filter(id => id === context.actor.id) : ids;
-    const people = hidden ? [] : await memberships?.people(context.workspace, visible(inviteesOf(record))) ?? [];
+    const directoryIds = [...visible(inviteesOf(record))];
+    if (!record.scheduleChanges && atLeast(reach.level, "read")) directoryIds.push(record.createdBy);
+    const people = hidden ? [] : await memberships?.people(context.workspace, directoryIds) ?? [];
     const known = new Map(people.map(person => [person.id, person]));
     const guest = (id: string) => {
       if (id.startsWith("google-guest:") && record.googleMeeting) {
@@ -326,6 +333,9 @@ export function eventCapabilities(options: {
     const view: EventView = {
       id: record.id, calendar: record.calendar, uid: series.uid, time: series.time, title: hidden ? "" : record.title,
       attendees: hidden ? [] : visible(record.attendees).map(guest), attachments: hidden ? [] : record.attachments,
+      ...(!hidden && atLeast(reach.level, "read") && { scheduleChanges: record.scheduleChanges?.filter(change => !ownOnly || change.by === record.createdBy || change.by === context.actor.id) ?? [{
+        by: record.createdBy, name: known.get(record.createdBy)?.name, at: instant(record.createdAt), fields: ["created"],
+      }] }),
       busy: record.busy, visibility: record.visibility, version: record.version, createdBy: record.createdBy, createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
       canEdit: atLeast(reach.level, "write") && record.googleMeeting?.organizer !== false,
       ...(!hidden && record.googleMeeting?.joinUrl ? { conferenceUrl: record.googleMeeting.joinUrl } : {}),
@@ -394,6 +404,7 @@ export function eventCapabilities(options: {
       id: `${record.id}/${occurrence.recurrenceId}`, event: record.id, calendar: record.calendar, recurrenceId: occurrence.recurrenceId, time: occurrence.time,
       start: occurrence.start, end: occurrence.end, title: hidden ? "" : record.title, busy: record.busy, visibility: record.visibility,
       recurring: Boolean(record.series.recurrence || record.series.rdates?.length), color: hidden ? color : record.color ?? color, canEdit: atLeast(reach.level, "write") && record.googleMeeting?.organizer !== false,
+      ...(!hidden && (conferenceUrl || record.attachments.some(link => link.type === "meet.meeting")) && { meeting: true }),
       ...(!hidden && location ? { location } : {}),
       ...(!hidden && conferenceUrl ? { conferenceUrl } : {}),
       ...(!hidden && record.eventKind ? { eventKind: record.eventKind } : {}),
@@ -663,6 +674,25 @@ export function eventCapabilities(options: {
     if (text && text.length > 8000) invalid("The event description is too long.");
     return text ? { description: text, ...(lines && { descriptionLines: lines }) } : {};
   }
+  function track(context: ExecutionContext, next: EventRecord, fields: string[], before?: EventRecord, recurrenceId?: string) {
+    const span = (series: EventSeries) => {
+      const range = recurrenceId ? occurrenceTime(series, recurrenceId) : series.time;
+      if (range.kind !== "zoned") return range.start + " – " + range.end;
+      const start = time.toInstant(range.start, range.timeZone, icalendarDstPolicy).instant;
+      const end = time.toInstant(range.end, range.timeZone, icalendarDstPolicy).instant;
+      return start + " – " + end;
+    };
+    const changed = before && span(before.series) !== span(next.series);
+    // Older records have an authoritative creator but no edit trail before tracking began.
+    const history = before?.scheduleChanges ?? (before ? [{
+      by: before.createdBy, at: instant(before.createdAt), fields: ["created"],
+    }] : []);
+    next.scheduleChanges = [...history, {
+      by: context.actor.id, name: context.actor.name, at: instant(next.updatedAt), fields,
+      ...(before && changed && { from: span(before.series), to: span(next.series) }),
+    }];
+  }
+
   async function createEvent(input: EventInput & { time: TimeInput }, context: ExecutionContext, guard?: (store: CalendarRepository) => Promise<boolean>) {
     const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
     const { time: when, defaults } = eventTime(input.time, context);
@@ -694,7 +724,11 @@ export function eventCapabilities(options: {
         record = { ...record, resources: await resolveResourceBookings(store, time, context.workspace, input.resources, series, bounds.firstAt, bounds.lastAt) };
       }
       record = await applyAutoDeclinesForAttendees(store, time, context.workspace, record);
+      track(context, record, ["created"]);
       await store.putEvent(record);
+      if (scheduleProjectId(calendar.id) && record.visibility !== "private") {
+        await access.projects?.()?.link(context, calendar.id, "calendar.event", record.id);
+      }
       await syncMeeting(context, record);
       await saveReminder(store, context, record.id, input.reminderMinutes);
       await recordFiles?.();
@@ -881,7 +915,24 @@ export function eventCapabilities(options: {
       return { calendar: calendar.id, deleted: true };
     }),
 
-    capability<{ calendars?: string[]; from: Instant; to: Instant; timeZone?: TimeZoneId; search?: { words?: string; without?: string; location?: string; person?: string } }>(ops.listEvents, async (input, context) => {
+    capability<{ ids: string[] } | { calendars?: string[]; from: Instant; to: Instant; timeZone?: TimeZoneId; search?: { words?: string; without?: string; location?: string; person?: string } }>(ops.listEvents, async (input, context) => {
+      if ("ids" in input) {
+        const rows = await access.readableEvents(context, input.ids);
+        const ids = new Set(rows.flatMap(({ record }) => (record.resources ?? []).map(booking => booking.resourceId)));
+        const rooms = new Map((ids.size ? await repository.resources(context.workspace, [...ids]) : []).map(room => [room.id, room]));
+        return { series: rows.map(({ record, level }) => {
+          const ownOnly = !atLeast(level, "write") && record.guestPermissions?.seeList === false;
+          const attendees = record.attendees.filter(id => !ownOnly || id === context.actor.id).map(id => ({ id }));
+          const resources = (record.resources ?? []).flatMap(booking => {
+            const room = rooms.get(booking.resourceId);
+            return room ? [{ id: room.id, name: room.name, kind: room.kind, status: booking.status }] : [];
+          });
+          return {
+            id: record.id, calendar: record.calendar, time: record.series.time, title: record.title, updatedAt: instant(record.updatedAt),
+            recurring: !!(record.series.recurrence || record.series.rdates?.length), attendees, attachments: record.attachments, resources,
+          };
+        }) };
+      }
       const { from, to } = range(input, input.search ? 4019 * DAY : LONGEST_RANGE);
       const viewerZone = zoneOf(input.timeZone, context);
       const reading = input.calendars
@@ -981,6 +1032,9 @@ export function eventCapabilities(options: {
     inviting(capability<EventInput & { event: string; expectedVersion: number; scope?: "all" | "this" | "following"; recurrenceId?: string }>(ops.updateEvent, async (input, context) => {
       const { record: before, reach } = await writable(context, input.event, input);
       if (before.version !== input.expectedVersion) throw new WorkspaceError("conflict", `The event is at version ${before.version}. Read it again and make the change from there.`);
+      if (input.calendar && input.calendar !== before.calendar && (scheduleProjectId(before.calendar) || scheduleProjectId(input.calendar))) {
+        invalid("Link an existing event without moving it into or out of a project calendar.");
+      }
       const target = input.calendar && input.calendar !== before.calendar ? (await access.require(context, input.calendar, "write")).calendar : undefined;
       if (target && (target.googleSync || (await repository.calendar(context.workspace, before.calendar))?.googleSync)) {
         throw new WorkspaceError("invalid_input", "A synchronized event must stay on its connected calendar.");
@@ -1078,6 +1132,7 @@ export function eventCapabilities(options: {
           if (changedTime || attendees) {
             next = await applyAutoDeclinesForAttendees(store, time, context.workspace, next, Boolean(changedTime));
           }
+          track(context, next, ["occurrence", ...fields], before, rid);
           await store.putEvent(next);
           await syncMeeting(context, next);
           await saveReminder(store, context, next.id, input.reminderMinutes);
@@ -1114,7 +1169,8 @@ export function eventCapabilities(options: {
         await repository.atomically(async (store) => {
           await checkEventVersion(store, before);
           if (target) await kept(store, target);
-          await store.putEvent(earlier);
+          track(context, earlier, ["series"], before);
+        await store.putEvent(earlier);
           await syncMeeting(context, earlier);
           if (input.resources !== undefined || (moves && later.resources?.length)) {
             let requestedIds: string[];
@@ -1145,7 +1201,11 @@ export function eventCapabilities(options: {
             }
             later = { ...later, attachments };
           }
+          track(context, later, ["created"]);
           await store.putEvent(later);
+          if (scheduleProjectId(later.calendar) && later.visibility !== "private") {
+            await access.projects?.()?.link(context, later.calendar, "calendar.event", later.id, earlier.id);
+          }
           await syncMeeting(context, later);
           for (const pref of await store.reminders(context.workspace, earlier.id)) await store.saveReminder(context.workspace, later.id, { ...pref, selection: randomUUID() });
           await saveReminder(store, context, later.id, input.reminderMinutes);
@@ -1196,6 +1256,7 @@ export function eventCapabilities(options: {
         if (attendees || retimedNow) {
           after = await applyAutoDeclinesForAttendees(store, time, context.workspace, after, retimedNow);
         }
+        track(context, after, fields, before);
         await store.putEvent(after);
         if (input.attachments) {
           const removed = before.attachments.filter(old => old.type === "meet.meeting" && !after.attachments.some(link => link.type === old.type && link.id === old.id));
@@ -1241,6 +1302,7 @@ export function eventCapabilities(options: {
           await checkEventVersion(store, record);
           if (record.calendar.startsWith("google-")) await options.queueGoogleCancellation?.(context, record, store);
           await store.removeEvent(context.workspace, record.id);
+          if (scheduleProjectId(record.calendar)) await access.projects?.()?.unlink(context, record.calendar, "calendar.event", record.id);
           await syncMeeting(context, record, true);
           await publish(context, calendarEvents.eventDeleted.type, record, { event: record.id, scope: "all" });
           await tellMentions(context, record);

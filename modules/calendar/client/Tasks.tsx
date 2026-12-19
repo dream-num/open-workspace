@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { IconButton } from "@open-workspace/client-core/ui/IconButton";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
@@ -335,7 +336,7 @@ export function TodoChips({ todo, zone, today, me, spaceName, onClearDue }: {
   const space = spaceIdOfTodoList(todo.list);
   return <span className="cal-chips">
     {todo.acceptedInMeeting && <span className="cal-date-chip cal-accepted-chip" data-testid="accepted-in-meeting">{t("calendar.tasks.acceptedInMeeting")}</span>}
-    {me && todo.owner.id !== me && todo.owner.name && <span className="cal-date-chip">{todo.owner.name}</span>}
+    {me && todo.owner.id !== me && todo.owner.name && <span className="cal-date-chip"><PersonChip id={todo.owner.id} name={todo.owner.name} size={22}/></span>}
     {due && <span className={`cal-date-chip ${todo.overdue ? "overdue" : ""}`} aria-label={t(todo.overdue ? "calendar.tasks.overdueOn" : "calendar.tasks.dueOn", { when: due })}>
       <Clock3 size={14} aria-hidden/>
       <span>{due}</span>
@@ -347,7 +348,7 @@ export function TodoChips({ todo, zone, today, me, spaceName, onClearDue }: {
     {todo.repeat && <span className="cal-chip-icon" title={t("calendar.repeats")} aria-label={t("calendar.repeats")}><Repeat size={14}/></span>}
     {todo.steps.total > 0 && <span className="cal-steps-count" aria-label={t("calendar.tasks.stepsDone", { done: todo.steps.done, total: todo.steps.total })}>{todo.steps.done}/{todo.steps.total}</span>}
     {todo.related.length > 0 && <span className="cal-faces" aria-label={t("calendar.tasks.relatedCount", { count: todo.related.length })}>
-      {todo.related.slice(0, 3).map((person) => <span key={person.id} className="cal-face" aria-hidden>{[...(person.name ?? person.id)][0]?.toLocaleUpperCase()}</span>)}</span>}
+      {todo.related.slice(0, 3).map((person) => <PersonChip key={person.id} id={person.id} name={person.name} size={20} avatarOnly/>)}</span>}
     {space && spaceName && <a href={`#/chat/c/${encodeURIComponent(space)}`} className="cal-date-chip" title={spaceName} aria-label={spaceName}><Users size={16}/></a>}
     {todo.source && <span className="cal-chip-icon" aria-label={todo.source.available ? t("calendar.tasks.hasSource") : t("calendar.tasks.sourceUnavailable")}><Link size={14}/></span>}
   </span>;

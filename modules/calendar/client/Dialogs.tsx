@@ -1,6 +1,7 @@
 import { BookingDescription } from "./BookingDescription";
 import { loadSkinPart } from "@open-workspace/client-core/interface";
 import { Avatar, PeoplePicker, useDirectoryEntries, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
+import { ScheduleHistory } from "./ScheduleHistory";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -18,7 +19,8 @@ import type { OccurrenceTimeConflict } from "@open-workspace/calendar-contracts/
 import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import { calendarApi, shareAudiences, type CalendarShareSubject, type AccessLevel, type AccessList, type CalendarKind, type CalendarView, type EventView, type Occurrence, type Response, type Scope, type ShareAudience } from "./api";
 import { ScopeDialog } from "./EventDialog";
-import { ReminderField } from "./EventFields";
+import { PersonChip, PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { GuestList, ReminderField } from "./EventFields";
 import { appointmentTime, ownTimeText, whenText } from "./format";
 import { anchoredPopoverPosition } from "./layout";
 
@@ -142,8 +144,9 @@ function OccurrenceConflictActions({ occurrence, zone, saved }: { occurrence: Oc
   </section>;
 }
 
-export function EventDetails({ occurrence, anchor, highlighted, calendars, zone, onClose, onEdit, onDeleted }: {
-  occurrence: Occurrence; anchor?: HTMLButtonElement; highlighted?: boolean; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
+export function EventDetails({ canAddMeet, featured, toggleFeatured, occurrence, anchor, highlighted, calendars, zone, onClose, onEdit, onDeleted }: {
+  occurrence: Occurrence; anchor?: HTMLButtonElement; highlighted?: boolean; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView, attachMeet?: boolean) => void;
+  canAddMeet?: boolean; featured?: boolean; toggleFeatured?(event: string): void; onDeleted: (message: string) => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -290,6 +293,11 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
       </div>
     </div>
     {occurrence.recurring && occurrence.canEdit && calendar?.owner.id === me && <OccurrenceConflictActions key={occurrence.id} occurrence={occurrence} zone={zone} saved={onDeleted}/>}
+    {event && occurrence.canEdit && canAddMeet && !event.attachments.some(link => link.type === appointmentMeetingType) &&
+      <button type="button" className="cal-text-button cal-invite-group" onClick={() => onEdit(event, true)}><Video size={17}/>{t("calendar.meet.add")}</button>}
+    {event && toggleFeatured && <button type="button" className="cal-text-button cal-invite-group" aria-pressed={featured}
+      onClick={() => toggleFeatured(event.id)}>{t(featured ? "calendar.project.unpin" : "calendar.project.pin")}</button>}
+    <ScheduleHistory changes={event?.scheduleChanges}/>
     {event?.reminderMinutes !== undefined && !occurrence.hidden && <PersonalReminder key={event.id} event={event} saved={reminderMinutes => setEvent({ ...event, reminderMinutes })}/>}
     {!occurrence.hidden && <PersonalBrief key={occurrence.id} occurrence={occurrence}
       offer={Boolean(event?.attachments.some(item => item.type === appointmentMeetingType) && Date.parse(occurrence.start) > Date.now() &&
@@ -329,11 +337,13 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
         <ul aria-label={t("calendar.guests")}>{guests.map((person) => {
           const rsvp = responseOf(person.id);
           return <li key={person.id} className="cal-guest-item">
-            <span className="cal-guest-avatar" aria-hidden="true">
-              <Avatar entry={{ name: person.name ?? person.id, picture: person.picture, kind: "person" }} size={32}/>
-              {(rsvp?.response === "accepted" || rsvp?.response === "declined") && <span className={`cal-rsvp-mark ${rsvp.response}`}>{rsvp.response === "accepted" ? <Check size={14}/> : <X size={14}/>}</span>}
-            </span>
-            <span>{person.name ?? person.id}</span>
+            <PersonName id={person.id} entry={person.name ? { name: person.name } : undefined} className="cal-guest-person">
+              <span className="cal-guest-avatar" aria-hidden="true">
+                <Avatar entry={{ id: person.id, name: person.name ?? person.id, picture: person.picture, kind: "person" }} size={32}/>
+                {(rsvp?.response === "accepted" || rsvp?.response === "declined") && <span className={`cal-rsvp-mark ${rsvp.response}`}>{rsvp.response === "accepted" ? <Check size={14}/> : <X size={14}/>}</span>}
+              </span>
+              <bdi>{person.name ?? person.id}</bdi>
+            </PersonName>
             {rsvp?.response !== "agent" && <small className="cal-muted">{t(rsvp ? `calendar.response.${rsvp.response}` : "calendar.rsvpPending")}</small>}
             {rsvp?.declineMessage && <small className="cal-pre cal-decline-note">{rsvp.declineMessage}</small>}
             {rsvp?.response === "agent" && <span className="cal-agent-badge" data-testid="guest-attending-agent">
@@ -433,8 +443,7 @@ function GuestChanges({ event, close, saved }: { event: EventView; close(): void
         <PeoplePicker searchOnFocus={false} label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} kinds={["person"]}
           exclude={[...event.attendees, ...added].map(person => person.id)}
           onPick={entry => setAdded([...added, { id: entry.id, name: entry.name }])}/>
-        {added.map(person => <button key={person.id} type="button" className="cal-text-button"
-          onClick={() => setAdded(added.filter(other => other !== person))}>{person.name ?? person.id}<X size={16}/></button>)}
+        <GuestList guests={added} remove={id => setAdded(current => current.filter(person => person.id !== id))}/>
       </div>}
       {problem && <p className="cal-problem" role="alert">{problem}</p>}
       <div className="cal-dialog-actions">
@@ -487,7 +496,7 @@ export function SharingDialog({ calendar, onClose, onChanged }: { calendar: Cale
     });
   };
   const identity = (entry: PickerEntry) => <>
-    <Avatar entry={entry}/>
+    {entry.kind === "person" ? <PersonChip id={entry.id} name={entry.name} picture={entry.picture} size={32} avatarOnly defer/> : <Avatar entry={entry}/>}
     <span className="sh-who"><strong>{entry.name}</strong><small>{entry.detail ?? entry.email ?? (entry.kind === "group" ? t("calendar.team.groupTag") : "")}</small></span>
   </>;
   const options = levels.map(choice => <option key={choice} value={choice}>{t(`calendar.level.${choice}`)}</option>);

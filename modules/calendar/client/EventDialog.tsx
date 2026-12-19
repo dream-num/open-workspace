@@ -1,14 +1,17 @@
+import { GuestList, InviteGroup } from "./EventFields";
+import { scheduleProjectId } from "@open-workspace/core/projects";
 import { AgentEntryMark } from "@open-workspace/client-core/AgentEntryMark";
 import type { GuestPermissions } from "@open-workspace/calendar-contracts/event";
 import { DescriptionEditor } from "./BookingDescription";
 import { EventAvailability } from "./EventAvailability";
 import { AttachmentField, EventSettings, eventTimeZones, type EventServices, type EventFiles, type EventOptions } from "./EventFields";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
+import { ScheduleHistory } from "./ScheduleHistory";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { appointmentMeetingType, descriptionText, type DescriptionLine } from "@open-workspace/calendar-contracts/booking";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { inspectPerson } from "@open-workspace/client-core/people/PersonCard";
 import { PeopleList, usePeopleSearch, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { Button } from "@open-workspace/client-core/ui/Button";
@@ -78,10 +81,12 @@ const clock = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(
 const wallClock = createTimeService();
 const minuteOf = (clockTime: string) => Number(clockTime.slice(0, 2)) * 60 + Number(clockTime.slice(3, 5));
 
-export function EventDialog({ services, me, draft, fullscreen = false, event, occurrence, calendars, zone, onClose, onSaved }: {
+export function EventDialog({ people, attachMeet, services, me, draft, fullscreen = false, event, occurrence, calendars, zone, onClose, onSaved }: {
+  attachMeet?: boolean;
+  people?: { id: string; name: string }[];
   services: EventServices;
   me: string; draft?: Draft; fullscreen?: boolean; event?: EventView; occurrence?: Occurrence; calendars: CalendarView[]; zone: TimeZoneId;
-  onClose: () => void; onSaved: (message: string) => void;
+  onClose: () => void; onSaved: (message: string, created?: string) => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -152,7 +157,7 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
   const [choice, setChoice] = useState<string>();
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [meetingState, setMeetingState] = useState<"none" | "pending" | "attached">(initialMeeting ? "attached" : draft?.addMeeting ? "pending" : "none");
+  const [meetingState, setMeetingState] = useState<"none" | "pending" | "attached">(initialMeeting ? "attached" : attachMeet || draft?.addMeeting ? "pending" : "none");
   const meetingDismissed = useRef(draft?.addMeeting === false);
   const [meetingCode, setMeetingCode] = useState<string | null>();
   const createdMeeting = useRef<string | undefined>(undefined);
@@ -283,9 +288,11 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
         const attachments = await resolveAttachments(ti);
         const created = await calendarApi.create({ ...details(), ...(attachments ? { attachments } : {}), ...(reminder !== null && { reminderMinutes: reminder }), ...(writeToExternal && writableExternalAccounts.length > 0 ? { writeToExternal: true, externalAccountId: writableExternalAccounts[0].id } : {}), time: ti, ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
         if (writeToExternal && !created.externalSync?.written) {
-          onSaved(t("calendar.coex.savedLocally"));
+          onSaved(t("calendar.coex.savedLocally"), created.id);
           return;
         }
+        onSaved(t("calendar.saved"), created.id);
+        return;
       } else if (onlyReminder) {
         await calendarApi.reminder(event.id, reminder);
       } else {
@@ -356,7 +363,7 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
     }
   }, [pendingGuest, guestSearch.loading]);
 
-  const saveButton = <Button type="submit" variant="filled" className="cal-filled" disabled={saving || pendingGuest || !calendar}>{t("calendar.save")}</Button>;
+  const saveButton = <Button type="submit" variant="filled" className="cal-filled" disabled={saving || pendingGuest || !calendar}>{people && !event && guests.length ? t("calendar.project.send", { count: guests.length }) : t("calendar.save")}</Button>;
   return <Modal className={`cal-event-dialog cal-full-editor${fullscreen ? " cal-fullscreen" : ""}`} labelledBy={heading} onClose={onClose} focus={titleField}>
     <form onSubmit={submit}>
       <div className="cal-dialog-head">
@@ -365,7 +372,7 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
         <input ref={titleField} className="cal-title-field" aria-label={t("calendar.addTitle")} placeholder={t("calendar.addTitle")} value={title} onChange={(change) => setTitle(change.target.value)}/>
         {fullscreen && saveButton}
       </div>
-      {!fullscreen && <div className="cal-kind-tabs" role="radiogroup" aria-label={t("calendar.eventKind.label")}>
+      {!fullscreen && !people && <div className="cal-kind-tabs" role="radiogroup" aria-label={t("calendar.eventKind.label")}>
         {(["default", "focusTime", "outOfOffice"] as const).map((kind) => (
           <Button key={kind} role="radio" aria-checked={eventKind === kind}
             className={`cal-kind-tab ${eventKind === kind ? "chosen" : ""}`}
@@ -457,9 +464,10 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
             <div className="cal-row"><Building size={20} aria-hidden/>
               <input aria-label={t("calendar.addLocation")} placeholder={t("calendar.addLocation")} value={location} onChange={(change) => setLocation(change.target.value)}/>
             </div>
-            <EventSettings calendars={writable} calendar={calendar} changeCalendar={setCalendar} locked={Boolean(event && occurrence?.recurring)}
+            <EventSettings calendars={writable} calendar={calendar} changeCalendar={setCalendar} locked={Boolean(!event && people || event && (occurrence?.recurring || scheduleProjectId(event.calendar)))}
               defaultBusy={!allDay || eventKind !== "default"} reminders={event ? event.reminderMinutes !== undefined : calendars.some(entry => entry.remindersAvailable)}
               options={options} change={setOptions}/>
+            <ScheduleHistory changes={event?.scheduleChanges}/>
             <div className="cal-row"><AlignLeft size={20} aria-hidden/>
               <DescriptionEditor guests={guests.filter(guest => guest.id !== me && !guest.id.startsWith("google-guest:") && !guest.id.startsWith("group:"))} lines={lines} text={description} locked={saving} change={next => { setLines(next); setDescription(descriptionText(next)); }}/>
             </div>
@@ -481,11 +489,17 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
           </div>}
           <div className="cal-row"><Users size={20} aria-hidden/>
             <div className="cal-fields cal-guests">
-              <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
+              <div className="pp-field" style={{ display: "block", minWidth: 0 }} onBlur={event => {
+                if (event.currentTarget.contains(event.relatedTarget)) return;
+                setGuestOpen(false);
+                if (guest.trim() && !event.target.closest(".pc-holder")) setPendingGuest(true);
+              }}>
                 <input role="combobox" aria-autocomplete="list" aria-expanded={guestOpen && Boolean(guest.trim())} aria-controls={`${heading}-people-list`}
+                  aria-activedescendant={guestOpen && guestResults[guestActive] ? `${heading}-people-list-${guestActive}` : undefined}
                   aria-label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} value={guest} autoComplete="off"
                   onFocus={() => setGuestOpen(true)} onChange={(change) => { setPendingGuest(false); setGuest(change.target.value); setGuestOpen(true); }}
                   onKeyDown={(key) => {
+                    if (inspectPerson(key)) return;
                     if (guestOpen && Boolean(guest.trim())) {
                       if (guestResults.length && (key.key === "ArrowDown" || key.key === "ArrowUp")) { key.preventDefault(); setGuestActive((guestActive + (key.key === "ArrowDown" ? 1 : guestResults.length - 1)) % guestResults.length); return; }
                       if (key.key === "Escape") { key.preventDefault(); key.stopPropagation(); setGuestOpen(false); return; }
@@ -495,17 +509,14 @@ export function EventDialog({ services, me, draft, fullscreen = false, event, oc
                       if (guestOpen && guestResults[guestActive]) addGuestEntry(guestResults[guestActive]);
                       else if (guest.trim()) setPendingGuest(true);
                     }
-                  }} onBlur={() => { setGuestOpen(false); if (guest.trim()) setPendingGuest(true); }}/>
+                  }}/>
                 {guestOpen && Boolean(guest.trim()) && <div className="pp-popup">
                   <PeopleList id={`${heading}-people-list`} label={t("workspace.people.people")} results={guestResults} active={guestActive} loading={guestSearch.loading} failed={guestSearch.failed} more={guestSearch.more} showSourceBadge
                     onPick={addGuestEntry} onActive={setGuestActive}/>
                 </div>}
               </div>
-              {guests.length > 0 && <ul aria-label={t("calendar.guests")}>
-                {guests.map((entry) => <li key={entry.id}><PersonName id={entry.id} entry={entry.name ? { name: entry.name } : undefined}/>
-                  <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })} onClick={() => setGuests(guests.filter((other) => other.id !== entry.id))}><X size={16}/></button>
-                </li>)}
-              </ul>}
+              <InviteGroup people={people} guests={guests} change={setGuests}/>
+              <GuestList guests={guests} remove={id => setGuests(current => current.filter(guest => guest.id !== id))}/>
               {suggestions && allDay && <p>{t("calendar.noAvailability")}</p>}
               {canSuggest && (!fullscreen || suggestions) && suggest && <SchedulingSuggestion key={JSON.stringify([me, calendar, guests[0].id, startDate, startTime, endTime, timeZone])}
                 input={{ guest: guests[0].id, date: startDate, timeZone, preferredStart: startTime, durationMinutes: duration }} apply={applyTime}/>}

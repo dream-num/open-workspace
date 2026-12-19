@@ -38,6 +38,8 @@ interface BusinessCalendar {
 
 The event types an event is stored in are `EventTime` and `EventSeries` of `platform/intl` (`recurrence.ts`): all-day with an exclusive end, in a zone of its own with its policy, floating, or an instant; a series with its RRULE, taken-out and added occurrences and overrides named by `recurrenceId`; `expandSeries` for a range and a viewer's zone; `overrideOccurrence` and `splitSeries` for "this event" and "this and following"; `importICalendar` and `exportICalendar` for exchange.
 
+Given only `ids`, `calendar.event.list` resolves up to 100 known series at once. The calendar and event placements are checked together. Missing and busy-only entries are omitted, and guest-list visibility applies to each result. Only schedule fields, visible participant ids, attachment references and resource bookings are returned. The range form still expands recurring events and exceptions. The local search index continues to exclude provider calendars and single-occurrence invitations.
+
 ### Built with L1
 
 Calendars and events on the workspace's own store, in `server/service.ts` with their schemas in `server/definitions.ts`. The page reads the same answers; their shapes are repeated in `client/api.ts` until L2 needs them on a second side and they move to `contracts/`.

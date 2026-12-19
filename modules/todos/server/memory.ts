@@ -22,6 +22,10 @@ export function memoryTodos(): TodoRepository {
       for (const todo of all(workspace)) if (todo.list === id) state.todos.delete(key(workspace, todo.id));
     },
     async owned(workspace, owner) { return all(workspace).filter((todo) => todo.owner === owner).map(copy); },
+    async itemsAndSteps(workspace, ids) {
+      const wanted = new Set(ids);
+      return all(workspace).filter(todo => wanted.has(todo.id) || (todo.parent && wanted.has(todo.parent))).map(copy);
+    },
     async inLists(workspace, lists) { return all(workspace).filter((todo) => lists.includes(todo.list)).map(copy); },
     async involving(workspace, person) { return all(workspace).filter((todo) => involved(todo).some((entry) => entry.person === person)).map(copy); },
     async todo(workspace, id) { const found = state.todos.get(key(workspace, id)); return found && copy(found); },

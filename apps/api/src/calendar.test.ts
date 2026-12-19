@@ -482,6 +482,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(busyOnly?.actions?.list_access?.allowed, false);
     assert.equal(busyOnly?.actions?.edit?.allowed, false);
     assert.ok(!JSON.stringify(busyOnly).includes("Salary review"));
+    // Resolving event references for a project must not turn free/busy into details.
+    const selected = { ids: [review.id, review.id, "unavailable"] };
+    assert.deepEqual(await http("calendar.event.list", selected, hedy), { series: [] });
+    const summaries = await mcp<{ series: EventView[] }>("calendar.event.list", selected);
+    assert.deepEqual(summaries.series.map(row => row.id), [review.id]);
+    assert.equal(summaries.series[0].description, undefined);
+    assert.deepEqual(summaries.series[0].attachments, review.attachments);
+    assert.deepEqual((await http<{ series: EventView[] }>("calendar.event.list", selected, ada)).series.map(row => row.title), [review.title]);
+    assert.equal((await app.capability("calendar.event.list", { ...selected, ...day }, grace)).status, 400);
     const privately = await http<EventView>("calendar.event.get", { event: review.id }, hedy);
     assert.deepEqual([privately.hidden, privately.title, privately.description, privately.attachments], [true, "", undefined, []]);
 

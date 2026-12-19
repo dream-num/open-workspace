@@ -14,6 +14,7 @@ export type TodoState = "pending" | "open" | "done" | "dismissed";
 export interface PersonRef { id: string; name?: string }
 export interface TodoList { id: string; title: string; owner: PersonRef; primary: boolean; access: "manage" | "write" | "read"; version: number }
 export interface Todo {
+  scheduleChanges?: import("@open-workspace/core/projects").ScheduleChange[];
   id: string; list: string; owner: PersonRef; title: string; notes?: string; state: TodoState;
   due?: { date: PlainDate; time?: string; timeZone?: TimeZoneId; at?: Instant }; overdue: boolean;
   planned?: { start: LocalDateTime; end: LocalDateTime; timeZone: TimeZoneId; startAt: Instant; endAt: Instant; afterDue: boolean };

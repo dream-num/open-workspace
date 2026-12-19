@@ -398,7 +398,8 @@ export async function eventResourceViews(
   repository: CalendarRepository, workspace: string, bookings: EventResourceBooking[] | undefined,
 ): Promise<EventResourceView[] | undefined> {
   if (!bookings || bookings.length === 0) return undefined;
-  const [resources, buildings] = await Promise.all([repository.resources(workspace), repository.buildings(workspace)]);
+  const resources = await repository.resources(workspace, bookings.map(booking => booking.resourceId));
+  const buildings = resources.some(resource => resource.buildingId) ? await repository.buildings(workspace) : [];
   const resMap = new Map(resources.map((r) => [r.id, r]));
   const bldMap = new Map(buildings.map((b) => [b.id, b]));
   const views: EventResourceView[] = [];

@@ -1,3 +1,4 @@
+import { GuestList, InviteGroup } from "./EventFields";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
@@ -36,16 +37,17 @@ function movedPosition(node: HTMLElement, left: number, top: number) {
   };
 }
 
-export function QuickCreatePopover({ services, draft, anchor, calendars, todoLists, todosOff, zone, onClose, onSaved, onUndock, onMoreOptions, onWorkLocation, onAppointmentSchedule }: {
+export function QuickCreatePopover({ people, services, draft, anchor, calendars, todoLists, todosOff, zone, onClose, onSaved, onUndock, onMoreOptions, onWorkLocation, onAppointmentSchedule }: {
   draft: Draft;
   anchor: AnchorRect;
+  people?: { id: string; name: string }[];
   services: EventServices;
   calendars: CalendarView[];
   todoLists: TodoList[];
   todosOff?: string;
   zone: TimeZoneId;
   onClose: () => void;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, created?: string) => void;
   onUndock: (draft: Draft) => void;
   onMoreOptions: (draft: Draft) => void;
   onWorkLocation?: (date: PlainDate) => void;
@@ -77,7 +79,7 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
   const [location, setLocation] = useState(draft.location ?? "");
   const [description, setDescription] = useState(draft.description ?? "");
   const [calendar, setCalendar] = useState(draft.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
-  const [taskList, setTaskList] = useState(todoLists.find((entry) => entry.primary)?.id ?? todoLists[0]?.id ?? "");
+  const [taskList, setTaskList] = useState(todoLists.find(entry => entry.id === draft.calendar && entry.access !== "read")?.id ?? todoLists.find((entry) => entry.primary)?.id ?? todoLists[0]?.id ?? "");
   const [guests, setGuests] = useState(draft.attendees ?? []);
   const [meetingChoice, setAddMeeting] = useState(draft.addMeeting);
   const addMeeting = canAddMeet && (meetingChoice ?? (guests.length > 0 && calendars.some(entry => entry.defaultConferencing)));
@@ -207,7 +209,7 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
       if (addMeeting && !createdMeeting.current) createdMeeting.current = await createEventMeeting(timeInput, timeZone, title, rule, attendees);
       const attachments = [...files.attachments];
       if (addMeeting && createdMeeting.current) attachments.push({ type: appointmentMeetingType, id: createdMeeting.current });
-      await calendarApi.create({
+      const created = await calendarApi.create({
         ...options,
         ...(attendees.length ? { attendees } : {}),
         calendar: calendar || undefined,
@@ -220,7 +222,7 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
         ...(eventKind !== "default" && { autoDecline }),
         ...(attachments.length && { attachments }),
       });
-      onSaved(t("calendar.saved"));
+      onSaved(t("calendar.saved"), created.id);
     } catch (failure) {
       setProblem(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -257,15 +259,15 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
         <Button role="tab" aria-selected={mode === "event" && eventKind === "default"}
           className={`cal-kind-tab ${mode === "event" && eventKind === "default" ? "chosen" : ""}`}
           onClick={() => { setMode("event"); setEventKind("default"); }}>{t("calendar.createEvent")}</Button>
-        {!todosOff && <Button role="tab" aria-selected={mode === "task"}
+        {!todosOff && (!people || !!taskList) && <Button role="tab" aria-selected={mode === "task"}
           className={`cal-kind-tab ${mode === "task" ? "chosen" : ""}`}
           onClick={() => setMode("task")}>{t("calendar.createTask")}</Button>}
-        <Button role="tab" aria-selected={mode === "event" && eventKind === "outOfOffice"}
+        {!people && <><Button role="tab" aria-selected={mode === "event" && eventKind === "outOfOffice"}
           className={`cal-kind-tab ${mode === "event" && eventKind === "outOfOffice" ? "chosen" : ""}`}
           onClick={() => { setMode("event"); setEventKind("outOfOffice"); }}>{t("calendar.eventKind.outOfOffice")}</Button>
         <Button role="tab" aria-selected={mode === "event" && eventKind === "focusTime"}
           className={`cal-kind-tab ${mode === "event" && eventKind === "focusTime" ? "chosen" : ""}`}
-          onClick={() => { setMode("event"); setEventKind("focusTime"); }}>{t("calendar.eventKind.focusTime")}</Button>
+          onClick={() => { setMode("event"); setEventKind("focusTime"); }}>{t("calendar.eventKind.focusTime")}</Button></>}
         {onWorkLocation && <Button role="tab" aria-selected={false} className="cal-kind-tab"
           onClick={() => onWorkLocation(date)}>{t("calendar.workloc.title")}</Button>}
         {onAppointmentSchedule && <Button role="tab" aria-selected={false} className="cal-kind-tab"
@@ -313,11 +315,8 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
           <PeoplePicker searchOnFocus={false} label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} kinds={["person", "agent"]}
             exclude={[session?.principal?.user.id ?? "", ...guests.map(entry => entry.id)]}
             onPick={entry => setGuests(current => [...current, { id: entry.id, name: entry.name }])}/>
-          {guests.length > 0 && <ul>{guests.map(entry => <li key={entry.id}>
-            {entry.name ?? entry.id}
-            <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })}
-              onClick={() => setGuests(current => current.filter(other => other.id !== entry.id))}><X size={16}/></button>
-          </li>)}</ul>}
+          <InviteGroup people={people} guests={guests} change={setGuests}/>
+          <GuestList guests={guests} remove={id => setGuests(current => current.filter(guest => guest.id !== id))}/>
         </div>
       </div>}
 
@@ -350,7 +349,7 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
               options.reminderMinutes != null && t("calendar.reminder.lead", { minutes: options.reminderMinutes })].filter(Boolean).join(" · ")}</small>
           </button>
         </div>}
-        {(expanded || docked) && <EventSettings calendars={writable} calendar={calendar} changeCalendar={setCalendar} defaultBusy={defaultBusy}
+        {(expanded || docked) && <EventSettings locked={!!people} calendars={writable} calendar={calendar} changeCalendar={setCalendar} defaultBusy={defaultBusy}
           reminders={Boolean(selectedCalendar?.remindersAvailable)} options={options} change={setOptions}/>}
       </>}
 
@@ -368,7 +367,7 @@ export function QuickCreatePopover({ services, draft, anchor, calendars, todoLis
     </div>
     <div className="cal-quick-actions">
       {mode === "event" && <Button className="cal-text-button" onClick={() => onMoreOptions(buildDraftForFull())}>{t("calendar.moreOptions")}</Button>}
-      <Button type="submit" variant="filled" className="cal-filled" disabled={saving}>{t("calendar.save")}</Button>
+      <Button type="submit" variant="filled" className="cal-filled" disabled={saving}>{people && mode === "event" && guests.length ? t("calendar.project.send", { count: guests.length }) : t("calendar.save")}</Button>
     </div>
   </form>;
 

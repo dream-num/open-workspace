@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
@@ -106,7 +107,7 @@ export function TimeInsightsDialog({ from, to, zone, onClose }: {
               <ul className="cal-collab-list">
                 {data.topCollaborators.map((person) => (
                   <li key={person.id}>
-                    <span>{person.name}</span>
+                    <span><PersonChip id={person.id} name={person.name} size={22}/></span>
                     <span className="cal-muted">{formatHours(person.minutes)} · {t("calendar.insights.meetingCount", { count: person.eventCount })}</span>
                   </li>
                 ))}

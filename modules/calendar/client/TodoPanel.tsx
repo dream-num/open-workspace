@@ -1,11 +1,14 @@
 import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards";
 import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
+import { scheduleProjectId } from "@open-workspace/core/projects";
+import { addDays, daysBetween } from "@open-workspace/intl/time";
+import { ScheduleHistory } from "./ScheduleHistory";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { mentionMade } from "@open-workspace/client-core/people/MentionNotice";
 import { PeoplePicker, useMentions } from "@open-workspace/client-core/people/PeoplePicker";
-import { PersonName } from "@open-workspace/client-core/people/PersonCard";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, ArrowDown, ArrowUp, AtSign, CalendarDays, Clock3, Link, ListChecks, Lock, Repeat, Star, StarFilled, Trash2, UserPlus, Users, X } from "@open-workspace/client-core/ui/icons";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -37,6 +40,15 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
   const locale = useLocale();
   const heading = useId();
   const [todo, setTodo] = useState(given);
+  const [history, setHistory] = useState(given?.scheduleChanges);
+  useEffect(() => {
+    if (!todo || todo.scheduleChanges) return;
+    let active = true;
+    void todosApi.get(todo.id).then(detail => {
+      if (active && detail.version === todo.version) setHistory(detail.scheduleChanges);
+    }, () => { if (active) setHistory(undefined); });
+    return () => { active = false; };
+  }, [todo]);
   const [starred, setStarred] = useState(given?.starred ?? false);
   useEffect(() => { setTodo(given); setStarred(given?.starred ?? false); }, [given]);
   const editable = !todo || todo.access !== "read";
@@ -48,11 +60,14 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
   const [dueDate, setDueDate] = useState<string>(todo?.due?.date ?? draft?.date ?? "");
   const [dueTime, setDueTime] = useState<string>(todo?.due?.time?.slice(0, 5) ?? "");
   const [planDate, setPlanDate] = useState<string>(todo?.planned?.start.slice(0, 10) ?? "");
+  const [planLast, setPlanLast] = useState<string>(todo?.planned?.end.slice(0, 10) ?? "");
   const [planStart, setPlanStart] = useState<string>(todo?.planned?.start.slice(11, 16) ?? "09:00");
   const [planEnd, setPlanEnd] = useState<string>(todo?.planned?.end.slice(11, 16) ?? "10:00");
   const [repeat, setRepeat] = useState<string>(todo?.repeat?.rule ?? "");
   const [list, setList] = useState<string>(todo?.list ?? draft?.list ?? lists.find((entry) => entry.primary && entry.owner.id === me)?.id ?? `primary:${me}`);
-  const [busy, setBusy] = useState(todo?.busy ?? true);
+  const project = scheduleProjectId(list);
+  const canDelete = managing || (project && editable && (todo?.createdBy.id === me || lists.some(entry => entry.id === list && entry.owner.id === me)));
+  const [busy, setBusy] = useState(todo?.busy ?? !project);
   const [related, setRelated] = useState<{ id: string; name?: string }[]>(todo?.related ?? []);
   const [membersCanEdit, setMembersCanEdit] = useState(todo?.membersCanEdit ?? false);
   const [steps, setSteps] = useState<Todo[]>([]);
@@ -62,7 +77,7 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
   const dueZone = todo?.due?.timeZone ?? zone;
   const planZone = todo?.planned?.timeZone ?? zone;
   const choices = dueDate ? repeatChoices(dueDate as PlainDate) : [];
-  const own = lists.filter((entry) => entry.owner.id === (todo?.owner.id ?? me) && entry.access === "manage");
+  const own = lists.filter((entry) => entry.id === list || (!todo && entry.access !== "read") || (entry.owner.id === (todo?.owner.id ?? me) && entry.access === "manage"));
 
   const loadSteps = () => { if (todo && !todo.parent) void todosApi.items({}).then((found) => setSteps(found.filter((item) => item.parent === todo.id).sort((left, right) => left.position - right.position)), () => setSteps([])); };
   useEffect(loadSteps, [todo?.id, todo?.version]);
@@ -79,12 +94,16 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
     if (!name) { setProblem(t("calendar.tasks.needsTitle")); return; }
     const due = dueDate ? dueInput(dueDate as PlainDate, dueTime || undefined) : null;
     const zoneOfDue = dueDate && dueTime ? { dueTimeZone: dueZone } : {};
-    const plan = planDate ? { start: `${planDate}T${planStart}`, end: `${planDate}T${planEnd}`, timeZone: planZone } : undefined;
+    if (planDate && (!planStart || !planEnd || (planLast || planDate) + planEnd <= planDate + planStart)) {
+      setProblem(t("calendar.tasks.timeError"));
+      return;
+    }
+    const plan = planDate ? { start: `${planDate}T${planStart}`, end: `${planLast || planDate}T${planEnd}`, timeZone: planZone } : undefined;
     try {
       if (!todo) {
         await todosApi.create({
           title: name, ...(mentions.draft.text.trim() ? { notes: mentions.draft.text } : {}), ...(due ? { due, ...zoneOfDue } : {}), ...(repeat && due ? { repeat } : {}),
-          ...(draft?.parent ? { parent: draft.parent } : { list }), ...(plan ? { planned: plan } : {}), busy, ...(starred ? { starred: true } : {}), ...(relatedIds.length ? { related: relatedIds } : {}),
+          ...(draft?.parent ? { parent: draft.parent } : { list }), ...(plan ? { planned: plan } : {}), busy, ...(starred ? { starred: true } : {}), ...(!project && relatedIds.length ? { related: relatedIds } : {}),
         });
         // Whoever was added with @ is told after the organization's delay: the platform's notice offers Undo (MN1).
         if (relatedIds.length) mentionMade();
@@ -154,7 +173,7 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
         {editable && !pending && <button type="button" className={`cal-round cal-star ${starred ? "starred" : ""}`} aria-pressed={starred}
           aria-label={t(starred ? "calendar.tasks.unstar" : "calendar.tasks.star")} title={t(starred ? "calendar.tasks.unstar" : "calendar.tasks.star")}
           onClick={() => void toggleStar()}>{starred ? <StarFilled size={20}/> : <Star size={20}/>}</button>}
-        {todo && managing && <button type="button" className="cal-round" aria-label={t("calendar.tasks.delete")} title={t("calendar.tasks.delete")}
+        {todo && canDelete && <button type="button" className="cal-round" aria-label={t("calendar.tasks.delete")} title={t("calendar.tasks.delete")}
           onClick={act(() => todosApi.remove(todo.id), t("calendar.tasks.deleted"))}><Trash2 size={20}/></button>}
         <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={onClose}><X size={20}/></button>
       </div>
@@ -195,15 +214,20 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
       <div className="cal-row"><Clock3 size={20} aria-hidden/>
         <div className="cal-fields">
           <span className="cal-field-label">{t("calendar.tasks.planned")}</span>
-          <input type="date" aria-label={t("calendar.tasks.plannedDate")} value={planDate} disabled={!editable} onChange={(change) => setPlanDate(change.target.value)}/>
-          <input type="time" aria-label={t("calendar.tasks.plannedStart")} value={planStart} disabled={!editable || !planDate} onChange={(change) => { setPlanStart(change.target.value); if (change.target.value >= planEnd) setPlanEnd(plusHour(change.target.value)); }}/>
+          <input type="date" aria-label={t("calendar.tasks.plannedDate")} value={planDate} disabled={!editable} onChange={change => {
+            const date = change.target.value;
+            setPlanLast(date && planDate && planLast ? addDays(date, daysBetween(planDate, planLast)) : date);
+            setPlanDate(date);
+          }}/>
+          <input type="time" aria-label={t("calendar.tasks.plannedStart")} value={planStart} disabled={!editable || !planDate} onChange={(change) => { setPlanStart(change.target.value); if (planDate === planLast && change.target.value >= planEnd) setPlanEnd(plusHour(change.target.value)); }}/>
           <span aria-hidden>–</span>
+          <input type="date" min={planDate} aria-label={t("calendar.tasks.lastDate")} value={planLast} disabled={!editable || !planDate} onChange={change => setPlanLast(change.target.value)}/>
           <input type="time" aria-label={t("calendar.tasks.plannedEnd")} value={planEnd} disabled={!editable || !planDate} onChange={(change) => setPlanEnd(change.target.value)}/>
           {todo?.planned && editable && <button type="button" className="cal-text-button" onClick={act(() => todosApi.unschedule(todo.id), t("calendar.tasks.unscheduled"))}>{t("calendar.tasks.removeFromCalendar")}</button>}
           {todo?.planned?.afterDue && <span className="cal-late">{t("calendar.tasks.afterDue")}</span>}
         </div>
       </div>
-      {!todo?.parent && !draft?.parent && <div className="cal-row"><Repeat size={20} aria-hidden/>
+      {!project && !todo?.parent && !draft?.parent && <div className="cal-row"><Repeat size={20} aria-hidden/>
         <SelectControl aria-label={t("calendar.repeat")} value={repeat} disabled={!editable || !dueDate} onChange={(change) => setRepeat(change.target.value)}>
           <option value="">{t("calendar.repeat.none")}</option>
           {choices.filter((choice) => choice.rule).map((choice) => <option key={choice.id} value={choice.rule!}>
@@ -212,7 +236,10 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
         </SelectControl>
       </div>}
       {!draft?.parent && !todo?.parent && <div className="cal-row"><ListChecks size={20} aria-hidden/>
-        <SelectControl aria-label={t("calendar.tasks.list")} value={list} disabled={!managing} onChange={(change) => setList(change.target.value)}>
+        <SelectControl aria-label={t("calendar.tasks.list")} value={list} disabled={!managing} onChange={change => {
+          setList(change.target.value);
+          if (scheduleProjectId(change.target.value)) { setBusy(false); setRepeat(""); setRelated([]); }
+        }}>
           {(own.length ? own : lists).map((entry) => <option key={entry.id} value={entry.id}>{entry.primary && entry.title === "My tasks" ? t("calendar.tasks.myTasks") : entry.title}</option>)}
         </SelectControl>
       </div>}
@@ -242,18 +269,19 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
         </div>}
       </section>}
 
-      <div className="cal-row"><Users size={20} aria-hidden/>
+      {!project && <div className="cal-row"><Users size={20} aria-hidden/>
         <div className="cal-guests cal-fields">
           <span className="cal-field-label">{t("calendar.tasks.related")}</span>
           {related.length > 0 && <ul aria-label={t("calendar.tasks.related")}>{related.map((person) => <li key={person.id}>
-            <PersonName id={person.id} entry={person.name ? { name: person.name } : undefined}/>
+            <PersonChip id={person.id} name={person.name}/>
             {managing && <button type="button" className="cal-round tiny" aria-label={t("calendar.removeGuest", { name: person.name ?? person.id })} onClick={() => setRelated(related.filter((entry) => entry.id !== person.id))}><X size={16}/></button>}
           </li>)}</ul>}
           {managing && <PeoplePicker searchOnFocus={false} label={t("calendar.tasks.addPeople")} placeholder={t("calendar.tasks.addPeople")} kinds={["person"]} exclude={[...relatedIds, todo?.owner.id ?? me]}
             onPick={(entry) => setRelated([...related, { id: entry.id, name: entry.name }])}/>}
           {managing && todo && <label className="cal-check"><Checkbox checked={membersCanEdit} onChange={(change) => setMembersCanEdit(change.target.checked)}/>{t("calendar.tasks.membersCanEdit")}</label>}
         </div>
-      </div>
+      </div>}
+      <ScheduleHistory changes={todo?.scheduleChanges ?? history}/>
       {todo && managing && !todo.parent && todo.state !== "done" && <div className="cal-row"><UserPlus size={20} aria-hidden/>
         <div className="cal-fields">
           {todo.assignedTo ? <span>{t("calendar.tasks.waitsFor", { name: todo.assignedTo.name ?? todo.assignedTo.id })}</span>

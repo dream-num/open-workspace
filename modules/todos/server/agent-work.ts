@@ -42,16 +42,21 @@ export function todoAgentWork(options: {
       return { state: work.state, request: request.id };
     return { state: work.state };
   }
-  async function view(context: ExecutionContext, record: TodoRecord): Promise<Pick<TodoView, "canDelegate" | "agentWork">> {
+  // Resolve the installed capability catalogue once for the entire list. File access stays per task.
+  function viewsFor(context: ExecutionContext) {
+    const available = human(context) && installed();
+    return (record: TodoRecord) => view(context, record, available);
+  }
+  async function view(context: ExecutionContext, record: TodoRecord, available: boolean): Promise<Pick<TodoView, "canDelegate" | "agentWork">> {
     if (record.owner !== context.actor.id || !human(context)) return {};
     const work = record.agentWork;
-    if (!work || work.person !== context.actor.id) return record.state === "open" && installed() ? { canDelegate: true } : {};
+    if (!work || work.person !== context.actor.id) return record.state === "open" && available ? { canDelegate: true } : {};
     const { run, file } = work;
     const { state, error, request } = await progress(work);
     const readable = file && registry && !(await registry.check("office.doc.read", { id: file }, context)).refusal;
     const accepted = readable && state === "accepted" && work.acceptedDigest
       ? { acceptedDigest: work.acceptedDigest, acceptedLink: `/d/${encodeURIComponent(file)}?review=${work.acceptedDigest}` } : {};
-    return { ...(record.state === "open" && state === "failed" && installed() && { canDelegate: true }),
+    return { ...(record.state === "open" && state === "failed" && available && { canDelegate: true }),
       agentWork: { state, ...(run && { run }), ...(readable && { file }), ...accepted, ...(error && { error }), ...(request && { request }) } };
   }
   async function save(store: TodoStore, context: ExecutionContext, todo: TodoRecord, work: TodoAgentWork) {
@@ -158,7 +163,7 @@ export function todoAgentWork(options: {
       });
     });
   }
-  return { view, decide, define() {
+  return { viewsFor, decide, define() {
     tasks?.defineQueue({ name: "todos.agent", concurrency: 2, timeoutMs: 240_000, maxWaiting: 1000, maxWaitingPerOrganization: 100, organizationShare: 1 });
     tasks?.define({ kind: draftKind, queue: "todos.agent", description: "Prepares a private editable draft for the owner of a confirmed to-do.", run: draft });
   } };

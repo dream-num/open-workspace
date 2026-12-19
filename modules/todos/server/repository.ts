@@ -1,3 +1,4 @@
+import type { ScheduleChange } from "@open-workspace/core/projects";
 import type { LocalDateTime, PlainDate, PlainTime, TimeZoneId } from "@open-workspace/core/localization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -77,6 +78,7 @@ export interface TaskRuleChange {
 }
 
 export interface TodoRecord {
+  scheduleChanges?: ScheduleChange[];
   id: string;
   workspace: string;
   list: string;
@@ -141,6 +143,8 @@ export interface TodoStore {
   /** The to-dos a person owns, in every state, steps included. */
   owned(workspace: string, owner: string): Promise<TodoRecord[]>;
   /** The to-dos of these lists, in every state, steps included. */
+  /** Requested records and their direct steps, scoped to this workspace. */
+  itemsAndSteps(workspace: string, ids: string[]): Promise<TodoRecord[]>;
   inLists(workspace: string, lists: string[]): Promise<TodoRecord[]>;
   /** The to-dos a person is a related member of, or that are assigned to them. */
   involving(workspace: string, person: string): Promise<TodoRecord[]>;

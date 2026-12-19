@@ -320,7 +320,7 @@ export const meet: ServerModule = {
     const tasks = services.find(TASKS);
     const editingSchedule = new AsyncLocalStorage<MeetingRecord>();
     const scheduleTask = "meet.calendar.schedule";
-    async function publishCalendar(caller: ExecutionContext, meeting: MeetingView) {
+    async function publishCalendar(caller: ExecutionContext, meeting: MeetingView, projectCalendar?: string) {
       const registry = services.find(CAPABILITIES);
       if (meeting.calendarEventId || !meeting.startAt || !meeting.local || !registry) return;
       const time = meeting.recurrence
@@ -328,6 +328,7 @@ export const meet: ServerModule = {
           dst: { skipped: "shiftForward", repeated: "earlier" } }
         : { kind: "instant", start: meeting.startAt, end: meeting.endAt ?? meeting.startAt };
       await registry.execute("calendar.event.create", {
+        ...(projectCalendar && { calendar: projectCalendar }),
         title: meeting.title || meeting.code, time, ...(meeting.recurrence ? { recurrence: meeting.recurrence } : {}),
         attendees: [...new Set([...meeting.invitees, ...meeting.cohosts])].filter(id => id !== meeting.host.id),
         attachments: [{ type: MEETING_ORIGIN, id: meeting.id }],
@@ -339,9 +340,13 @@ export const meet: ServerModule = {
       trustedDomains: () => services.find(TRUSTED_DOMAINS),
       calendar: {
         available: () => Boolean(services.find(CALL_EVENTS)),
-        async enqueue(caller, meeting) {
+        async canSchedule(caller, projectCalendar) {
+          const scope = await services.find(PROJECT_IDENTITY_PORT)?.schedules?.get(caller, projectCalendar);
+          return scope?.access === "write";
+        },
+        async enqueue(caller, meeting, projectCalendar) {
           // Commit the retry with the room. A crash between the two modules' writes must not lose the invitation.
-          return (await tasks?.enqueue(scheduleTask, { meeting }, caller, { idempotencyKey: meeting, runAfter: Date.now() + 30_000 }))?.id;
+          return (await tasks?.enqueue(scheduleTask, { meeting, projectCalendar }, caller, { idempotencyKey: meeting, runAfter: Date.now() + 30_000 }))?.id;
         },
         async cancelRetry(id) { await tasks?.cancel(id); },
         publish: publishCalendar,
@@ -537,8 +542,8 @@ export const meet: ServerModule = {
     services.provide(CALL_MEETING_INFO, afterMeeting.meetingInfoPort);
     tasks?.defineQueue({ name: "meet.followups", concurrency: 4, timeoutMs: 30_000, maxWaiting: 50_000, maxWaitingPerOrganization: 10_000, organizationShare: 2 });
     tasks?.define({ kind: scheduleTask, queue: "meet.followups", maxAttempts: 6, description: "File the scheduled meeting in its organizer’s calendar.",
-      async run({ meeting }: { meeting: string }, { context: caller }) {
-        await publishCalendar(caller, await service.get(caller, { meeting }));
+      async run({ meeting, projectCalendar }: { meeting: string; projectCalendar?: string }, { context: caller }) {
+        await publishCalendar(caller, await service.get(caller, { meeting }), projectCalendar);
       } });
     tasks?.define({
       kind: FOLLOWUP_CHECK_TASK,

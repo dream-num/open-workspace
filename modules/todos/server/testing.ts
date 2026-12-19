@@ -47,6 +47,9 @@ export function todoRepositoryContract(name: string, make: () => TodoRepository 
     await store.putTodo(todo("other", { owner: "grace", list: "hers", related: ["ada"] }));
     await store.putTodo(todo("elsewhere", { workspace: "other" }));
     assert.deepEqual(await store.todo("default", "full"), full);
+    assert.deepEqual(ids(await store.itemsAndSteps("default", ["full", "full", "elsewhere"])), ["full", "step"]);
+    assert.deepEqual(ids(await store.itemsAndSteps("default", ["step"])), ["step"]);
+    assert.deepEqual(await store.itemsAndSteps("default", []), []);
     assert.deepEqual(ids(await store.owned("default", "ada")), ["full", "step"]);
     assert.deepEqual(ids(await store.inLists("default", ["mine", "hers"])), ["full", "other", "step"]);
     assert.deepEqual(ids(await store.inLists("default", [])), []);

@@ -108,7 +108,7 @@ export interface MeetService {
   attendance(context: ExecutionContext, selection: AttendanceSelection | AttendanceChange): Promise<AttendanceReport>;
   rules: CallOriginRules[];
   appointments: AppointmentMeetings;
-  create(context: ExecutionContext, input: MeetingInput & { calendarEvent?: boolean }): Promise<MeetingView>;
+  create(context: ExecutionContext, input: MeetingInput & { calendarEvent?: boolean; projectCalendar?: string }): Promise<MeetingView>;
   get(context: ExecutionContext, which: { meeting?: string; code?: string; lobby?: boolean }): Promise<MeetingView>;
   list(context: ExecutionContext, limit: number): Promise<MeetingView[]>;
   update(context: ExecutionContext, id: string, change: MeetingInput, expectedRevision?: number): Promise<MeetingView>;
@@ -173,9 +173,10 @@ export function createMeetService(options: {
   attendance?: CallAttendance;
   calendar?: {
     available(): boolean;
-    enqueue(context: ExecutionContext, id: string): Promise<string | undefined>;
+    canSchedule?(context: ExecutionContext, projectCalendar: string): Promise<boolean>;
+    enqueue(context: ExecutionContext, id: string, projectCalendar?: string): Promise<string | undefined>;
     cancelRetry(id: string): Promise<void>;
-    publish(context: ExecutionContext, meeting: MeetingView): Promise<void>;
+    publish(context: ExecutionContext, meeting: MeetingView, projectCalendar?: string): Promise<void>;
     update?(context: ExecutionContext, event: string, meeting: MeetingRecord, change: MeetingInput): Promise<void>;
   };
   events?: Events;
@@ -411,18 +412,21 @@ export function createMeetService(options: {
     };
   }
 
-  async function create(context: ExecutionContext, input: MeetingInput & { calendarEvent?: boolean }) {
+  async function create(context: ExecutionContext, input: MeetingInput & { calendarEvent?: boolean; projectCalendar?: string }) {
     const make = await prepare(context, input);
     const calendar = input.start !== undefined && input.calendarEvent !== false && options.calendar?.available() ? options.calendar : undefined;
+    if (input.projectCalendar !== undefined && !await calendar?.canSchedule?.(context, input.projectCalendar)) {
+      throw new WorkspaceError("forbidden", "Choose a project calendar you can edit.");
+    }
     const made = await repository.atomically(async store => {
       const meeting = await make(store);
-      const retry = await calendar?.enqueue(context, meeting.id);
+      const retry = await calendar?.enqueue(context, meeting.id, input.projectCalendar);
       return { meeting, retry };
     });
     const meeting = await view(context, made.meeting);
     if (calendar) {
       try {
-        await calendar.publish(context, meeting);
+        await calendar.publish(context, meeting, input.projectCalendar);
         if (made.retry) await calendar.cancelRetry(made.retry);
         return view(context, await find(context, { meeting: meeting.id }));
       } catch (error) {

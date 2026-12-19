@@ -25,9 +25,9 @@ function useDrag(hour: number, columnWidth: () => number, onDone: (move: GridMov
   const tapped = useRef(false);
   const [offset, setOffset] = useState<{ x: number; y: number; stretch: boolean }>();
   const moveOf = (x: number, y: number, stretch: boolean, timed: boolean): GridMove => {
-    const days = stretch ? 0 : Math.round(x / Math.max(1, columnWidth()));
+    const days = Math.round(x / Math.max(1, columnWidth()));
     const minutes = timed ? snapped((y / hour) * 60) : 0;
-    return stretch ? { endMinutes: minutes } : { days, minutes };
+    return stretch ? { endMinutes: timed ? minutes : days * 1440 } : { days, minutes };
   };
   return {
     offset,
@@ -70,6 +70,7 @@ function useDrag(hour: number, columnWidth: () => number, onDone: (move: GridMov
     preview: (timed: boolean): CSSProperties | undefined => {
       if (!offset) return undefined;
       const move = moveOf(offset.x, offset.y, offset.stretch, timed);
+      if (offset.stretch && !timed) return { marginRight: 8 - (move.endMinutes ?? 0) / 1440 * columnWidth(), zIndex: 5 };
       return offset.stretch ? { marginBottom: -(move.endMinutes ?? 0) * hour / 60 } : { translate: `${(move.days ?? 0) * columnWidth()}px ${(move.minutes ?? 0) * hour / 60}px`, zIndex: 5 };
     },
   };
@@ -79,13 +80,17 @@ function useDrag(hour: number, columnWidth: () => number, onDone: (move: GridMov
 function keyMove(key: KeyboardEvent, timed: boolean, stretchable: boolean): GridMove | undefined {
   const by = { ArrowUp: -15, ArrowDown: 15 } as Record<string, number>;
   if (key.key in by && timed) return key.shiftKey && stretchable ? { endMinutes: by[key.key] } : { minutes: by[key.key] };
+  if (!timed && stretchable && key.shiftKey) {
+    if (key.key === "ArrowLeft") return { endMinutes: -1440 };
+    if (key.key === "ArrowRight") return { endMinutes: 1440 };
+  }
   if (key.key === "ArrowLeft") return { days: -1 };
   if (key.key === "ArrowRight") return { days: 1 };
   return undefined;
 }
 
-export function TodoBlock({ todo, style, hour, zone, columnWidth, short, onOpen, onComplete, onMove }: {
-  todo: Todo; style: CSSProperties; hour: number; zone: TimeZoneId; columnWidth: () => number; short: boolean;
+export function TodoBlock({ todo, span = false, style, hour, zone, columnWidth, short, onOpen, onComplete, onMove }: {
+  todo: Todo; span?: boolean; style: CSSProperties; hour: number; zone: TimeZoneId; columnWidth: () => number; short: boolean;
   onOpen: () => void; onComplete: () => void; onMove: (move: GridMove) => void;
 }) {
   const t = useT();
@@ -94,15 +99,15 @@ export function TodoBlock({ todo, style, hour, zone, columnWidth, short, onOpen,
   const drag = useDrag(hour, columnWidth, onMove, onOpen);
   const start = timeText(todo.planned!.startAt, zone, locale), end = timeText(todo.planned!.endAt, zone, locale);
   const done = todo.state === "done";
-  return <div className={`cal-task-block ${short ? "short" : ""} ${done ? "done" : ""} ${todo.planned!.afterDue ? "late" : ""}`}
-    style={{ ...style, ...drag.preview(true) }} {...(movable ? drag.handlers(true) : {})}>
+  return <div className={`cal-task-block ${span ? "cal-task-span" : ""} ${short ? "short" : ""} ${done ? "done" : ""} ${todo.planned!.afterDue ? "late" : ""}`}
+    style={{ ...style, ...drag.preview(!span) }} {...(movable ? drag.handlers(!span) : {})}>
     <button type="button" data-ring="true" className={`cal-block-ring ${done ? "done" : ""}`} disabled={!movable}
       aria-label={t(done ? "calendar.tasks.markUncompletedNamed" : "calendar.tasks.markCompletedNamed", { title: todo.title })}
       onPointerDown={(event) => event.stopPropagation()} onClick={onComplete}/>
     <button type="button" className="cal-task-open" onClick={() => { if (!drag.wasDrag()) onOpen(); }}
       aria-label={t(done ? "calendar.tasks.blockDone" : "calendar.tasks.block", { title: todo.title, start, end }) + (todo.planned!.afterDue ? `, ${t("calendar.tasks.afterDue")}` : "")}
-      aria-keyshortcuts={movable ? "ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown" : undefined}
-      onKeyDown={(key) => { const move = movable && keyMove(key, true, true); if (move) { key.preventDefault(); onMove(move); } }}>
+      aria-keyshortcuts={movable ? span ? "ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight" : "ArrowUp ArrowDown ArrowLeft ArrowRight Shift+ArrowUp Shift+ArrowDown" : undefined}
+      onKeyDown={(key) => { const move = movable && keyMove(key, !span, true); if (move) { key.preventDefault(); onMove(move); } }}>
       <span className="cal-task-title">{todo.title}</span>
       {!short && <span className="cal-event-time">{start} – {end}</span>}
     </button>

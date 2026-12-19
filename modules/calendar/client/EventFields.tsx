@@ -3,6 +3,7 @@ import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { FilePicker } from "@open-workspace/client-core/files/FilePicker";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useT } from "@open-workspace/client-core/i18n";
 import { createFile } from "@open-workspace/client-core/storage";
 import { SelectControl } from "@open-workspace/client-core/ui/Select";
@@ -149,4 +150,31 @@ export function ReminderField({ value, change }: { value: number | null; change(
     {custom && <label>{t("calendar.reminder.minutes")} <input type="number" min={0} max={10080} required defaultValue={value ?? 15}
       onChange={event => { if (event.target.validity.valid) change(event.target.valueAsNumber); }}/></label>}
   </div>;
+}
+
+type Guest = { id: string; name?: string };
+
+export function GuestList({ guests, remove }: { guests: Guest[]; remove(id: string): void }) {
+  const t = useT();
+  if (!guests.length) return null;
+  return <ul aria-label={t("calendar.guests")}>{guests.map(({ id, name }) =>
+    <li key={id}>
+      <PersonChip id={id} name={name} size={28}/>
+      <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: name ?? id })}
+        onClick={() => remove(id)}><X size={16}/></button>
+    </li>)}</ul>;
+}
+
+/** Add only missing guests. The editor remains a draft until its owner explicitly saves. */
+export function InviteGroup({ people, guests, change }: {
+  people?: Guest[]; guests: Guest[]; change(value: Guest[]): void;
+}) {
+  const t = useT();
+  if (!people?.length) return null;
+  const selected = new Set(guests.map(entry => entry.id));
+  const remaining = people.filter(entry => !selected.has(entry.id));
+  return <button type="button" className="cal-text-button cal-invite-group" disabled={!remaining.length}
+    onClick={() => change([...guests, ...remaining])}>
+    {remaining.length ? t("calendar.project.invite", { count: remaining.length }) : t("calendar.project.included")}
+  </button>;
 }

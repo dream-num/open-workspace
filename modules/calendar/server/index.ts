@@ -18,6 +18,7 @@ import { CAPABILITIES, contextFor, type Capability } from "@open-workspace/serve
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { PROJECT_IDENTITY_PORT } from "@open-workspace/server-core/projects";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { BUSY_TIME, type BusySource, type BusyTime } from "@open-workspace/server-core/busy";
 import { ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY } from "@open-workspace/server-core/address-book";
@@ -416,7 +417,7 @@ export const calendarSettings: ServerConfigDefinition[] = [
 export const calendar: ServerModule = {
   manifest: {
     knowledge: { bindings: [{ type: "Event", resource: "calendar.event", events: ["calendar.event.created", "calendar.event.updated", "calendar.event.deleted"] }] },
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [{ ...DOCUMENTS, lookup: "on-use" }, CALENDAR_COEXISTENCE_REPOSITORY, SECRETS, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, BITEMPORAL_KNOWLEDGE_PORT, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY, RESOURCE_LINKS], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT, CALENDAR_OOO_PORT],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [{ ...PROJECT_IDENTITY_PORT, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, CALENDAR_COEXISTENCE_REPOSITORY, SECRETS, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, BITEMPORAL_KNOWLEDGE_PORT, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY, RESOURCE_LINKS], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT, CALENDAR_OOO_PORT],
     resourceLinks: [calendarResourceLinks],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
@@ -510,7 +511,7 @@ export const calendar: ServerModule = {
       if (person === LOCAL_USER && services.find(IDENTITY)?.methods().some(method => method.kind === "local")) return (await memberships.local()).id === workspace;
       return (await memberships.of(person)).some(membership => membership.id === workspace);
     };
-    const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf, activePerson);
+    const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf, activePerson, () => services.find(PROJECT_IDENTITY_PORT)?.schedules);
     if (registry) services.find(PASSAGE_SOURCES)?.register("calendar.event", calendarKnowledge(registry, repository, time, access,
       workspace => context.isOn(workspace, { fresh: true })));
     services.find(RESOURCE_LINKS)?.register(calendarResourceLinkResolver({ repository, access, nameOf }));

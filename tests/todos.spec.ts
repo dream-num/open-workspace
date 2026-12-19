@@ -221,9 +221,9 @@ test("LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished
   const panel = dialog(page, "Task");
   await expect(panel).toHaveCSS("width", "496px");
   await expect(panel.getByRole("link", { name: "Open where it came from" })).toHaveAttribute("href", `#/file/${minutes.id}?anchor=a1`);
-  await panel.getByLabel("Planned date").fill("2026-11-26");
-  await panel.getByLabel("Planned start").fill("14:00");
-  await panel.getByLabel("Planned end").fill("15:00");
+  await panel.getByLabel("Start date of task").fill("2026-11-26");
+  await panel.getByLabel("Task start time").fill("14:00");
+  await panel.getByLabel("Task end time").fill("15:00");
   await panel.getByRole("button", { name: "Save", exact: true }).click();
   await expect(block(page, "Finish the weekly report")).toHaveAccessibleName("Finish the weekly report, planned 2:00 PM – 3:00 PM");
   // Friday shows the Due mark, Thursday the block: two things, one to-do.

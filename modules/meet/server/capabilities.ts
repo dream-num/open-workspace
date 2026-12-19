@@ -118,12 +118,13 @@ const joining = ({ clientKind, mode, handover, endpoint }: JoinCall): JoinCall =
 export const onCalls = new Set(["meet.session.create", "meet.session.join", "meet.call.start", "meet.message.post"]);
 
 export function meetCapabilities(service: MeetService, calls?: (context: ExecutionContext) => Promise<Availability>): Capability[] {
-  const create: Capability<MeetingInput & { calendarEvent?: boolean }> = {
+  const create: Capability<MeetingInput & { calendarEvent?: boolean; projectCalendar?: string }> = {
     definition: {
       ...write, id: "meet.meeting.create", version: 1, module: "meet", effect: "write", idempotent: false,
       acts: [{ act: "create", resource: "meet.meeting", reaches: ["people"] }],
       description: "Makes a meeting with a link, for now or for later, and answers it with its code. The caller hosts it; who joins without asking follows its access, and the people invited and co-hosts by name. Start its call with meet.session.create, or let the first person who joins start it.",
       input: { type: "object", additionalProperties: false, properties: { ...fields,
+        projectCalendar: { type: "string", description: "A writable project calendar for this meeting." },
         calendarEvent: { type: "boolean", description: "Create a corresponding event for a scheduled meeting when Calendar is installed. Defaults to true. Set false when attaching the meeting to an event you are creating." },
       } }, output: one("meeting", meetingSchema),
     },

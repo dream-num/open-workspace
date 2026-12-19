@@ -1,3 +1,5 @@
+import { scheduleProjectId } from "@open-workspace/core/projects";
+import type { ProjectSchedule, ProjectSchedules } from "@open-workspace/server-core/projects";
 import { EVENT_RESOURCE_TYPE } from "@open-workspace/calendar-contracts/event";
 import { personInPerson } from "@open-workspace/core/agent-delegation";
 import type { Role, Subject } from "@open-workspace/core/access";
@@ -76,7 +78,15 @@ function eventPlacement(context: ExecutionContext, event: EventRecord, role?: Ro
   } } };
 }
 
+export function scheduleCalendar(workspace: string, project: Omit<ProjectSchedule, "members">): CalendarRecord {
+  return {
+    id: project.id, workspace, name: project.title, owner: project.owner, kind: "team", primary: false,
+    color: "#0b8043", organization: "none", version: 0, createdAt: 0, updatedAt: 0,
+  };
+}
+
 export interface CalendarAccess {
+  projects?(): ProjectSchedules | undefined;
   /** The calendar as it is, or a person's own calendar not kept yet; `undefined` when there is none. */
   calendar(workspace: string, id: string): Promise<CalendarRecord | undefined>;
   /** What the caller may do with a calendar, or `undefined` when nothing. */
@@ -85,6 +95,8 @@ export interface CalendarAccess {
   require(context: ExecutionContext, id: string, needed: AccessLevel): Promise<{ calendar: CalendarRecord; level: AccessLevel }>;
   /** What the caller may do with an event: its calendar's level, or `read` as one it invites. */
   event(context: ExecutionContext, event: EventRecord): Promise<{ level?: AccessLevel; invited: boolean }>;
+  /** Visible details for a set of event references, including the viewer's calendar access. */
+  readableEvents(context: ExecutionContext, ids: string[]): Promise<{ record: EventRecord; level: AccessLevel }[]>;
   /** Current revisions of local series whose indexed occurrence the caller may read. */
   readableSeries(context: ExecutionContext, ids: string[]): Promise<Map<string, string>>;
   /** The calendars shared with the caller, by grant. */
@@ -93,8 +105,19 @@ export interface CalendarAccess {
 }
 
 export function calendarAccess(repository: CalendarRepository, authorization: Authorization | undefined, nameOf: (workspace: string, person: string) => Promise<string | undefined>,
-  activePerson: (workspace: string, person: string) => Promise<boolean>): CalendarAccess {
-  async function calendar(workspace: string, id: string): Promise<CalendarRecord | undefined> {
+  activePerson: (workspace: string, person: string) => Promise<boolean>, projects?: () => ProjectSchedules | undefined): CalendarAccess {
+  async function placement(context: ExecutionContext, found: CalendarRecord): Promise<Placement> {
+    if (!scheduleProjectId(found.id)) return calendarPlacement(context, found);
+    const scope = await projects?.()?.get(context, found.id);
+    return { owner: "", parents: [], boundary: { id: found.id, ...(scope ? { role: roleOfLevel[scope.access] } : { hidden: true }) } };
+  }
+  async function calendar(workspace: string, id: string, context?: ExecutionContext): Promise<CalendarRecord | undefined> {
+    if (context && scheduleProjectId(id)) {
+      const scope = await projects?.()?.get(context, id);
+      if (!scope) return;
+      const stored = await repository.calendar(workspace, id);
+      return stored ? { ...stored, name: scope.title, owner: scope.owner } : scheduleCalendar(workspace, scope);
+    }
     const kept = await repository.calendar(workspace, id);
     if (kept) return kept;
     const owner = primaryOwner(id);
@@ -120,12 +143,12 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
       type: CALENDAR,
       reviewActions: ["read", "edit", "manage_access"],
       async reviewCatalog(context, id) {
-        const calendars = id ? [await calendar(context.workspace, id)] : await repository.workspaceCalendars(context.workspace);
+        const calendars = id ? [await calendar(context.workspace, id, context)] : await repository.workspaceCalendars(context.workspace);
         const placements = new Map<string, Placement>();
         const names = new Map<string, string>();
         for (const record of calendars) {
           if (!record) continue;
-          placements.set(record.id, calendarPlacement(context, record));
+          placements.set(record.id, await placement(context, record));
           names.set(record.id, record.name);
         }
         return { placements, names, organizationRead: true };
@@ -133,8 +156,8 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
       async resolve(workspace, ids, context) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
-          const found = await calendar(workspace, id);
-          if (found) placed.set(id, calendarPlacement(context, found));
+          const found = await calendar(workspace, id, context);
+          if (found) placed.set(id, await placement(context, found));
         }
         return placed;
       },
@@ -143,7 +166,7 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
       type: FREE_BUSY,
       reviewActions: ["read"],
       async reviewCatalog(context, id, _departments, source) {
-        const records = id ? [await calendar(context.workspace, id)] : await repository.workspaceCalendars(context.workspace);
+        const records = id ? [await calendar(context.workspace, id, context)] : await repository.workspaceCalendars(context.workspace);
         const names = new Map<string, string>();
         const placements = new Map<string, Placement>();
         for (const record of records) {
@@ -161,7 +184,7 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
       async resolve(workspace, ids, context) {
         const placed = new Map<string, Placement>();
         for (const id of ids) {
-          const found = await calendar(workspace, id);
+          const found = await calendar(workspace, id, context);
           if (!found) continue;
           // The workspace's own work, such as delivering an event, stands on no calendar role.
           let role = context.actor.kind === "system" ? undefined : await roleOn(context, CALENDAR, id);
@@ -208,6 +231,7 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
   }
 
   async function level(context: ExecutionContext, found: CalendarRecord): Promise<AccessLevel | undefined> {
+    if (scheduleProjectId(found.id)) return (await projects?.()?.get(context, found.id))?.access;
     if (!authorization) {
       // Without the authorization module only the owner reaches a calendar, and members see its free and busy.
       if (found.owner === context.actor.id) return "manage";
@@ -218,12 +242,62 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
     return await roleOn(context, FREE_BUSY, found.id) ? "freeBusy" : undefined;
   }
 
+  async function readableEvents(context: ExecutionContext, ids: string[], indexed = false) {
+    const rows: EventRecord[] = [];
+    const calendars = new Map<string, CalendarRecord | undefined>();
+    const unique = [...new Set(ids)];
+    const batch = repository.eventsForIndex && unique.length > 1
+      ? new Map((await repository.eventsForIndex(context.workspace, unique)).map(entry => [entry.event.id, entry]))
+      : undefined;
+    for (const id of unique) {
+      const row = batch ? batch.get(id)?.event : await repository.event(context.workspace, id);
+      if (!row) continue;
+      if (!calendars.has(row.calendar)) calendars.set(row.calendar, batch?.get(id)?.calendar ?? await calendar(context.workspace, row.calendar));
+      const found = calendars.get(row.calendar);
+      if (found && (!indexed || !found.googleSync)) rows.push(row);
+    }
+    const readable: { record: EventRecord; level: AccessLevel }[] = [];
+    if (!rows.length) return readable;
+    // Resolve the same placements as the individual checks. A calendar role alone does
+    // not authorize an event, and an event grant does not reveal private details.
+    const parents = new Map<string, Placement>();
+    for (const [id, found] of calendars) if (found && (!indexed || !found.googleSync)) parents.set(id, await placement(context, found));
+    const roles = new Map<string, Role>();
+    if (authorization) {
+      for (const [id, reach] of await authorization.reach(context, CALENDAR, parents)) {
+        if (reach.capabilities.canRead) roles.set(id, reach.role);
+      }
+    } else {
+      for (const id of parents.keys()) {
+        const access = await level(context, calendars.get(id)!);
+        if (access && access !== "freeBusy") roles.set(id, roleOfLevel[access]);
+      }
+    }
+    const placements = new Map<string, Placement>();
+    for (const row of rows) {
+      const role = context.actor.kind === "system" ? undefined : roles.get(row.calendar);
+      placements.set(row.id, eventPlacement(context, row, role));
+    }
+    const grants = await authorization?.reach(context, EVENT, placements);
+    for (const row of rows) {
+      const role = roles.get(row.calendar);
+      const invited = !role && inviteesOf(row).includes(context.actor.id);
+      if (authorization && !grants?.get(row.id)?.capabilities.canRead) continue;
+      if (!authorization && !role && !invited) continue;
+      if (indexed && invited && !row.attendees.includes(context.actor.id)) continue;
+      if (hidesDetails(row, { level: levelOfRole(role) ?? "read", invited }, context.actor.id)) continue;
+      readable.push({ record: row, level: levelOfRole(role) ?? "read" });
+    }
+    return readable;
+  }
+
   return {
     authorization,
+    projects,
     calendar,
     level,
     async require(context, id, needed) {
-      const found = await calendar(context.workspace, id);
+      const found = await calendar(context.workspace, id, context);
       const reached = found && await level(context, found);
       if (!found || !reached) throw new WorkspaceError("not_found", "There is no such calendar, or it is not shared with you. calendar.calendar.list names yours.", { hintCapabilities: ["calendar.calendar.list"] });
       if (!atLeast(reached, needed)) {
@@ -246,53 +320,10 @@ export function calendarAccess(repository: CalendarRepository, authorization: Au
       if (reached && atLeast(reached, "read")) return { level: reached, invited: false };
       return invited ? { level: "read", invited } : { invited };
     },
+    readableEvents,
     async readableSeries(context, ids) {
-      const rows: EventRecord[] = [];
-      const calendars = new Map<string, CalendarRecord | undefined>();
-      const unique = [...new Set(ids)];
-      const batch = repository.eventsForIndex && unique.length > 1
-        ? new Map((await repository.eventsForIndex(context.workspace, unique)).map(entry => [entry.event.id, entry]))
-        : undefined;
-      for (const id of unique) {
-        const row = batch ? batch.get(id)?.event : await repository.event(context.workspace, id);
-        if (!row) continue;
-        if (!calendars.has(row.calendar)) calendars.set(row.calendar, batch?.get(id)?.calendar ?? await calendar(context.workspace, row.calendar));
-        const found = calendars.get(row.calendar);
-        if (found && !found.googleSync) rows.push(row);
-      }
-      const revisions = new Map<string, string>();
-      if (!rows.length) return revisions;
-      // Resolve the same placements as the individual checks. A calendar role alone does
-      // not authorize an event, and an event grant does not reveal private details.
-      const parents = new Map<string, Placement>();
-      for (const [id, found] of calendars) if (found && !found.googleSync) parents.set(id, calendarPlacement(context, found));
-      const roles = new Map<string, Role>();
-      if (authorization) {
-        for (const [id, reach] of await authorization.reach(context, CALENDAR, parents)) {
-          if (reach.capabilities.canRead) roles.set(id, reach.role);
-        }
-      } else {
-        for (const id of parents.keys()) {
-          const access = await level(context, calendars.get(id)!);
-          if (access && access !== "freeBusy") roles.set(id, roleOfLevel[access]);
-        }
-      }
-      const placements = new Map<string, Placement>();
-      for (const row of rows) {
-        const role = context.actor.kind === "system" ? undefined : roles.get(row.calendar);
-        placements.set(row.id, eventPlacement(context, row, role));
-      }
-      const grants = await authorization?.reach(context, EVENT, placements);
-      for (const row of rows) {
-        const role = roles.get(row.calendar);
-        const invited = !role && inviteesOf(row).includes(context.actor.id);
-        if (authorization && !grants?.get(row.id)?.capabilities.canRead) continue;
-        if (!authorization && !role && !invited) continue;
-        if (invited && !row.attendees.includes(context.actor.id)) continue;
-        if (hidesDetails(row, { level: levelOfRole(role) ?? "read", invited }, context.actor.id)) continue;
-        revisions.set(row.id, String(row.version));
-      }
-      return revisions;
+      const visible = await readableEvents(context, ids, true);
+      return new Map(visible.map(({ record }) => [record.id, String(record.version)]));
     },
     async sharedWith(context) {
       if (!authorization) return [];

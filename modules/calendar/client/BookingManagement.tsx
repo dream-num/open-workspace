@@ -1,3 +1,4 @@
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { deviceTimeZone } from "@open-workspace/client-core/localization";
@@ -83,7 +84,7 @@ export function BookingManagement({ reference, request, signedIn = false, backgr
       <AppointmentCard booking={booking} zone={deviceTimeZone()} cancelled={booking.cancelled}/>
       {!booking.cancelled && <>
         {guest && <div className="cb-booked-by"><Users size={20}/><div><h2>{t("calendar.booking.by")}</h2>
-          {guest.name}<br/>{guest.email}
+          <PersonChip name={guest.name} email={guest.email}/><br/>{guest.email}
           {guest.meetingCode && <a href={`/#/meet/${encodeURIComponent(guest.meetingCode)}`} rel="noreferrer"><Video size={18}/>{t("calendar.booking.join")}</a>}
         </div></div>}
         <div>{t("calendar.booking.change")}<br/>

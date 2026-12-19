@@ -3,6 +3,7 @@ import { translateSettings, type ConfigDefinition } from "@open-workspace/core/c
 import type { ResourceLinkDeclaration } from "@open-workspace/core/resource-links";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
+import { PROJECT_IDENTITY_PORT } from "@open-workspace/server-core/projects";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { BUSY_TIME } from "@open-workspace/server-core/busy";
@@ -95,7 +96,7 @@ export const todos: ServerModule = {
   manifest: {
     knowledge: { bindings: [{ type: "Todo", resource: "todos.item", events: ["todos.item.created", "todos.item.assigned", "todos.item.completed", "todos.item.reopened"] }] },
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, LOCALIZATION, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, RESOURCE_LINKS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LEARNING_CAPTURE, lookup: "on-use" }],
+    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [{ ...PROJECT_IDENTITY_PORT, lookup: "on-use" }, PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, LOCALIZATION, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, RESOURCE_LINKS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LEARNING_CAPTURE, lookup: "on-use" }],
     resourceLinks: [todoResourceLinks],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: Object.values(todoEvents),
     resourceRoles: [
@@ -172,6 +173,7 @@ export const todos: ServerModule = {
     }) : undefined;
     services.provide(PERSONAL_TASK_RULES, rules?.worker ?? { enabled: async () => false, run: async () => {}, owner: async () => undefined });
     const service = todoService({
+      projects: () => services.find(PROJECT_IDENTITY_PORT)?.schedules,
       repository: services.get(TODO_REPOSITORY), events: services.get(EVENTS), time, agentWork, checkMinutes,
       async canReadMessage(context, conversation, message, thread) {
         if (!registry) return false;

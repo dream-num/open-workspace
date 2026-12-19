@@ -166,6 +166,8 @@ An organizer opens the event from Meet to reschedule or cancel it. An invitee op
 
 The guest list uses a 32 px avatar and a 16 px response badge with a 2 px surface border. Accepted and declined invitations use a check and a cross. A pending invitation keeps the avatar clear. Text accompanies each state, including tentative responses and delegated attendance. The meeting action is shown near the time and guests, following the Google Calendar event surface.
 
+The [workspace people standard](README.md#people) applies to the quick editor, the full editor and event details, including project stakeholders. In Chrome at 1440 × 1060 and 390 × 844, selected guests in the editors have a 28 px avatar and a separate removal control in a 40 px row. The list scrolls independently when it exceeds the smaller of 240 px and 32% of the viewport height. Person cards can extend beyond the editor and stay within the viewport. In the embedded project toolbar, the link to Calendar shares the vertical center of the view selector.
+
 ![Chat controls and invitation responses before and after, and meeting actions in Google Calendar and Open Calendar](screens/meeting-controls.png)
 
 ## External calendar connection

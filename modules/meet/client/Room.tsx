@@ -5,7 +5,6 @@ import { DriveLinkCards } from "@open-workspace/client-core/files/DriveLinkCards
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
-import { useProjectIdentity } from "@open-workspace/client-core/project-identity";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { PageSurface } from "@open-workspace/client-core/frames/PageSurface";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
@@ -140,11 +139,6 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
   const [sourcesTick, setSourcesTick] = useState(0);
   const [translationOpen, setTranslationOpen] = useState(false);
   const [relayOnly, setRelayOnly] = useState(false);
-  const [bookmarkOpen, setBookmarkOpen] = useState(false);
-  const [bookmarkNote, setBookmarkNote] = useState("");
-  const [bookmarkBusy, setBookmarkBusy] = useState(false);
-  const [bookmarkSaved, setBookmarkSaved] = useState(false);
-  const projectIdentity = useProjectIdentity({ type: ["meet", "meeting"].join("."), id: meeting?.id ?? id });
   const pending = useRef(false);
   const valid = useRef(true);
   useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
@@ -668,80 +662,6 @@ function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey, dismiss, tak
       <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
       <ListeningPill listening={currentListening} participants={snapshot.participants}/>
       <AgentPill agent={hosting.agent}/>
-      {projectIdentity.hasActiveCollectorIdentity && projectIdentity.focusedGoal && (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-          <button
-            type="button"
-            className="mc-pill"
-            data-testid="meet-mark-key-moment-btn"
-            onClick={() => { setBookmarkOpen((prev) => !prev); setBookmarkSaved(false); }}
-          >
-            {bookmarkSaved ? t("meet.decision.momentSaved") : t("meet.decision.markMoment")}
-          </button>
-          {bookmarkOpen && (
-            <form
-              data-testid="meet-mark-key-moment-form"
-              style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
-              onSubmit={(event) => {
-                event.preventDefault();
-                const goal = projectIdentity.focusedGoal;
-                const text = bookmarkNote.trim();
-                if (!goal || !text || bookmarkBusy) return;
-                setBookmarkBusy(true);
-                const startedAt = snapshot.call.startedAt ?? Date.now();
-                const elapsedSec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
-                void callCapability("projects.project.bind", {
-                  projectId: goal.id,
-                  resource: { type: ["meet", "meeting"].join("."), id: meeting?.id ?? id },
-                  bindingRole: "meeting",
-                  title: meeting?.title || snapshot.call.title || t("meet.decision.meetingFallback"),
-                }).catch(() => undefined).then(() =>
-                  goal.primaryDecisionId
-                    ? callCapability("projects.evidence.add", {
-                        decisionId: goal.primaryDecisionId,
-                        kind: "fact",
-                        assertion: "stated",
-                        summary: `[${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, "0")}] ${text}`,
-                        anchor: {
-                          resource: {
-                            workspace: account?.principal?.workspace?.id ?? "default",
-                            type: ["meet", "meeting"].join("."),
-                            id: meeting?.id ?? id,
-                          },
-                          anchor: {
-                            kind: "source",
-                            href: meeting?.code
-                              ? `#/meet/m/${encodeURIComponent(meeting.code)}`
-                              : `#/meet/call/${encodeURIComponent(snapshot.call.id)}`,
-                          },
-                        },
-                      })
-                    : undefined,
-                ).then(() => {
-                  setBookmarkNote("");
-                  setBookmarkOpen(false);
-                  setBookmarkSaved(true);
-                }, (err) => {
-                  setProblem(errorText(err));
-                }).finally(() => setBookmarkBusy(false));
-              }}
-            >
-              <input
-                type="text"
-                value={bookmarkNote}
-                placeholder={t("meet.decision.momentPlaceholder")}
-                aria-label={t("meet.decision.momentPlaceholder")}
-                data-testid="meet-mark-key-moment-input"
-                onChange={(e) => setBookmarkNote(e.target.value)}
-                style={{ padding: "4px 8px", borderRadius: "var(--ow-radius-8)", border: "1px solid var(--ow-color-outline-variant)" }}
-              />
-              <button type="submit" className="mc-pill" disabled={bookmarkBusy || !bookmarkNote.trim()} data-testid="meet-mark-key-moment-save">
-                {t("meet.decision.saveMoment")}
-              </button>
-            </form>
-          )}
-        </span>
-      )}
     </div>
     <PendingHostConfirmations agent={hosting.agent} refresh={refreshAll}/>
     <AgentHostActBanner activity={hosting.agent?.activity} me={account?.principal?.user.id}/>

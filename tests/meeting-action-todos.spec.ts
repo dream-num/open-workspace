@@ -71,9 +71,9 @@ test("LAT-01: Bob receives the weekly report once, opens the spoken commitment a
     const due = bob.getByRole("button", { name: /^Due: Prepare weekly report,/ });
     await expect(due).toBeVisible();
     await due.click();
-    await panel.getByLabel("Planned date").fill("2026-12-03");
-    await panel.getByLabel("Planned start").fill("14:00");
-    await panel.getByLabel("Planned end").fill("15:00");
+    await panel.getByLabel("Start date of task").fill("2026-12-03");
+    await panel.getByLabel("Task start time").fill("14:00");
+    await panel.getByLabel("Task end time").fill("15:00");
     await panel.getByRole("button", { name: "Save", exact: true }).click();
     await expect(due).toBeVisible();
     await expect(bob.getByRole("button", { name: /^Prepare weekly report, planned / })).toBeVisible();

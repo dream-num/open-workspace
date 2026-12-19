@@ -1,3 +1,4 @@
+import { scheduleChangeSchema, type ScheduleChange } from "@open-workspace/core/projects";
 import type { GuestPermissions } from "@open-workspace/calendar-contracts/event";
 import { mentionCreatedEvent, mentionRemovedEvent } from "@open-workspace/core/mention";
 import { eventLinesSchema as descriptionLinesSchema, type DescriptionLine } from "@open-workspace/calendar-contracts/booking";
@@ -46,6 +47,7 @@ export interface CalendarView {
 }
 
 export interface EventView {
+  scheduleChanges?: ScheduleChange[];
   id: string;
   calendar: string;
   uid: string;
@@ -95,6 +97,7 @@ export interface EventView {
 }
 
 export interface OccurrenceView {
+  meeting?: boolean;
   /** The event's id and the occurrence's `recurrenceId`: the same for everyone, whatever zone they look in. */
   id: string;
   event: string;
@@ -205,6 +208,7 @@ export const eventSchema: JsonSchema = {
     attendees: { type: "array", items: person }, attachments: { type: "array", items: resource }, agenda: calendarEventAgendaSchema,
     busy: { type: "boolean", description: "Whether it counts as busy in free and busy." }, visibility: { type: "string", enum: ["default", "public", "private"] },
     defaults: { type: "array", items: { type: "string" }, description: "Settings left to their defaults when it was made." },
+    scheduleChanges: { type: "array", items: scheduleChangeSchema },
     version, reminderMinutes, createdBy: { type: "string" }, createdAt: instantSchema, updatedAt: instantSchema, canEdit: { type: "boolean" },
     invited: { type: "boolean", description: "Seen because the caller is invited." }, hidden: { type: "boolean", description: "A private event the caller sees only as busy." },
     occurrences: {
@@ -229,7 +233,7 @@ const occurrenceSchema: JsonSchema = {
     busy: { type: "boolean" },
     visibility: { type: "string", enum: ["default", "public", "private"] }, recurring: { type: "boolean" }, color, canEdit: { type: "boolean" },
     changed: { type: "boolean", description: "Changed apart from its series." }, applied: { type: "string", description: "What the event's policy made of a start the clocks skipped or repeated." },
-    invited: { type: "boolean" }, hidden: { type: "boolean" },
+    meeting: { type: "boolean" }, invited: { type: "boolean" }, hidden: { type: "boolean" },
     response: { ...responseValue, description: "What the caller answered for this occurrence: its own answer, else the one for the whole event." },
   },
 };
@@ -336,10 +340,12 @@ export const eventOperations = {
   listEvents: {
     ...query, id: "calendar.event.list",
     acts: [{ act: "read", resource: "calendar.event" }],
-    description: "Lists the occurrences of events between two instants, worked out from each event's series for the viewer's time zone: each with its kind of time, its start and end instants, its title and its calendar's color. Without calendars, the caller's calendars and shared calendars they read, and the events they are invited to. A private event of a calendar the caller only reads is shown as busy, without details; a calendar shared for free and busy only is refused here: calendar.freebusy.query answers for it.",
+    description: "With ids alone, returns visible series summaries for linked events, without descriptions or hidden guests. Otherwise lists the occurrences of events between two instants, worked out from each event's series for the viewer's time zone: each with its kind of time, its start and end instants, its title and its calendar's color. Without calendars, the caller's calendars and shared calendars they read, and the events they are invited to. A private event of a calendar the caller only reads is shown as busy, without details; a calendar shared for free and busy only is refused here: calendar.freebusy.query answers for it.",
     input: {
-      type: "object", additionalProperties: false, required: ["from", "to"],
+      type: "object", additionalProperties: false,
+      oneOf: [{ required: ["from", "to"], not: { required: ["ids"] } }, { required: ["ids"], maxProperties: 1 }],
       properties: {
+        ids: { type: "array", minItems: 1, maxItems: 100, items: eventId, description: "Only these event summaries, omitting inaccessible events." },
         search: { type: "object", additionalProperties: false, description: "Search readable event details in a range of up to eleven years. Private busy placeholders are excluded.", properties: {
           words: { type: "string", maxLength: 500 }, without: { type: "string", maxLength: 500 },
           location: { type: "string", maxLength: 500 }, person: { type: "string", maxLength: 500 },
@@ -348,10 +354,20 @@ export const eventOperations = {
         ...range, to: { ...instantSchema, description: "Exclusive end. The maximum range is 400 days, or eleven years with search." }, timeZone: { ...timeZoneSchema, description: "Whose wall clock all-day and floating events are placed on. Left out: the caller's own." },
       },
     },
-    output: {
+    output: { oneOf: [{
       type: "object", additionalProperties: false, required: ["timeZone", "from", "to", "occurrences"],
       properties: { timeZone: timeZoneSchema, from: instantSchema, to: instantSchema, occurrences: { type: "array", items: occurrenceSchema } },
-    },
+    }, {
+      type: "object", additionalProperties: false, required: ["series"],
+      properties: { series: { type: "array", items: {
+        type: "object", additionalProperties: false, required: ["id", "calendar", "time", "title", "updatedAt", "attendees", "attachments", "resources"],
+        properties: {
+          id: eventId, calendar: calendarId, time: eventTimeSchema, title: { type: "string" }, updatedAt: instantSchema,
+          recurring: { type: "boolean" }, attendees: { type: "array", items: person }, attachments: { type: "array", items: resource },
+          resources: { type: "array", items: eventResourceSchema },
+        },
+      } } },
+    }] },
   },
   getEvent: {
     ...query, id: "calendar.event.get",

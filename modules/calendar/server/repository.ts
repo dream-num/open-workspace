@@ -1,3 +1,4 @@
+import type { ScheduleChange } from "@open-workspace/core/projects";
 import type { GuestPermissions } from "@open-workspace/calendar-contracts/event";
 import type { OccurrenceTimeChoice } from "@open-workspace/calendar-contracts/coexistence";
 import type { GoogleChange, GoogleDate } from "./providers/google-meetings.ts";
@@ -163,6 +164,7 @@ export interface CalendarRecord {
 }
 
 export interface EventRecord {
+  scheduleChanges?: ScheduleChange[];
   id: string;
   workspace: string;
   calendar: string;

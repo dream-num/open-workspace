@@ -87,6 +87,7 @@ export interface CalendarView {
   owner: { id: string; name?: string }; access: AccessLevel; organization: "none" | "freeBusy" | "read"; version: number; remindersAvailable?: true; defaultReminderMinutes?: number; defaultConferencing?: true;
 }
 export interface Occurrence {
+  meeting?: boolean;
   id: string; event: string; calendar: string; recurrenceId: string; time: EventTime; start: Instant; end: Instant; title: string; location?: string; conferenceUrl?: string;
   eventKind?: EventKind; resources?: EventResourceView[];
   busy: boolean; visibility: Visibility; recurring: boolean; color: string; canEdit: boolean; changed?: true; applied?: string; invited?: true; hidden?: true;
@@ -94,6 +95,7 @@ export interface Occurrence {
   response?: Response;
 }
 export interface EventView {
+  scheduleChanges?: import("@open-workspace/core/projects").ScheduleChange[];
   guestPermissions?: GuestPermissions;
   color?: string; descriptionLines?: DescriptionLine[];
   id: string; calendar: string; uid: string; time: EventTime; recurrence?: string; exdates?: string[]; title: string; description?: string; location?: string;

@@ -4,6 +4,8 @@ For a person's indexed search, PostgreSQL can load tasks and their lists togethe
 
 How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built unless the README's "Today" line says so.
 
+For explicit task references, todos.item.list accepts ids with an optional timeZone. The repository loads the requested rows and their direct children in the requested workspace. The service checks individual visibility, reuses list access within this request and checks a step through its parent. Steps count toward progress and appear in results only if requested separately. A dismissed item retains the visibility of an individual read. The ordinary calendar list still excludes dismissed items.
+
 ## Shape
 
 `server/` only. The page that shows to-dos is Open Calendar's (`modules/calendar/client`: `Tasks.tsx`, `TodoPanel.tsx`, `TodoMarks.tsx`), since Tasks has no tile of its own and is reached from Calendar's switch (CAL-001); it calls these capabilities as any program does. The shapes it reads are repeated in `modules/calendar/client/todos.ts` until this module has a `contracts/` package.

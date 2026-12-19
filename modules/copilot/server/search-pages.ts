@@ -43,7 +43,7 @@ export function searchMeasures() {
  * Only bind fields already selected by the agent. Neither the publisher nor
  * the subject ever comes from a search result. */
 export function pageLookup(intent: PageIntent, measures = searchMeasures()) {
-  const seen = new Set<string>();
+  const sentByTool = new Map<string, Set<string>>();
   const sent = new Set<string>();
   let attempts = 0;
   const site = "site:" + intent.publisher;
@@ -95,14 +95,17 @@ export function pageLookup(intent: PageIntent, measures = searchMeasures()) {
       const args = input as Record<string, unknown> | undefined;
       const queries = Array.isArray(args?.search_queries) ? args.search_queries : [args?.query ?? args?.q ?? args?.objective];
       const terms = queries.filter((term): term is string => typeof term === "string").map(normal);
-      const key = JSON.stringify([name, [...new Set(terms)].sort()]);
-      if (terms.length && seen.has(key)) {
+      const prior = sentByTool.get(name) ?? new Set<string>();
+      if (terms.length && terms.every(term => prior.has(term))) {
         measures.search_duplicates_blocked_total++;
         return false;
       }
       if (attempts) measures.search_refinements_total++;
-      for (const term of terms) sent.add(term);
-      seen.add(key);
+      for (const term of terms) {
+        sent.add(term);
+        prior.add(term);
+      }
+      sentByTool.set(name, prior);
       attempts++;
       return true;
     },
@@ -245,7 +248,19 @@ function articleCount(count: NonNullable<PageIntent["count"]>, excerpts: string[
       for (const match of text.matchAll(sentence)) {
         const value = match[1].toLowerCase();
         const index = digits.indexOf(value);
-        values.add(index < 0 ? value : String(index));
+        const amount = index < 0 ? value : String(index);
+        const tail = text.slice(match.index + match[0].length);
+        // Require a complete statement. Items may also be explicitly
+        // named in apposition. Reject comparisons, partial counts, lists
+        // of additional items and questions, even after the right noun.
+        if (!/^[.!](?:\s|$)/.test(tail)) {
+          const list = /^\s*[,:] ([^.!?]+?)(?:\s*, (?:that|which) [^\d,.!?]+)?[.!](?:\s|$)/.exec(tail);
+          if (!list) return;
+          const names = list[1].split(/,? and |, /);
+          if (names.length !== Number(amount) || new Set(names).size !== names.length
+            || !names.every(name => /^[A-Z][a-z-]+$/.test(name))) return;
+        }
+        values.add(amount);
       }
     }
   }

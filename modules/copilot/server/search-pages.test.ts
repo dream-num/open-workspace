@@ -31,6 +31,7 @@ test("article batches preserve filters and identical term sets cannot spend anot
   assert.deepEqual(batch, { ...original, search_queries: ["site:atlas.example/transit/guide transit stops", "site:atlas.example/transit/guide travel"] });
   assert.ok(lookup.take("index", batch));
   assert.ok(!lookup.take("index", { objective: "Retry", search_queries: ["site:atlas.example/transit/guide travel", "site:atlas.example/transit/guide transit stops"] }));
+  assert.ok(!lookup.take("index", { search_queries: ["site:atlas.example/transit/guide travel"] }));
   assert.deepEqual(original.search_queries, ["transit stops", "travel"]);
 });
 
@@ -43,7 +44,10 @@ test("a count binds the subject, unit and affirmative statement to one publisher
   const find = (...excerpts: string[]) => resolvePage(query, { outsideOrg: true, data: [{ ...doc, excerpts }] });
   assert.equal(find("Ferry has two small engines.").answer, "2");
   assert.equal(find("In service. Ferry has 12 engines.").answer, "12");
-  for (const phrase of ["Another ferry has two engines.", "Ferry has two motors and 7 boats.", "Ferry has 2,000 engines.",
+  assert.equal(find("Ferry has three engines, North, South and West.").answer, "3");
+  assert.equal(find("Ferry has two engines, North and South, which share a shaft.").answer, "2");
+  for (const phrase of ["Ferry has two engines per side.", "Ferry has two engines fewer than Lake.", "Ferry has two engines? No.",
+    "Ferry has two engines and two more engines.", "Ferry has two engines", "Another ferry has two engines.", "Ferry has two motors and 7 boats.", "Ferry has 2,000 engines.",
     "Ferry has two hundred engines.", "Ferry has 2.5 engines.", "Ferry has three boats. Other has two engines."]) {
     assert.equal(find(phrase).answer, undefined);
     assert.ok(find(phrase).retry);

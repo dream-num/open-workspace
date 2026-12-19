@@ -109,7 +109,7 @@ function sharedReport(input: Parameters<typeof docDraftMessages>[0]) {
   const labels: DocBlock[] = [];
   for (const source of input.sources) {
     if (source.kind !== "doc" || !/^[\p{L}\p{N} ._()-]{1,255}$/u.test(source.name)) return;
-    const header = /^(?:project id\s*(?:is|:)|(?:\u672c\u62a5\u544a\u7684)?\u9879\u76ee\u7f16\u53f7[\u4e3a\uff1a:])\s*([a-z0-9_-]{1,64})[.\u3002\n]/i.exec(source.text);
+    const header = /^(?:project id\s*(?:is|:)|(?:\u672c\u62a5\u544a\u7684)?\u9879\u76ee\u7f16\u53f7[\u4e3a\uff1a:])\s*([a-z0-9_-]{1,64})(?:\.(?=\s|$)|[\u3002\n])/i.exec(source.text);
     if (!header) return;
     const body = source.text.slice(header[0].length);
     if (!body.trim() || (shared !== undefined && body !== shared) || /project id|\u9879\u76ee\u7f16\u53f7/i.test(body)) return;

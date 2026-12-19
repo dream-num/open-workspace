@@ -50,6 +50,8 @@ test("identical report bodies share a summary with source-bound IDs unless a det
   const output = { blocks: [{ kind: "paragraph", text: "On time." }] };
   assert.doesNotMatch(JSON.stringify(plan.messages), /AX12|BZ13/);
   assert.deepEqual(plan.render({ summary: "On time." })?.blocks.map(b => b.text), ["On time.", "Report AX12 — AX12", "Report BZ13 — BZ13"]);
+  const dotted = sources.map(source => ({ ...source, text: source.text.replace(". On", ".01. On") }));
+  assert.match(JSON.stringify(docDraftPlan({ instructions, sources: dotted }).messages), /AX12\.01/);
   sources[1].text += " Except for delivery.";
   const distinct = docDraftPlan({ instructions, sources });
   assert.match(JSON.stringify(distinct.messages), /Except for delivery/);

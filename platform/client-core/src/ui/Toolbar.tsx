@@ -9,6 +9,7 @@ import { translate, translateText, useLocale, type Locale } from "../i18n";
 import { useEditorFocus } from "./focus";
 import { entryLabel, groupLabel, isAvailable, reasonText, shortcutText, type MenuAction, type MenuGroup, type UnavailableReason } from "./menu";
 import { PresetPreview } from "./MenuBar";
+import { menuIcon } from "./menuIcons";
 import { palette } from "./palette";
 import { composing } from "../text";
 
@@ -182,7 +183,11 @@ function flatten<C>(menus: MenuGroup<C>[], context: C, messages: string, locale:
       if (entry.children) {
         if (entry.run) found.push({ action: entry, label, path });
         walk(entry.children, `${path} › ${label}`);
-      } else found.push({ action: entry, label, path });
+      } else if (entry.panel && !entry.run) {
+        continue;
+      } else {
+        found.push({ action: entry, label, path });
+      }
     }
   };
   for (const group of menus) walk(group.entries, groupLabel(messages, group, locale));
@@ -212,8 +217,14 @@ function MenuSearch<C>({ menus, locale, messages, context, run, t, back }: Share
   }
   function choose(entry: Found<C> | undefined) {
     if (!entry || !isAvailable(entry.action, context)) return;
-    leave();
+    setQuery("");
     run(() => entry.action.run!(context));
+    const active = document.activeElement;
+    if (!active || active === document.body || active === input.current) {
+      const target = back();
+      if (target) target.focus();
+      else input.current?.blur();
+    }
   }
   return <div className={`ow-search ${focused ? "open" : ""}`}>
     <Search size={18} aria-hidden/>
@@ -233,11 +244,12 @@ function MenuSearch<C>({ menus, locale, messages, context, run, t, back }: Share
     {results.length > 0 && <div id="ow-search-results" role="listbox" className="ow-popup ow-list ow-search-results" onMouseDown={(event) => event.preventDefault()}>
       {results.map((entry, index) => {
         const available = isAvailable(entry.action, context);
+        const Icon = entry.action.icon ?? menuIcon(entry.action.id);
         return <div key={entry.action.id} role="option" aria-selected={index === active} aria-disabled={!available}
           className="ow-list-item" data-highlighted={index === active ? "" : undefined}
           title={available ? undefined : reasonText(entry.action, locale, context)}
           onMouseEnter={() => setActive(index)} onClick={() => choose(entry)}>
-          <span className="ow-list-mark">{entry.action.icon && <entry.action.icon size={18}/>}</span>
+          <span className="ow-list-mark">{Icon && <Icon size={18}/>}</span>
           <span>{entry.label}</span><span className="ow-search-path">{entry.path}</span>
         </div>;
       })}

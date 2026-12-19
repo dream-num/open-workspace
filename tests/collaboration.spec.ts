@@ -256,9 +256,22 @@ for (const kind of ["doc", "slide"] as const) {
       }
       await grant("editor");
       await expect(editing).toBeEnabled();
-      await menu(reviewer, "View", "Watermark", "Draft");
-      await expect.poll(async () => (await (await owner.request.get(api(`files/${id}`))).json()).watermark).toBe("Draft");
-      if (kind === "slide") await expect(reviewer.getByRole("button", { name: "+ Add slide", exact: true })).toBeVisible();
+      if (kind === "doc") {
+        // Docs disables watermark until Univer Docs supports document-level page watermarks.
+        await menu(reviewer, "View");
+        await expect(watermark).toBeDisabled();
+        await reviewer.keyboard.press("Escape");
+        // Version history stays open even when the document has thread comments in its changesets.
+        await menu(owner, "File", "Version history");
+        await expect(owner.getByRole("button", { name: "Restore this version", exact: true })).toBeVisible({ timeout: 15_000 });
+        await owner.waitForTimeout(4000);
+        await expect(owner.getByRole("button", { name: "Restore this version", exact: true })).toBeVisible();
+        await owner.getByRole("button", { name: "Back", exact: true }).click();
+      } else {
+        await menu(reviewer, "View", "Watermark", "Draft");
+        await expect.poll(async () => (await (await owner.request.get(api(`files/${id}`))).json()).watermark).toBe("Draft");
+        await expect(reviewer.getByRole("button", { name: "+ Add slide", exact: true })).toBeVisible();
+      }
       await grant("viewer");
       await expect(editing).toHaveCount(0);
       await expect(addComment).toHaveCount(0);

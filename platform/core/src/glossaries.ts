@@ -9,6 +9,14 @@ export interface Glossary {
   terms: GlossaryTerm[];
   version: number;
 }
+/** Summary of an organization glossary offered to members choosing a glossary for translation. */
+export interface GlossarySummary {
+  id: string;
+  from: string;
+  to: string;
+  termCount: number;
+  version: number;
+}
 export interface GlossaryUpdate extends Omit<Glossary, "version"> { expectedVersion: number }
 
 const id = { type: "string", minLength: 1, maxLength: 128 };

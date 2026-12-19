@@ -123,6 +123,18 @@ export const exchange: ServerModule = {
       decision: false,
       p0Criteria: "Never P0. A reply is informational.",
       description: "A new reply to one of the recipient's comments in an Office file.",
+    }, {
+      id: "exchange.comment.created",
+      defaultLevel: "P2",
+      decision: false,
+      p0Criteria: "Never P0. A followed file comment is informational.",
+      description: "A new comment in an Office file the recipient subscribed to.",
+    }, {
+      id: "exchange.document.edited",
+      defaultLevel: "P3",
+      decision: false,
+      p0Criteria: "Never P0. A followed file edit notice is informational.",
+      description: "A content edit in an Office file the recipient subscribed to.",
     }],
     id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [{ ...NOTIFICATIONS, lookup: "on-use" }, DOCUMENTS, EMOJI_CATALOG, BLOB_STORAGE, PARTS_IN_USE, MEMBERSHIPS, SERVICE_ACCOUNTS, { ...AGENT_ACCOUNTS, lookup: "on-use" }, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, AUTHORIZATION, AUDIT_LOG],
     events: Object.values(assignmentEvents),
@@ -347,6 +359,29 @@ export const exchange: ServerModule = {
         const defaults = await readBrandingDefaults(configuration, workspace);
         return brandedBlankSnapshot(kind, id, name, defaults.effective);
       },
+      onContentEdited: async (context, file) => {
+        const notifications = services.find(NOTIFICATIONS);
+        if (!notifications?.resourceSubscribers) return;
+        const subscribers = (await notifications.resourceSubscribers(context.workspace, { type: "drive.file", id: file }, "edits"))
+          .filter((user) => user !== context.actor.id);
+        if (!subscribers.length) return;
+        const authorization = services.find(AUTHORIZATION);
+        const recipients: string[] = [];
+        for (const user of subscribers) {
+          if (await mayReadMention(authorization, context.workspace, user, file)) recipients.push(user);
+        }
+        if (!recipients.length) return;
+        // Coalesce rapid edits by the same editor on the same file into one notification per 5-minute window.
+        const bucket = Math.floor(Date.now() / (5 * 60_000));
+        await notifications.notify(context, {
+          recipients, app: "office", category: "edit", actor: context.actor.id,
+          attention: { kind: "exchange.document.edited" },
+          key: `doc-edit:${file}:${context.actor.id}:${bucket}`,
+          resource: { type: "drive.file", id: file },
+          link: `/#/file/${encodeURIComponent(file)}`,
+          title: { id: "notifications.documentEdited", params: { actor: { person: context.actor.id } } },
+        });
+      },
       ...(parts ? {
         // Each picture as the person who made the document would add it; one refused (too large, over the quota) stays inline.
         inlinePictures: (caller, id, snapshot) => inlinePicturesToParts(snapshot, async (bytes, mediaType) =>
@@ -474,6 +509,26 @@ export const exchange: ServerModule = {
             key: `comment-reply:${file}:${comment}`, resource: { type: "drive.file", id: file },
             link: `/#/file/${encodeURIComponent(file)}?${new URLSearchParams({ commentId: comment })}`,
             title: { id: "notifications.commentReply", params: { actor: { person: context.actor.id } } },
+          });
+        },
+        async created(context, file, comment, exclude) {
+          const notifications = services.find(NOTIFICATIONS);
+          if (!notifications?.resourceSubscribers) return;
+          const subscribers = (await notifications.resourceSubscribers(context.workspace, { type: "drive.file", id: file }, "comments"))
+            .filter((user) => user !== context.actor.id && !exclude.has(user));
+          if (!subscribers.length) return;
+          const authorization = services.find(AUTHORIZATION);
+          const recipients: string[] = [];
+          for (const user of subscribers) {
+            if (await mayReadMention(authorization, context.workspace, user, file)) recipients.push(user);
+          }
+          if (!recipients.length) return;
+          await notifications.notify(context, {
+            recipients, app: "office", category: "comment", actor: context.actor.id,
+            attention: { kind: "exchange.comment.created" },
+            key: `comment-created:${file}:${comment}`, resource: { type: "drive.file", id: file },
+            link: `/#/file/${encodeURIComponent(file)}?${new URLSearchParams({ commentId: comment })}`,
+            title: { id: "notifications.commentAdded", params: { actor: { person: context.actor.id } } },
           });
         },
         async isFile(workspace, unitID) {

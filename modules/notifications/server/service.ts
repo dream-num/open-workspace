@@ -5,8 +5,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import {
-  NOTIFICATION_INBOX, PUSH_PAYLOAD_VERSION, notificationAlert, type NotificationBucket, type DeviceRegistration, type DeviceView, type NotificationPage, type NotificationPreference,
-  type NotificationPreferences, type NotificationRequest, type NotificationView, type PushPayload, type PushService, type PushTestDelivery,
+  DEFAULT_RESOURCE_SUBSCRIPTION, NOTIFICATION_INBOX, PUSH_PAYLOAD_VERSION, notificationAlert, type CommentNotificationLevel, type EditNotificationLevel, type NotificationBucket, type DeviceRegistration, type DeviceView, type NotificationPage, type NotificationPreference,
+  type NotificationPreferences, type NotificationRequest, type NotificationView, type PushPayload, type PushService, type PushTestDelivery, type ResourceNotificationSubscription,
 } from "@open-workspace/core/notification";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
@@ -121,6 +121,11 @@ export interface NotificationsService extends Notifications {
   remove(context: ExecutionContext, ids: string[]): Promise<{ removed: string[]; unread: number }>;
   preferences(context: ExecutionContext): Promise<NotificationPreferences>;
   prefer(context: ExecutionContext, change: { app: string; inApp?: boolean; push?: boolean }): Promise<NotificationPreferences>;
+  getResourceSubscription(context: ExecutionContext, resource: { type: string; id: string }): Promise<ResourceNotificationSubscription>;
+  setResourceSubscription(context: ExecutionContext, input: { resource: { type: string; id: string }; comments?: CommentNotificationLevel; edits?: EditNotificationLevel }): Promise<ResourceNotificationSubscription>;
+  listResourceSubscriptions(context: ExecutionContext, resourceType?: string): Promise<ResourceNotificationSubscription[]>;
+  resourceSubscribers(workspace: string, resource: { type: string; id: string }, kind: "comments" | "edits"): Promise<string[]>;
+  resourceSubscription(workspace: string, user: string, resource: { type: string; id: string }): Promise<{ comments: CommentNotificationLevel; edits: EditNotificationLevel }>;
   devices(context: ExecutionContext): Promise<DeviceView[]>;
   register(context: ExecutionContext, registration: DeviceRegistration): Promise<DeviceView>;
   revoke(context: ExecutionContext, device: string): Promise<DeviceView>;
@@ -596,6 +601,12 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           const preference = await preferenceOf(store, context.workspace, user, request.app);
           // Turned off for the list, an app tells its person nothing at all.
           if (!preference.inApp) continue;
+          if (request.resource) {
+            const sub = await store.resourceSubscription(context.workspace, user, request.resource);
+            const isCommentAlert = request.category === "comment" || request.category === "reply" || (request.app === "office" && request.category === "mention");
+            if (sub?.comments === "none" && isCommentAlert) continue;
+            if (request.category === "edit" && (sub?.edits ?? DEFAULT_RESOURCE_SUBSCRIPTION.edits) === "none") continue;
+          }
           const stored: StoredNotification = {
             id: delivery.id ?? randomUUID(), workspace: context.workspace, user, key: request.key, app: request.app, category: request.category, title: request.title,
             ...(request.body ? { body: request.body } : {}), ...(request.link ? { link: request.link } : {}), ...(request.resource ? { resource: request.resource } : {}),
@@ -717,6 +728,60 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
         await tell(context, "notifications.preference.changed", user, { app: change.app });
       });
       return this.preferences(context);
+    },
+
+    async getResourceSubscription(context, resource) {
+      const user = person(context);
+      const authorization = options.authorization?.();
+      if (authorization && resource.type === "drive.file") {
+        await authorization.check(context, { workspace: context.workspace, ...resource }, "read");
+      }
+      const stored = await repository.resourceSubscription(context.workspace, user, resource);
+      return stored
+        ? { resource: { type: stored.resourceType, id: stored.resourceId }, comments: stored.comments, edits: stored.edits, updatedAt: stored.updatedAt }
+        : { resource: { ...resource }, ...DEFAULT_RESOURCE_SUBSCRIPTION };
+    },
+    async setResourceSubscription(context, input) {
+      const user = person(context);
+      const authorization = options.authorization?.();
+      if (authorization && input.resource.type === "drive.file") {
+        await authorization.check(context, { workspace: context.workspace, ...input.resource }, "read");
+      }
+      const at = now();
+      return repository.atomically(async (store) => {
+        const existing = await store.resourceSubscription(context.workspace, user, input.resource);
+        const comments = input.comments ?? existing?.comments ?? DEFAULT_RESOURCE_SUBSCRIPTION.comments;
+        const edits = input.edits ?? existing?.edits ?? DEFAULT_RESOURCE_SUBSCRIPTION.edits;
+        if (comments === DEFAULT_RESOURCE_SUBSCRIPTION.comments && edits === DEFAULT_RESOURCE_SUBSCRIPTION.edits) {
+          await store.deleteResourceSubscription(context.workspace, user, input.resource);
+        } else {
+          await store.putResourceSubscription({
+            workspace: context.workspace, user, resourceType: input.resource.type, resourceId: input.resource.id,
+            comments, edits, updatedAt: at,
+          });
+        }
+        await tell(context, "notifications.subscription.changed", user, {
+          resourceType: input.resource.type, resourceId: input.resource.id, comments, edits,
+        });
+        return { resource: { ...input.resource }, comments, edits, updatedAt: at };
+      });
+    },
+    async listResourceSubscriptions(context, resourceType) {
+      const user = person(context);
+      const rows = await repository.listUserResourceSubscriptions(context.workspace, user, resourceType);
+      return rows.map((row) => ({
+        resource: { type: row.resourceType, id: row.resourceId },
+        comments: row.comments,
+        edits: row.edits,
+        updatedAt: row.updatedAt,
+      }));
+    },
+    async resourceSubscribers(workspace, resource, kind) {
+      return repository.listResourceSubscribers(workspace, resource, kind);
+    },
+    async resourceSubscription(workspace, user, resource) {
+      const stored = await repository.resourceSubscription(workspace, user, resource);
+      return stored ? { comments: stored.comments, edits: stored.edits } : { ...DEFAULT_RESOURCE_SUBSCRIPTION };
     },
 
     async devices(context) { return (await repository.devices(context.workspace, person(context))).map(deviceView); },

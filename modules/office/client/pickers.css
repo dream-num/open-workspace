@@ -1,0 +1,385 @@
+/* Interactive submenu pickers (Table grid, Univer shape gallery) and Docs Tools dialogs/overlays. */
+
+.office-table-picker {
+  padding-block: 10px;
+  padding-inline: 12px;
+  user-select: none;
+}
+.office-table-grid {
+  display: grid;
+  gap: 2px;
+}
+.office-table-cell {
+  box-sizing: border-box;
+  inline-size: 16px;
+  block-size: 16px;
+  padding: 0;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-0);
+  background: var(--ow-color-surface);
+  cursor: pointer;
+}
+.office-table-cell[data-selected="true"] {
+  border-color: var(--ow-color-primary);
+  background: var(--ow-color-primary-container);
+}
+.office-table-cell:focus-visible {
+  outline: 2px solid var(--ow-color-primary);
+  outline-offset: -1px;
+}
+.office-table-size {
+  margin-block-start: 8px;
+  text-align: center;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+}
+
+.office-shape-gallery {
+  box-sizing: border-box;
+  inline-size: 352px;
+  max-inline-size: calc(100vw - 24px);
+  max-block-size: min(440px, var(--available-height, 440px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+}
+.office-shape-gallery > div {
+  inline-size: 100%;
+}
+
+/* Google Docs-style Word Count modal */
+.app-dialog.office-word-count {
+  box-sizing: border-box;
+  inline-size: min(360px, calc(100vw - 32px));
+}
+.office-wc-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--ow-color-divider);
+}
+.office-wc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 12px;
+  padding-inline: 8px;
+  border-block-end: 1px solid var(--ow-color-divider);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+}
+.office-wc-row:hover {
+  background: var(--ow-color-surface-container-low);
+}
+.office-wc-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-on-surface);
+}
+.office-wc-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block-start: 16px;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+  cursor: pointer;
+}
+.office-wc-toggle input {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+  accent-color: var(--ow-color-primary);
+}
+.office-word-count .dialog-actions {
+  margin-block-start: 20px;
+}
+
+/* Floating live word count pill at bottom-start of the Docs canvas */
+.office-wc-pill-wrap {
+  position: fixed;
+  inset-block-end: 16px;
+  inset-inline-start: 16px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.office-wc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  block-size: var(--ow-control-height-32);
+  padding-block: 0;
+  padding-inline: 12px 8px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  box-shadow: var(--ow-elevation-menu);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.office-wc-pill:hover {
+  background: var(--ow-color-surface-container-low);
+}
+.office-wc-popover {
+  min-inline-size: 230px;
+  padding-block: 6px;
+  padding-inline: 0;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  box-shadow: var(--ow-elevation-menu);
+}
+.office-wc-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 6px;
+  padding-inline: 14px;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+}
+.office-wc-popover-hide {
+  display: block;
+  inline-size: 100%;
+  margin-block-start: 4px;
+  padding-block: 8px;
+  padding-inline: 14px;
+  border: 0;
+  border-block-start: 1px solid var(--ow-color-divider);
+  background: transparent;
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  text-align: start;
+  cursor: pointer;
+}
+.office-wc-popover-hide:hover {
+  background: var(--ow-color-state-hover-variant);
+  color: var(--ow-color-on-surface);
+}
+
+/* Non-modal right-side Spelling and grammar review panel (ProofreadPanel.tsx) */
+.office-proofread-panel {
+  position: fixed;
+  inset-block-start: 118px;
+  inset-inline-end: 16px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  inline-size: min(352px, calc(100vw - 32px));
+  max-block-size: calc(100vh - 140px);
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-16);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  box-shadow: var(--ow-elevation-menu);
+  overflow: hidden;
+}
+.office-proofread-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 12px;
+  padding-inline: 16px 10px;
+  border-block-end: 1px solid var(--ow-color-divider);
+}
+.office-proofread-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.office-proofread-head h2 {
+  margin: 0;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-15)/var(--ow-font-line-20) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+}
+.office-proofread-counter {
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  font-variant-numeric: tabular-nums;
+  color: var(--ow-color-on-surface-variant);
+}
+.office-proofread-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.office-proofread-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ow-radius-circle);
+  background: transparent;
+  color: var(--ow-color-on-surface-variant);
+  cursor: pointer;
+}
+.office-proofread-icon-btn:hover {
+  background: var(--ow-color-state-hover-variant);
+  color: var(--ow-color-on-surface);
+}
+.office-proofread-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+.office-proofread-focus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.office-proofread-focus input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.office-proofread-recheck-row {
+  margin-block-start: 10px;
+}
+.office-tools-note {
+  margin: 0;
+  padding-block: 10px;
+  padding-inline: 14px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+}
+.office-proofread-active {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-inline-start-width: 3px;
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container-low);
+}
+.office-proofread-active.is-spelling {
+  border-inline-start-color: var(--ow-color-error);
+}
+.office-proofread-active.is-grammar {
+  border-inline-start-color: var(--ow-color-primary);
+}
+.office-proofread-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.office-tools-badge {
+  display: inline-flex;
+  align-items: center;
+  padding-block: 2px;
+  padding-inline: 8px;
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+}
+.office-tools-badge.is-spelling {
+  background: var(--ow-color-error-container);
+  color: var(--ow-color-on-error-container);
+}
+.office-tools-diff {
+  margin: 0;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+  overflow-wrap: anywhere;
+}
+.office-tools-diff del {
+  color: var(--ow-color-error);
+  text-decoration: line-through;
+}
+.office-tools-diff ins {
+  color: var(--ow-color-primary);
+  text-decoration: none;
+  font-weight: var(--ow-font-weight-medium);
+}
+.office-tools-explain {
+  margin: 0;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface-variant);
+}
+.office-proofread-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 4px;
+}
+.office-proofread-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-block-size: 200px;
+  overflow-y: auto;
+}
+.office-proofread-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--ow-radius-8);
+  background: transparent;
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  text-align: start;
+  cursor: pointer;
+}
+.office-proofread-item:hover {
+  background: var(--ow-color-state-hover-variant);
+}
+.office-proofread-item.is-active {
+  border-color: var(--ow-color-primary);
+  background: var(--ow-color-surface-container-low);
+}
+.office-proofread-dot {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--ow-radius-circle);
+}
+.office-proofread-dot.is-spelling {
+  background: var(--ow-color-error);
+}
+.office-proofread-dot.is-grammar {
+  background: var(--ow-color-primary);
+}
+.office-proofread-item-text {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.office-proofread-item-text del {
+  color: var(--ow-color-on-surface-variant);
+}
+.office-proofread-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px;
+  border-block-start: 1px solid var(--ow-color-divider);
+}
+.office-tools-link {
+  color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  text-decoration: none;
+}
+.office-tools-link:hover {
+  text-decoration: underline;
+}

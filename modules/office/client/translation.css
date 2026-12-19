@@ -2,6 +2,8 @@
 .app-dialog.office-translation { box-sizing: border-box; inline-size: min(460px, calc(100vw - 32px)); }
 .office-translation form { display: grid; gap: 16px; }
 .office-translation label { display: grid; gap: 6px; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.office-translation-glossary { display: grid; gap: 8px; }
+.office-translation-hint { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
 .office-translation-status {
   margin: 0; padding-block: 10px; padding-inline: 14px;
   border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);

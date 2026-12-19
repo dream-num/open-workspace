@@ -231,6 +231,8 @@ export default {
   "drive.askAccess.already": "你已拥有该权限。请重新加载页面以打开文件。",
   "drive.askAccess.failed": "无法提出申请。请重试。",
   "drive.sharingNeedsTheServer": "共享需要工作区服务器：保存在此浏览器中的文件只属于你自己。",
+  "drive.notificationSettings": "通知设置",
+  "drive.notificationSettingsSaved": "已保存通知设置",
   "drive.someoneElse": "其他人",
   "drive.sort": "排序",
   "drive.starred": "已加星标",

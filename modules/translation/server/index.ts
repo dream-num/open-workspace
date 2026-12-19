@@ -219,6 +219,15 @@ export const translation: ServerModule = {
       definition: translationCapabilities.automatic,
       run: (input, context) => automatic.set(context, input.value, input.expectedVersion),
     };
+    const listGlossaries: Capability<{ to?: string; query?: string; limit?: number }> = {
+      definition: translationCapabilities.glossaries,
+      async run(input, context) {
+        const to = input.to === undefined ? undefined : canonicalize(input.to);
+        if (input.to !== undefined && !to) throw new WorkspaceError("invalid_input", "Supply a well-formed target language tag.");
+        const items = glossaries?.list ? await glossaries.list(context.workspace, { ...(to ? { to } : {}), ...(input.query ? { query: input.query } : {}), ...(input.limit ? { limit: input.limit } : {}) }) : [];
+        return { glossaries: items };
+      },
+    };
     if (repository) events.subscribe({
       name: "translation.kept", types: outdating,
       async handle(event) {
@@ -227,6 +236,6 @@ export const translation: ServerModule = {
         await repository.remove(event.workspace, data.conversation, event.type === "chat.conversation.deleted" ? undefined : data.message);
       },
     });
-    return { capabilities: [document as Capability, message as Capability, status as Capability, setAutomatic as Capability] };
+    return { capabilities: [document as Capability, message as Capability, status as Capability, setAutomatic as Capability, listGlossaries as Capability] };
   },
 };

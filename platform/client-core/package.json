@@ -21,6 +21,7 @@
     "./files/DriveLinkCards": "./src/files/DriveLinkCards.tsx",
     "./files/FilePicker": "./src/files/FilePicker.tsx",
     "./files/FileAccessDialog": "./src/files/FileAccessDialog.tsx",
+    "./files/FileNotificationDialog": "./src/files/FileNotificationDialog.tsx",
     "./Miniature": "./src/Miniature.tsx",
     "./account": "./src/account.ts",
     "./admin": "./src/admin.ts",

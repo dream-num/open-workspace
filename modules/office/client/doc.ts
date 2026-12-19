@@ -1,21 +1,22 @@
+import { Fragment, createElement } from "react";
 import {
   BaselineOffset, BooleanNumber, BuildTextUtils, DataStreamTreeTokenType, DEFAULT_DOCUMENT_PARAGRAPH_LINE_SPACING,
   DEFAULT_DOCUMENT_PARAGRAPH_SPACE_ABOVE, DEFAULT_DOCUMENT_PARAGRAPH_SPACE_BELOW, DocumentFlavor, DrawingTypeEnum,
   getDocsEmptySnapshot, HorizontalAlign, IPermissionService, IUniverInstanceService, mergeLocales, NamedStyleType,
   resolveDocumentParagraphBullet, SpacingRule,
-  type DocumentDataModel, type IDocumentData,
+  type DocumentDataModel, type IDocumentData, type Injector,
 } from "@univerjs/core";
-import { DocSelectionManagerService, DocStateChangeManagerService, setDocumentPermissionValue } from "@univerjs/docs";
+import { DocSelectionManagerService, DocSkeletonManagerService, DocStateChangeManagerService, setDocumentPermissionValue } from "@univerjs/docs";
 import { UnitAction } from "@univerjs/protocol";
 import {
   ChangeListNestingLevelCommand, getStyleInTextRange, SetDocZoomRatioCommand, SetInlineFormatFontSizeCommand,
 } from "@univerjs/docs-ui";
-import { DocumentEditArea } from "@univerjs/engine-render";
+import { DocumentEditArea, IRenderManagerService } from "@univerjs/engine-render";
 import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { dressComments } from "./comment-look";
 import { localTemplate } from "./templates";
-import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { commandBridge, packLanguage, univerLocale } from "./commands";
 import { watchPermissionAlerts } from "./permission-alerts";
 import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
@@ -31,6 +32,10 @@ import { IDrawingManagerService } from "@univerjs/drawing";
 import { focusMentionShape, shapeTexts } from "./mention-shapes";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { rebindSnapshotUnitId } from "./snapshot-unit";
+import { countText, type TextCounts } from "./word-count";
+import { DocWordCountOverlay, type WordCountControls } from "./WordCountDialog";
+import { createDocProofreadRenderer } from "./doc-proofread-overlay";
+import { DocProofreadPanel, type ProofreadControls } from "./ProofreadPanel";
 
 export { menus, toolbar } from "./doc.menus";
 /** Documents have the switch between editing, suggesting and viewing at the end of the toolbar. */
@@ -40,8 +45,17 @@ type Document = ReturnType<ReturnType<typeof createUniver>["univerAPI"]["createD
 
 export interface DocSession extends EditorSession {
   document: Document;
+  injector: Injector;
   /** Whether the document flows without page boundaries. Page features such as footnotes and breaks need pages. */
   pageless: () => boolean;
+  /** Whether the active cursor or selection is inside a table. */
+  inTable: () => boolean;
+  /** Opens the header or footer edit area (defaulting to footer when in the body) and inserts a live PAGE number field. */
+  insertPageNumber: (editArea?: DocumentEditArea.HEADER | DocumentEditArea.FOOTER) => Promise<boolean>;
+  /** Word count modal and live typing pill controls. */
+  wordCount: WordCountControls;
+  /** Non-modal right-side Spelling and grammar review panel with live canvas wavy underlines. */
+  proofread: ProofreadControls;
   /** Reads the selected span or enclosing non-empty paragraph for "Use as evidence" (BP91). */
   activeParagraph: () => (ExtractedDocParagraph & { segmentId?: string }) | undefined;
   /** Increases (+1) or decreases (-1) list nesting level for list items, or paragraph left indent for plain paragraphs. */
@@ -50,8 +64,6 @@ export interface DocSession extends EditorSession {
   setLineSpacing: (multiplier: number) => Promise<boolean>;
   /** Toggles space before or after the selected paragraph(s) between 10pt and 0pt, matching Google Docs. */
   toggleParagraphSpace: (edge: "above" | "below") => Promise<boolean>;
-  /** Inserts a dynamic page number field into the active header/footer, opening the footer first when in the body. */
-  insertPageNumber: () => Promise<boolean>;
   /** Steps the selected text's font size up or down by `delta` points, clamped to [1, 400]. */
   stepFontSize: (delta: number) => Promise<boolean>;
 }
@@ -120,6 +132,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     const injector = univer.__getInjector();
     registerDocListCommands(injector);
     const selections = injector.get(DocSelectionManagerService);
+    const renderManager = injector.get(IRenderManagerService);
     const permissionService = injector.get(IPermissionService);
     const bridge = commandBridge(univer);
     if (options.readOnly) setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);
@@ -177,8 +190,87 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
       };
     };
 
+    let liveWordCount = false;
+    const liveWordCountListeners = new Set<() => void>();
+    let proofreadOpen = false;
+    const proofreadListeners = new Set<() => void>();
+    const proofreadRenderer = createDocProofreadRenderer(file.id, injector);
+    const proofread: ProofreadControls = {
+      isOpen: () => proofreadOpen,
+      open() {
+        if (proofreadOpen) return;
+        proofreadOpen = true;
+        for (const listener of proofreadListeners) listener();
+      },
+      close() {
+        if (!proofreadOpen) return;
+        proofreadOpen = false;
+        proofreadRenderer.clear();
+        for (const listener of proofreadListeners) listener();
+      },
+      subscribe(listener: () => void) {
+        proofreadListeners.add(listener);
+        return () => { proofreadListeners.delete(listener); };
+      },
+      renderer: proofreadRenderer,
+    };
+    const wordCount: WordCountControls = {
+      readStats() {
+        const body = document.getBody();
+        const total = countText(body.dataStream ?? "");
+        let pages: number | undefined;
+        if (!pageless()) {
+          const skeleton = renderManager.getRenderUnitById(file.id)?.with(DocSkeletonManagerService).getSkeleton();
+          pages = Math.max(1, skeleton?.getSkeletonData()?.pages?.length ?? 1);
+        }
+        const range = selections.getActiveTextRange();
+        let selected: TextCounts | undefined;
+        if (range && range.endOffset > range.startOffset) {
+          const segmentBody = model?.getSelfOrHeaderFooterModel(range.segmentId)?.getBody();
+          const slice = segmentBody?.dataStream?.slice(range.startOffset, range.endOffset) ?? "";
+          if (slice) selected = countText(slice);
+        }
+        return { ...total, ...(pages !== undefined ? { pages } : {}), ...(selected ? { selected } : {}) };
+      },
+      getLive: () => liveWordCount,
+      setLive(show: boolean) {
+        if (liveWordCount === show) return;
+        liveWordCount = show;
+        for (const listener of liveWordCountListeners) listener();
+      },
+      subscribe(listener: () => void) {
+        liveWordCountListeners.add(listener);
+        return () => { liveWordCountListeners.delete(listener); };
+      },
+    };
+    const inTable = () => {
+      const rectRanges = selections.getRectRanges();
+      if (rectRanges && rectRanges.length > 0) return true;
+      const range = selections.getActiveTextRange();
+      if (!range) return false;
+      const body = model?.getSelfOrHeaderFooterModel(range.segmentId)?.getBody();
+      if (!body?.tables?.length) return false;
+      return body.tables.some((table) => range.startOffset >= table.startIndex && range.endOffset <= table.endIndex);
+    };
+    const insertPageNumber = async (editArea?: DocumentEditArea.HEADER | DocumentEditArea.FOOTER) => {
+      if (!model || pageless()) return false;
+      if (editArea !== undefined) {
+        const opened = await bridge.execute("doc.command.open-header-footer-panel", { editArea });
+        if (!opened) return false;
+      } else {
+        const snapshot = model.getSnapshot();
+        const activeSegment = selections.getActiveTextRange()?.segmentId;
+        const inHeaderOrFooter = Boolean(activeSegment && (snapshot.headers?.[activeSegment] || snapshot.footers?.[activeSegment]));
+        if (!inHeaderOrFooter) {
+          const opened = await bridge.execute("doc.command.open-header-footer-panel", { editArea: DocumentEditArea.FOOTER });
+          if (!opened) return false;
+        }
+      }
+      return bridge.execute("doc.command.insert-header-footer-field", { unitId: file.id, fieldType: "PAGE" });
+    };
+
     return {
-      api: univerAPI, document, commands: bridge,
+      api: univerAPI, document, injector, commands: bridge,
       readOnly: (locked) => setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       // A standalone snapshot's catalog timestamp can move while the editor still holds the old text.
@@ -273,23 +365,12 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         const next = (format.spaceBelow ?? 0) > 0 ? 0 : 10;
         return bridge.execute("doc-paragraph-setting.command", { paragraph: { spaceBelow: { v: next } } });
       },
-      async insertPageNumber() {
-        if (!model || pageless()) return false;
-        const snapshot = model.getSnapshot();
-        const activeSegment = selections.getActiveTextRange()?.segmentId;
-        const inHeaderOrFooter = Boolean(activeSegment && (snapshot.headers?.[activeSegment] || snapshot.footers?.[activeSegment]));
-        if (!inHeaderOrFooter) {
-          const opened = await bridge.execute("doc.command.open-header-footer-panel", { editArea: DocumentEditArea.FOOTER });
-          if (!opened) return false;
-        }
-        return bridge.execute("doc.command.insert-header-footer-field", { unitId: file.id, fieldType: "PAGE" });
-      },
       stepFontSize(delta) {
         const current = readSelectionFormat().size ?? 11;
         const next = Math.max(1, Math.min(400, Math.round(current + delta)));
         return bridge.execute(SetInlineFormatFontSizeCommand.id, { value: next });
       },
-      save: () => document.save(), dispose: () => { stopTheme(); univer.dispose(); },
+      save: () => document.save(), dispose: () => { proofreadRenderer.dispose(); stopTheme(); univer.dispose(); },
       // @ in the body, a header, a footer or a shape, on a document shared through the workspace server (MN2).
       ...(together && !options.view && !options.presentation ? { mentionHost: { kind: "doc" as const, isCommentEditor, injector, shapes: () => shapeTexts(univerAPI, document.getShapes()) } } : {}),
       // Typing reaches the document's changes a moment after it is shown; what was typed last goes before a save.
@@ -306,8 +387,17 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
       preview: () => document.getBody().dataStream.slice(0, 500).replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").split("\n")
         .map((line) => line.trim()).filter(Boolean).slice(0, 6).join("\n"),
       zoom: (ratio) => univerAPI.executeCommand(SetDocZoomRatioCommand.id, { documentId: file.id, zoomRatio: ratio }),
-      watermark: watermarkControl(univerAPI),
       pageless,
+      inTable,
+      insertPageNumber,
+      wordCount,
+      proofread,
+      overlay: ({ file: currentFile, flush, openDialog }) => createElement(
+        Fragment,
+        null,
+        createElement(DocWordCountOverlay, { controls: wordCount, openDialog }),
+        createElement(DocProofreadPanel, { file: currentFile, flush, controls: proofread }),
+      ),
       activeParagraph: () => {
         const range = selections.getActiveTextRange();
         const snapshot = document.save();

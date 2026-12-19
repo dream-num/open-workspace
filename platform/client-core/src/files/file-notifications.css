@@ -1,0 +1,84 @@
+/* Google Docs-aligned per-file Notification settings dialog (FileNotificationDialog.tsx). */
+
+.app-dialog.ow-file-notif {
+  box-sizing: border-box;
+  inline-size: min(440px, calc(100vw - 32px));
+}
+
+.ow-file-notif-form {
+  display: grid;
+  gap: 16px;
+}
+
+.ow-file-notif-group {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ow-file-notif-group + .ow-file-notif-group {
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--ow-color-divider);
+}
+
+.ow-file-notif-group h3 {
+  margin: 0;
+  padding: 0;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ow-color-on-surface-variant);
+}
+
+.ow-file-notif-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.ow-file-notif-option input[type="radio"] {
+  margin-block-start: 2px;
+}
+
+.ow-file-notif-option-text {
+  display: grid;
+  gap: 2px;
+}
+
+.ow-file-notif-option-text strong {
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface);
+}
+
+.ow-file-notif-option-text small {
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  color: var(--ow-color-on-surface-variant);
+}
+
+.ow-file-notif-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-start: 6px;
+}
+
+.ow-file-notif-link {
+  color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  text-decoration: none;
+}
+
+.ow-file-notif-link:hover {
+  text-decoration: underline;
+}
+
+.ow-file-notif-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

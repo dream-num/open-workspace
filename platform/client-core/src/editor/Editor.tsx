@@ -31,6 +31,7 @@ import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type M
 import { arrangeEditor } from "./arrangement";
 import { editorFrame } from "../frames/own";
 import { PageSurface } from "../frames/PageSurface";
+import { claimEditorFocus } from "../ui/focus";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
 import { currentPack, loadSkinPart } from "../interface";
@@ -98,7 +99,7 @@ function restrictMenu(entry: MenuEntry<EditorContext>, file: WorkspaceFile): Men
     ...(entry.id === "view.watermark" && !can(file, "canEdit") ? { reason: "access" as const } : {}),
     ...(entry.id === "file.download" && !can(file, "canDownload") && !can(file, "canExport") ? { reason: "access" as const } : {}),
   };
-  return menuAllowed(entry.id, file) ? entry : { ...entry, run: undefined, reason: "access" };
+  return menuAllowed(entry.id, file) ? entry : { ...entry, run: undefined, panel: undefined, reason: "access" };
 }
 
 function restrictTool(entry: ToolEntry<EditorContext>, file: WorkspaceFile): ToolEntry<EditorContext> {
@@ -740,7 +741,14 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
         return `#/file/${(await duplicateFile(file.id, translate("workspace.copyOfName", locale, { name: file.name }))).id}`;
       });
     },
-    rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
+    rename: () => {
+      if (menusHidden) {
+        setMenusHidden(false);
+        requestAnimationFrame(() => { claimEditorFocus(nameInput.current, () => nameInput.current?.select()); });
+      } else {
+        claimEditorFocus(nameInput.current, () => nameInput.current?.select());
+      }
+    },
     move: () => run(async () => setPanel({ type: "move", files: await listFiles() })),
     details: () => run(async () => setPanel({ type: "details", files: await listFiles() })),
     ...(sharingHere() ? { share: () => { keepFreshFile(file.id); run(async () => setPanel({ type: "share", files: await listFiles() })); } } : {}),
@@ -984,6 +992,7 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone, form, setD
       {lost && <div className="message editor-message editor-lost" role="alert"><h1>{t("workspace.accessRemoved")}</h1><p>{t("workspace.accessRemovedHint")}</p>
         <a className="secondary" href={back}>{t("workspace.backToFiles")}</a></div>}
       {note && <div className="editor-toast" role="note">{t(note)}</div>}
+      {!lost && loaded?.session.overlay?.({ locale, file, flush: () => flushRef.current(), openDialog: app.openDialog })}
       {unsaved?.open && !lost && <DraftDialog reason={unsaved.reason} place={unsaved.place} contents={drafts.contents} compare={loaded?.product.compare}
         canDownload={can(file, "canDownload") && !file.protected} onKeepTheirs={drafts.keepTheirs} onKeepMine={drafts.keepMine} onDownload={drafts.download}
         onLater={unsaved.place === "kept" ? () => setUnsaved({ ...unsaved, open: false }) : undefined} run={run}/>}

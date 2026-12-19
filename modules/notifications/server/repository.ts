@@ -1,5 +1,5 @@
 import type { AttentionDecidedVia, AttentionLevel, AttentionState } from "@open-workspace/core/attention";
-import type { NoticeAudience, NoticeChannel, NotificationBucket, NotificationSource, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
+import type { CommentNotificationLevel, EditNotificationLevel, NoticeAudience, NoticeChannel, NotificationBucket, NotificationSource, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -126,6 +126,16 @@ export interface StoredPreference {
   inApp: boolean;
   push: boolean;
   changedAt: number;
+}
+
+export interface StoredResourceSubscription {
+  workspace: string;
+  user: string;
+  resourceType: string;
+  resourceId: string;
+  comments: CommentNotificationLevel;
+  edits: EditNotificationLevel;
+  updatedAt: number;
 }
 
 export type DeviceRevocation = "person" | "grant" | "service" | "membership";
@@ -294,6 +304,12 @@ export interface NotificationsRepository {
 
   preferences(workspace: string, user: string): Promise<StoredPreference[]>;
   putPreference(preference: StoredPreference): Promise<void>;
+
+  resourceSubscription(workspace: string, user: string, resource: { type: string; id: string }): Promise<StoredResourceSubscription | undefined>;
+  putResourceSubscription(subscription: StoredResourceSubscription): Promise<void>;
+  deleteResourceSubscription(workspace: string, user: string, resource: { type: string; id: string }): Promise<void>;
+  listUserResourceSubscriptions(workspace: string, user: string, resourceType?: string): Promise<StoredResourceSubscription[]>;
+  listResourceSubscribers(workspace: string, resource: { type: string; id: string }, kind: "comments" | "edits"): Promise<string[]>;
 
   /** A person's devices, oldest first, revoked ones included. */
   devices(workspace: string, user: string): Promise<StoredDevice[]>;

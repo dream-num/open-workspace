@@ -477,3 +477,53 @@ test("a person reads, unreads and removes their own notifications, a page at a t
   await service.list(as("bob"), {});
   assert.deepEqual(await repository.list("default", "bob", { limit: 10 }), []);
 });
+
+test("per-resource subscriptions filter muted comments and track comment/edit followers", async (context) => {
+  const { service, published, close } = await setUp();
+  context.after(close);
+  const file = { type: "drive.file", id: "doc-42" };
+
+  // Defaults apply when not customized and do not clutter the customized list.
+  assert.deepEqual(await service.getResourceSubscription(as("bob"), file), { resource: file, comments: "yours", edits: "none" });
+  assert.deepEqual(await service.listResourceSubscriptions(as("bob"), "drive.file"), []);
+
+  // Following all comments and edits registers the user as a subscriber and publishes an inbox event.
+  const followed = await service.setResourceSubscription(as("bob"), { resource: file, comments: "all", edits: "all" });
+  assert.equal(followed.comments, "all");
+  assert.equal(followed.edits, "all");
+  assert.deepEqual(await service.resourceSubscribers("default", file, "comments"), ["bob"]);
+  assert.deepEqual(await service.resourceSubscribers("default", file, "edits"), ["bob"]);
+  assert.equal((await service.listResourceSubscriptions(as("bob"), "drive.file")).length, 1);
+
+  // Content edit notification reaches Bob while edits === "all".
+  const editHit = await service.notify(as("ada"), {
+    recipients: ["bob"], app: "office", category: "edit", actor: "ada", key: "doc-edit:doc-42:1",
+    resource: file, title: { id: "notifications.documentEdited", params: { actor: { person: "ada" } } },
+  });
+  assert.deepEqual(editHit.told, ["bob"]);
+
+  // Setting comments to "none" and edits to "none" suppresses office comment, reply, mention and edit alerts on this file.
+  await service.setResourceSubscription(as("bob"), { resource: file, comments: "none", edits: "none" });
+  assert.deepEqual(await service.resourceSubscribers("default", file, "comments"), []);
+  assert.deepEqual(await service.resourceSubscribers("default", file, "edits"), []);
+  const mutedComment = await service.notify(as("ada"), {
+    recipients: ["bob"], app: "office", category: "reply", actor: "ada", key: "comment-reply:doc-42:c1",
+    resource: file, title: { id: "notifications.commentReply", params: { actor: { person: "ada" } } },
+  });
+  assert.deepEqual(mutedComment.told, []);
+  const mutedMention = await service.notify(as("ada"), {
+    recipients: ["bob"], app: "office", category: "mention", actor: "ada", key: "mention:doc-42:c2",
+    resource: file, title: { id: "notifications.mention.title", params: { where: "comment", actor: { person: "ada" } } },
+  });
+  assert.deepEqual(mutedMention.told, []);
+  const mutedEdit = await service.notify(as("ada"), {
+    recipients: ["bob"], app: "office", category: "edit", actor: "ada", key: "doc-edit:doc-42:2",
+    resource: file, title: { id: "notifications.documentEdited", params: { actor: { person: "ada" } } },
+  });
+  assert.deepEqual(mutedEdit.told, []);
+
+  // Resetting to defaults removes the customization row.
+  await service.setResourceSubscription(as("bob"), { resource: file, comments: "yours", edits: "none" });
+  assert.deepEqual(await service.listResourceSubscriptions(as("bob"), "drive.file"), []);
+  assert.equal((await published("notifications.subscription.changed")).length, 3);
+});

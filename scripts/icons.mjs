@@ -65,6 +65,17 @@ const map = {
   ThumbUp: "thumb_up", ThumbDown: "thumb_down", Heart: "favorite", Flag: "flag",
   Pin: ["keep", "push_pin"], PinOff: ["keep_off", "push_pin"],
   Target: "target", FactCheck: "fact_check", Share2: "share", Radar: "radar", SupportAgent: "support_agent",
+  // Editor submenu icons aligned with Google Docs/Sheets/Slides.
+  Translate: "translate", PageHeader: ["page_header", "toolbar"], PageFooter: ["page_footer", "dock_to_bottom"],
+  Heading2: "format_h2", Heading3: "format_h3", Heading4: "format_h4", Heading5: "format_h5",
+  TitleIcon: "title", FormatSize: "format_size",
+  AddRowAbove: "add_row_above", AddRowBelow: "add_row_below", AddColumnLeft: "add_column_left", AddColumnRight: "add_column_right",
+  Subtitles: "subtitles", Article: "article", BookmarkAdd: "bookmark_add",
+  FlipToBack: "flip_to_back", MoveUp: "move_up", MoveDown: "move_down", Rotate90Cw: "rotate_90_degrees_cw", Flip: "flip",
+  AlignHorizontalLeft: "align_horizontal_left", AlignHorizontalRight: "align_horizontal_right", AlignVerticalSpaceAround: "vertical_distribute",
+  TextOverflow: "format_text_overflow", TextClip: "format_text_clip",
+  TextRotateUp: "text_rotate_up", TextRotationDown: "text_rotation_down", TextRotationNone: "text_rotation_none",
+  DriveAdd: ["add_to_drive", "hard_drive"],
 };
 
 /**

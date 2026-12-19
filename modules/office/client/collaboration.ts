@@ -1,4 +1,6 @@
 import { ICommandService, IMentionIOService, LocaleService, ObjectPermissionService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
+import { UniverThreadCommentPlugin } from "@univerjs/thread-comment";
+import { ISidebarService } from "@univerjs/ui";
 import type { FUniver } from "@univerjs/core/facade";
 import "@univerjs/thread-comment/facade";
 import "@univerjs/ui/facade";
@@ -44,11 +46,36 @@ const histories = {
   board: () => import("@univerjs-pro/boards-history-ui").then((module) => ({ plugin: module.UniverBoardsHistoryUIPlugin, open: "boards-history-ui.operation.open" })),
 };
 const historyOf = (kind: OfficeKind) => kind === "smartdoc" ? histories.doc : kind === "pdf" ? undefined : histories[kind];
-// Docs and Slides draw their history with styles of their own.
+// Docs and Slides render their history panel with edit-history-ui's shared styles.
 const historyStyles: Record<string, () => Promise<unknown>> = {
-  sheet: () => import("@univerjs-pro/sheets-history-ui/lib/index.css"), base: () => import("@univerjs-pro/bases-history-ui/lib/index.css"),
+  sheet: () => import("@univerjs-pro/sheets-history-ui/lib/index.css"),
+  doc: () => import("@univerjs-pro/edit-history-ui/lib/index.css"),
+  slide: () => import("@univerjs-pro/edit-history-ui/lib/index.css"),
+  base: () => import("@univerjs-pro/bases-history-ui/lib/index.css"),
   board: () => import("@univerjs-pro/boards-history-ui/lib/index.css"),
 };
+
+/**
+ * Extra headless plugins registered in the history viewer's child Univer so replaying changesets that include
+ * comments, TOCs, structured fields or references never fails with an unregistered mutation command.
+ */
+async function historyViewerPlugins(kind: OfficeKind): Promise<Array<[PluginCtor<Plugin>, object?]> | undefined> {
+  if (kind === "sheet" || kind === "pdf") return undefined;
+  const plugins: Array<[PluginCtor<Plugin>, object?]> = [[UniverThreadCommentPlugin as PluginCtor<Plugin>]];
+  if (kind === "doc" || kind === "smartdoc") {
+    const [{ UniverDocsTocPlugin }, { UniverDocsSdtPlugin }, { UniverDocsAdvancedPreset }] = await Promise.all([
+      import("@univerjs/docs-toc"),
+      import("@univerjs-pro/docs-sdt"),
+      import("@univerjs/preset-docs-advanced"),
+    ]);
+    plugins.push([UniverDocsTocPlugin as PluginCtor<Plugin>], [UniverDocsSdtPlugin as PluginCtor<Plugin>]);
+    const reference = UniverDocsAdvancedPreset().plugins
+      .map((entry) => Array.isArray(entry) ? entry[0] : entry)
+      .find((plugin) => (plugin as PluginCtor<Plugin>).pluginName === "UNIVER_DOCS_REFERENCE_PLUGIN");
+    if (reference) plugins.push([reference as PluginCtor<Plugin>]);
+  }
+  return plugins;
+}
 
 type Pack = () => Promise<{ default: object }>;
 const historyTexts: Record<string, Record<PackLanguage, Pack>> = {
@@ -181,6 +208,7 @@ export async function collaborationPlugins(
   container.id ||= `univer-${crypto.randomUUID()}`;
   const history = view || presenting ? undefined : await historyOf(kind)?.();
   if (history) await historyStyles[kind === "smartdoc" ? "doc" : kind]?.();
+  const viewerPlugins = history ? await historyViewerPlugins(kind) : undefined;
   const plugins: Entry[] = [
     ...(withCore ? [[UniverCollaborationPlugin as PluginCtor<Plugin>, undefined] as Entry] : []),
     [UniverCollaborationClientPlugin, {
@@ -225,7 +253,11 @@ export async function collaborationPlugins(
     // compare, keep theirs or keep theirs as a copy, where the SDK's own notice would only offer to reload.
     [UniverCollaborationClientUIPlugin, { enableDefaultConflictUI: false }],
     [UniverThreadCommentDataSourcePlugin, undefined],
-    ...(history ? [[history.plugin, { univerContainerId: container.id, historyServerUrl: `${base()}/history` }] as Entry] : []),
+    ...(history ? [[history.plugin, {
+      univerContainerId: container.id,
+      historyServerUrl: `${base()}/history`,
+      ...(viewerPlugins ? { viewerPlugins } : {}),
+    }] as Entry] : []),
   ];
   return { plugins, openHistory: history?.open, worktree };
 }
@@ -456,7 +488,12 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
     // The history viewer registers its command once it has started, and not at all on phones: until it has, the
     // button says it is not available.
     get history() {
-      return openHistory && injector.get(ICommandService).hasCommand(openHistory) ? () => api.executeCommand(openHistory) : undefined;
+      return openHistory && injector.get(ICommandService).hasCommand(openHistory) ? () => {
+        if (injector.has(ISidebarService) && injector.get(ISidebarService).visible) {
+          injector.get(ISidebarService).close();
+        }
+        return api.executeCommand(openHistory);
+      } : undefined;
     },
   };
 }

@@ -57,7 +57,10 @@ export const localization: ServerModule = {
     const configuration = services.get(CONFIGURATION);
     const events = services.get(EVENTS);
     const glossaries = services.get(GLOSSARY_REPOSITORY);
-    services.provide(GLOSSARIES, { get: (workspace, id) => glossaries.get(workspace, id) });
+    services.provide(GLOSSARIES, {
+      get: (workspace, id) => glossaries.get(workspace, id),
+      list: (workspace, filter) => glossaries.list ? glossaries.list(workspace, filter) : Promise.resolve([]),
+    });
     const deployment = await configuration.resolve(keys.allowedUiLocales);
     const configuredLanguage = await configuration.resolve(keys.uiLocale);
     const allowedUiLocales = offeredLanguages(deployment);

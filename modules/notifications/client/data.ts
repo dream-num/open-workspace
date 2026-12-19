@@ -1,3 +1,4 @@
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import type { NotificationSource } from "@open-workspace/core/notification";
 import { useSyncExternalStore } from "react";
 import { attentionText, dismissAttentionSnackbar, openAttentionDetail, showAttentionSnackbar, subscribeAttentionChanged } from "@open-workspace/client-core/attention";
@@ -15,7 +16,7 @@ import {
   type AttentionP0CapAlertView,
   type AttentionPreferencesView,
 } from "@open-workspace/core/attention";
-import { notificationAlert, type DeviceView, type NotificationPage, type NotificationPreferences, type NotificationView } from "@open-workspace/core/notification";
+import { notificationAlert, type CommentNotificationLevel, type DeviceView, type EditNotificationLevel, type NotificationPage, type NotificationPreferences, type NotificationView, type ResourceNotificationSubscription } from "@open-workspace/core/notification";
 
 /*
  * What the bell, bottom-right attention card, and Notifications page share: the calls to the module's capabilities,
@@ -30,6 +31,9 @@ export const mark = (input: { ids?: string[]; all?: boolean; read?: boolean }) =
 export const sendTest = () => callCapability<{ notification: string }>("notifications.notification.test");
 export const readPreferences = () => callCapability<NotificationPreferences>("notifications.preference.get");
 export const prefer = (input: { app: string; inApp?: boolean; push?: boolean }) => callCapability<NotificationPreferences>("notifications.preference.update", input);
+export const readFileSubscriptions = () => callCapability<{ subscriptions: ResourceNotificationSubscription[] }>("notifications.subscription.list", { resourceType: FILE_RESOURCE_TYPE });
+export const setFileSubscription = (input: { resourceId: string; comments?: CommentNotificationLevel; edits?: EditNotificationLevel }) =>
+  callCapability<ResourceNotificationSubscription>("notifications.subscription.set", { resourceType: FILE_RESOURCE_TYPE, ...input });
 export const readDevices = () => callCapability<DeviceView[]>("notifications.device.list");
 export const revokeDevice = (device: string) => callCapability<DeviceView>("notifications.device.revoke", { device });
 

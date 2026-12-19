@@ -23,8 +23,8 @@ import {
 } from "../schema/attention.ts";
 import {
   activeNotification, sourceCondition, deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
-  notificationRow, notificationValues, pendingMentionColumnCount, pendingMentionColumns, pendingMentionRow, pendingMentionValues, preferenceRow, preferenceValues,
-  type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PendingMentionRow, type PreferenceRow,
+  notificationRow, notificationValues, pendingMentionColumnCount, pendingMentionColumns, pendingMentionRow, pendingMentionValues, preferenceRow, preferenceValues, resourceSubscriptionRow, resourceSubscriptionValues,
+  type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PendingMentionRow, type PreferenceRow, type ResourceSubscriptionRow,
 } from "../schema/notifications.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -41,6 +41,13 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
   const preferences = sql("SELECT * FROM notification_preferences WHERE workspace_id = ? AND user_id = ? ORDER BY app");
   const putPreference = sql(`INSERT INTO notification_preferences (workspace_id, user_id, app, in_app, push, changed_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, user_id, app) DO UPDATE SET in_app = excluded.in_app, push = excluded.push, changed_at = excluded.changed_at`);
+  const resourceSub = sql("SELECT * FROM notification_resource_subscriptions WHERE workspace_id = ? AND user_id = ? AND resource_type = ? AND resource_id = ?");
+  const putResourceSub = sql(`INSERT INTO notification_resource_subscriptions (workspace_id, user_id, resource_type, resource_id, comments_level, edits_level, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, user_id, resource_type, resource_id) DO UPDATE SET comments_level = excluded.comments_level, edits_level = excluded.edits_level, updated_at = excluded.updated_at`);
+  const deleteResourceSub = sql("DELETE FROM notification_resource_subscriptions WHERE workspace_id = ? AND user_id = ? AND resource_type = ? AND resource_id = ?");
+  const listUserResourceSubs = sql("SELECT * FROM notification_resource_subscriptions WHERE workspace_id = ? AND user_id = ? AND (? IS NULL OR resource_type = ?) ORDER BY updated_at DESC, resource_id ASC");
+  const listCommentSubs = sql("SELECT user_id FROM notification_resource_subscriptions WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND comments_level = 'all' ORDER BY user_id ASC");
+  const listEditSubs = sql("SELECT user_id FROM notification_resource_subscriptions WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND edits_level = 'all' ORDER BY user_id ASC");
   const devices = sql("SELECT * FROM notification_devices WHERE workspace_id = ? AND user_id = ? ORDER BY created_at, id");
   const device = sql("SELECT * FROM notification_devices WHERE workspace_id = ? AND id = ?");
   const deviceByToken = sql("SELECT * FROM notification_devices WHERE workspace_id = ? AND service = ? AND token = ?");
@@ -279,5 +286,15 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
       const row = ackP0CapAlert.get(at, actorId, workspace, id) as P0CapAlertRow | undefined;
       return row && p0CapAlertFromRow(row);
     },
+    resourceSubscription: (workspace, user, resource) => {
+      const row = resourceSub.get(workspace, user, resource.type, resource.id) as ResourceSubscriptionRow | undefined;
+      return row && resourceSubscriptionRow(row);
+    },
+    putResourceSubscription: (entry) => void putResourceSub.run(...resourceSubscriptionValues(entry)),
+    deleteResourceSubscription: (workspace, user, resource) => void deleteResourceSub.run(workspace, user, resource.type, resource.id),
+    listUserResourceSubscriptions: (workspace, user, resourceType) =>
+      (listUserResourceSubs.all(workspace, user, resourceType ?? null, resourceType ?? null) as ResourceSubscriptionRow[]).map(resourceSubscriptionRow),
+    listResourceSubscribers: (workspace, resource, kind) =>
+      ((kind === "comments" ? listCommentSubs : listEditSubs).all(workspace, resource.type, resource.id) as { user_id: string }[]).map((row) => row.user_id),
   }, { joins: true });
 }

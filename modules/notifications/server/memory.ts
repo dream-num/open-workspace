@@ -13,6 +13,7 @@ import type {
   StoredP0CapAlert,
   StoredPendingMention,
   StoredPreference,
+  StoredResourceSubscription,
 } from "./repository.ts";
 
 /* Notifications, choices, devices, and Part K attention items in memory: the repository's second implementation, for tests. */
@@ -20,6 +21,7 @@ export function memoryNotifications(): NotificationsRepository {
   let state = {
     notifications: [] as StoredNotification[],
     preferences: [] as StoredPreference[],
+    resourceSubscriptions: [] as StoredResourceSubscription[],
     devices: [] as StoredDevice[],
     deliveries: [] as StoredDelivery[],
     notices: [] as StoredNotice[],
@@ -105,6 +107,31 @@ export function memoryNotifications(): NotificationsRepository {
     },
     async putPreference(preference) {
       state.preferences = [...state.preferences.filter((entry) => entry.workspace !== preference.workspace || entry.user !== preference.user || entry.app !== preference.app), copy(preference)];
+    },
+    async resourceSubscription(workspace, user, resource) {
+      const found = state.resourceSubscriptions.find((entry) => entry.workspace === workspace && entry.user === user && entry.resourceType === resource.type && entry.resourceId === resource.id);
+      return found && copy(found);
+    },
+    async putResourceSubscription(subscription) {
+      state.resourceSubscriptions = [
+        ...state.resourceSubscriptions.filter((entry) => !(entry.workspace === subscription.workspace && entry.user === subscription.user && entry.resourceType === subscription.resourceType && entry.resourceId === subscription.resourceId)),
+        copy(subscription),
+      ];
+    },
+    async deleteResourceSubscription(workspace, user, resource) {
+      state.resourceSubscriptions = state.resourceSubscriptions.filter((entry) => !(entry.workspace === workspace && entry.user === user && entry.resourceType === resource.type && entry.resourceId === resource.id));
+    },
+    async listUserResourceSubscriptions(workspace, user, resourceType) {
+      return state.resourceSubscriptions
+        .filter((entry) => entry.workspace === workspace && entry.user === user && (resourceType === undefined || entry.resourceType === resourceType))
+        .sort((left, right) => right.updatedAt - left.updatedAt || left.resourceId.localeCompare(right.resourceId))
+        .map(copy);
+    },
+    async listResourceSubscribers(workspace, resource, kind) {
+      return state.resourceSubscriptions
+        .filter((entry) => entry.workspace === workspace && entry.resourceType === resource.type && entry.resourceId === resource.id && (kind === "comments" ? entry.comments === "all" : entry.edits === "all"))
+        .map((entry) => entry.user)
+        .sort();
     },
     async devices(workspace, user) {
       return state.devices.filter((entry) => entry.workspace === workspace && entry.user === user)

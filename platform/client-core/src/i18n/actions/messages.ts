@@ -1672,6 +1672,7 @@ export default {
   "workspace.capability.todos.item.delegate": "Delegate to-do item",
   "workspace.capability.todos.item.delete": "Delete to-do item",
   "workspace.capability.todos.item.dismiss": "Dismiss to-do item",
+  "workspace.capability.todos.item.follow": "Follow space task",
   "workspace.capability.todos.item.get": "View to-do item",
   "workspace.capability.todos.item.review": "Review to-do item",
   "workspace.capability.todos.item.schedule": "Schedule to-do item",

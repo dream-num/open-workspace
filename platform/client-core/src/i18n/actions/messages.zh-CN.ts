@@ -1672,6 +1672,7 @@ export default {
   "workspace.capability.todos.item.delegate": "委托待办事项",
   "workspace.capability.todos.item.delete": "删除待办事项",
   "workspace.capability.todos.item.dismiss": "忽略待办事项",
+  "workspace.capability.todos.item.follow": "关注空间任务",
   "workspace.capability.todos.item.get": "查看待办事项",
   "workspace.capability.todos.item.review": "审核待办事项",
   "workspace.capability.todos.item.schedule": "安排待办事项",

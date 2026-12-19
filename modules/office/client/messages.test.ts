@@ -19,3 +19,19 @@ test("the editors' Chinese catalogs have every message, with its English source'
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
 });
+
+test("template library status labels cover both catalogs", () => {
+  for (const messages of [english, chinese] as Record<string, string>[]) {
+    for (const [group, states] of Object.entries({
+      "library.queue": ["pending", "working", "done", "failed"],
+      "library.cover": ["queued", "unavailable", "failed"],
+      "docMgmt.status": ["published", "archived"],
+      library: ["department", "organization", "deployment"],
+    })) {
+      for (const state of states) {
+        const key = `office.admin.${group}.${state}`;
+        assert.ok(messages[key], key);
+      }
+    }
+  }
+});

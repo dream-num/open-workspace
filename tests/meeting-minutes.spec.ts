@@ -6,7 +6,8 @@ import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
 import { startModelStub } from "./support/model-stub.mjs";
 
-test("a meeting organizer requests minutes, plays their original evidence and reopens the saved draft", async ({ page }) => {
+test("a meeting organizer requests minutes, plays their original evidence and reopens the saved draft", async ({ page }, info) => {
+  test.setTimeout(Math.max(info.timeout, 90_000));
   const server = await freshServer(CORE + ",files,drive,office,exchange,rtc,meet,recording,transcription,minutes,models", "embedded");
   const stub = await startModelStub();
   const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });

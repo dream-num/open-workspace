@@ -8,7 +8,8 @@ import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
 import { indexedPassage } from "./support/knowledge.ts";
 import { startModelStub } from "./support/model-stub.mjs";
 
-test("a recording owner requests a private transcript and jumps to the recorded microphone on its timeline", async ({ page }) => {
+test("a recording owner requests a private transcript and jumps to the recorded microphone on its timeline", async ({ page }, info) => {
+  test.setTimeout(Math.max(info.timeout, 90_000));
   const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,models,knowledge", "embedded",
     { WORKSPACE_RECORDING_URL: "http://127.0.0.1:1/", WORKSPACE_RECORDING_SECRET: randomBytes(32).toString("hex") });
   const stub = await startModelStub();

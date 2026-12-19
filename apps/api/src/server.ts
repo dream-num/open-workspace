@@ -394,7 +394,16 @@ export async function compose(config: Config, available: ServerModule[] = instal
   let announce: ((task: Parameters<ReturnType<typeof announceEndings>>[0]) => Promise<void>) | undefined;
   // A task whose step waits for a request asks where the request stands, as it starts waiting and before it runs again (AP3).
   let requests: Requests | undefined;
+  // SQLite shares a single synchronous writer with the embedded worker. Let
+  // closely spaced page requests (including module imports) keep priority over
+  // bulk catch-up. A single request must never suspend background work.
+  const interactiveGraceMs = 1000;
+  let foregroundUntil = 0;
+  let interactiveRequests = 0;
+  const foreground = config.worker === "embedded" && config.database === "sqlite"
+    ? () => interactiveRequests > 0 || performance.now() < foregroundUntil : undefined;
   const tasks = createTasks({
+    foreground,
     databasePool: config.worker === "embedded" ? () => database.pool() : undefined,
     repository: database.work.tasks, now: machine.taskClock, modulesOff, localize, asked: async (id) => requests?.standing(id),
     // A machine of a cluster takes its leases under its own id, so that they go back when it is removed (N2).
@@ -978,6 +987,18 @@ export async function compose(config: Config, available: ServerModule[] = instal
     for (const socket of connections) if (socket.bytesRead === 0) socket.destroy();
   });
   app.addHook("onRequest", async (request, reply) => {
+    if (foreground && request.url !== "/healthz" && request.url !== "/readyz" && !request.headers.upgrade) {
+      interactiveRequests++;
+      const done = () => {
+        reply.raw.off("finish", done);
+        reply.raw.off("close", done);
+        interactiveRequests--;
+        // Catch successive imports and calls even when a new tab is waiting for JS.
+        foregroundUntil = performance.now() + interactiveGraceMs;
+      };
+      reply.raw.once("finish", done);
+      reply.raw.once("close", done);
+    }
     reply.header("x-request-id", request.id);
     // The route's pattern, for the request's line in the log and its metrics: never the address asked for.
     if (request.routeOptions.url) (request.raw as Routed)[ROUTE] = request.routeOptions.url;
@@ -1348,6 +1369,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Held, the worker waits for the release: what it would deliver, send or run waits in the queues.
   let worker: Worker | undefined;
   const runWorker = () => startWorker({
+      foreground,
       databasePool: config.worker === "embedded" ? () => database.pool() : undefined,
       tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, now: machine.clock, keepAlive: config.worker === "only", onError: (error) => log.error("The worker failed at a task.", errorFields(error)),
       async purge(now) {
@@ -1400,6 +1422,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     });
   startWork = () => {
     if (!closing && !worker && config.worker !== "off") {
+      if (foreground) foregroundUntil = performance.now() + interactiveGraceMs;
       worker = runWorker();
       keptOpen.start();
     }

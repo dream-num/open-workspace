@@ -39,6 +39,8 @@ For AP8.3 the API binds the public HTTPS transport for identity. Composed tests 
 
 The speaker-link integration tests inject the clock and a recorder for private requests. Signed Slack events, confirmation, and HTTP and MCP link management run through the composed server against its database.
 
+The embedded SQLite worker shares the API's event loop and writer. The API counts active HTTP requests, excluding health checks and socket upgrades. Completion and disconnect both release the count. A one-second grace period covers worker startup and subsequent page imports. The worker uses this signal to bound catch-up work as described in the [server core](../../platform/server-core/DESIGN.md).
+
 ## Live routing (RT1)
 
 With `WORKSPACE_LIVE_DEDICATED=1` on the gateway and API processes, upgrades require the `live` pool. API processes skip the socket hub and reject misdirected Live requests with 421. An empty pool cannot fall back to the API. Deploy Live first and use the same shared database and event bus across roles. Leaving the switch off preserves the single-process path.

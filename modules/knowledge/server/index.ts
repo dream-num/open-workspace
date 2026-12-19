@@ -670,15 +670,40 @@ export const knowledge: ServerModule = {
           { idempotencyKey: version });
       }
     });
+    type InstallSource = { type: string; version: string };
+    // A bulk import can fill the index before a restart. The worker cannot
+    // drain it until startup completes. Persist one handoff in the sync queue
+    // and let the normal idempotent backfill retry under its capacity limit.
+    tasks.define({ kind: "knowledge.source.resume", queue: "knowledge.search-sync",
+      description: "Resume installation of search sources after a full indexing queue.",
+      async run({ sources }: { sources: InstallSource[] }, { context }) {
+        if (context.actor.kind !== "system") throw new WorkspaceError("forbidden", "Only the knowledge worker installs search sources.");
+        for (const { type, version } of sources) {
+          if (types.has(type)) await backfill(context.workspace, type, version);
+        }
+      },
+    });
     host.app.addHook("onReady", async () => {
       const unchecked = ontology.sourceTypes().filter(type => !types.has(type));
       if (unchecked.length) host.app.log.warn(`Facts taken from ${unchecked.join(", ")} are not kept: no module offers these resources to the content index, so nobody could be told whether they may read them.`);
       for (const workspace of await store.workspaceIds()) {
         await local.ensure(workspace);
         await scheduleSearch(workspace);
+        const sources: InstallSource[] = [];
         for (const [type, source] of types) {
-          if ((await source.existing(workspace, undefined, 1)).resources.length)
-            await backfill(workspace, type, source.projectionVersion ? "install:322:" + source.projectionVersion : "install:322");
+          if (!(await source.existing(workspace, undefined, 1)).resources.length) continue;
+          const version = source.projectionVersion ? "install:322:" + source.projectionVersion : "install:322";
+          try {
+            await backfill(workspace, type, version);
+          } catch (error) {
+            if (!isWorkspaceError(error) || error.code !== "rate_limited") throw error;
+            sources.push({ type, version });
+          }
+        }
+        if (sources.length) {
+          const key = "knowledge.install:" + createHash("sha256").update(JSON.stringify(sources)).digest("hex");
+          const job = await tasks.enqueue("knowledge.source.resume", { sources }, syncContext(workspace, key), { idempotencyKey: key });
+          if (job.state === "failed") await tasks.retry(job.id);
         }
       }
     });

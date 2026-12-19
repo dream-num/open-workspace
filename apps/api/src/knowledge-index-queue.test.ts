@@ -179,3 +179,36 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an upgrad
   assert.equal(completed.length, 4, "a second start keeps the completed legacy and current jobs exactly once");
   assert.ok(completed.every(job => job.state === "done"));
 });
+
+test("a full import queue defers startup backfill until the worker can admit it", async t => {
+  let tasks!: Tasks;
+  const probe: ServerModule = {
+    manifest: { id: "indexfixture", version: "1.0.0", platform: 1, testing: true, requires: [TASKS] },
+    start(_host, services) { tasks = services.get(TASKS); return {}; },
+  };
+  const site = await accountsServer(t, {
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,files,drive,knowledge,indexfixture", WORKSPACE_WORKER: "off",
+  }, [...installed, probe]);
+  await site.person("ada", "member");
+  await site.database.files.put("default", "ada", {
+    id: "imported", name: "Imported", kind: "folder", parentId: null, createdAt: 1, modifiedAt: 1,
+  });
+  const jobs = site.database.work.tasks;
+  for (let i = 0; i < 1000; i++) {
+    const id = "import-" + i;
+    await jobs.add({ id, workspace: "default", kind: "knowledge.resource.index", queue: "knowledge.index",
+      input: fileRef("default", id), state: "queued", priority: "batch", attempts: 0, maxAttempts: 3,
+      runAfter: Date.now() + 60_000, actor: SYSTEM_ACTOR, scopes: ["read"], requestId: id,
+      correlationId: id, cancelRequested: false, createdAt: 1 });
+  }
+  await site.server.app.ready();
+  const waiting = (await jobs.list({ workspace: "default", queue: "knowledge.search-sync", limit: 10 }))
+    .filter(job => job.kind === "knowledge.source.resume");
+  assert.equal(waiting.length, 1);
+  await tasks.cancel("import-0");
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal((await tasks.get(waiting[0].id))?.state, "done");
+  const admitted = await jobs.list({ workspace: "default", queue: "knowledge.index", limit: 1100 });
+  assert.equal(admitted.filter(job => job.kind === "knowledge.source.backfill").length, 1);
+});

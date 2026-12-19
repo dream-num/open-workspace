@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { loadAdminConversation } from "./support/admin";
 
 /*
  * The conversation with oneself (BRG-012) and the recipient picker every app shares (BRG-011), as people see them in
@@ -387,13 +388,16 @@ test("BAT-05: space managers set a standing destination, members see it and an a
   const binding = admin.getByRole("group", { name: "Conversation department", exact: true });
   const sourcePicker = binding.getByRole("combobox", { name: "Group conversation or space" });
   const departmentPicker = binding.getByRole("combobox", { name: "Department", exact: true });
-  const storedDepartment = async () => (await call<{ id: string; department?: string }[]>(admin, "chat.admin.conversation.list", {})).find(room => room.id === source.id)?.department;
+  const storedDepartment = async () => (await call<{ department?: string }[]>(admin, "chat.admin.conversation.list", { conversation: source.id, summary: true }))[0]?.department;
+  const sourceOption = sourcePicker.locator(`option[value="${source.id}"]`);
   try {
+    await loadAdminConversation(admin, sourceOption);
     await sourcePicker.selectOption(source.id);
     await expect(departmentPicker).toHaveValue("");
     await departmentPicker.selectOption(department.id);
     await expect.poll(storedDepartment).toBe(department.id);
     await admin.reload();
+    await loadAdminConversation(admin, sourceOption);
     await sourcePicker.selectOption(source.id);
     await expect(departmentPicker).toHaveValue(department.id);
     await info.attach("Conversation department", { body: await binding.screenshot(), contentType: "image/png" });
@@ -410,6 +414,7 @@ test("BAT-05: space managers set a standing destination, members see it and an a
   const routes = admin.getByRole("group", { name: "Allowed destinations", exact: true });
   await routes.getByRole("checkbox", { name: "Any target its own audience allows" }).uncheck();
   const sources = routes.getByRole("combobox", { name: "Source conversation", exact: true });
+  await loadAdminConversation(admin, sources.locator(`option[value="${destination.id}"]`));
   await sources.selectOption(source.id);
   await expect(sources).toHaveValue(source.id);
   await expect(sources.locator("option").filter({ hasText: destination.name })).toHaveCount(1);

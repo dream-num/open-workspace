@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { call, closeAccounts, prepareAccounts, sessionUserId, visit } from "./support/accounts";
+import { loadAdminConversation } from "./support/admin";
 
 test("Admin opens the selected settings panel and only requests a conversation roster on demand", async ({ browser }) => {
   const pages = await prepareAccounts(browser, "Ada Lovelace");
@@ -32,8 +33,10 @@ test("Admin opens the selected settings panel and only requests a conversation r
     await expect(admin.getByRole("tab", { name: "Domains", exact: true })).toHaveAttribute("aria-selected", "true");
     await visit(admin, "#/admin/p/chat.settings/spaces");
     const row = admin.getByRole("row").filter({ hasText: name });
+    await loadAdminConversation(admin, row);
     await expect(row).toBeVisible();
-    expect(rosters).toEqual([{ limit: 20, summary: true }]);
+    expect(rosters[0]).toEqual({ limit: 20, summary: true });
+    for (const request of rosters.slice(1)) expect(request).toEqual({ limit: 20, summary: true, after: expect.any(String) });
     await row.getByText("View members").click();
     await expect(row).toContainText("Ada Lovelace");
     expect(rosters.at(-1)).toMatchObject({ conversation, memberLimit: 20 });

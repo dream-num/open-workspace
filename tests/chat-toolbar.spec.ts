@@ -530,6 +530,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await expect(picker.getByRole("button", { name: token })).toHaveCount(0);
       expect((await grace.request.get(api("chat/emoji/" + name))).status()).toBe(404);
       await picker.getByRole("searchbox").press("Escape");
+      await hedy.getByRole("tab", { name: "Emoji", exact: true }).click();
       await hedy.getByText("Manage organization emoji", { exact: true }).click();
       const row = hedy.locator(".ch-admin-emoji > div").filter({ hasText: name });
       await expect(row.locator("img")).toHaveJSProperty("naturalWidth", 1);

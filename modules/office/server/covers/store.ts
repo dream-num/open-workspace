@@ -26,9 +26,9 @@ export interface CoverStore {
   /** Returns true when any persisted cover exists for `(workspace, fileId)`. */
   has(workspace: string, fileId: string): Promise<boolean>;
   /** Reads the persisted cover for `(workspace, fileId, expectedRevision)`. */
-  read(workspace: string, fileId: string, expectedRevision: number): Promise<StoredCover | undefined>;
+  read(workspace: string, fileId: string, expectedRevision: number, kind?: string): Promise<StoredCover | undefined>;
   /** Persists a newly rendered cover for `(workspace, fileId, revision)` and removes any previous revision's blobs. */
-  write(workspace: string, fileId: string, revision: number, cover: RenderedCover): Promise<void>;
+  write(workspace: string, fileId: string, revision: number, cover: RenderedCover, kind?: string): Promise<void>;
   /** Removes all persisted cover blobs for `(workspace, fileId)`. */
   remove(workspace: string, fileId: string): Promise<void>;
   /** Removes stale older revisions left across restarts, keeping only the highest revision per file hash. */
@@ -44,7 +44,9 @@ const extOf = (contentType: CoverImageType) => (contentType === "image/webp" ? "
 const imageKey = (hash: string, revision: number, ext: "webp" | "png") => `c-${hash}-${Math.max(0, Math.trunc(revision))}.${ext}`;
 const cropKey = (hash: string, revision: number) => `c-${hash}-${Math.max(0, Math.trunc(revision))}.crop`;
 
-const COVER_KEY_PATTERN = /^c-([0-9a-f]{24})-(\d+)\.(webp|png|crop)$/;
+// A saved form's revision stays the same when its renderer gains headers. Keep the file prefix for purges.
+const layoutKey = (hash: string, kind?: string) => kind === "form" ? hash + "-form2" : hash;
+const COVER_KEY_PATTERN = /^c-([0-9a-f]{24})-(?:form2-)?(\d+)\.(webp|png|crop)$/;
 
 async function writeOnceBlob(area: BlobStorage, key: string, bytes: Uint8Array): Promise<void> {
   const pending = await area.begin(key);
@@ -92,10 +94,11 @@ export function createCoverStore(area?: BlobStorage): CoverStore {
         if (item.key.startsWith(prefix) && (item.key.endsWith(".webp") || item.key.endsWith(".png"))) return true;
       }
       latestRev.delete(hash);
+      latestRev.delete(layoutKey(hash, "form"));
       return false;
     },
-    async read(workspace, fileId, expectedRevision) {
-      const hash = hashOf(workspace, fileId);
+    async read(workspace, fileId, expectedRevision, kind) {
+      const hash = layoutKey(hashOf(workspace, fileId), kind);
       const rev = Math.max(0, Math.trunc(expectedRevision));
       let bytes: Buffer | undefined;
       let contentType: CoverImageType = "image/png";
@@ -117,8 +120,9 @@ export function createCoverStore(area?: BlobStorage): CoverStore {
       if (previous === undefined || rev > previous) latestRev.set(hash, rev);
       return { bytes, contentType, revision: rev, ...(crop ? { crop } : {}) };
     },
-    async write(workspace, fileId, revision, cover) {
-      const hash = hashOf(workspace, fileId);
+    async write(workspace, fileId, revision, cover, kind) {
+      const fileHash = hashOf(workspace, fileId);
+      const hash = layoutKey(fileHash, kind);
       const rev = Math.max(0, Math.trunc(revision));
       const previous = latestRev.get(hash);
       // Write optional crop sidecar BEFORE the image so the image acts as the atomic visibility marker.
@@ -126,6 +130,7 @@ export function createCoverStore(area?: BlobStorage): CoverStore {
         await writeOnceBlob(area, cropKey(hash, rev), Buffer.from(cover.crop, "utf8"));
       }
       await writeOnceBlob(area, imageKey(hash, rev, extOf(cover.contentType)), cover.bytes);
+      if (kind === "form" && previous === undefined) await area.remove(imageKey(fileHash, rev, "webp")).catch(() => undefined);
       // Advance `latestRev` monotonically so an out-of-order older render never deletes a newer revision.
       if (previous === undefined || rev > previous) {
         latestRev.set(hash, rev);
@@ -139,6 +144,7 @@ export function createCoverStore(area?: BlobStorage): CoverStore {
     async remove(workspace, fileId) {
       const hash = hashOf(workspace, fileId);
       latestRev.delete(hash);
+      latestRev.delete(layoutKey(hash, "form"));
       const prefix = prefixOf(hash);
       const toDelete: string[] = [];
       for await (const item of area.list()) {

@@ -1173,3 +1173,18 @@ test("a bound dispatch can reconsider inspection alone but never retry a failed 
     assert.equal(after.filter(item => item.startsWith("automation.flow.run:")).length, Number(first === "attempt" || first === "inspect"));
   }
 });
+
+test("two proposed dispatches in a single turn fail in the caller's language before either write", async () => {
+  for (const uiLocale of ["en-US", "zh-CN"] as const) {
+    const { models } = scriptedModels([{ toolCalls: ["one", "two"].map(id => ({ id, name: "automation_flow_run", input: { mode: "live" } })) }]);
+    const { hooks, after } = recorder();
+    const result = await piProvider(models).start({
+      system: "S", history: [], prompt: "Send now.", use: "copilot.chat", maxTurns: 3,
+      context: { ...context, localization: { ...productLocalization, uiLocale } },
+      linkedFlow: { id: "weekly", revision: 2, dispatch: true },
+    }, [{ ...sheetRead, name: "automation_flow_run", capability: "automation.flow.run" }], hooks).done;
+    assert.equal(result.state, "failed");
+    assert.match(result.error ?? "", uiLocale === "en-US" ? /The flow did not start/ : /流程未启动/);
+    assert.deepEqual(after, []);
+  }
+});

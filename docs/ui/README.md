@@ -75,7 +75,15 @@ Known upstream SDK notes (Univer 1.6.0): `@univerjs/ui` (`DesktopBeforeCloseServ
 
 ### Navigation feedback
 
-When navigation waits for an app or file view to load, the workspace keeps the current page in place. After 250 ms a 2 px indeterminate bar appears at the top edge without moving the header. The bar follows the reading direction, stays still with reduced motion and fades out over the pack's short duration. It uses the primary color on the page and the foreground color of the Slack top bar where present. These are workspace design choices for both packs. The bar covers route loading only. Editors still report their own initialization and save states.
+When navigation waits for an app or file view to load, the workspace keeps the current page in place. After 250 ms a 2 px indeterminate bar appears at the top edge without moving the header. The bar follows the reading direction, stays still with reduced motion and fades out over the pack's short duration. It uses the primary color on the page and the foreground color of the Slack top bar where present. These are workspace design choices for both packs. The bar covers route loading only. Editors report their own initialization and save states.
+
+A waiting panel, preview or editor canvas uses the shared [LoadingBar](../../platform/client-core/src/ui/LoadingBar.tsx) at its top edge. The 3 px color band appears after 180 ms, stretches as it accelerates and narrows as it exits. It follows the reading direction. With reduced motion it stays still. A localized progress label identifies the operation to assistive technology. The bar takes no space from the content and disappears as soon as the content is ready or an error takes its place.
+
+Use the same bar when data or code is pending inside a page, including dialogs and attachments. Place it immediately below persistent controls. Use `placement="overlay"` inside a positioned stage, `placement="list"` for an empty list that needs placeholder rows, and `placement="dialog"` only while waiting for the dialog itself to mount. The floating indicator leaves focus on the opener. [PreviewMedia](../../platform/client-core/src/ui/PreviewMedia.tsx) tracks a native attachment through image or PDF load, media metadata, or failure.
+
+In [Admin](../../tests/admin.spec.ts), keep the navigation and search field available while the selected page or its data loads. Wait for a successful response before displaying an empty list. Remove the indicator when a request fails so the error and retry controls stand on their own.
+
+Keep existing content readable during refresh. Background preloads, decorative images and idle toolbar controls do not start page indicators. Buttons retain their own busy states and transfers keep measurable progress and recovery instructions. Test slow and failed requests, dismissal and focus return through the [Drive](../../tests/drive-search.spec.ts), [Chat](../../tests/chat-media.spec.ts) and [Mail](../../tests/mail.spec.ts) entry points.
 
 The Apps menu keeps its artwork between openings on the same page. Closing it returns keyboard focus and suspends its subscriptions. Reopening refreshes optional entries and counts. See [the navigation tests](../../tests/workspace-navigation.spec.ts).
 

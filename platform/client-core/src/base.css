@@ -58,6 +58,107 @@
   }
   .ow-app-notices:not(:empty) { flex: none; box-sizing: border-box; max-height: 35dvh; overflow: auto; padding: 8px 16px 0; }
 
+  /* Keep the full canvas available to editors that measure it during startup. */
+  .ow-loading-bar {
+    position: relative;
+    display: block;
+    inline-size: 100%;
+    z-index: 2;
+    flex: none;
+    align-self: stretch;
+    block-size: 3px;
+    margin-block-end: -3px;
+    overflow: hidden;
+    pointer-events: none;
+    background: color-mix(in srgb, var(--ow-color-primary) 10%, transparent);
+    animation: ow-loading-enter 120ms ease-out 180ms backwards;
+  }
+  .ow-loading-overlay {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+    margin: 0;
+  }
+  .ow-loading-dialog {
+    position: fixed;
+    z-index: 1000;
+    inset-block-start: 35dvh;
+    inset-inline: 0;
+    margin-inline: auto;
+    inline-size: min(320px, 75vw);
+    padding: 12px 16px 15px;
+    border-radius: var(--ow-radius-pill);
+    background: var(--ow-color-surface);
+    box-shadow: var(--ow-elevation-dialog);
+    pointer-events: none;
+  }
+  .ow-loading-list { display: block; inline-size: 100%; }
+  .ow-loading-list > [aria-hidden] {
+    display: grid;
+    gap: 20px;
+    padding: 18px 16px;
+    color: color-mix(in srgb, var(--ow-color-on-surface) 8%, transparent);
+  }
+  .ow-loading-list > [aria-hidden] > span {
+    display: grid;
+    gap: 8px;
+    border-inline-start: 28px solid currentColor;
+    padding: 2px 12px;
+    border-radius: var(--ow-radius-4);
+  }
+  .ow-loading-list > [aria-hidden] > span::before, .ow-loading-list > [aria-hidden] > span::after {
+    content: "";
+    block-size: 8px;
+    background: currentColor;
+    border-radius: var(--ow-radius-pill);
+  }
+  .ow-loading-list > [aria-hidden] > span::before { inline-size: 45%; }
+  .ow-loading-list > [aria-hidden] > span::after { inline-size: 76%; }
+  .ow-loading-list > [aria-hidden] > span:nth-child(2) { opacity: .7; inline-size: 77%; }
+  .ow-loading-list > [aria-hidden] > span:last-child { opacity: .4; inline-size: 88%; }
+  .ow-loading-list, .ow-loading-dialog { animation: ow-loading-enter 120ms ease-out 180ms backwards; }
+  .ow-loading-list > .ow-loading-bar, .ow-loading-dialog > .ow-loading-bar { animation: none; }
+  .ow-loading-bar:dir(rtl) { transform: scaleX(-1); }
+  .ow-loading-bar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--ow-radius-pill);
+    background: linear-gradient(90deg, var(--ow-color-rich-text-green) 8%, var(--ow-color-rich-text-yellow) 32%,
+      var(--ow-color-rich-text-red) 54%, var(--ow-color-rich-text-blue) 84%, var(--ow-color-primary));
+    transform-origin: left;
+    animation: ow-loading-sweep 1.45s 180ms infinite;
+  }
+  @keyframes ow-loading-enter {
+    from { visibility: hidden; opacity: 0; }
+    to { visibility: visible; opacity: 1; }
+  }
+  @keyframes ow-loading-sweep {
+    from { transform: translateX(-18%) scaleX(.18); animation-timing-function: cubic-bezier(.45, 0, .75, .55); }
+    52% { transform: translateX(20%) scaleX(.62); animation-timing-function: cubic-bezier(.25, .45, .55, 1); }
+    to { transform: translateX(100%) scaleX(.12); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ow-loading-bar, .ow-loading-list, .ow-loading-dialog { animation-duration: 0s; }
+    .ow-loading-bar::before { animation: none; }
+  }
+
+  /* The first collaboration handshake often finishes within a frame. Keep the cloud icon in place. */
+  .ow-connecting { animation: ow-connection-grace 400ms; }
+  @keyframes ow-connection-grace {
+    from, to { max-inline-size: 0; overflow: hidden; visibility: hidden; }
+  }
+
+  .panel-button[aria-busy="true"] { cursor: progress; }
+  @media (prefers-reduced-motion: no-preference) {
+    .panel-button[aria-busy="true"] > img { animation: ow-panel-opening 1.2s ease-in-out infinite; }
+  }
+  @keyframes ow-panel-opening {
+    0% { transform: rotate(0deg); }
+    50% { transform: scale(.75) rotate(180deg); }
+    100% { transform: rotate(360deg); }
+  }
+
   /* Base UI keeps the popup mounted through its exit. Fade the panel once, even when the pointer crosses many rows. */
   @media (prefers-reduced-motion: no-preference) {
     .popover-items { transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing); }

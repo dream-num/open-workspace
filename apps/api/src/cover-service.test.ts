@@ -292,19 +292,41 @@ test("background cover rendering integrates with OWS TASKS covers queue and coal
   // Seed initial cover via GET so subsequent saves enter the debounced bucket path.
   const initial = await site.server.app.inject({ method: "GET", url: routes.fileCover(docId), headers: owner });
   assert.equal(initial.statusCode, 200);
-  await new Promise((r) => setTimeout(r, 150));
-  const rendersBeforeBurst = unitRenders;
+  // GET and the creation worker can race. Finish the initial work before
+  // measuring renders caused by later saves, even on a busy worker.
+  const documentTasks = async () => (await site.database.work.tasks.list({ workspace: "default", limit: 100 }))
+    .filter(task => task.kind === "office.cover.render" && task.queue === "covers" && (task.input as { fileId?: string })?.fileId === docId);
+  const waitForSaves = async (count: number) => {
+    const events = await site.database.work.outbox.list({ workspace: "default", limit: 100 });
+    const saves = events.filter(event => event.type === "files.file.saved" && (event.data as { id: string }).id === docId);
+    assert.equal(saves.length, count);
+    const delivered = async () => {
+      const tasks = await site.database.work.tasks.list({ workspace: "default", queue: "events", limit: 100 });
+      return saves.every(save => tasks.some(task => {
+        const input = task.input as { event?: string; subscriber?: string };
+        return task.state === "done" && input.subscriber === "office.covers" && input.event === save.id;
+      }));
+    };
+    await waitFor(delivered);
+    assert.ok(await delivered(), "the cover subscriber processed all document saves");
+  };
+  await waitForSaves(1);
+  const initialRenderDone = async () => {
+    const immediate = (await documentTasks()).filter(task => !task.idempotencyKey?.startsWith("cover:save:"));
+    return immediate.length > 0 && immediate.every(task => task.state === "done");
+  };
+  await waitFor(initialRenderDone);
+  assert.ok(await initialRenderDone(), "worker completed the initial document cover");
 
   // Avoid straddling the 300s debounce bucket boundary in wall-clock time.
   if (Date.now() % 300_000 > 296_000) await new Promise((r) => setTimeout(r, 4_500));
+  const rendersBeforeBurst = unitRenders;
   const s2 = await site.call("PUT", routes.fileContent(docId), { content: { id: docId, title: "v2" }, preview: "v2", base: s1.body.savedAt }, owner);
   await site.call("PUT", routes.fileContent(docId), { content: { id: docId, title: "v3" }, preview: "v3", base: s2.body.savedAt }, owner);
-  const queuedBurst = async () => (await site.database.work.tasks.list({ workspace: "default", limit: 100 }))
-    .filter((task) => task.kind === "office.cover.render" && task.queue === "covers" && (task.input as { fileId?: string })?.fileId === docId && task.state === "queued");
-  await waitFor(async () => (await queuedBurst()).length >= 1);
-  await new Promise((r) => setTimeout(r, 200));
-  const coverTasks = await queuedBurst();
+  await waitForSaves(3);
+  const coverTasks = (await documentTasks()).filter(task => task.state === "queued");
   assert.equal(coverTasks.length, 1, "multiple saves within debounce window coalesced into one delayed OWS task");
+  assert.ok(coverTasks[0].runAfter > Date.now(), "the queued cover is scheduled for a future bucket");
   assert.equal(unitRenders, rendersBeforeBurst, "debounced task waits until runAfter before rendering");
 
   // 3. Attaching a noDownload classification label emits `drive.file.label.changed` and purges persisted cover blobs.

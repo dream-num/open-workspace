@@ -70,7 +70,7 @@ function HeaderPreviews({ form, src, onPosition }: {
           {src ? <img className="fm-header-art" src={src} alt={t("forms.header.preview")} referrerPolicy="no-referrer"
             style={{ objectPosition: imagePosition(theme) }}
             onLoad={({ currentTarget }) => setRatio(currentTarget.naturalWidth / currentTarget.naturalHeight)} />
-            : <div className="fm-header-empty"><Image size={32} /></div>}
+            : <div className="fm-header-empty"><Image size={24} /></div>}
         </div>
         <div>
           <strong>{t("forms.header.thumbnail")}</strong>
